@@ -67,3 +67,6 @@ copies, so each tracks its own Mesa.
 - `patches/0026-freedreno-a7xx-gen1-no-scalar-predicates.patch`
   source: armada
   affects: A722
+- `patches/0027-ir3-dp4acc-const-src.patch`
+  source: armada
+  affects: A740 (a7xx gen2; tested on A740 only)
