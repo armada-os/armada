@@ -8,7 +8,7 @@ export const experimentalConfigFields = [
   "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported", "bottomScreenActive", "bottomScreenBrightness", "bottomScreenBrightnessSync",
   "swipeGesturesEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
 ] as const;
-export const aboutConfigFields = ["osVersion", "ablVersion", "sshEnabled"] as const;
+export const aboutConfigFields = ["osVersion", "ablVersion", "updateStatus", "sshEnabled"] as const;
 
 function hasFields<K extends keyof Config>(fields: readonly K[]) {
   return (config: Config): config is Config & Required<Pick<Config, K>> => fields.every((field) => config[field] !== undefined);

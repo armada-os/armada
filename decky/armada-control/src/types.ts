@@ -1,3 +1,5 @@
+import type { UpdateStatus } from "./lib/updateStatus";
+
 export interface PowerProfile {
   label: string;
   cpu_governor: string;
@@ -205,6 +207,7 @@ export interface ProfilesConfig {
 export interface AboutConfig {
   osVersion: string;
   ablVersion: string;
+  updateStatus: UpdateStatus | null;
   sshEnabled: boolean;
 }
 

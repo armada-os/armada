@@ -19,6 +19,7 @@ from .system import (
     sleep_modes,
     ssh_enabled,
     swipe_gestures_enabled,
+    update_status,
 )
 from .tweaks import (
     auto_hdr_supported,
@@ -114,7 +115,12 @@ def build_experimental_config(env=None):
 
 
 def build_about_config():
-    return {"osVersion": os_version(), "ablVersion": abl_version(), "sshEnabled": ssh_enabled()}
+    return {
+        "osVersion": os_version(),
+        "ablVersion": abl_version(),
+        "updateStatus": update_status(),
+        "sshEnabled": ssh_enabled(),
+    }
 
 
 def build_config():

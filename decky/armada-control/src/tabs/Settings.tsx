@@ -1,5 +1,5 @@
 import { toaster } from "@decky/api";
-import { PanelSection } from "@decky/ui";
+import { Field, PanelSection } from "@decky/ui";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -22,6 +22,7 @@ import { useDebouncedApply } from "../hooks/useDebouncedApply";
 import { t, translateLabel } from "../i18n";
 import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
 import type { AboutConfig, Config } from "../types";
+import { updateNotice } from "../lib/updateStatus";
 
 const saveMtpEnabled = createConfigMutation("mtpEnabled", applyMtpEnabled, { read: getConfig });
 const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", applyBottomScreenEnabled, { read: getConfig });
@@ -102,10 +103,14 @@ export function Settings({ config, setConfig, state, ssh }: {
     toaster.toast({ title: t("settings.desktopModeError"), body: String(error) });
   });
 
+  const updateBlocked = updateNotice(config.updateStatus);
 
   return (
     <>
       <PanelSection title={t("settings.general")}>
+        {updateBlocked && (
+          <Field label={t("update.blocked")} description={t(updateBlocked.key, { size: updateBlocked.size })} />
+        )}
         {ssh}
         <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
           {current => <>
