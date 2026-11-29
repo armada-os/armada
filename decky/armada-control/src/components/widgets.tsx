@@ -1,6 +1,6 @@
 import { ButtonItem, DialogButton, DialogButtonPrimary, DropdownItem, Field, Focusable, PanelSection, PanelSectionRow, SliderField, TextField, ToggleField, gamepadDialogClasses } from "@decky/ui";
 import type { ComponentType, ReactNode } from "react";
-import type { ButtonItemProps, DialogButtonProps, FieldProps, TextFieldProps } from "@decky/ui";
+import type { ButtonItemProps, DialogButtonProps, FieldProps, SliderFieldProps, TextFieldProps } from "@decky/ui";
 import type { DropdownChoice } from "../types";
 import { t } from "../i18n";
 import { tabIcons } from "../icons";
@@ -124,6 +124,20 @@ export function ToggleRow({ label, value, onChange, disabled, description, botto
   </ControlRow>;
 }
 
+export function FormattedSliderField({ label, value, showValue = true, renderValue, ...props }: SliderFieldProps & {
+  renderValue?: (value: number) => string;
+}) {
+  return <SliderField
+    {...props}
+    label={showValue && renderValue ? <span className="armada-slider-label">
+      <span>{label}</span>
+      <span className="armada-slider-value">{renderValue(value)}</span>
+    </span> : label}
+    value={value}
+    showValue={showValue && !renderValue}
+  />;
+}
+
 export function SliderEdit({ label, description, value, min, max, step, onChange, format, disabled, renderValue, showValue = true, wrapperClassName, bottomSeparator = "standard" }: {
   label: ReactNode;
   description?: ReactNode;
@@ -142,20 +156,18 @@ export function SliderEdit({ label, description, value, min, max, step, onChange
   const numeric = Number(value);
   const sliderValue = Number.isFinite(numeric) ? numeric : min;
   return <ControlRow>
-    <SliderField
+    <FormattedSliderField
       className={wrapperClassName}
       bottomSeparator={bottomSeparator}
-      label={showValue && renderValue ? <span className="armada-slider-label">
-        <span>{label}</span>
-        <span className="armada-slider-value" aria-hidden="true">{renderValue(sliderValue)}</span>
-      </span> : label}
+      label={label}
+      renderValue={renderValue}
       description={description}
       childrenContainerWidth="max"
       value={sliderValue}
       min={min}
       max={max}
       step={step}
-      showValue={showValue && !renderValue}
+      showValue={showValue}
       disabled={disabled}
       onChange={(next) => onChange(format ? format(next) : next)}
     />

@@ -79,7 +79,7 @@ function setup() {
       if (id === "../lib/configMutation") return load("lib/configMutation.ts");
       if (id === "../hooks/useCurrentTemp") return { useCurrentTemp: () => 55 };
       if (id === "./FanCurveGraph") return { FanCurveGraph: "FanCurveGraph" };
-      if (id.endsWith("/widgets")) return Object.fromEntries(["ButtonRow", "SectionDescription", "SliderEdit", "TextEdit", "SupportingText"].map((name) => [name, name]));
+      if (id.endsWith("/widgets")) return Object.fromEntries(["ButtonRow", "SectionDescription", "FormattedSliderField", "SliderEdit", "TextEdit", "SupportingText"].map((name) => [name, name]));
       if (id.endsWith("/LoadingState")) return { LoadingState: "LoadingState" };
       if (id.endsWith("/modalFocusView")) return { showArmadaModal: (modal: Element) => modals.push(modal) };
       if (id.endsWith("/ArmadaModalRoot")) return { ArmadaModalRoot: "ArmadaModalRoot", ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
@@ -254,11 +254,11 @@ test("Fan Stop persists locally and restores the configured minimum after reopen
 test("performance edits couple GPU limits and preserve other CPU cluster caps", async () => {
   const app = setup();
   app.power();
-  app.control("SliderField", "power.gpuMin").onChange(2);
+  app.control("FormattedSliderField", "power.gpuMin").onChange(2);
   app.render();
-  app.control("SliderField", "power.gpuMax").onChange(1);
+  app.control("FormattedSliderField", "power.gpuMax").onChange(1);
   app.render();
-  const clusters = app.nodes.filter((node) => node.type === "SliderField" && node.props.label === "power.cpuCluster");
+  const clusters = app.nodes.filter((node) => node.type === "FormattedSliderField" && node.props.label === "power.cpuCluster");
   clusters[0].props.onChange(1);
   app.render();
   assert.equal(app.config.power.profiles.balanced.cpu_underclock, "small");
@@ -293,13 +293,13 @@ test("performance retry keeps its draft, rejects duplicate saves and merges newe
   const app = setup();
   app.respondPower(async () => { throw new Error("write failed"); });
   app.power();
-  app.control("SliderField", "power.gpuMin").onChange(2);
+  app.control("FormattedSliderField", "power.gpuMin").onChange(2);
   app.render();
   app.control("DialogButton", "common.saveChanges").onClick();
   await app.settle();
   assert.equal(app.closed, 0);
   assert.equal(app.config.power.profiles.balanced.gpu_min_mhz, 300);
-  assert.equal(app.control("SliderField", "power.gpuMin").value, 2);
+  assert.equal(app.control("FormattedSliderField", "power.gpuMin").value, 2);
   let finish!: (next: any) => void;
   app.respondPower(() => new Promise((resolve) => { finish = resolve; }));
   const save = app.control("DialogButton", "common.saveChanges").onClick;

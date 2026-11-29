@@ -1,8 +1,9 @@
-import { DialogButton, DialogButtonPrimary, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field, SliderField } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field } from "@decky/ui";
 import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { savePowerProfile } from "../backend";
 import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
+import { FormattedSliderField } from "../components/widgets";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
 import type { TranslationKey } from "../i18n";
 import { clusterRoles, derivedKhz, indexAtMost, isOverclocked, presetKhz } from "../lib/freq";
@@ -54,13 +55,19 @@ export function PowerProfileEditorModal({ profileId, getLatestConfig, setConfig,
     if (busy.current || !defaults) return;
     setProfile({ ...clone(defaults), gpu_max_mhz: null, gpu_min_mhz: null, ...clearedCpuCaps });
   };
-  const formatPercent = (value: number, max: number) => new Intl.NumberFormat(getCurrentLocale(), { style: "percent", maximumFractionDigits: 0 }).format(max > 0 ? value / max : 0);
+  const locale = getCurrentLocale();
+  const formatPercent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+  const formatMhz = new Intl.NumberFormat(locale);
+  const clockValue = (mhz: number, frequency: number, max: number) => t("power.clockValue", {
+    mhz: formatMhz.format(mhz),
+    percent: formatPercent.format(max > 0 ? frequency / max : 0),
+  });
   const gpuMhz = initial.freqLimits?.gpuMhz ?? [];
+  const gpuValue = (index: number) => clockValue(gpuMhz[index], gpuMhz[index], gpuMhz[gpuMhz.length - 1]);
   const gpuStockMaxMhz = initial.freqLimits?.gpuStockMaxMhz ?? 0;
   const gpuIndex = indexAtMost(gpuMhz, profile.gpu_max_mhz ?? defaults?.gpu_max_mhz ?? Infinity);
   const gpuMaxMhz = gpuMhz[gpuIndex];
   const gpuMinIndex = indexAtMost(gpuMhz, profile.gpu_min_mhz ?? defaults?.gpu_min_mhz ?? 0);
-  const gpuMinMhz = gpuMhz[gpuMinIndex];
   const setGpuMax = (mhz: number) => {
     if (busy.current) return;
     setProfile((current) => {
@@ -105,14 +112,43 @@ export function PowerProfileEditorModal({ profileId, getLatestConfig, setConfig,
         </Field> : null}
         {cpuPolicies.map((policy, i) => {
           const index = indexAtMost(policy.khz, displayKhz(policy, profile));
-          return <SliderField key={policy.id} label={t("power.cpuCluster", { role: cpuRoles[i], cpus: policy.cpus, mhz: policy.mhz[index], percent: formatPercent(policy.khz[index], policy.khz[policy.khz.length - 1]) })} value={index} min={0} max={policy.khz.length - 1} step={1} showValue={false} disabled={saving} onChange={(index) => setCpuMax(policy, index)} />;
+          return <FormattedSliderField
+            key={policy.id}
+            label={t("power.cpuCluster", { role: cpuRoles[i], cpus: policy.cpus })}
+            renderValue={(index) => clockValue(policy.mhz[index], policy.khz[index], policy.khz[policy.khz.length - 1])}
+            value={index}
+            min={0}
+            max={policy.khz.length - 1}
+            step={1}
+            disabled={saving}
+            onChange={(index) => setCpuMax(policy, index)}
+          />;
         })}
       </DialogControlsSection>
       <DialogControlsSection>
         <DialogControlsSectionHeader>{t("profiles.gpuSettings")}</DialogControlsSectionHeader>
         {gpuMhz.length ? <>
-          <SliderField label={t("power.gpuMin", { mhz: gpuMinMhz, percent: formatPercent(gpuMinMhz, gpuMhz[gpuMhz.length - 1]) })} value={gpuMinIndex} min={0} max={gpuMhz.length - 1} step={1} showValue={false} disabled={saving} onChange={(index) => setValue("gpu_min_mhz", Math.min(gpuMhz[index], gpuMaxMhz))} />
-          <SliderField label={t("power.gpuMax", { mhz: gpuMaxMhz, percent: formatPercent(gpuMaxMhz, gpuMhz[gpuMhz.length - 1]) })} description={isOverclocked(gpuMaxMhz, gpuStockMaxMhz) ? t("power.gpuOverclocked", { mhz: gpuStockMaxMhz }) : undefined} value={gpuIndex} min={0} max={gpuMhz.length - 1} step={1} showValue={false} disabled={saving} onChange={(index) => setGpuMax(gpuMhz[index])} />
+          <FormattedSliderField
+            label={t("power.gpuMin")}
+            renderValue={gpuValue}
+            value={gpuMinIndex}
+            min={0}
+            max={gpuMhz.length - 1}
+            step={1}
+            disabled={saving}
+            onChange={(index) => setValue("gpu_min_mhz", Math.min(gpuMhz[index], gpuMaxMhz))}
+          />
+          <FormattedSliderField
+            label={t("power.gpuMax")}
+            description={isOverclocked(gpuMaxMhz, gpuStockMaxMhz) ? t("power.gpuOverclocked", { mhz: gpuStockMaxMhz }) : undefined}
+            renderValue={gpuValue}
+            value={gpuIndex}
+            min={0}
+            max={gpuMhz.length - 1}
+            step={1}
+            disabled={saving}
+            onChange={(index) => setGpuMax(gpuMhz[index])}
+          />
         </> : null}
       </DialogControlsSection>
       <DialogControlsSection>

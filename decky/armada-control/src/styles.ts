@@ -113,11 +113,14 @@ export const styles = `
       ${descriptionStyles}
       .armada-slider-label {
         display: flex;
+        flex: 1;
+        min-inline-size: 0;
         align-items: baseline;
         justify-content: space-between;
         gap: ${theme.spaceMedium};
       }
       .armada-slider-value {
+        flex: none;
         min-inline-size: ${theme.sliderValueWidth};
         text-align: end;
         white-space: nowrap;
