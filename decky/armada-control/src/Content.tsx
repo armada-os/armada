@@ -2,7 +2,7 @@ import { toaster } from "@decky/api";
 import { PanelSection } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { getConfig, getInitialConfig, getStartupConfig, getStartupInstalledGames, saveTweaks } from "./backend";
+import { getConfig, getInitialConfig, getStartupConfig, saveTweaks } from "./backend";
 import { TabNavigation } from "./components/TabNavigation";
 import { useDebouncedSave } from "./hooks/useDebouncedSave";
 import { useTabData } from "./hooks/useTabData";
@@ -19,14 +19,12 @@ import { Profiles } from "./tabs/Profiles";
 import { Controller } from "./tabs/Controller";
 import { System } from "./tabs/System";
 import { RGB } from "./tabs/RGB";
-import { Settings } from "./tabs/Settings";
+import { Settings, SshSetting } from "./tabs/Settings";
+import { SleepLogs } from "./components/SleepLogs";
 import { About } from "./tabs/About";
-import { hasAboutConfig, hasControllerConfig, hasDeviceConfig, hasExperimentalConfig, hasProfilesConfig, initialConfigFields, mergeConfigSection } from "./lib/configSections";
+import { hasAboutConfig, hasControllerConfig, hasProfilesConfig, hasSshConfig, initialConfigFields, mergeConfigSection } from "./lib/configSections";
 import { configFieldRevision } from "./lib/configMutation";
-import type { AboutConfig, Config, DeviceConfig, ExperimentalConfig } from "./types";
-
-const hasSettingsConfig = (config: Config): config is Config & ExperimentalConfig & AboutConfig => hasExperimentalConfig(config) && hasAboutConfig(config);
-const hasSystemConfig = (config: Config): config is Config & DeviceConfig & ExperimentalConfig => hasDeviceConfig(config) && hasExperimentalConfig(config);
+import type { Config } from "./types";
 
 export function Content() {
   useLocale();
@@ -73,19 +71,6 @@ export function Content() {
   useEffect(() => {
     if (!config) return;
     let cancelled = false;
-    getStartupInstalledGames()
-      .then((installedGames) => {
-        if (cancelled) return;
-        setConfig((current) => (current ? { ...current, installedGames } : current));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [!!config]);
-  useEffect(() => {
-    if (!config) return;
-    let cancelled = false;
     const refreshRuntime = async () => {
       try {
         const runtimeGame = currentGame();
@@ -122,7 +107,7 @@ export function Content() {
     <ButtonRow layout="below" onClick={() => { void load(getInitialConfig); }}>{t("common.retry")}</ButtonRow>
   </PanelSection> : <LoadingState label={t("common.loadingSettings")} />;
   const panels: Record<string, ReactNode> = config ? {
-    Compatibility: <Compatibility mode="game" onBackChange={updateGameBack} config={config} setConfig={setConfig} saveTweaksNow={saveTweaksNow} state={data.game} />,
+    Compatibility: <Compatibility onBackChange={updateGameBack} config={{ ...config, installedGames: data.library.value ?? config.installedGames }} library={data.library} setConfig={setConfig} saveTweaksNow={saveTweaksNow} state={data.game} />,
     RGB: <RGB state={data.rgb} />,
     Controller: <ConfigSection config={config} state={data.controller} loaded={hasControllerConfig}>
       {(current) => <Controller config={current} setConfig={setConfig} />}
@@ -130,13 +115,15 @@ export function Content() {
     Profiles: <ConfigSection config={config} state={data.profiles} loaded={hasProfilesConfig}>
       {(current) => <Profiles config={current} setConfig={setConfig} state={data.fans} />}
     </ConfigSection>,
-    Settings: <ConfigSection config={config} state={data.experimental} loaded={hasExperimentalConfig}>
-      {current => <ConfigSection config={current} state={data.about} loaded={hasSettingsConfig}>
-        {loaded => <><Settings config={loaded} setConfig={setConfig} /><ConfigSection config={loaded} state={data.device} loaded={hasSystemConfig}>
-          {system => <System config={system} setConfig={setConfig} logsState={data.logs} savingLogs={data.savingLogs} setSavingLogs={data.setSavingLogs} />}
-        </ConfigSection></>}
-      </ConfigSection>}
-    </ConfigSection>,
+    Settings: <>
+      <Settings config={config} setConfig={setConfig} state={data.experimental} ssh={
+        <ConfigSection config={config} state={data.about} loaded={hasSshConfig} compact>
+          {ssh => <SshSetting config={ssh} setConfig={setConfig} />}
+        </ConfigSection>
+      } />
+      <System config={config} setConfig={setConfig} deviceState={data.device} />
+      <SleepLogs state={data.logs} saving={data.savingLogs} setSaving={data.setSavingLogs} />
+    </>,
     About: <ConfigSection config={config} state={data.about} loaded={hasAboutConfig}>
       {(current) => <About config={current} />}
     </ConfigSection>,

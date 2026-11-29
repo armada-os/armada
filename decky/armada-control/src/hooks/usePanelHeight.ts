@@ -1,17 +1,18 @@
 import { staticClasses } from "@decky/ui";
 import { useLayoutEffect } from "react";
 import type { RefObject } from "react";
-import { findScrollParent } from "../lib/scrollRegion";
+import { findDeckyTitle, findScrollParent } from "../lib/scrollRegion";
 
-export function usePanelHeight(root: RefObject<HTMLElement | null>) {
+export function usePanelHeight(root: RefObject<HTMLElement | null>, enabled = true) {
   useLayoutEffect(() => {
+    if (!enabled) return;
     const element = root.current;
     const scroller = element && findScrollParent(element);
     if (!element || !scroller) return;
     const view = element.ownerDocument.defaultView;
     const tabs = element.closest(".armada-control-tabs");
     const navigation = tabs?.querySelector<HTMLElement>(".armada-tab-navigation");
-    const title = navigation?.closest('[role="tabpanel"]')?.querySelector<HTMLElement>(`.${staticClasses.Title}`);
+    const title = findDeckyTitle(navigation, staticClasses.Title);
     const update = () => {
       const viewport = scroller.getBoundingClientRect();
       const scale = (scroller.offsetHeight ? viewport.height / scroller.offsetHeight : 1) || 1;
@@ -41,5 +42,5 @@ export function usePanelHeight(root: RefObject<HTMLElement | null>) {
       observer.disconnect();
       element.style.removeProperty("--armada-panel-available-height");
     };
-  }, [root]);
+  }, [root, enabled]);
 }

@@ -57,9 +57,11 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     },
   };
   const components = ["components/TabNavigation", "components/ArmadaStyles", "components/LoadingState", "components/ConfigSection",
-    "tabs/Compatibility", "tabs/Profiles", "tabs/Controller", "tabs/System", "tabs/RGB", "tabs/Settings", "tabs/About"];
+    "tabs/Compatibility", "tabs/Profiles", "tabs/Controller", "tabs/System", "tabs/RGB", "tabs/About"];
   const api = loadModule("Content.tsx", {
     react,
+    "./components/SleepLogs": { SleepLogs: "SleepLogs" },
+    "./tabs/Settings": { Settings: "Settings", SshSetting: "SshSetting" },
     "@decky/api": { toaster: { toast: () => {} } },
     "@decky/ui": { PanelSection: "PanelSection" },
     "./backend": {
@@ -70,7 +72,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "./lib/configMutation": { configFieldRevision },
     "./components/widgets": { SupportingText: "SupportingText", ButtonRow: "ButtonRow" },
     "./hooks/useDebouncedSave": { useDebouncedSave: (options: any) => { saveOptions = options; } },
-    "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game"].map((key) => [key, { loading: true, error: "", value: null }])) },
+    "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
     "./hooks/useLocale": { useLocale: () => {} },
     "./lib/games": { currentGame: () => runtimeGame },
     "./i18n": { t: (key: string) => key },

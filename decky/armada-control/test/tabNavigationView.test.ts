@@ -15,6 +15,7 @@ function setup(visible = ["games", "profiles", "about"], onBack?: () => void) {
   const root = { contains: (node: unknown) => node === inside || node === header };
   const tabs = visible.map(id => ({ id, title: id, content: id }));
   const { TabNavigation } = loadModule("components/TabNavigation.tsx", {
+    "./SteamNavigation": { SteamNavigation: "Focusable" },
     "@decky/ui": { Focusable: "Focusable", GamepadButton: buttons, NavEntryPositionPreferences: { FIRST: 0 } },
     react: {
       useState: (value: any) => { const index = cursor++; if (!(index in slots)) slots[index] = value; return [slots[index], (next: any) => { slots[index] = next; }]; },

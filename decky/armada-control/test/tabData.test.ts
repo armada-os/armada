@@ -1,6 +1,7 @@
 import * as configSaveQueue from "../src/lib/configSaveQueue.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHookFixture } from "./helpers/hookFixture.ts";
 import { loadModule } from "./helpers/loadModule.ts";
 import * as configMutation from "../src/lib/configMutation.ts";
 import * as configSections from "../src/lib/configSections.ts";
@@ -12,17 +13,14 @@ const seeds: Record<string, any> = {
   getExperimentalConfig: Object.fromEntries(configSections.experimentalConfigFields.map((field) => [field, false])),
   getAboutConfig: { osVersion: "OS", ablVersion: "ABL", sshEnabled: false },
   getRgb: { enabled: false }, getFansState: { fanCurves: {}, profiles: {} },
+  getStartupInstalledGames: [],
   getSleepLogsStatus: { enabled: false, directory: "/logs" }, getProtonTools: [],
 };
 
 function setup() {
   let config: any = null;
   let active = "Compatibility";
-  let cursor = 0;
   let state: any;
-  const slots: any[] = [];
-  const effects = new Map<number, any>();
-  let pending: Array<() => void> = [];
   const requests = new Map<string, Array<{ resolve: (value: any) => void; reject: (error: Error) => void }>>();
   const listeners = new Map<string, Set<() => void>>();
   const timers = new Map<number, () => void>();
@@ -39,25 +37,8 @@ function setup() {
   };
   events.document = events;
   const host = { current: { ownerDocument: { defaultView: events } } };
-  const react = {
-    useRef: (value: any) => slots[cursor++] ??= { current: value },
-    useState: (value: any) => {
-      const index = cursor++;
-      if (!(index in slots)) slots[index] = typeof value === "function" ? value() : value;
-      return [slots[index], (next: any) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
-    },
-    useCallback: (callback: any, dependencies: any[]) => {
-      const index = cursor++;
-      if (!slots[index] || !dependencies.every((value, i) => Object.is(value, slots[index].dependencies[i]))) slots[index] = { callback, dependencies };
-      return slots[index].callback;
-    },
-    useEffect: (effect: () => any, dependencies: any[]) => {
-      const index = cursor++;
-      const previous = effects.get(index);
-      if (previous && dependencies.every((value, i) => Object.is(value, previous.dependencies[i]))) return;
-      pending.push(() => { previous?.cleanup?.(); effects.set(index, { dependencies, cleanup: effect() }); });
-    },
-  };
+  const hooks = createHookFixture();
+  const { react } = hooks;
   const read = (name: string) => () => new Promise((resolve, reject) => {
     if (!requests.has(name)) requests.set(name, []);
     requests.get(name)!.push({ resolve, reject });
@@ -84,11 +65,9 @@ function setup() {
   const owner = load("useTabData");
   const setConfig = (next: any) => { config = typeof next === "function" ? next(config) : next; };
   const render = () => {
-    cursor = 0;
+    hooks.begin();
     state = owner.useTabData(config, setConfig, active, host);
-    const next = pending;
-    pending = [];
-    next.forEach((effect) => effect());
+    hooks.flush();
   };
   const settle = async () => { await new Promise((resolve) => setImmediate(resolve)); render(); };
   render();
@@ -98,7 +77,7 @@ function setup() {
     select: (tab: string) => { active = tab; render(); },
     resolve: (name: string, index = 0) => requests.get(name)![index].resolve(seeds[name]),
     reject: (name: string) => requests.get(name)![0].reject(new Error("offline")),
-    unmount: () => { for (const effect of effects.values()) effect.cleanup?.(); },
+    unmount: hooks.unmount,
   };
 }
 
@@ -138,6 +117,7 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   app.resolve("getAboutConfig");
   app.resolve("getProtonTools");
   app.reject("getRgb");
+  app.reject("getStartupInstalledGames");
   await app.settle();
   app.select("About");
   assert.equal(app.state.logs.loading, true);
@@ -147,6 +127,7 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   assert.equal(app.state.logs.loading, false);
   assert.equal(app.state.logs.value.directory, "/logs");
   assert.match(app.state.rgb.error, /offline/);
+  assert.match(app.state.library.error, /offline/);
   assert.equal(app.state.game.loading, false);
   app.select("Controller");
   assert.equal(app.state.controller.loading, true);
@@ -154,5 +135,12 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   app.resolve("getControllerConfig");
   await app.settle();
   assert.equal(app.state.controller.loading, false);
+  app.select("Compatibility");
+  await app.settle();
+  assert.equal(app.state.library.loading, true);
+  app.resolve("getStartupInstalledGames", 1);
+  await app.settle();
+  assert.equal(app.state.library.error, "");
+  assert.equal(app.state.library.value.length, 0);
   app.unmount();
 });

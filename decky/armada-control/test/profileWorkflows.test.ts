@@ -82,7 +82,7 @@ function setup() {
       if (id.endsWith("/widgets")) return Object.fromEntries(["ButtonRow", "SectionDescription", "SliderEdit", "TextEdit", "SupportingText"].map((name) => [name, name]));
       if (id.endsWith("/LoadingState")) return { LoadingState: "LoadingState" };
       if (id.endsWith("/modalFocusView")) return { showArmadaModal: (modal: Element) => modals.push(modal) };
-      if (id.endsWith("/ArmadaModalRoot")) return { ArmadaModalRoot: "ArmadaModalRoot", ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
+      if (id.endsWith("/ArmadaModalRoot")) return { ArmadaModalRoot: "ArmadaModalRoot", ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
       if (id === "./AnimatedCollapse") return { AnimatedCollapse: "AnimatedCollapse" };
       const directory = path.slice(0, path.lastIndexOf("/"));
       const resolved: string[] = [];

@@ -20,7 +20,7 @@ function setup() {
   const exports = loadModule("components/PanelCalibration.tsx", (id: string) => {
     if (id === "@decky/api") return { toaster: { toast: (error: any) => errors.push(error) } };
     if (id === "@decky/ui") return components(["DialogBody", "DialogButton", "DialogButtonPrimary", "DialogControlsSection", "Focusable"]);
-    if (id === "./ArmadaModalRoot") return components(["ArmadaModalRoot", "ArmadaDialogHeader", "ArmadaDialogFooter"]);
+    if (id === "./ArmadaModalRoot") return components(["ArmadaModalRoot", "ArmadaDialogBody", "ArmadaDialogHeader", "ArmadaDialogFooter"]);
     if (id === "./widgets") return components(["ButtonRow", "CompactButton", "ReadOnlyRow"]);
     if (id === "./modalFocusView") return { showArmadaModal: (view: any) => { modal = view; } };
     if (id === "../i18n") return { t: (key: string) => key };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./helpers/loadModule.ts";
-import { findScrollParent } from "../src/lib/scrollRegion.ts";
+import { findDeckyTitle, findScrollParent } from "../src/lib/scrollRegion.ts";
 
 const property = "--armada-panel-available-height";
 
@@ -53,7 +53,7 @@ function setup({ scale = 1, scrollTop = 0, tab = false } = {}) {
   const exports = loadModule("hooks/usePanelHeight.ts", (id: string) => {
     if (id === "@decky/ui") return { staticClasses: { Title: "native-title" } };
     if (id === "react") return { useLayoutEffect: (effect: () => (() => void) | undefined) => { cleanup = effect(); } };
-    if (id === "../lib/scrollRegion") return { findScrollParent };
+    if (id === "../lib/scrollRegion") return { findDeckyTitle, findScrollParent };
   });
   exports.usePanelHeight({ current: root });
   return { values, observers, layout, scroller, navigation, cleanup: () => cleanup?.() };

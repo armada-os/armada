@@ -1,5 +1,5 @@
 import { showArmadaModal } from "./modalFocusView";
-import { DialogBody, DialogButton, DialogButtonPrimary } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary } from "@decky/ui";
 import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { saveFanCurves } from "../backend";
@@ -8,7 +8,7 @@ import { t, translateLabel } from "../i18n";
 import { parseCurve } from "../lib/fanCurve";
 import { clone, titleCase } from "../lib/util";
 import type { CurvesState, FanCurve } from "../types";
-import { ArmadaConfirmModal, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { FanCurveEditor } from "./FanCurveEditor";
 import { SupportingText } from "./widgets";
 
@@ -60,12 +60,12 @@ export function FanCurveEditorModal({ initial, curveId, createdCurve, onSaved, c
 
   return <ArmadaModalRoot bAllowFullSize bDisableBackgroundDismiss={saving} bCancelDisabled={saving} onCancel={cancel}>
     <ArmadaDialogHeader>{t("profiles.editFan", { profile: label })}</ArmadaDialogHeader>
-    <DialogBody className="afc-scope">
+    <ArmadaDialogBody className="afc-scope">
       {saveError ? <div className="afc-error" role="alert">{saveError}</div> : null}
       {!curve?.label.trim() ? <SupportingText>{t("profiles.nameRequired")}</SupportingText> : null}
       <FanCurveEditor key={resetVersion} curve={curve} setCurve={edit} custom={custom} profiles={profiles} currentTemp={currentTemp} disabled={saving} />
       {custom && assigned ? <SupportingText>{t("profiles.assignedDelete")}</SupportingText> : null}
-    </DialogBody>
+    </ArmadaDialogBody>
     <ArmadaDialogFooter>
       <DialogButtonPrimary onClick={() => { void persist(); }} disabled={!dirty || !valid || saving}>
         {saving ? t("common.saving") : t("common.saveChanges")}

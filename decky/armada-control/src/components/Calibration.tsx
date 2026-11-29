@@ -1,6 +1,5 @@
 import { showArmadaModal } from "./modalFocusView";
 import {
-  DialogBody,
   DialogButton,
   DialogButtonPrimary,
   ProgressBar,
@@ -16,7 +15,7 @@ import {
 } from "../backend";
 import { normalizedValue, triggerPercent } from "../lib/calibration";
 import { t } from "../i18n";
-import { ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { SupportingText } from "./widgets";
 import type { CalibrationState, StickProgress, StickSide } from "../types";
 
@@ -205,7 +204,7 @@ function CalibrationModal({ closeModal, onChanged }: {
   return (
     <ArmadaModalRoot bAllowFullSize onCancel={close}>
       <ArmadaDialogHeader>{t("controller.calibrationTitle")}</ArmadaDialogHeader>
-      <DialogBody>
+      <ArmadaDialogBody>
         <div className="armada-calibration-grid">
           <StickPlot title={t("calibration.leftStick")} xName="left_x" yName="left_y" state={state} progress={progress?.left_stick} />
           <StickPlot title={t("calibration.rightStick")} xName="right_x" yName="right_y" state={state} progress={progress?.right_stick} />
@@ -215,7 +214,7 @@ function CalibrationModal({ closeModal, onChanged }: {
           <TriggerBar title={t("calibration.rightTrigger")} name="right_trigger" state={state} progress={progress?.right_trigger} />
         </div>
         <SupportingText className="armada-calibration-instructions">{instructions}</SupportingText>
-      </DialogBody>
+      </ArmadaDialogBody>
       <ArmadaDialogFooter>
         {!canApply ? (
           <DialogButton onClick={close}>{t("common.close")}</DialogButton>

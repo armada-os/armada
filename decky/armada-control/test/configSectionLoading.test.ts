@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { elements } from "./helpers/elements.ts";
+import { createHookFixture } from "./helpers/hookFixture.ts";
 import { loadModule } from "./helpers/loadModule.ts";
 import * as configMutation from "../src/lib/configMutation.ts";
 import * as configSections from "../src/lib/configSections.ts";
@@ -8,34 +9,13 @@ import * as configSections from "../src/lib/configSections.ts";
 function setup(initial: Record<string, any> = {}) {
   let config: any = { tweaks: { global: {}, games: {} }, installedGames: [], ...initial };
   let active: "Controller" | "About" = "Controller";
-  const slots: any[] = [];
-  const effects = new Map<number, { dependencies: any[]; cleanup?: () => void }>();
-  let pending: Array<() => void> = [];
-  let cursor = 0;
   let tree: any;
   let writes = 0;
   let childRenders = 0;
   const requests: Array<{ section: string; response: ReturnType<typeof Promise.withResolvers> }> = [];
   const element = (type: any, props: any) => ({ type, props });
-  const react = {
-    useRef: (value: any) => { const index = cursor++; return slots[index] ??= { current: value }; },
-    useState: (initial: any) => {
-      const index = cursor++;
-      if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
-      return [slots[index], (next: any) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
-    },
-    useCallback: (callback: any, dependencies: any[]) => {
-      const index = cursor++;
-      if (!slots[index] || !dependencies.every((value, i) => Object.is(value, slots[index].dependencies[i]))) slots[index] = { callback, dependencies };
-      return slots[index].callback;
-    },
-    useEffect: (effect: () => (() => void), dependencies: any[]) => {
-      const index = cursor++;
-      const previous = effects.get(index);
-      if (previous && dependencies.every((value, i) => Object.is(value, previous.dependencies[i]))) return;
-      pending.push(() => { previous?.cleanup?.(); effects.set(index, { dependencies, cleanup: effect() }); });
-    },
-  };
+  const hooks = createHookFixture();
+  const { react } = hooks;
   const backendState = loadModule("hooks/useBackendState.ts", { react });
   const hook = loadModule("hooks/useConfigSection.ts", {
     react, "../lib/configMutation": configMutation, "../lib/configSections": configSections,
@@ -58,12 +38,10 @@ function setup(initial: Record<string, any> = {}) {
   };
   const setConfig = (next: any) => { writes++; config = typeof next === "function" ? next(config) : next; };
   function render() {
-    cursor = 0;
+    hooks.begin();
     const state = hook.useConfigSection(config, setConfig, options[active].read, options[active].fields, true);
     tree = gate.ConfigSection({ config, state, loaded: options[active].loaded, children: (current: any) => { childRenders++; return element("LoadedSection", { config: current }); } });
-    const next = pending;
-    pending = [];
-    next.forEach((effect) => effect());
+    hooks.flush();
   }
   render();
   return {
@@ -75,7 +53,7 @@ function setup(initial: Record<string, any> = {}) {
     loading: () => elements(tree).find((node) => node.type === loading.LoadingState),
     select: (section: typeof active) => { active = section; render(); },
     settle: async () => { await new Promise((resolve) => setImmediate(resolve)); render(); },
-    unmount: () => { for (const effect of effects.values()) effect.cleanup?.(); },
+    unmount: hooks.unmount,
   };
 }
 

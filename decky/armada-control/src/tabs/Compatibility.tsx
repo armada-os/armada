@@ -1,6 +1,5 @@
 import { showArmadaModal } from "../components/modalFocusView";
 import {
-  DialogBody,
   DialogButton,
   DialogButtonPrimary,
   DialogControlsSection,
@@ -13,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
-import { ArmadaConfirmModal, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
+import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { useModalView } from "../components/useModalView";
 import { LoadingState } from "../components/LoadingState";
 import type { BackendState } from "../hooks/useBackendState";
@@ -23,7 +22,7 @@ import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
 import { availableGames } from "../lib/games";
-import { changeGameProfile, gameCompatSelection, gameProfileEnabled } from "../lib/gameSettings";
+import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled } from "../lib/gameSettings";
 import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent } from "../lib/scrollRegion";
@@ -38,11 +37,8 @@ import {
   markCompatHandled,
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
-  resetAllGamePolicies,
   resetCompatToolToDefault,
-  resetLaunchOptionsForGame,
   resolveCompatState,
-  resolveProfileAppids,
   setAutoApplyCompat,
   setGameCompatProfiles,
   updateGameCompatProfile,
@@ -51,7 +47,7 @@ import {
   subscribeCompatState,
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
-import type { Config, EnvPreset, GameRef, TurnipDriver, Tweaks } from "../types";
+import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
 
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
@@ -144,7 +140,7 @@ function EnvVarModal({
   return (
     <ArmadaModalRoot onCancel={closeModal}>
       <ArmadaDialogHeader>{t("compatibility.environment")}</ArmadaDialogHeader>
-      <DialogBody>
+      <ArmadaDialogBody>
         <DialogControlsSection>
           <SelectEdit
             label={t("compatibility.variableType")}
@@ -193,7 +189,7 @@ function EnvVarModal({
             />
           )}
         </DialogControlsSection>
-      </DialogBody>
+      </ArmadaDialogBody>
       <ArmadaDialogFooter>
         <DialogButtonPrimary disabled={variableType === "common" && !acceptsPresetValue(preset, value)} onClick={save}>{t("common.save")}</DialogButtonPrimary>
         {onDelete ? (
@@ -248,12 +244,12 @@ function GamePicker({ games, onSelect, closeModal }: { games: GameRef[]; onSelec
   const matching = games.filter((game) => game.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <ArmadaModalRoot className="armada-game-picker" modalClassName="armada-game-picker-position" onCancel={closeModal}>
     <ArmadaDialogHeader>{t("gameLibrary.add")}</ArmadaDialogHeader>
-    <DialogBody className="armada-game-picker-body">
+    <ArmadaDialogBody className="armada-game-picker-body">
       <SearchInput label={t("gameLibrary.search")} value={query} onChange={setQuery} />
       {query.trim() && <Subsection title={t("gameLibrary.results")}>{null}</Subsection>}
       {matching.length ? <div className="armada-game-list armada-game-picker-list">{matching.map((game) =>
-        <DialogButton key={game.appid} onClick={() => { closeModal?.(); onSelect(game); }}><GameLabel game={game} /></DialogButton>)}</div> : <SupportingText>{t("gameLibrary.noResults")}</SupportingText>}
-    </DialogBody>
+        <DialogButton className="armada-game-list-button" key={game.appid} onClick={() => { closeModal?.(); onSelect(game); }}><GameLabel game={game} /></DialogButton>)}</div> : <SupportingText>{t("gameLibrary.noResults")}</SupportingText>}
+    </ArmadaDialogBody>
     <ArmadaDialogFooter><DialogButton onClick={closeModal}>{t("common.cancel")}</DialogButton></ArmadaDialogFooter>
   </ArmadaModalRoot>;
 }
@@ -262,7 +258,7 @@ type CompatibilityProps = {
   config: Config;
   setConfig: Dispatch<SetStateAction<Config | null>>;
   saveTweaksNow: (update: (current: Tweaks) => Tweaks) => Promise<Config>;
-  mode?: "game" | "global";
+  library?: BackendState<InstalledGame[]>;
   onBackChange?: (handler: (() => void) | null) => void;
 };
 
@@ -286,10 +282,9 @@ export function Compatibility({ state, ...props }: CompatibilityProps & { state:
   return <GameSettingsContent {...props} initial={(value || previousValue.current)!} pending={loading} onPolicyChange={updatePolicy} />;
 }
 
-export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial, onPolicyChange, mode, pending, onBackChange }: CompatibilityProps & { initial: InitialGameSettings; pending?: boolean; onPolicyChange?: (policy: { resolution: string; selection: string; tools: CompatTool[] }) => void }) {
+export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial, onPolicyChange, library, pending, onBackChange }: CompatibilityProps & { initial: InitialGameSettings; pending?: boolean; onPolicyChange?: (policy: { resolution: string; selection: string; tools: CompatTool[] }) => void }) {
   const compatTools = initial.compatTools;
   const [editingDefault, setEditingDefault] = useState(false);
-  const [editingGame, setEditingGame] = useState<GameRef | null | undefined>(undefined);
   const [creatingGame, setCreatingGame] = useState<string | null>(null);
   const [creationStarted, setCreationStarted] = useState(false);
   const [returnToListRequest, setReturnToListRequest] = useState<"previous" | "top" | null>(null);
@@ -303,8 +298,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     editorRef.current.nextElementSibling?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
     setEnterEditor(false);
   }, [enterEditor, pending]);
-  const selectedGame = mode === "game" && editingGame !== undefined
-    ? editingGame : config.selectedGame === undefined ? config.game || null : config.selectedGame;
+  const selectedGame = editingDefault ? null : config.selectedGame === undefined ? config.game || null : config.selectedGame;
   const activeGame = useRef(selectedGame);
   activeGame.current = selectedGame;
   useLayoutEffect(() => {
@@ -326,6 +320,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   tweaksRef.current = config.tweaks;
   const games = availableGames(config);
   if (selectedGame?.appid && !games.some((game) => game.appid === selectedGame.appid)) games.unshift(selectedGame);
+  const libraryReady = !library || library.value !== null;
   const configured = new Set(Object.keys(config.tweaks.games));
   const matching = games.filter((game) => game.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const matchingConfigured = matching.filter((game) => configured.has(game.appid));
@@ -338,11 +333,9 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     setCreationStarted(false);
     setCreatingGame(create ? game.appid : null);
     setConfig((current) => current ? { ...current, selectedGame: game } : current);
-    setEditingGame(game);
     setEnterEditor(true);
   };
   const returnToList = useCallback(() => {
-    setEditingGame(null);
     setEditingDefault(false);
     setCreatingGame(null);
     setCreationStarted(false);
@@ -351,9 +344,9 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     setReturnToListRequest("previous");
   }, []);
   useEffect(() => {
-    onBackChange?.(mode === "game" && (selectedGame || editingDefault) ? returnToList : null);
+    onBackChange?.((selectedGame || editingDefault) ? returnToList : null);
     return () => onBackChange?.(null);
-  }, [mode, selectedGame?.appid, editingDefault, onBackChange, returnToList]);
+  }, [selectedGame?.appid, editingDefault, onBackChange, returnToList]);
   const confirmCreate = (game: GameRef) => showArmadaModal(<ArmadaConfirmModal
     title={t("gameLibrary.createTitle")}
     description={t("gameLibrary.createDescription", { game: game.name })}
@@ -362,7 +355,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     closeBeforeConfirm
     onConfirm={() => openGame(game, true)}
   />);
-  const gameRow = (game: GameRef, create = false) => <div key={game.appid} data-game-target={game.appid}><DialogButton onClick={() => {
+  const gameRow = (game: GameRef, create = false) => <div key={game.appid} data-game-target={game.appid}><DialogButton className="armada-game-list-button" onClick={() => {
     rememberListPosition(game.appid);
     if (create) confirmCreate(game); else openGame(game);
   }}>
@@ -375,53 +368,30 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
 
   const resetAllGames = async () => {
     if (resetting || changingProfile) return;
-    const apps = window.SteamClient?.Apps;
     setResetting("all");
     setResetAllError("");
     try {
       await trackConfigSave(runGameSettingsMutation(async () => {
         const profiles = tweaksRef.current.games;
-        const profileIds = Object.keys(profiles);
-        if (!profileIds.length) return;
-        const activeIds = profileIds.filter((appid) => profiles[appid].enabled !== false);
-        const gameAppids = await resolveProfileAppids(activeIds);
-        const resolvedIds = new Set(gameAppids);
-        const unavailable = activeIds.filter((appid) => !resolvedIds.has(appid));
-        if (unavailable.length) throw new Error(t("gameSettings.unavailableProfiles", { ids: unavailable.join(", ") }));
         const savedTool = String(tweaksRef.current.global.windowsCompatTool || "");
         let pinned: string[] | null | undefined;
-        if (gameAppids.length && !compatTools.length) pinned = null;
-        else if (gameAppids.length && savedTool && savedTool !== FOLLOW_STEAM_COMPAT && !compatTools.some((tool) => tool.id === savedTool)) {
+        if (!compatTools.length) pinned = null;
+        else if (savedTool && savedTool !== FOLLOW_STEAM_COMPAT && !compatTools.some((tool) => tool.id === savedTool)) {
           pinned = await getCompatMappedAppids(savedTool).catch(() => null);
         }
-        let nextResolution = 0;
-        const resetResolution = async () => {
-          while (nextResolution < gameAppids.length) {
-            const appid = gameAppids[nextResolution++];
-            if (!apps?.SetAppResolutionOverride) throw new Error("Steam resolution settings are unavailable");
-            await setGameResolution(appid, "Default");
-          }
-        };
-        const results = await Promise.allSettled([
-          ...(gameAppids.length ? [resetAllGamePolicies(gameAppids, pinned)] : []),
-          ...Array.from({ length: Math.min(10, gameAppids.length) }, resetResolution),
-        ]);
-        const failed = results.find((result) => result.status === "rejected");
-        if (failed?.status === "rejected") throw failed.reason;
-        markConfigFieldChange(setConfig, "tweaks", profileIds.map((appid) => ["games", appid]));
-        const saved = await saveTweaksNow((current) => {
-          const next = clone(current);
-          for (const appid of profileIds) delete next.games[appid];
-          return next;
+        const { unavailable, failures } = await deleteGameProfiles(profiles, { pinned, tool: savedTool }, async (removed) => {
+          markConfigFieldChange(setConfig, "tweaks", removed.map((appid) => ["games", appid]));
+          const saved = await saveTweaksNow((current) => {
+            const next = clone(current);
+            for (const appid of removed) delete next.games[appid];
+            return next;
+          });
+          tweaksRef.current = saved.tweaks;
+          setGameCompatProfiles(saved.tweaks.games);
+          void persistCompatHandledGames(saveCompatApplied).catch(() => {});
         });
-        tweaksRef.current = saved.tweaks;
-        setGameCompatProfiles(saved.tweaks.games);
-        void persistCompatHandledGames(saveCompatApplied).catch(() => {});
-        if (config.selectedGame?.appid && profileIds.includes(config.selectedGame.appid)) {
-          onPolicyChange?.({ resolution: "Default", selection: USE_DEFAULT_COMPAT, tools: initial.policy?.tools || [] });
-        }
-        setResetVersion((version) => version + 1);
-        if (mode === "game") setEditingGame(null);
+        if (unavailable.length) failures.push(t("gameSettings.unavailableProfiles", { ids: unavailable.join(", ") }));
+        if (failures.length) throw new Error(failures.join("\n"));
       }));
     } catch (error) {
       setResetAllError(t("gameSettings.updateError", { error: String(error) }));
@@ -444,23 +414,27 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
 
   return (
     <Focusable className="armada-game-settings-scope" flow-children="column" tabIndex={-1} noFocusRing
-      onCancelActionDescription={mode === "game" && (selectedGame || editingDefault) ? t("gameLibrary.back") : undefined}
-      onCancelButton={mode === "game" && (selectedGame || editingDefault) ? (event) => {
+      onCancelActionDescription={(selectedGame || editingDefault) ? t("gameLibrary.back") : undefined}
+      onCancelButton={(selectedGame || editingDefault) ? (event) => {
         event.preventDefault();
         event.stopPropagation();
         returnToList();
       } : undefined}>
       {config.game?.appid && <NoticeSection>{t("compatibility.nextLaunchNotice")}</NoticeSection>}
-      {mode === "game" && !selectedGame && !editingDefault && <div className="armada-game-library" ref={listRef}>
+      {!selectedGame && !editingDefault && <div className="armada-game-library" ref={listRef}>
         <PanelSection title={t("gameSettings.perGame")}>
-          <SearchEdit label={t("gameLibrary.search")} value={query} onChange={setQuery} />
-          <div data-game-target="add"><ButtonRow variant="primary" layout="below" onClick={chooseGame}>{t("gameLibrary.add")}</ButtonRow></div>
-          <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={confirmResetAllGames}>{resetting === "all" ? t("common.resetting") : t("gameLibrary.deleteAll")}</ButtonRow>
+          {libraryReady && <SearchEdit label={t("gameLibrary.search")} value={query} onChange={setQuery} />}
+          <div data-game-target="add"><ButtonRow variant="primary" layout="below" disabled={!libraryReady} onClick={chooseGame}>{t("gameLibrary.add")}</ButtonRow></div>
+          <ButtonRow layout="below" bottomSeparator="none" disabled={!!resetting || changingProfile} onClick={confirmResetAllGames}>{resetting === "all" ? t("common.resetting") : t("gameLibrary.deleteAll")}</ButtonRow>
+          {library?.error && <>
+            <SupportingText className="armada-note-error">{t("gameLibrary.loadError")}: {library.error}</SupportingText>
+            <ButtonRow layout="below" onClick={() => { void library.refresh(); }}>{t("common.retry")}</ButtonRow>
+          </>}
           {resetAllError && <SupportingText className="armada-note-error">{resetAllError}</SupportingText>}
         </PanelSection>
         <div className="armada-section-divider"><PanelSection title={query.trim() ? t("gameLibrary.results") : `${t("gameLibrary.configured")} (${new Intl.NumberFormat(getCurrentLocale()).format(matchingConfigured.length)})`}>
-          <div className="armada-game-list"><div data-game-target="default"><DialogButton onClick={() => { rememberListPosition("default"); setEditingDefault(true); setEnterEditor(true); }}>{t("common.default")}</DialogButton></div></div>
-          {query.trim() ? <>
+          <div className="armada-game-list"><div data-game-target="default"><DialogButton className="armada-game-list-button" onClick={() => { rememberListPosition("default"); setEditingDefault(true); setConfig((current) => current ? { ...current, selectedGame: null } : current); setEnterEditor(true); }}>{t("common.default")}</DialogButton></div></div>
+          {!libraryReady ? library?.loading && <LoadingState compact /> : query.trim() ? <>
             <Subsection title={t("gameLibrary.configured")}>{matchingConfigured.length
               ? <div className="armada-game-list">{matchingConfigured.map((game) => gameRow(game))}</div>
               : <SupportingText>{t("gameLibrary.noResults")}</SupportingText>}</Subsection>
@@ -471,27 +445,14 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
             : <SupportingText>{t("gameLibrary.empty")}</SupportingText>}
         </PanelSection></div>
       </div>}
-      {mode === "game" && (editingDefault || selectedGame) && <div className="armada-game-editor-start" ref={editorRef} />}
-      {mode === "game" && (editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
-      {mode === "game" && selectedGame && <div className="armada-section-divider"><PanelSection><div className="armada-game-heading" role="heading" aria-level={2}><GameLabel game={selectedGame} /></div></PanelSection></div>}
-      {!mode && <PanelSection title={t("gameSettings.perGame")}>
-        <SectionDescription>{t("gameSettings.overrides")}</SectionDescription>
-        <SelectEdit
-          value={selectedGame?.appid || ""}
-          options={[
-            { data: "", label: t("gameSettings.selectGame") },
-            ...games.map((game) => ({ data: game.appid, label: game.name })),
-          ]}
-          onChange={(appid: string) => setConfig((current) => current
-            ? { ...current, selectedGame: games.find((game) => game.appid === appid) || null }
-            : current)}
-        />
-      </PanelSection>}
-      {mode === "game" && selectedGame?.appid && !configured.has(selectedGame.appid) && creatingGame !== selectedGame.appid && <PanelSection>
+      {(editingDefault || selectedGame) && <div className="armada-game-editor-start" ref={editorRef} />}
+      {(editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
+      {selectedGame && <div className="armada-section-divider"><PanelSection><div className="armada-game-heading" role="heading" aria-level={2}><GameLabel game={selectedGame} /></div></PanelSection></div>}
+      {selectedGame?.appid && !configured.has(selectedGame.appid) && creatingGame !== selectedGame.appid && <PanelSection>
         <SectionDescription>{t("gameLibrary.noProfile")}</SectionDescription>
-        <ButtonRow variant="primary" layout="below" onClick={() => confirmCreate(selectedGame)}>{t("gameLibrary.createTitle")}</ButtonRow>
+        <ButtonRow variant="primary" layout="below" bottomSeparator="none" onClick={() => confirmCreate(selectedGame)}>{t("gameLibrary.createTitle")}</ButtonRow>
       </PanelSection>}
-      {mode !== "global" && selectedGame?.appid && (mode !== "game" || configured.has(selectedGame.appid) || creatingGame === selectedGame.appid) ? (
+      {selectedGame?.appid && (configured.has(selectedGame.appid) || creatingGame === selectedGame.appid) ? (
         <CompatibilitySettings
           key={`${selectedGame.appid}-${resetVersion}`}
           config={config}
@@ -502,11 +463,11 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           createOnOpen={creatingGame === selectedGame.appid && !creationStarted}
           onCreateStarted={() => setCreationStarted(true)}
           setResetVersionForGame={() => setResetVersion((version) => version + 1)}
-          onGameReset={mode === "game" ? (appid) => {
+          onGameReset={(appid) => {
             if (activeGame.current?.appid !== appid) return;
             returnToList();
             setReturnToListRequest("top");
-          } : undefined}
+          }}
           initialPolicy={initial.policy}
           onPolicyChange={onPolicyChange}
           compatTools={compatTools}
@@ -518,7 +479,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           setChangingProfile={setChangingProfile}
         />
       ) : null}
-      {(mode !== "game" || editingDefault) && <><PanelSection title={t("gameSettings.defaults")}>
+      {editingDefault && <><PanelSection title={t("gameSettings.defaults")}>
         <SectionDescription>{t("gameSettings.defaultsDescription")}</SectionDescription>
       </PanelSection>
       <CompatibilitySettings
@@ -534,13 +495,12 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         setResetting={setResetting}
         changingProfile={changingProfile}
         setChangingProfile={setChangingProfile}
-        onResetAll={mode ? undefined : confirmResetAllGames}
       /></>}
     </Focusable>
   );
 }
 
-function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onResetAll, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
+function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
   createOnOpen?: boolean;
   onCreateStarted?: () => void;
   onGameReset?: (appid: string) => void;
@@ -559,7 +519,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   setResetting: (value: "game" | "all" | null) => void;
   changingProfile: boolean;
   setChangingProfile: (value: boolean) => void;
-  onResetAll?: () => void;
 }) {
   const [resolution, setResolution] = useState(game ? config.tweaks.games[game.appid]?.steamResolution ?? initialPolicy?.resolution ?? "Default" : "Default");
   const [resolutionMessage, setResolutionMessage] = useState("");
@@ -568,7 +527,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const profileTransition = useRef(false);
   const [mappingVersion, setMappingVersion] = useState(0);
   const resettingGame = resetting === "game";
-  const resettingAll = resetting === "all";
   const defaultResolutionLabel = translateLabel(
     resolutionOptions.find((option) => option.data === defaultResolution)?.label || defaultResolution,
   );
@@ -788,17 +746,24 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        if (!(await resetLaunchOptionsForGame(appid))) throw new Error("Could not reset Steam launch options");
-        await changeNativeGameProfile(appid, false);
-        markConfigFieldChange(setConfig, "tweaks", [["games", appid]]);
-        const saved = await saveTweaksNow((current) => {
-          const next = clone(current);
-          delete next.games[appid];
-          return next;
+        const profile = tweaksRef.current.games[appid];
+        if (!profile) return;
+        const result = await deleteGameProfiles({ [appid]: profile }, {
+          pinned: profile.enabled === false ? undefined : await pinnedToMissingTool(),
+          tool: String(tweaksRef.current.global.windowsCompatTool || ""),
+        }, async () => {
+          markConfigFieldChange(setConfig, "tweaks", [["games", appid]]);
+          const saved = await saveTweaksNow((current) => {
+            const next = clone(current);
+            delete next.games[appid];
+            return next;
+          });
+          tweaksRef.current = saved.tweaks;
+          updateGameCompatProfile(appid, null);
+          persistHandledGames();
         });
-        tweaksRef.current = saved.tweaks;
-        updateGameCompatProfile(appid, null);
-        persistHandledGames();
+        if (result.unavailable.length) throw new Error(t("gameSettings.unavailableProfiles", { ids: appid }));
+        if (result.failures.length) throw new Error(result.failures[0]);
         setResolution("Default");
         setCurrentTool(USE_DEFAULT_COMPAT);
         setResolutionMessage("");
@@ -1315,7 +1280,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const advancedView = useModalView(
     <ArmadaModalRoot closeModal={closeAdvanced} onCancel={closeAdvanced} bAllowFullSize bCancelDisabled={advancedSaving} bDisableBackgroundDismiss={advancedSaving}>
       <ArmadaDialogHeader>{t("compatibility.advancedSettings")}</ArmadaDialogHeader>
-      <DialogBody>
+      <ArmadaDialogBody>
         {advancedError ? <div role="alert"><SupportingText className="armada-note-error">{advancedError}</SupportingText></div> : null}
         <DialogControlsSection>
           <DialogControlsSectionHeader>{t("options.performance")}</DialogControlsSectionHeader>
@@ -1329,7 +1294,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           ))}
         </DialogControlsSection>
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
-      </DialogBody>
+      </ArmadaDialogBody>
       <ArmadaDialogFooter>
         <DialogButtonPrimary disabled={advancedSaving || !advancedDirty || !!gsCoresError || !!coresError} onClick={() => { void saveAdvanced(); }}>{advancedAction === "saving" ? t("common.saving") : t("common.saveChanges")}</DialogButtonPrimary>
         <DialogButton disabled={advancedSaving} onClick={closeAdvanced}>{t("common.cancel")}</DialogButton>
@@ -1436,14 +1401,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           </Subsection> : null}
           <Subsection title={t("compatibility.environment")}>{envControls}</Subsection>
           <Subsection title={t("compatibility.advanced")}>
-            <ButtonRow layout="below" onClick={openAdvanced}>{t("compatibility.advancedSettings")}</ButtonRow>
-            {editingDefault ? (onResetAll &&
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={onResetAll}>
-                {resettingAll ? t("common.resetting") : t("gameLibrary.deleteAll")}
-              </ButtonRow>
-            ) : <>
+            <ButtonRow layout="below" bottomSeparator={editingDefault ? "none" : "standard"} onClick={openAdvanced}>{t("compatibility.advancedSettings")}</ButtonRow>
+            {!editingDefault && <>
               <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={() => { void restoreGameDefaults(); }}>{t("common.resetToDefault")}</ButtonRow>
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={confirmResetGame}>
+              <ButtonRow layout="below" disabled={!!resetting || changingProfile} bottomSeparator="none" onClick={confirmResetGame}>
                 {resettingGame ? t("common.resetting") : t("gameLibrary.deleteConfig")}
               </ButtonRow>
             </>}

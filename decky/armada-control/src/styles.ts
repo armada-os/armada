@@ -43,23 +43,13 @@ const nativeSelector = (key: string) => {
     .map((classes) => classes[key]).filter(Boolean))];
   return names.length ? `:is(${names.map((name) => `.${name}`).join(", ")})` : ":not(*)";
 };
-const nativeField = nativeSelector("Field");
-const nativeRow = nativeSelector("PanelSectionRow");
 const nativeSection = nativeSelector("PanelSection");
-const finalFieldStyles = `
-      .armada-control-tab-content ${nativeSection} > ${nativeRow}:not(:has(~ :not(.armada-supporting-text))) ${nativeField}::after,
-      .armada-control-tab-content ${nativeSection} > ${nativeField}:not(:has(~ :not(.armada-supporting-text)))::after,
-      .armada-control-dialog .DialogControlsSection > ${nativeRow}:not(:has(~ :not(.armada-supporting-text))) ${nativeField}::after,
-      .armada-control-dialog .DialogControlsSection > ${nativeField}:not(:has(~ :not(.armada-supporting-text)))::after {
-        content: none;
-      }
-`;
 
 export const styles = `
       .armada-section-divider { border-block-start: ${theme.separatorWidth} solid ${theme.separator}; padding-block-start: ${theme.spaceLarge}; }
       .armada-notice-text .armada-icon { display: inline-block; vertical-align: text-bottom; margin-inline-end: ${theme.spaceMedium}; }
       .armada-game-list { display: flex; flex-direction: column; gap: ${theme.spaceMedium}; margin-block-start: ${theme.spaceMedium}; }
-      :is(.armada-control-tabs, .armada-control-dialog) .armada-game-list button.DialogButton { display: flex; width: 100%; box-sizing: border-box; justify-content: flex-start; align-items: center; text-align: start; padding: ${theme.spaceMedium} ${theme.spaceLarge}; }
+      :is(.armada-control-tabs, .armada-control-dialog) .armada-game-list .armada-game-list-button { display: flex; width: 100%; box-sizing: border-box; justify-content: flex-start; align-items: center; text-align: start; padding: ${theme.spaceMedium} ${theme.spaceLarge}; }
       .armada-game-picker-body { margin-block-start: ${theme.spaceLarge}; }
       .armada-control-dialog-position.armada-game-picker-position.Panel { padding-block: ${theme.spaceSmall}; }
       .armada-control-dialog.armada-game-picker { max-block-size: 100%; }
@@ -81,6 +71,15 @@ export const styles = `
         gap: ${theme.spaceMedium};
         min-block-size: var(--armada-panel-available-height, 100%);
         min-inline-size: 0;
+      }
+      .armada-loading-state[data-compact] {
+        flex-direction: row;
+        min-block-size: 0;
+        padding-block: ${theme.spaceMedium};
+      }
+      .armada-loading-state[data-compact] .armada-loading-spinner {
+        inline-size: ${theme.loadingIndicatorCompactSize};
+        block-size: ${theme.loadingIndicatorCompactSize};
       }
       .armada-loading-spinner {
         inline-size: ${theme.loadingIndicatorSize};
@@ -112,13 +111,17 @@ export const styles = `
       }
       ${sectionStyles}
       ${descriptionStyles}
-      ${finalFieldStyles}
-      :is(.armada-control-tabs, .armada-control-dialog) ${nativeField}:has([role="slider"]) {
-        --gamepad-slider-value-min-width: 3ch;
+      .armada-slider-label {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: ${theme.spaceMedium};
       }
-      :is(.armada-control-tabs, .armada-control-dialog) ${nativeField}:has([role="slider"]) [id$="_Label"] > [aria-hidden="true"] {
-        flex-shrink: 0;
-        margin-inline-start: ${theme.spaceMedium};
+      .armada-slider-value {
+        min-inline-size: ${theme.sliderValueWidth};
+        text-align: end;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
       .armada-control-tabs .armada-section-description.armada-supporting-text {
         padding-block-start: 0;
@@ -197,7 +200,8 @@ export const styles = `
       }
       .armada-control-dialog { max-block-size: var(--armada-dialog-max-height, calc(100vh - 7rem)); }
       .armada-control-dialog .DialogContent_InnerWidth { min-block-size: 0; }
-      .armada-control-dialog .DialogBody { min-block-size: 0; overflow-y: auto; }
+      /* Match Steam's dialog rule specificity on the body. */
+      .armada-control-dialog .armada-control-dialog-body { min-block-size: 0; overflow-y: auto; }
       .armada-control-dialog-scroll {
         display: contents;
       }

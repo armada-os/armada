@@ -271,6 +271,7 @@ export const en = {
   "gameLibrary.clear": "Clear search",
   "gameLibrary.results": "Search results",
   "gameLibrary.noProfile": "This game does not have per-game settings yet.",
+  "gameLibrary.loadError": "Could not load installed games",
   "gameLibrary.empty": "No installed games have settings yet. Select Add Game to create them.",
   "gameLibrary.noResults": "No games found",
   "gameLibrary.inactive": "Inactive",

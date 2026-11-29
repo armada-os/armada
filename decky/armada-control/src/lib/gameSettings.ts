@@ -1,5 +1,6 @@
 import type { GameTweak } from "../types";
-import { FOLLOW_STEAM_COMPAT, USE_DEFAULT_COMPAT, compatSelection, type CompatState } from "./steamCompat";
+import { FOLLOW_STEAM_COMPAT, USE_DEFAULT_COMPAT, compatSelection, resetCompatToolToDefault, resetLaunchOptionsForGame, resolveProfileAppids, snapshotGameCompat, snapshotGameLaunchOptions, type CompatState } from "./steamCompat";
+import { getGameResolution, setGameResolution } from "./steamSettings";
 
 export function gameCompatSelection(settings: GameTweak, state: CompatState | null, defaultTool: string, cached?: string): string {
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
@@ -48,4 +49,83 @@ export async function changeGameProfile(
     throw error;
   }
   return patch;
+}
+
+async function restoreGameSettings(undo: (() => Promise<void>)[]) {
+  const results = await Promise.allSettled(undo.map((restore) => restore()));
+  if (results.some((result) => result.status === "rejected")) {
+    throw new Error("Steam settings could not be restored");
+  }
+}
+
+interface ResetDefaults {
+  pinned?: string[] | null;
+  tool: string;
+}
+
+async function resetNativeSettings(appid: string, { pinned, tool }: ResetDefaults) {
+  const [restoreCompat, resolution, restoreLaunchOptions] = await Promise.all([
+    snapshotGameCompat(appid, pinned?.includes(appid) ? tool : undefined),
+    getGameResolution(appid, true),
+    snapshotGameLaunchOptions(appid),
+  ]);
+  const undo: (() => Promise<void>)[] = [];
+  try {
+    undo.push(restoreCompat);
+    await resetCompatToolToDefault(appid, pinned);
+    undo.push(restoreLaunchOptions);
+    if (!(await resetLaunchOptionsForGame(appid))) throw new Error("Could not reset Steam launch options");
+    undo.push(() => setGameResolution(appid, resolution));
+    await setGameResolution(appid, "Default");
+  } catch (error) {
+    await rollbackAfterFailure(undo, error);
+  }
+  return () => restoreGameSettings(undo);
+}
+
+async function rollbackAfterFailure(undo: (() => Promise<void>)[], error: unknown): Promise<never> {
+  try {
+    await restoreGameSettings(undo);
+  } catch (restoreError) {
+    throw new Error(`${String(error)}. ${String(restoreError)}`);
+  }
+  throw error;
+}
+
+const RESET_WORKERS = 10;
+
+export async function deleteGameProfiles(
+  profiles: Record<string, GameTweak>,
+  defaults: ResetDefaults,
+  persist: (removed: string[]) => Promise<void>,
+): Promise<{ unavailable: string[]; failures: string[] }> {
+  const ids = Object.keys(profiles);
+  const active = ids.filter((id) => profiles[id].enabled !== false);
+  const resolved = await resolveProfileAppids(active);
+  const available = new Set(resolved);
+  const unavailable = active.filter((id) => !available.has(id));
+  const removed = ids.filter((id) => profiles[id].enabled === false);
+  const rollback = new Map<string, () => Promise<void>>();
+  const failures: string[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < resolved.length) {
+      const id = resolved[next++];
+      try {
+        rollback.set(id, await resetNativeSettings(id, defaults));
+        removed.push(id);
+      } catch (error) {
+        failures.push(`${id}: ${String(error)}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RESET_WORKERS, resolved.length) }, worker));
+  if (removed.length) {
+    try {
+      await persist(removed);
+    } catch (error) {
+      await rollbackAfterFailure([...rollback.values()], error);
+    }
+  }
+  return { unavailable, failures };
 }

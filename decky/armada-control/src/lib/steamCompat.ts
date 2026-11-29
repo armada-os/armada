@@ -458,6 +458,29 @@ export async function applyLaunchWrapperToGame(appid: string, allowShortcut = fa
   }
 }
 
+export async function snapshotGameCompat(appid: string, knownPin?: string): Promise<() => Promise<void>> {
+  const state = await resolveCompatState(appid);
+  if (!state) throw new Error("Steam compatibility settings are unavailable");
+  const wasHandled = handledAppids.has(appid);
+  const tool = state.priority >= 250 ? state.tool : knownPin || "";
+  return async () => {
+    await specifyCompatTool(appid, tool);
+    if (!wasHandled) handledAppids.delete(appid);
+  };
+}
+
+export async function snapshotGameLaunchOptions(appid: string): Promise<() => Promise<void>> {
+  const type = await resolveOverviewType(appid);
+  if (type === STEAM_SHORTCUT_APP_TYPE) return async () => {};
+  const store = apps();
+  const details = await resolveDetails(appid);
+  if (!isManagedType(type) || typeof details?.strLaunchOptions !== "string" || !store?.SetAppLaunchOptions) {
+    throw new Error("Steam launch options are unavailable");
+  }
+  const options = details.strLaunchOptions;
+  return async () => { await store.SetAppLaunchOptions(Number(appid), options); };
+}
+
 export async function resetLaunchOptionsForGame(appid: string, attempts = 3): Promise<boolean> {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const type = await resolveOverviewType(appid);
@@ -597,25 +620,6 @@ export async function resetCompatToolToDefault(appid: string, pinnedAppids?: str
   const route = await clearCompatToolAndResolveRoute(appid);
   if (!(await applyCompatDefaultForRoute(appid, route))) throw new Error("Could not apply the global compatibility tool");
   return route === "windows" ? tool : "";
-}
-
-export async function resetAllGamePolicies(appids: string[], pinnedAppids?: string[] | null): Promise<void> {
-  await getProtonTools(true);
-  let next = 0;
-  const failures: string[] = [];
-  const worker = async () => {
-    while (next < appids.length) {
-      const appid = appids[next++];
-      try {
-        await resetCompatToolToDefault(appid, pinnedAppids);
-        if (!(await resetLaunchOptionsForGame(appid))) throw new Error("Could not reset Steam launch options");
-      } catch (error) {
-        failures.push(`${appid}: ${String(error)}`);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(10, appids.length) }, worker));
-  if (failures.length) throw new Error(failures.join("\n"));
 }
 
 // Unknown app_type (overview not loaded yet) is treated as a game so a real game is never hidden.

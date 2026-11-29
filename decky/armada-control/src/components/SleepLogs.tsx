@@ -29,7 +29,7 @@ export function SleepLogs({ state, saving, setSaving }: {
     }
   };
 
-  if (loading || (!logs && !error)) return <LoadingState label={t("common.loadingSettings")} />;
+  if (loading || (!logs && !error)) return <LoadingState compact label={t("common.loadingSettings")} />;
 
   return (
       <PanelSection title={t("settings.localLogs")}>
@@ -38,6 +38,7 @@ export function SleepLogs({ state, saving, setSaving }: {
         {logs ? <>
           <ReadOnlyRow label={t("settings.logDirectory")} description={logs.directory || t("common.unknown")} />
           <ToggleRow
+            bottomSeparator="none"
             label={t("settings.sleepLogs")}
             description={t("settings.sleepLogsDescription")}
             value={logs.enabled}

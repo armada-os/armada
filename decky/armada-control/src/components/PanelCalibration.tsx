@@ -1,10 +1,10 @@
 import { toaster } from "@decky/api";
-import { DialogBody, DialogButton, DialogButtonPrimary, DialogControlsSection, Focusable } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, Focusable } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import { calibratePanel, getPanelCalibration, getPanelRate, savePanel, setPanel, stepPanel } from "../backend";
 import { t } from "../i18n";
 import type { PanelAttr, PanelCalibration as PanelState, PanelRate } from "../types";
-import { ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { showArmadaModal } from "./modalFocusView";
 import { ButtonRow, CompactButton, ReadOnlyRow } from "./widgets";
 
@@ -14,7 +14,7 @@ export function PanelCalibration({ supported }: { supported: boolean }) {
   if (!supported) return null;
 
   return (
-    <ButtonRow layout="below" label={t("display.label")} onClick={() => showArmadaModal(<PanelCalibrationModal />)}>
+    <ButtonRow layout="below" bottomSeparator="none" label={t("display.label")} onClick={() => showArmadaModal(<PanelCalibrationModal />)}>
       {t("calibration.launch")}
     </ButtonRow>
   );
@@ -144,7 +144,7 @@ function PanelCalibrationModal({ closeModal }: { closeModal?: () => void }) {
   return (
     <ArmadaModalRoot onOK={save} onCancel={() => { void cancel(); }} bOKDisabled={saveDisabled} bCancelDisabled={busy === "saving"} bDisableBackgroundDismiss={busy === "saving"}>
       <ArmadaDialogHeader>{t("display.label")}</ArmadaDialogHeader>
-      <DialogBody>
+      <ArmadaDialogBody>
         <DialogControlsSection>
           <ReadOnlyRow label={<span className="armada-measured-rate">{measured}</span>} />
           <ButtonRow layout="below" onClick={auto} disabled={controlsDisabled}>
@@ -156,7 +156,7 @@ function PanelCalibrationModal({ closeModal }: { closeModal?: () => void }) {
             <CompactButton onClick={() => step("faster")} disabled={controlsDisabled || rangeEnd === "faster"}>+</CompactButton>
           </Focusable>
         </DialogControlsSection>
-      </DialogBody>
+      </ArmadaDialogBody>
       <ArmadaDialogFooter>
         <DialogButtonPrimary onClick={save} disabled={saveDisabled}>{t("common.save")}</DialogButtonPrimary>
         <DialogButton onClick={() => { void cancel(); }} disabled={busy === "saving"}>{t("common.cancel")}</DialogButton>

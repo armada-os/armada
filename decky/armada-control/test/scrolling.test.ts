@@ -4,7 +4,7 @@ import * as scrollRegion from "../src/lib/scrollRegion.ts";
 
 import { loadModule } from "./helpers/loadModule.ts";
 
-const { revealModalFocus, revealModalStart } = loadModule("lib/modalScroll.ts", { "./scrollRegion": scrollRegion });
+const { revealModalFocus } = loadModule("lib/modalScroll.ts", { "./scrollRegion": scrollRegion });
 
 class TestElement {
   parentElement: TestElement | null;
@@ -16,6 +16,7 @@ class TestElement {
   scale: number;
   clientHeight: number;
   clientTop = 0;
+  tabIndex = -1;
   offsetHeight: number;
   scrollHeight = 1600;
   scrollTop = 0;
@@ -34,8 +35,10 @@ class TestElement {
     this.offsetHeight = this.clientHeight;
   }
 
+  getClientRects() { return [this.getBoundingClientRect()]; }
+
   matches(selector: string) {
-    return selector.split(",").some((value) => value.trim() === "*" || this.classes.has(value.trim().slice(1)));
+    return selector.split(",").some((value) => value.trim() === "*" || (value.trim() === "[tabindex]" && this.tabIndex >= 0) || this.classes.has(value.trim().slice(1)));
   }
 
   closest(selector: string): TestElement | null {
@@ -86,10 +89,6 @@ function reveal(boundary: TestElement | null, target: TestElement | undefined, f
   return revealModalFocus(boundary as unknown as HTMLElement | null, target as unknown as HTMLElement | undefined, fieldSelector);
 }
 
-function start(target: TestElement | null) {
-  return revealModalStart(target as unknown as HTMLElement | null);
-}
-
 test("rapid modal navigation reveals whole labels and cancels the previous scroll", () => {
   const { modal, boundary, outside, add } = setup(1.5);
   const last = add({ className: "native-field", top: 600, height: 100 });
@@ -110,11 +109,12 @@ test("nested modal scrolling stays inside the active dialog", () => {
   const modal = new TestElement(document, { parent: position, className: "armada-control-dialog" });
   const boundary = new TestElement(document, { parent: modal });
   const body = new TestElement(document, { parent: boundary, height: 300, overflow: "auto" });
+  const first = new TestElement(document, { parent: body, className: "native-field", top: 65 });
+  first.tabIndex = 0;
   const field = new TestElement(document, { parent: body, className: "native-field", top: 600, height: 60 });
   assert.equal(reveal(boundary, field), true);
   assert.ok(body.scrollTop > 0);
-  assert.deepEqual(position.calls, []);
-  assert.equal(start(boundary), true);
+  assert.equal(reveal(boundary, first), true);
   assert.equal(body.scrollTop, 0);
   assert.deepEqual(position.calls, []);
 });
@@ -133,11 +133,11 @@ test("panel scrolling reveals trailing space without hiding an oversized field's
   const { modal, add } = setup(1.5);
   modal.scrollHeight = 738;
   const last = add({ top: 600 });
-  scrollRegion.revealScrollRegion(modal as any, last as any, 140, true);
+  scrollRegion.revealScrollRegion(modal as any, last as any, 140, "end");
   assert.equal(modal.scrollTop, modal.scrollHeight - modal.clientHeight);
   assert.ok(last.getBoundingClientRect().top >= 140);
   const oversized = add({ top: 500, height: 500 });
-  scrollRegion.revealScrollRegion(modal as any, oversized as any, 140, true);
+  scrollRegion.revealScrollRegion(modal as any, oversized as any, 140, "end");
   assert.equal(oversized.getBoundingClientRect().top, 140);
 });
 

@@ -1,16 +1,15 @@
 import { classMap, staticClasses } from "@decky/ui";
 import { useLayoutEffect } from "react";
 import type { RefObject } from "react";
-import { bindScrollPadding, findScrollParent, isLastFocusableRegion, revealScrollRegion } from "../lib/scrollRegion";
+import { bindScrollPadding, findDeckyTitle, findScrollParent, isEdgeFocusableRegion, revealScrollRegion, steamFieldSelector } from "../lib/scrollRegion";
 
-const fieldSelector = [...new Set(classMap.map((classes) => classes.Field).filter(Boolean))]
-  .map((name) => `.${name}`).join(", ");
+const fieldSelector = steamFieldSelector(classMap);
 
 export function useStickyHeader(root: RefObject<HTMLDivElement | null>, header: RefObject<HTMLDivElement | null>) {
   useLayoutEffect(() => {
     const element = root.current;
     const navigation = header.current;
-    const title = element?.closest('[role="tabpanel"]')?.querySelector<HTMLElement>(`.${staticClasses.Title}`);
+    const title = findDeckyTitle(element, staticClasses.Title);
     if (!element || !navigation) return;
     const host = element.parentElement;
     const scroller = findScrollParent(element);
@@ -76,8 +75,8 @@ export function useStickyHeader(root: RefObject<HTMLDivElement | null>, header: 
       const field = fieldSelector ? target.closest<HTMLElement>(fieldSelector) : null;
       const region = field && element.contains(field) ? field : target;
       const panel = target.closest<HTMLElement>(".armada-control-tab-content");
-      const revealEnd = !!panel && element.contains(panel) && isLastFocusableRegion(panel, region);
-      revealScrollRegion(scroller, region, navigation.getBoundingClientRect().bottom, revealEnd);
+      const revealEnd = !!panel && element.contains(panel) && isEdgeFocusableRegion(panel, region, "end");
+      revealScrollRegion(scroller, region, navigation.getBoundingClientRect().bottom, revealEnd ? "end" : undefined);
     }
     return true;
   };

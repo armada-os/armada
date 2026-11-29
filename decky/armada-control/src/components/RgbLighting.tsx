@@ -61,7 +61,7 @@ export function RgbLighting({ config, setConfig }: {
     <PanelSection title={t("rgb.title")}>
       <ToggleRow
         label={t("common.enabled")}
-        bottomSeparator="standard"
+        bottomSeparator={config.enabled ? "standard" : "none"}
         value={config.enabled}
         onChange={(enabled: boolean) => update({
           ...config,
@@ -103,6 +103,7 @@ export function RgbLighting({ config, setConfig }: {
           onChange={(hue: number) => update({ ...config, color: hueColor(hue) })}
         />
         <SliderEdit
+          bottomSeparator="none"
           label={t("rgb.saturation")}
           value={config.saturation}
           min={0}

@@ -18,6 +18,7 @@ export const hasProfilesConfig = hasFields(profilesConfigFields);
 export const hasControllerConfig = hasFields(controllerConfigFields);
 export const hasDeviceConfig = hasFields(deviceConfigFields);
 export const hasExperimentalConfig = hasFields(experimentalConfigFields);
+export const hasSshConfig = hasFields(["sshEnabled"] as const);
 export const hasAboutConfig = hasFields(aboutConfigFields);
 
 export function mergeConfigSection(current: Config, baseline: Config, loaded: Partial<Config>, fields: readonly (keyof Config)[], unchanged: (field: keyof Config) => boolean): Config {

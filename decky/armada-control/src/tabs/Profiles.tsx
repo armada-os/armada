@@ -49,12 +49,13 @@ export function Profiles({ config, setConfig, state }: {
     } : current)}
   />);
 
+  const profiles = Object.entries(config.power.profiles);
   if (loading || (!curves && !error)) return <LoadingState label={t("common.loadingSettings")} />;
 
   return <div>
     <PanelSection title={t("profiles.performance")}>
       <SectionDescription>{t("profiles.performanceDescription")}</SectionDescription>
-      {Object.entries(config.power.profiles).map(([id, profile]) => <ButtonRow key={id} layout="below" onClick={() => editPower(id)}>
+      {profiles.map(([id, profile], index) => <ButtonRow key={id} bottomSeparator={index === profiles.length - 1 ? "none" : "standard"} layout="below" onClick={() => editPower(id)}>
         {translateLabel(profile.label || titleCase(id))}
       </ButtonRow>)}
     </PanelSection>
@@ -68,7 +69,7 @@ export function Profiles({ config, setConfig, state }: {
         {Object.entries(curves.fanCurves).map(([id, curve]) => <ButtonRow key={id} layout="below" onClick={() => editFan(id)}>
           {translateLabel(curve.label || titleCase(id))}
         </ButtonRow>)}
-        <ButtonRow variant="primary" layout="below" disabled={!Object.keys(curves.fanCurves).length} onClick={createFan}>{t("fanCurve.add")}</ButtonRow>
+        <ButtonRow variant="primary" bottomSeparator="none" layout="below" disabled={!Object.keys(curves.fanCurves).length} onClick={createFan}>{t("fanCurve.add")}</ButtonRow>
       </> : null}
     </PanelSection>
   </div>;

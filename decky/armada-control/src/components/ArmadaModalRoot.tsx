@@ -1,26 +1,25 @@
 import { classMap, DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, Focusable, ModalRoot } from "@decky/ui";
-import type { FocusableProps, ModalRootProps } from "@decky/ui";
+import type { ModalRootProps } from "@decky/ui";
 import { useLayoutEffect, useRef } from "react";
-import type { ComponentType, ReactNode, RefAttributes } from "react";
+import type { ReactNode } from "react";
+import { steamFieldSelector } from "../lib/scrollRegion";
+import { SteamNavigation } from "./SteamNavigation";
+import type { NavigationHandle } from "./SteamNavigation";
 import { revealModalFocus } from "../lib/modalScroll";
 import { ArmadaStyles } from "./ArmadaStyles";
 import { useModalReturnFocus } from "./modalFocusView";
 import { registerModalFocusScope } from "../lib/modalFocus";
 
-// Steam exposes focus scrolling on Focusable, not the native modal's form.
-const ModalNavigation = Focusable as ComponentType<FocusableProps & RefAttributes<HTMLDivElement> & {
-  navRef: RefAttributes<{ TakeFocus: () => boolean; BFocusWithin: () => boolean }>["ref"];
-  scrollIntoViewWhenChildFocused: "force";
-  fnScrollIntoViewHandler: (target: { Element?: HTMLElement }) => boolean;
-}>;
-
-const fieldSelector = [...new Set(classMap.map((classes) => classes.Field).filter(Boolean))]
-  .map((name) => `.${name}`).join(", ");
+const fieldSelector = steamFieldSelector(classMap);
 
 export function ArmadaDialogFooter({ children }: { children: ReactNode }) {
   return <DialogFooter>
     <Focusable className="armada-control-dialog-footer" flow-children="row" tabIndex={-1} noFocusRing>{children}</Focusable>
   </DialogFooter>;
+}
+
+export function ArmadaDialogBody({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <DialogBody className={["armada-control-dialog-body", className].filter(Boolean).join(" ")}>{children}</DialogBody>;
 }
 
 export function ArmadaDialogHeader({ children }: { children: ReactNode }) {
@@ -30,7 +29,7 @@ export function ArmadaDialogHeader({ children }: { children: ReactNode }) {
 export function ArmadaModalRoot({ children, className = "", modalClassName = "", ...props }: ModalRootProps) {
   const returnFocus = useModalReturnFocus();
   const boundary = useRef<HTMLDivElement>(null);
-  const navigation = useRef<{ TakeFocus: () => boolean; BFocusWithin: () => boolean }>(null);
+  const navigation = useRef<NavigationHandle>(null);
   useLayoutEffect(() => {
     const modal = boundary.current?.closest<HTMLElement>(".armada-control-dialog");
     if (!modal) return;
@@ -44,7 +43,7 @@ export function ArmadaModalRoot({ children, className = "", modalClassName = "",
       modalClassName={["armada-control-dialog-position", modalClassName].filter(Boolean).join(" ")}
     >
       <ArmadaStyles />
-      <ModalNavigation
+      <SteamNavigation
         ref={boundary}
         navRef={navigation}
         className="armada-control-dialog-scroll"
@@ -53,7 +52,7 @@ export function ArmadaModalRoot({ children, className = "", modalClassName = "",
         noFocusRing
         scrollIntoViewWhenChildFocused="force"
         fnScrollIntoViewHandler={(target) => revealModalFocus(boundary.current, target.Element, fieldSelector)}
-      >{children}</ModalNavigation>
+      >{children}</SteamNavigation>
     </ModalRoot>
   );
 }
@@ -75,7 +74,7 @@ export function ArmadaConfirmModal({ title, description, confirmText, cancelText
   // Close-first confirmations handle submit dismissal before running their action.
   return <ArmadaModalRoot closeModal={closeBeforeConfirm ? undefined : closeModal} onCancel={closeModal} onOK={closeBeforeConfirm ? confirm : onConfirm}>
     <ArmadaDialogHeader>{title}</ArmadaDialogHeader>
-    <DialogBody>{description}</DialogBody>
+    <ArmadaDialogBody>{description}</ArmadaDialogBody>
     <ArmadaDialogFooter>
       <DialogButtonPrimary onClick={confirm}>{confirmText}</DialogButtonPrimary>
       <DialogButton onClick={closeModal}>{cancelText}</DialogButton>

@@ -20,8 +20,10 @@ export async function setGlobalResolution(value: string): Promise<string> {
 
 const resolutionWrites = new Map<string, string>();
 
-export async function getGameResolution(appid: string): Promise<string> {
-  const native = await window.SteamClient?.Apps?.GetResolutionOverrideForApp?.(Number(appid)) || "Default";
+export async function getGameResolution(appid: string, requireNative = false): Promise<string> {
+  const apps = window.SteamClient?.Apps;
+  if (requireNative && !apps?.GetResolutionOverrideForApp) throw new Error("Steam resolution settings are unavailable");
+  const native = await apps?.GetResolutionOverrideForApp?.(Number(appid)) || "Default";
   const written = resolutionWrites.get(appid);
   if (written === undefined) return native;
   if (native === written) resolutionWrites.delete(appid);

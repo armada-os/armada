@@ -1,8 +1,8 @@
-import { DialogBody, DialogButton, DialogButtonPrimary, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field, SliderField } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field, SliderField } from "@decky/ui";
 import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { savePowerProfile } from "../backend";
-import { ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
 import type { TranslationKey } from "../i18n";
 import { clusterRoles, derivedKhz, indexAtMost, isOverclocked, presetKhz } from "../lib/freq";
@@ -93,7 +93,7 @@ export function PowerProfileEditorModal({ profileId, getLatestConfig, setConfig,
 
   return <ArmadaModalRoot bAllowFullSize bDisableBackgroundDismiss={saving} bCancelDisabled={saving} onCancel={cancel}>
     <ArmadaDialogHeader>{t("profiles.editPerformance", { profile: translateLabel(profile.label || titleCase(profileId)) })}</ArmadaDialogHeader>
-    <DialogBody className="afc-scope">
+    <ArmadaDialogBody className="afc-scope">
       {error ? <div className="afc-error" role="alert">{error}</div> : null}
       <DialogControlsSection>
         <DialogControlsSectionHeader>{t("profiles.cpuSettings")}</DialogControlsSectionHeader>
@@ -121,7 +121,7 @@ export function PowerProfileEditorModal({ profileId, getLatestConfig, setConfig,
           <Dropdown selectedOption={profile.fan_curve} rgOptions={fanCurves} disabled={saving} onChange={(option) => setValue("fan_curve", String(option.data))} />
         </Field>
       </DialogControlsSection>
-    </DialogBody>
+    </ArmadaDialogBody>
     <ArmadaDialogFooter>
       <DialogButtonPrimary disabled={saving || !dirty} onClick={() => { void save(); }}>{saving ? t("common.saving") : t("common.saveChanges")}</DialogButtonPrimary>
       <DialogButton disabled={saving} onClick={cancel}>{t("common.cancel")}</DialogButton>

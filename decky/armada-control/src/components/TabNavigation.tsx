@@ -1,31 +1,17 @@
-import { Focusable, GamepadButton, NavEntryPositionPreferences } from "@decky/ui";
-import type { FocusableProps, GamepadEvent } from "@decky/ui";
+import { GamepadButton, NavEntryPositionPreferences } from "@decky/ui";
+import type { GamepadEvent } from "@decky/ui";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ComponentType, ReactNode, Ref, RefAttributes, RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { t } from "../i18n";
 import { registerModalFocusScope } from "../lib/modalFocus";
 import { adjacentTab } from "../lib/tabNavigation";
+import { SteamNavigation } from "./SteamNavigation";
+import type { NavigationHandle } from "./SteamNavigation";
 import { CompactButton } from "./widgets";
 import { useStickyHeader } from "../hooks/useStickyHeader";
 import { ControllerButtonHint } from "./ControllerButtonHint";
 import { useTabCarouselMotion } from "../hooks/useTabCarouselMotion";
 import type { TabMotionView, TabMotionViews } from "../hooks/useTabCarouselMotion";
-
-interface NavigationHandle {
-  BFocusWithin: () => boolean;
-  TakeFocus: (button?: GamepadButton) => boolean;
-}
-
-// Steam supports these navigation props, but Decky's Focusable types omit them.
-const NavigationContainer = Focusable as ComponentType<FocusableProps & RefAttributes<HTMLDivElement> & {
-  navRef?: Ref<NavigationHandle>;
-  focusableIfEmpty?: boolean;
-  onMoveLeft?: () => boolean;
-  onMoveRight?: () => boolean;
-  onMoveDown?: () => boolean;
-  scrollIntoViewWhenChildFocused?: boolean | "force";
-  fnScrollIntoViewHandler?: (target: { Element?: HTMLElement }) => boolean;
-}>;
 
 export interface ArmadaTab {
   id: string;
@@ -105,7 +91,7 @@ export function TabNavigation({ tabs, activeTab, onShowTab, rootRef, onBack }: {
   };
 
   return (
-    <NavigationContainer
+    <SteamNavigation
       ref={root}
       navRef={navigation}
       className="armada-control-tabs"
@@ -125,7 +111,7 @@ export function TabNavigation({ tabs, activeTab, onShowTab, rootRef, onBack }: {
         [GamepadButton.BUMPER_RIGHT]: next.title,
       }}
     >
-      <NavigationContainer
+      <SteamNavigation
         ref={header}
         navRef={headerNavigation}
         className="armada-tab-navigation"
@@ -188,9 +174,9 @@ export function TabNavigation({ tabs, activeTab, onShowTab, rootRef, onBack }: {
           data-tab-id={leaving.id}
           aria-hidden="true"
         ><TabDecoration tab={leaving} view={views.current.ghost} /></div>}
-      </NavigationContainer>
+      </SteamNavigation>
       <div className="armada-tab-panels">
-          <NavigationContainer
+          <SteamNavigation
             key={active.id}
             navRef={panelNavigation}
             className="armada-control-tab-content"
@@ -202,8 +188,8 @@ export function TabNavigation({ tabs, activeTab, onShowTab, rootRef, onBack }: {
             noFocusRing
           >
             {active.content}
-          </NavigationContainer>
+          </SteamNavigation>
       </div>
-    </NavigationContainer>
+    </SteamNavigation>
   );
 }

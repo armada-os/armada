@@ -1,6 +1,7 @@
 import { toaster } from "@decky/api";
 import { PanelSection } from "@decky/ui";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import {
   getBottomScreenActive,
@@ -12,11 +13,14 @@ import {
   setSshEnabled as applySshEnabled,
   setSwipeGesturesEnabled as applySwipeGesturesEnabled,
 } from "../backend";
+import { ConfigSection } from "../components/ConfigSection";
+import type { ConfigSectionState } from "../hooks/useConfigSection";
+import { hasExperimentalConfig } from "../lib/configSections";
 import { SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
 import { useDebouncedApply } from "../hooks/useDebouncedApply";
 import { t, translateLabel } from "../i18n";
 import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
-import type { AboutConfig, Config, ExperimentalConfig } from "../types";
+import type { AboutConfig, Config } from "../types";
 
 const saveMtpEnabled = createConfigMutation("mtpEnabled", applyMtpEnabled, { read: getConfig });
 const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", applyBottomScreenEnabled, { read: getConfig });
@@ -24,8 +28,17 @@ const saveDesktopMode = createConfigMutation("desktopMode", applyDesktopMode, { 
 const saveSshEnabled = createConfigMutation("sshEnabled", applySshEnabled, { read: getConfig });
 const saveSwipeGesturesEnabled = createConfigMutation("swipeGesturesEnabled", applySwipeGesturesEnabled, { read: getConfig, optimistic: false });
 
-export function Settings({ config, setConfig }: {
-  config: Config & ExperimentalConfig & AboutConfig;
+export function SshSetting({ config, setConfig }: {
+  config: Config & Pick<AboutConfig, "sshEnabled">;
+  setConfig: Dispatch<SetStateAction<Config | null>>;
+}) {
+  return <ToggleRow label={t("settings.enableSsh")} value={config.sshEnabled} onChange={(enabled) => saveSshEnabled(config, setConfig, enabled)} />;
+}
+
+export function Settings({ config, setConfig, state, ssh }: {
+  config: Config;
+  state: ConfigSectionState;
+  ssh: ReactNode;
   setConfig: Dispatch<SetStateAction<Config | null>>;
 }) {
   const [swipeGesturesSaving, setSwipeGesturesSaving] = useState(false);
@@ -88,25 +101,31 @@ export function Settings({ config, setConfig }: {
   return (
     <>
       <PanelSection title={t("settings.general")}>
-        <ToggleRow label={t("settings.enableSsh")} value={config.sshEnabled} onChange={(enabled) => saveSshEnabled(config, setConfig, enabled)} />
-        <ToggleRow
-          label={t("settings.usbFileTransfer")}
-          description={config.mtpEnabled ? t("settings.enabledUntilShutdown") : t("settings.usbDescription")}
-          value={!!config.mtpEnabled}
-          onChange={setMtpEnabled}
-        />
-        <ToggleRow
-          label={t("settings.swipeGestures")}
-          description={t("settings.swipeGesturesDescription")}
-          value={config.swipeGesturesEnabled}
-          disabled={swipeGesturesSaving}
-          onChange={setSwipeGesturesEnabled}
-        />
+        {ssh}
+        <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
+          {current => <>
+            <ToggleRow
+              label={t("settings.usbFileTransfer")}
+              description={current.mtpEnabled ? t("settings.enabledUntilShutdown") : t("settings.usbDescription")}
+              value={current.mtpEnabled}
+              onChange={setMtpEnabled}
+            />
+            <ToggleRow
+              label={t("settings.swipeGestures")}
+              description={t("settings.swipeGesturesDescription")}
+              value={current.swipeGesturesEnabled}
+              disabled={swipeGesturesSaving}
+              onChange={setSwipeGesturesEnabled}
+              bottomSeparator="none"
+            />
+          </>}
+        </ConfigSection>
       </PanelSection>
       {(config.desktopModes?.length || 0) > 1 ? (
         <PanelSection title={t("settings.desktopMode")}>
           <SectionDescription>{t("settings.desktopDescription")}</SectionDescription>
           <SelectEdit
+            bottomSeparator="none"
             value={config.desktopMode || "desktop"}
             options={(config.desktopModes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
             onChange={setDesktopMode}
@@ -117,6 +136,7 @@ export function Settings({ config, setConfig }: {
         <PanelSection title={t("settings.dualScreenTitle")}>
           <SectionDescription>{t("settings.dualScreenDescription")}</SectionDescription>
           <ToggleRow
+            bottomSeparator={config.bottomScreenBrightnessSupported && config.bottomScreenActive ? "standard" : "none"}
             label={t("settings.bottomScreen")}
             description={t("settings.bottomScreenDescription")}
             value={!!config.bottomScreenEnabled}
@@ -125,7 +145,8 @@ export function Settings({ config, setConfig }: {
           {config.bottomScreenBrightnessSupported && config.bottomScreenActive ? (
             <SliderEdit
               label={t("settings.bottomScreenBrightness")}
-              value={config.bottomScreenBrightness}
+              value={config.bottomScreenBrightness ?? 0}
+              bottomSeparator="none"
               min={0}
               max={100}
               step={1}

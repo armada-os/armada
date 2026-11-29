@@ -1,9 +1,9 @@
-import { DialogBody, DialogButton, DialogButtonPrimary, DialogControlsSection, Dropdown, Field } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, Dropdown, Field } from "@decky/ui";
 import { useState } from "react";
 import { t, translateLabel } from "../i18n";
 import { slugifyCurveName } from "../lib/fanCurve";
 import { titleCase } from "../lib/util";
-import { ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { SupportingText, TextEdit } from "./widgets";
 import type { CurvesState, FanCurve } from "../types";
 
@@ -36,7 +36,7 @@ export function CreateCurveModal({
   return (
     <ArmadaModalRoot onCancel={() => closeModal?.()}>
       <ArmadaDialogHeader>{t("fanCurve.create")}</ArmadaDialogHeader>
-      <DialogBody className="afc-scope">
+      <ArmadaDialogBody className="afc-scope">
         <DialogControlsSection>
           <TextEdit
             label={t("fanCurve.name")}
@@ -65,7 +65,7 @@ export function CreateCurveModal({
         <SupportingText>
           {t("fanCurve.createDescription")}
         </SupportingText>
-      </DialogBody>
+      </ArmadaDialogBody>
       <ArmadaDialogFooter>
         <DialogButtonPrimary onClick={createCurve} disabled={!canCreate}>
           {t("fanCurve.create")}

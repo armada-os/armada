@@ -273,6 +273,7 @@ export const zhCN = {
   "gameLibrary.clear": "清除搜索",
   "gameLibrary.results": "搜索结果",
   "gameLibrary.noProfile": "此游戏尚未设置专属配置。",
+  "gameLibrary.loadError": "无法加载已安装的游戏",
   "gameLibrary.empty": "已安装的游戏尚未配置。选择“添加游戏”以开始。",
   "gameLibrary.noResults": "未找到游戏",
   "gameLibrary.inactive": "未启用",

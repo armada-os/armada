@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runGameSettingsMutation } from "../src/lib/gameSettingsQueue.ts";
 import { elements as allElements, type Element } from "./helpers/elements.ts";
 import { loadModule } from "./helpers/loadModule.ts";
 import * as envPresets from "../src/lib/envPresets.ts";
@@ -21,7 +22,7 @@ function containsText(value: any, text: string): boolean {
   if (Array.isArray(value)) return value.some((child) => containsText(child, text));
   return !!value && typeof value === "object" && containsText(value.props?.children, text);
 }
-function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "game" | "global") {
+function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList = false) {
   let config: any = {
     installedGames: clone(games), game: games[0], selectedGame: games[0],
     tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, fexProfile: "default" }, games: { "1": { enabled: true } } },
@@ -29,14 +30,15 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
     protonDefaults: ["stable"], envPresets: [], turnipDrivers: [],
     ...overrides,
   };
-  if (mode === "game" && !("selectedGame" in overrides)) config.selectedGame = null;
+  if (startOnList && !("selectedGame" in overrides)) config.selectedGame = null;
   const modals: Element[] = [];
   const modalEntries: Array<{ element: Element; open: boolean; Close: () => void }> = [];
   const modalTrees: any[] = [];
   const advancedWrites: any[] = [];
   let advancedResponse: () => Promise<void> = async () => {};
   const resolutionWrites: Array<[number, string]> = [];
-  const resetPolicyCalls: string[][] = [];
+  const resetPolicyCalls: string[] = [];
+  const launchOptions = new Map<string, string>();
   const resolutions = new Map<number, string | Promise<string>>();
   const compatStates = new Map<string, any>();
   const compatListeners = new Map<string, Set<(state: any) => void>>();
@@ -137,9 +139,16 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
     updateGameCompatProfile: () => {},
     migrateWindowsCompatTool: async () => {},
     resetCompatToolToDefault: async (appid: string) => { compatStates.set(appid, { tool: "", priority: 0 }); return ""; },
-    resetLaunchOptionsForGame: async () => true,
+    resetLaunchOptionsForGame: async (id: string) => { resetPolicyCalls.push(id); launchOptions.set(id, "default"); return true; },
+    snapshotGameCompat: async (id: string) => {
+      const before = compatStates.get(id);
+      return async () => { compatStates.set(id, before); };
+    },
+    snapshotGameLaunchOptions: async (id: string) => {
+      const before = launchOptions.get(id);
+      return async () => { if (before === undefined) launchOptions.delete(id); else launchOptions.set(id, before); };
+    },
     resolveProfileAppids: async (appids: string[]) => appids,
-    resetAllGamePolicies: async (appids: string[]) => { resetPolicyCalls.push([...appids]); },
   };
   const steamSettings = {
     getGlobalResolution: () => globalResolution,
@@ -148,7 +157,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
     setGameResolution: (appid: string, value: string) => apps.SetAppResolutionOverride(Number(appid), value),
   };
 
-  const gamePolicy = loadModule("lib/gameSettings.ts", { "./steamCompat": compat });
+  const gamePolicy = loadModule("lib/gameSettings.ts", { "./steamCompat": compat, "./steamSettings": steamSettings });
   const saves = loadModule("lib/configSaveQueue.ts", {});
   const queue = loadModule("lib/gameSettingsQueue.ts", {});
   const advanced = loadModule("lib/advancedSettings.ts", { "./util": { clone } });
@@ -173,7 +182,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
         element("div", { className: "armada-subheader", role: "heading", "aria-level": 3, children: title }), children,
       ] }),
     };
-    if (id === "../components/ArmadaModalRoot") return { ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaModalRoot: "ArmadaModalRoot", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
+    if (id === "../components/ArmadaModalRoot") return { ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaModalRoot: "ArmadaModalRoot", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
     if (id === "../components/useModalView") return modalView;
     if (id === "../components/LoadingState") return { LoadingState: "LoadingState" };
     if (id === "../hooks/useBackendState") return { useBackendState: useInitialState };
@@ -233,7 +242,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
     };
     const target = selected?.appid || "";
     if (!initialValues.has(target)) initialValues.set(target, initial);
-    tree = rootMounted ? expand(element(loadTab ? LoadedSettings : exports.GameSettingsContent, { config, setConfig, saveTweaksNow, initial: initialValues.get(target), state: initialState, mode }), "root") : null;
+    tree = rootMounted ? expand(element(loadTab ? LoadedSettings : exports.GameSettingsContent, { config, setConfig, saveTweaksNow, initial: initialValues.get(target), state: initialState }), "root") : null;
     const layoutEffects = pendingLayoutEffects;
     pendingLayoutEffects = [];
     for (const effect of layoutEffects) effect();
@@ -271,10 +280,16 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
   }
   render();
   return {
-    render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, apps, compat, setConfig, advancedWrites,
+    render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
     notifyCompat: (appid: string, state: any) => { for (const listener of compatListeners.get(appid) || []) listener(state); },
     refreshInitial: () => initialState.refresh(),
     loadInitial: async () => { releaseInitial(); await initialRequest.catch(() => {}); await new Promise((resolve) => setImmediate(resolve)); render(); },
+    confirmDeleteAll: () => {
+      const button = allElements(tree).find((node) => node.type === "ButtonRow" && containsText(node.props.children, "gameLibrary.deleteAll"));
+      assert.ok(button);
+      button.props.onClick();
+      modals.at(-1)!.props.onConfirm();
+    },
     respondAdvanced: (response: () => Promise<void>) => { advancedResponse = response; },
     get config() { return config; },
     elements: () => allElements(tree),
@@ -283,9 +298,21 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, mode?: "gam
     closeModal: (index = modalEntries.length - 1) => { modalEntries[index].Close(); render(); },
     unmount: () => { rootMounted = false; render(); },
     select: (appid: string) => {
-      const selector = allElements(tree).find((node) => node.type === "SelectEdit" && node.props.label === undefined);
-      assert.ok(selector);
-      selector.props.onChange(appid);
+      const back = allElements(tree).find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.back");
+      back?.props.onClick();
+      render();
+      if (!appid) return;
+      const row = allElements(tree).find((node) => node.props["data-game-target"] === appid)?.props.children;
+      if (row) row.props.onClick();
+      else setConfig((current: any) => ({ ...current, selectedGame: games.find((game) => game.appid === appid) }));
+      render();
+    },
+    openDefault: () => {
+      const back = allElements(tree).find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.back");
+      back?.props.onClick();
+      render();
+      const button = allElements(tree).find((node) => node.type === "DialogButton" && node.props.children === "common.default");
+      button!.props.onClick();
       render();
     },
     settle: async () => {
@@ -419,20 +446,19 @@ test("single-game reset cannot replay the cached native policy into the main pan
   app.render();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"], undefined);
-  assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, false);
-  assert.equal(allElements(app.editor("1").rendered).some((node) => node.type === "SelectEdit"), false);
-  app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(true);
-  await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
+  assert.equal(app.config.selectedGame, null);
+  assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.empty"));
 });
 
 test("default settings open from the game library and Back returns to the list", () => {
-  const app = setup({}, false, "game");
+  const app = setup({ game: null, selectedGame: undefined }, false, true);
   const button = app.elements().find((node) => node.type === "DialogButton" && node.props.children === "common.default");
   assert.ok(button);
   button.props.onClick();
+  app.setConfig((current: any) => ({ ...current, game: games[0] }));
   app.render();
   assert.ok(app.editor(null));
+  assert.equal(app.elements().some((node) => node.props.game?.appid === "1" && "saveTweaksNow" in node.props), false);
   const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
   assert.ok(scope);
   scope.props.onCancelButton({ preventDefault() {}, stopPropagation() {} });
@@ -441,7 +467,7 @@ test("default settings open from the game library and Back returns to the list",
 });
 
 test("the launch notice follows the running game, not the selected game", () => {
-  const app = setup({ game: null, selectedGame: games[0] }, false, "game");
+  const app = setup({ game: null, selectedGame: games[0] }, false, true);
   assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
   app.setConfig((current: any) => ({ ...current, game: games[1] }));
   app.render();
@@ -451,29 +477,11 @@ test("the launch notice follows the running game, not the selected game", () => 
   assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
 });
 
-test("the game library explains how to add its first profile", () => {
-  const app = setup({ tweaks: { global: {}, games: {} } }, false, "game");
-  assert.ok(app.elements().some((node) => node.type === "SupportingText" && node.props.children === "gameLibrary.empty"));
-});
-
-test("late running-game detection opens its settings until selection is cleared", () => {
-  const app = setup({ game: null, selectedGame: undefined, tweaks: { global: {}, games: {} } }, false, "game");
-  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.add"));
+test("late detection opens an unconfigured game, and Back keeps the library open", async () => {
+  const app = setup({ game: null, selectedGame: undefined, tweaks: { global: {}, games: {} } }, false, true);
+  assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.empty"));
   app.setConfig((current: any) => ({ ...current, game: games[0] }));
   app.render();
-  assert.ok(app.elements().some((node) => node.type === "SectionDescription" && node.props.children === "gameLibrary.noProfile"));
-  const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
-  assert.ok(scope);
-  scope.props.onCancelButton({ preventDefault() {}, stopPropagation() {} });
-  app.render();
-  app.setConfig((current: any) => ({ ...current, game: games[1] }));
-  app.render();
-  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.add"));
-});
-
-test("a selected game without a profile offers creation", async () => {
-  const app = setup({ selectedGame: games[0], tweaks: { global: {}, games: {} } }, false, "game");
-  assert.ok(app.elements().some((node) => node.type === "SectionDescription" && node.props.children === "gameLibrary.noProfile"));
   const create = app.elements().find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.createTitle");
   assert.ok(create);
   create.props.onClick();
@@ -482,10 +490,20 @@ test("a selected game without a profile offers creation", async () => {
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].enabled, true);
   assert.ok(app.editor("1"));
+
+  const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
+  assert.ok(scope);
+  let consumed = 0;
+  scope.props.onCancelButton({ preventDefault: () => consumed++, stopPropagation: () => consumed++ });
+  assert.equal(consumed, 2);
+  app.setConfig((current: any) => ({ ...current, game: games[1] }));
+  app.render();
+  assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.add"));
+  assert.ok(app.config.tweaks.games["1"]);
 });
 
 test("search shows an empty message for each game group", () => {
-  const app = setup({}, false, "game");
+  const app = setup({}, false, true);
   const search = app.elements().find((node) => node.type === "SearchEdit");
   assert.ok(search);
   search.props.onChange("no matching game");
@@ -495,7 +513,7 @@ test("search shows an empty message for each game group", () => {
 });
 
 test("the add-game picker confirms before creating a profile", () => {
-  const app = setup({}, false, "game");
+  const app = setup({}, false, true);
   const add = app.elements().find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.add");
   assert.ok(add);
   add.props.onClick();
@@ -507,25 +525,8 @@ test("the add-game picker confirms before creating a profile", () => {
   assert.equal(app.config.tweaks.games["2"], undefined);
 });
 
-test("Back returns from the game editor to the library", () => {
-  const app = setup({}, false, "game");
-  const row = app.elements().find((node) => node.type === "DialogButton" && node.props.children?.props?.game?.appid === "1");
-  assert.ok(row);
-  row.props.onClick();
-  app.render();
-  const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
-  assert.ok(scope);
-  let prevented = false;
-  let stopped = false;
-  scope.props.onCancelButton({ preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
-  app.render();
-  assert.equal(prevented && stopped, true);
-  assert.equal(app.elements().some((node) => node.type === "Focusable" && node.props.onCancelButton), false);
-  assert.ok(app.config.tweaks.games["1"]);
-});
-
 test("restoring defaults keeps the game profile and clears its overrides", async () => {
-  const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true, fexProfile: "fast", nice: -5, steamCompatTool: "preview", steamResolution: "960x540" } } } }, false, "game");
+  const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true, fexProfile: "fast", nice: -5, steamCompatTool: "preview", steamResolution: "960x540" } } } }, false, true);
   const row = app.elements().find((node) => node.type === "DialogButton" && node.props.children?.props?.game?.appid === "1");
   assert.ok(row);
   row.props.onClick();
@@ -541,7 +542,7 @@ test("restoring defaults keeps the game profile and clears its overrides", async
 });
 
 test("resetting a game returns to the list only after a successful save", async () => {
-  const app = setup({}, false, "game");
+  const app = setup({}, false, true);
   const row = app.elements().find((node) => node.type === "DialogButton" && node.props.children?.props?.game?.appid === "1");
   assert.ok(row);
   row.props.onClick();
@@ -564,60 +565,58 @@ test("reset all targets saved active profiles, including uninstalled games", asy
   const app = setup({ tweaks: {
     global: { windowsCompatTool: FOLLOW_STEAM_COMPAT },
     games: { "1": { enabled: true }, "3": { enabled: true }, "4": { enabled: false, nice: -5 } },
-  } }, false, "game");
-  const reset = app.elements().find((node) => node.type === "ButtonRow" && containsText(node.props.children, "gameLibrary.deleteAll"));
-  assert.ok(reset);
-  reset.props.onClick();
-  app.modals.at(-1)!.props.onConfirm();
+  } }, false, true);
+  app.confirmDeleteAll();
   await app.settle();
-  assert.deepEqual(app.resetPolicyCalls, [["1", "3"]]);
+  assert.deepEqual(app.resetPolicyCalls.sort(), ["1", "3"]);
   assert.deepEqual(app.resolutionWrites.sort((a, b) => a[0] - b[0]), [[1, "Default"], [3, "Default"]]);
   assert.deepEqual(Object.keys(app.config.tweaks.games), []);
 });
 
-test("reset all keeps saved profiles when Steam cannot resolve a game", async () => {
-  const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true }, "3": { enabled: true } } } }, false, "game");
+test("reset all deletes available profiles and reports unresolved ones", async () => {
+  const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true }, "3": { enabled: true } } } }, false, true);
   app.compat.resolveProfileAppids = async () => ["1"];
-  const reset = app.elements().find((node) => node.type === "ButtonRow" && containsText(node.props.children, "gameLibrary.deleteAll"));
-  assert.ok(reset);
-  reset.props.onClick();
-  app.modals.at(-1)!.props.onConfirm();
+  app.confirmDeleteAll();
   await app.settle();
-  assert.deepEqual(Object.keys(app.config.tweaks.games), ["1", "3"]);
-  assert.deepEqual(app.resolutionWrites, []);
-  assert.deepEqual(app.resetPolicyCalls, []);
+  assert.deepEqual(Object.keys(app.config.tweaks.games), ["3"]);
+  assert.deepEqual(app.resolutionWrites, [[1, "Default"]]);
+  assert.ok(app.elements().some((node) => String(node.props.children).includes("gameSettings.unavailableProfiles")));
+});
+
+test("delete all restores Steam settings for profiles that cannot be deleted", async () => {
+  for (const failNative of [true, false]) {
+    const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true }, "2": { enabled: true } } } }, false, true);
+    app.compatStates.set("1", { tool: "preview", priority: 250 });
+    app.launchOptions.set("1", "custom");
+    app.resolutions.set(1, "960x540");
+    if (failNative) {
+      const write = app.apps.SetAppResolutionOverride;
+      app.apps.SetAppResolutionOverride = async (id, value) => {
+        await write(id, value);
+        if (id === 1 && value === "Default") throw new Error("resolution rejected");
+      };
+    } else app.respondAdvanced(async () => { throw new Error("configuration not saved"); });
+    app.confirmDeleteAll();
+    await app.settle();
+    assert.deepEqual(Object.keys(app.config.tweaks.games), failNative ? ["1"] : ["1", "2"]);
+    assert.equal(app.compatStates.get("1").tool, "preview");
+    assert.equal(app.launchOptions.get("1"), "custom");
+    assert.equal(app.resolutions.get(1), "960x540");
+    assert.ok(app.elements().some((node) => String(node.props.children).includes(failNative ? "resolution rejected" : "configuration not saved")));
+  }
 });
 
 test("reset all preserves a profile added while its save is pending", async () => {
-  const app = setup({}, false, "game");
+  const app = setup({}, false, true);
   let release!: () => void;
   app.respondAdvanced(() => new Promise<void>((resolve) => { release = resolve; }));
-  const reset = app.elements().find((node) => node.type === "ButtonRow" && containsText(node.props.children, "gameLibrary.deleteAll"));
-  assert.ok(reset);
-  reset.props.onClick();
-  app.modals.at(-1)!.props.onConfirm();
+  app.confirmDeleteAll();
   await new Promise((resolve) => setImmediate(resolve));
   app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks, games: { ...current.tweaks.games, "2": { enabled: true, nice: -5 } } } }));
   release();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"], undefined);
   assert.equal(app.config.tweaks.games["2"].nice, -5);
-});
-
-test("reset all clears game overrides and resolutions without replacing global defaults", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, fexProfile: "fast" },
-    games: { "1": { nice: -5 }, "2": { scheduler: "eevdf" } },
-  } });
-  const defaults = clone(app.config.tweaks.global);
-  app.control(null, "ButtonRow", "gameLibrary.deleteAll").props.onClick();
-  app.modals.at(-1)!.props.onConfirm();
-  await app.settle();
-  assert.equal(Object.keys(app.config.tweaks.games).length, 0);
-  assert.deepEqual(app.config.tweaks.global, defaults);
-  assert.deepEqual(app.resolutionWrites.sort((a, b) => a[0] - b[0]), [[1, "Default"], [2, "Default"]]);
-  assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, false);
-  assert.equal(allElements(app.editor("1").rendered).some((node) => node.type === "SelectEdit"), false);
 });
 
 test("profile toggles preserve saved overrides despite stale native settings and restore them when reenabling", async () => {
@@ -638,8 +637,9 @@ test("profile toggles preserve saved overrides despite stale native settings and
   assert.equal(app.config.tweaks.games["2"].scheduler, "lavd");
   assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, false);
   assert.equal(allElements(app.editor("1").rendered).some((node) => node.type === "SelectEdit"), false);
+  app.openDefault();
   app.control(null, "SelectEdit", "compatibility.fexPreset").props.onChange("custom");
-  app.render();
+  app.select("1");
   app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(true);
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].enabled, true);
@@ -658,9 +658,9 @@ test("late per-game toggle responses change the original target without replacin
   let finish!: (value: string) => void;
   app.resolutions.set(1, new Promise((resolve) => { finish = resolve; }));
   app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
-  app.select("2");
+  app.openDefault();
   app.control(null, "SelectEdit", "compatibility.fexPreset").props.onChange("custom");
-  app.render();
+  app.select("2");
   finish("1280x720");
   await app.settle();
   assert.equal(app.config.selectedGame.appid, "2");
@@ -688,7 +688,7 @@ test("reset waits for pending native saves instead of allowing them to recreate 
   await app.settle();
   assert.equal(app.config.tweaks.games["1"], undefined);
   assert.equal(app.resolutions.get(1), "Default");
-  assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, false);
+  assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.empty"));
 });
 
 test("an explicit Proton equal to the global choice stays selected through refresh and later global changes", async () => {
@@ -725,13 +725,18 @@ test("a selected game's inherited Proton stays stable while a global migration i
     app.notifyCompat("1", state);
   };
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
-  const changing = app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
+  app.select("");
   await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
-  assert.equal(app.elements().some((node) => node.type === "LoadingState"), false);
+  app.openDefault();
+  await app.settle();
+  const changing = app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
+  app.select("1");
+  await app.settle();
   assert.deepEqual(migrated.sort(), ["1", "2", "3"]);
   release();
   await changing;
+  await app.settle();
+  app.select("1");
   await app.settle();
   assert.equal(app.config.tweaks.global.windowsCompatTool, "preview");
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
@@ -740,6 +745,7 @@ test("a selected game's inherited Proton stays stable while a global migration i
 
 test("a failed global Proton update offers a working Retry action and clears it after propagation succeeds", async () => {
   const app = setup({ tweaks: { global: { windowsCompatTool: "stable" }, games: {} } });
+  app.openDefault();
   let attempts = 0;
   app.compat.migrateWindowsCompatTool = async () => { if (++attempts === 1) throw new Error("native propagation failed"); };
   await app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
@@ -794,7 +800,7 @@ test("native game refresh waits for a pending save and still reflects external r
   await refreshed;
   await app.settle();
   assert.ok(reads > 0);
-  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks, games: {} } }));
+  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks, games: { "1": { enabled: true } } } }));
   app.resolutions.set(1, "1280x720");
   await app.refreshInitial();
   await app.settle();
@@ -807,6 +813,7 @@ test("consecutive FEX and thunk changes merge the latest target before React ren
     games: { "1": { enabled: true, fexProfile: "custom", fexConfig: { TSOEnabled: "0", X87ReducedPrecision: "0" } } },
   } });
   for (const target of ["1", null]) {
+    if (!target) app.openDefault();
     const tso = app.control(target, "ToggleRow", "TSO Enabled").props.onChange;
     const x87 = app.control(target, "ToggleRow", "X87 Reduced Precision").props.onChange;
     tso(true);
@@ -848,7 +855,9 @@ test("explicit per-game settings stay separate from later defaults and a cleared
   app.render();
   app.control("1", "ButtonRow", "compatibility.addVariable").props.onClick();
   app.modals.at(-1)!.props.onSave("EXAMPLE", "1");
+  app.openDefault();
   app.control(null, "SelectEdit", "compatibility.fexPreset").props.onChange("default");
+  app.select("1");
   app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks,
     global: { ...current.tweaks.global, cores: "0-3", env: { EXAMPLE: "2" } },
   } }));
@@ -866,7 +875,7 @@ test("explicit per-game settings stay separate from later defaults and a cleared
   app.render();
   assert.equal(app.config.selectedGame, null);
   assert.equal(app.config.game.appid, "1");
-  assert.ok(app.editor(null));
+  assert.ok(app.elements().some((node) => node.props.children === "common.default"));
 });
 
 test("inherited FEX and environment settings follow defaults without deleting unrelated overrides", () => {
@@ -881,8 +890,9 @@ test("inherited FEX and environment settings follow defaults without deleting un
   assert.equal(app.config.tweaks.games["1"].env.LOCAL, "2");
   app.render();
   app.control("1", "ToggleRow", "GLOBAL=1").props.onChange(true);
+  app.openDefault();
   app.control(null, "SelectEdit", "compatibility.fexPreset").props.onChange("fast");
-  app.render();
+  app.select("1");
   assert.equal(app.control("1", "SelectEdit", "compatibility.fexPreset").props.value, "");
   assert.equal(app.config.tweaks.games["1"].scheduler, "eevdf");
   assert.equal(app.config.tweaks.games["1"].env.GLOBAL, undefined);
@@ -919,4 +929,24 @@ test("variable drafts survive type changes and save into their original game wit
   assert.equal(app.config.tweaks.games["2"].env, undefined);
   assert.equal(app.config.tweaks.global.env.COMMON_OPTION, "off");
   assert.equal(app.modalOpen(), false);
+});
+
+test("interactive edits wait for the active write, precede queued background work and release the queue on failure", async () => {
+  const events: string[] = [];
+  let finish!: () => void;
+  const active = runGameSettingsMutation(async () => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    events.push("active background");
+  }, "background");
+  const background = runGameSettingsMutation(async () => { events.push("queued background"); }, "background");
+  const edit = runGameSettingsMutation(async () => {
+    events.push("interactive edit");
+    throw new Error("write failed");
+  });
+  const failure = assert.rejects(edit, /write failed/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, []);
+  finish();
+  await Promise.all([active, background, failure]);
+  assert.deepEqual(events, ["active background", "interactive edit", "queued background"]);
 });

@@ -273,6 +273,7 @@ export const ptBR = {
   "gameLibrary.clear": "Limpar busca",
   "gameLibrary.results": "Resultados da busca",
   "gameLibrary.noProfile": "Este jogo ainda não tem configurações próprias.",
+  "gameLibrary.loadError": "Não foi possível carregar os jogos instalados",
   "gameLibrary.empty": "Nenhum jogo instalado está configurado. Selecione Adicionar jogo para começar.",
   "gameLibrary.noResults": "Nenhum jogo encontrado",
   "gameLibrary.inactive": "Inativo",

@@ -66,3 +66,42 @@ test("recovery preserves an explicit tweak choice changed away and back during i
   assert.equal(app.config.tweaks.global.marker, "loaded");
   app.unmount();
 });
+
+const games = [{ appid: "1", name: "First game" }, { appid: "2", name: "Second game" }];
+
+async function setupSelection() {
+  const app = setup({ games, autoLoad: true });
+  await app.settle();
+  return app;
+}
+
+test("startup without a game preserves automatic following through runtime changes and config reload", async () => {
+  const app = await setupSelection();
+  assert.equal(app.config.selectedGame, undefined);
+  app.setRuntime(games[0]);
+  assert.equal(app.config.game.appid, "1");
+  assert.equal(app.config.selectedGame, undefined);
+  await app.reload();
+  await app.settle();
+  assert.equal(app.config.selectedGame, undefined);
+  app.setRuntime(games[1]);
+  assert.equal(app.config.game.appid, "2");
+  assert.equal(app.config.selectedGame, undefined);
+});
+
+test("manual selection and explicit clearing survive runtime changes and config reload", async () => {
+  const app = await setupSelection();
+  app.setRuntime(games[0]);
+  app.select(games[1]);
+  await app.reload();
+  await app.settle();
+  assert.equal(app.config.selectedGame.appid, "2");
+  app.setRuntime(null);
+  assert.equal(app.config.selectedGame.appid, "2");
+  app.select(null);
+  app.setRuntime(games[0]);
+  await app.reload();
+  await app.settle();
+  assert.equal(app.config.game.appid, "1");
+  assert.equal(app.config.selectedGame, null);
+});

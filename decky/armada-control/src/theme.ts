@@ -31,6 +31,8 @@ export const theme = {
   motion: "var(--armada-motion-duration, 200ms)",
   motionFast: "var(--armada-motion-fast-duration, 90ms)",
   tabHintSize: "var(--armada-tab-hint-size, 1.5rem)",
+  loadingIndicatorCompactSize: "var(--armada-loading-indicator-compact-size, 1.25em)",
+  sliderValueWidth: "var(--armada-slider-value-width, 4ch)",
   loadingIndicatorSize: "var(--armada-loading-indicator-size, 48px)",
   stickSize: "var(--armada-calibration-stick-size, 8.25em)",
   markerSize: "var(--armada-calibration-marker-size, 1.125em)",

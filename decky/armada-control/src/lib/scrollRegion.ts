@@ -1,3 +1,11 @@
+export function steamFieldSelector(classMap: ReadonlyArray<{ Field?: string }>) {
+  return [...new Set(classMap.map(({ Field }) => Field).filter(Boolean))].map((name) => `.${name}`).join(", ");
+}
+
+export function findDeckyTitle(element: HTMLElement | null | undefined, titleClass: string | undefined) {
+  return titleClass ? element?.closest('[role="tabpanel"]')?.querySelector<HTMLElement>(`.${titleClass}`) : undefined;
+}
+
 export function findScrollParent(element: HTMLElement): HTMLElement | null {
   const document = element.ownerDocument;
   for (let parent = element.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
@@ -7,9 +15,12 @@ export function findScrollParent(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
-export function isLastFocusableRegion(container: HTMLElement, region: HTMLElement): boolean {
+type ScrollEdge = "start" | "end";
+
+export function isEdgeFocusableRegion(container: HTMLElement, region: HTMLElement, edge: ScrollEdge): boolean {
   const candidates = container.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]");
-  for (let index = candidates.length - 1; index >= 0; index--) {
+  const step = edge === "start" ? 1 : -1;
+  for (let index = step === 1 ? 0 : candidates.length - 1; index >= 0 && index < candidates.length; index += step) {
     const candidate = candidates[index];
     if (candidate.tabIndex < 0 || candidate.matches(":disabled") || !candidate.getClientRects().length
       || candidate.closest('[aria-hidden="true"], [inert]')) continue;
@@ -18,7 +29,7 @@ export function isLastFocusableRegion(container: HTMLElement, region: HTMLElemen
   return false;
 }
 
-export function revealScrollRegion(scroller: HTMLElement, target: HTMLElement, visibleTop: number, revealEnd = false) {
+export function revealScrollRegion(scroller: HTMLElement, target: HTMLElement, visibleTop: number, edge?: ScrollEdge) {
   const viewport = scroller.getBoundingClientRect();
   const bounds = target.getBoundingClientRect();
   const scale = (scroller.offsetHeight ? viewport.height / scroller.offsetHeight : 1) || 1;
@@ -27,8 +38,9 @@ export function revealScrollRegion(scroller: HTMLElement, target: HTMLElement, v
   let offset = scroller.scrollTop;
   if (bounds.top < top || bounds.height > bottom - top) offset += (bounds.top - top) / scale;
   else if (bounds.bottom > bottom) offset += (bounds.bottom - bottom) / scale;
-  // Show trailing native spacing without losing the focused label.
-  if (revealEnd && bounds.height <= bottom - top) {
+  // Preserve leading content when the first control still fits at the top.
+  if (edge === "start" && bounds.bottom + scroller.scrollTop * scale <= bottom) offset = 0;
+  if (edge === "end" && bounds.height <= bottom - top) {
     const end = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const keepLabel = scroller.scrollTop + (bounds.top - top) / scale;
     offset = Math.max(offset, Math.min(end, keepLabel));

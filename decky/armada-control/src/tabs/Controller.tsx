@@ -56,11 +56,11 @@ export function Controller({ config, setConfig }: {
           onChange={setControllerType}
         />
         <ButtonRow layout="below" onClick={startCalibration}>{t("calibration.start")}</ButtonRow>
-        <ReadOnlyRow label={t("controller.lastCalibrated")} description={calibratedDate} />
+        <ReadOnlyRow bottomSeparator="none" label={t("controller.lastCalibrated")} description={calibratedDate} />
       </PanelSection>
       {config.gyro.supported ? <PanelSection title={t("controller.gyroTitle")}>
-        <ToggleRow label={t("settings.enableGyro")} value={config.gyro.enabled} disabled={gyroSaving} onChange={setGyroEnabled} />
-        {config.gyro.enabled ? <SelectEdit
+        <ToggleRow bottomSeparator={config.gyro.enabled ? "standard" : "none"} label={t("settings.enableGyro")} value={config.gyro.enabled} disabled={gyroSaving} onChange={setGyroEnabled} />
+        {config.gyro.enabled ? <SelectEdit bottomSeparator="none"
           label={t("settings.gyroOrientation")}
           value={config.gyro.orientation}
           options={[

@@ -100,24 +100,12 @@ test("resetting a game under Follow Steam clears its pin without discovery or a 
   assert.deepEqual(writes, [[1, ""]]);
 });
 
-test("reset all under Follow Steam clears game pins and preserves tool apps", async () => {
-  const { api, game, writes, launchWrites, failedWrites } = setup([]);
+test("bulk profile resolution excludes tools and still includes shortcuts", async () => {
+  const { api, game } = setup([]);
   game(1, experimental, 250);
-  game(2, stable, 250);
-  game(3, experimental, 250, 4);
-  api.configureCompatPolicy(api.FOLLOW_STEAM_COMPAT, true, [], [experimental]);
-  const appids = await api.resolveProfileAppids(["1", "2", "3"]);
-  await api.resetAllGamePolicies(appids, null);
-  assert.deepEqual(writes, [[1, ""], [2, ""]]);
-  assert.deepEqual(launchWrites.sort(), [1, 2]);
-  failedWrites.add(1);
-  failedWrites.add(2);
-  await assert.rejects(api.resetAllGamePolicies(appids, null), (error) => {
-    assert.match(String(error), /1: Error: native write failed/);
-    assert.match(String(error), /2: Error: native write failed/);
-    return true;
-  });
-  await assert.rejects(api.resetCompatToolToDefault("3"), /Steam game details are unavailable/);
+  game(2, stable, 250, 4);
+  game(3, experimental, 250, 0x40000000);
+  assert.deepEqual(Array.from(await api.resolveProfileAppids(["1", "2", "3"])).sort(), ["1", "3"]);
 });
 
 test("switching away from Follow Steam migrates handled Windows games and preserves pins and Linux routes", async () => {

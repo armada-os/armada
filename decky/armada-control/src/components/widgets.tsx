@@ -12,8 +12,8 @@ export function ControlRow({ children }: { children: ReactNode }) {
   return <PanelSectionRow>{children}</PanelSectionRow>;
 }
 
-export function ReadOnlyRow({ label, description }: Pick<FieldProps, "label" | "description">) {
-  return <ControlRow><Field label={label} description={description} focusable highlightOnFocus bottomSeparator="standard" /></ControlRow>;
+export function ReadOnlyRow({ label, description, bottomSeparator = "standard" }: Pick<FieldProps, "label" | "description" | "bottomSeparator">) {
+  return <ControlRow><Field label={label} description={description} focusable highlightOnFocus bottomSeparator={bottomSeparator} /></ControlRow>;
 }
 
 export function SupportingText({ children, className = "" }: { children: ReactNode; className?: string }) {
@@ -124,7 +124,7 @@ export function ToggleRow({ label, value, onChange, disabled, description, botto
   </ControlRow>;
 }
 
-export function SliderEdit({ label, description, value, min, max, step, onChange, format, disabled, showValue = true, wrapperClassName, bottomSeparator = "standard" }: {
+export function SliderEdit({ label, description, value, min, max, step, onChange, format, disabled, renderValue, showValue = true, wrapperClassName, bottomSeparator = "standard" }: {
   label: ReactNode;
   description?: ReactNode;
   value: any;
@@ -135,22 +135,27 @@ export function SliderEdit({ label, description, value, min, max, step, onChange
   format?: (value: number) => any;
   disabled?: boolean;
   showValue?: boolean;
+  renderValue?: (value: number) => string;
   wrapperClassName?: string;
   bottomSeparator?: Separator;
 }) {
   const numeric = Number(value);
+  const sliderValue = Number.isFinite(numeric) ? numeric : min;
   return <ControlRow>
     <SliderField
       className={wrapperClassName}
       bottomSeparator={bottomSeparator}
-      label={label}
+      label={showValue && renderValue ? <span className="armada-slider-label">
+        <span>{label}</span>
+        <span className="armada-slider-value" aria-hidden="true">{renderValue(sliderValue)}</span>
+      </span> : label}
       description={description}
       childrenContainerWidth="max"
-      value={Number.isFinite(numeric) ? numeric : min}
+      value={sliderValue}
       min={min}
       max={max}
       step={step}
-      showValue={showValue}
+      showValue={showValue && !renderValue}
       disabled={disabled}
       onChange={(next) => onChange(format ? format(next) : next)}
     />
