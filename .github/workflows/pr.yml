@@ -215,9 +215,6 @@ jobs:
           mkdir -p ~/.config/containers
           printf '[engine]\nruntime = "runc"\n' > ~/.config/containers/containers.conf
 
-      - name: Install just
-        uses: ublue-os/just-action@30ab4659369934b65b655bf8d2fa4ddd6547d384 # v3
-
       - name: Require native OverlayFS
         run: |
           set -euxo pipefail
@@ -345,7 +342,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Only the disk build needs the extra space, so the PR image is not held up.
+      # Only the disk build needs these, so the PR image is not held up. Free build
+      # space removes just, so just is installed after it.
       - name: Free build space
         uses: ublue-os/remove-unwanted-software@cc0becac701cf642c8f0a6613bbdaf5dc36b259e # v9
         with:
@@ -356,6 +354,9 @@ jobs:
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends containernetworking-plugins
+
+      - name: Install just
+        uses: ublue-os/just-action@30ab4659369934b65b655bf8d2fa4ddd6547d384 # v3
 
       - name: Load the image for the disk build
         run: |
