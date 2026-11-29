@@ -460,7 +460,13 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
       </div>}
       {(editingDefault || selectedGame) && <div className="armada-game-editor-start" ref={editorRef} />}
       {(editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
-      {selectedGame && <div className="armada-section-divider"><PanelSection><div className="armada-game-heading" role="heading" aria-level={2}><GameLabel game={selectedGame} /></div></PanelSection></div>}
+      {(editingDefault || selectedGame) && <div className="armada-section-divider">
+        <PanelSection>
+          <div className="armada-game-heading" role="heading" aria-level={2}>
+            {selectedGame ? <GameLabel game={selectedGame} /> : <span className="armada-game-name">{t("gameSettings.defaults")}</span>}
+          </div>
+        </PanelSection>
+      </div>}
       {selectedGame?.appid && !configured.has(selectedGame.appid) && creatingGame !== selectedGame.appid && <PanelSection>
         <SectionDescription>{t("gameLibrary.noProfile")}</SectionDescription>
         <ButtonRow variant="primary" layout="below" bottomSeparator="none" onClick={() => confirmCreate(selectedGame)}>{t("gameLibrary.createTitle")}</ButtonRow>
@@ -492,8 +498,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           setChangingProfile={setChangingProfile}
         />
       ) : null}
-      {editingDefault && <><PanelSection title={t("gameSettings.defaults")} />
-      <CompatibilitySettings
+      {editingDefault && <CompatibilitySettings
         config={config}
         setConfig={setConfig}
         saveTweaksNow={saveTweaksNow}
@@ -506,7 +511,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         setResetting={setResetting}
         changingProfile={changingProfile}
         setChangingProfile={setChangingProfile}
-      /></>}
+      />}
     </Focusable>
   );
 }
