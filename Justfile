@@ -63,6 +63,7 @@ package name:
     source packages/toolchain.env
     source packages/mesa-x86/BASE.env
     [ -d "packages/{{ name }}" ] || { echo "unknown package: {{ name }}" >&2; exit 1; }
+    [ ! -f "packages/{{ name }}/RELEASE.env" ] || { echo "{{ name }} is a Store release, not an image package: run packages/build-local.sh {{ name }}" >&2; exit 1; }
     hash="$(packages/package-hash.sh {{ name }})"
     # Match CI's runners: these three build on x86_64, the rest are arm64.
     case "{{ name }}" in
@@ -95,6 +96,7 @@ packages:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         echo "==> ${pkg}"
         just package "${pkg}"
     done
@@ -107,6 +109,7 @@ packages-status:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         if podman image exists "localhost/armada/pkg/${pkg}:${hash}" 2>/dev/null; then
             printf '  %-24s %s  local\n' "${pkg}" "${hash}"
@@ -128,6 +131,7 @@ build $target_image=image_name $tag=default_tag: _changed-packages
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         var="$(echo "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
         local_ref="localhost/armada/pkg/${pkg}:${hash}"
@@ -293,6 +297,7 @@ _changed-packages:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         podman image exists "localhost/armada/pkg/${pkg}:${hash}" && continue
         # Only a definite "not published" means build, never a network error.

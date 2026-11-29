@@ -1,0 +1,57 @@
+From: Armada <no-reply@armadaos.dev>
+Subject: [PATCH] freedreno: disable UBWC on A722 internal storage images
+
+With UBWC on storage images, A722 renders flashing black blocks
+(Megabonk, native and under FEX). Dropping UBWC fixes the issue.
+
+Images with an explicit DRM modifier keep UBWC. They're shared, like
+gamescope's composite, which the DPU can only rotate when it's UBWC.
+---
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index d8f9f8c..b706fe8 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -438,6 +438,12 @@ struct fd_dev_info {
+        */
+       bool no_bv;
+ 
++      /* a722 corrupts UBWC storage images in blocks. Only images with an
++       * explicit DRM modifier, which are shared with other processes or the
++       * display, may use UBWC.
++       */
++      bool storage_ubwc_internal_quirk;
++
+       /* Whether CP_ALWAYS_ON_COUNTER only resets on device loss rather than
+        * on every suspend/resume.
+        */
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 2caa49e..8906a98 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1122,7 +1122,8 @@ add_gpus([
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+         [a7xx_base, a7xx_gen1, GPUProps(no_bv = True,
+-                                        has_lpac = False)],
++                                        has_lpac = False,
++                                        storage_ubwc_internal_quirk = True)],
+         gmem_size = 1024 * 1024,
+         num_ccu = 2,
+         tile_align_w = 64,
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 5babdee..8f2403b 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -695,6 +695,12 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+       ubwc_enabled = false;
+    }
+ 
++   if ((pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
++       modifier == DRM_FORMAT_MOD_INVALID &&
++       device->physical_device->info->props.storage_ubwc_internal_quirk) {
++      ubwc_enabled = false;
++   }
++
+    if (TU_DEBUG(NOUBWC)) {
+       ubwc_enabled = false;
+    }

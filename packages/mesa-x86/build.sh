@@ -93,28 +93,6 @@ install -m 0644 build-i686/src/freedreno/vulkan/freedreno_icd.i686.json     /wor
 install -m 0644 /usr/lib/libxcb-keysyms.so.1   /work/out/rootfs/usr/lib/
 install -m 0644 /usr/lib32/libxcb-keysyms.so.1 /work/out/rootfs/usr/lib32/
 
-# Same absolute path as the host payload, so one VK_DRIVER_FILES value names all three.
-TURNIP_DIR=/usr/share/armada/turnip
-default_needed=$(objdump -p /work/out/rootfs/usr/lib/libvulkan_freedreno.so | awk '$1 == "NEEDED" {print $2}' | sort)
-for variant in /src/mesa/variants/*/; do
-    id=$(basename "$variant")
-    /src/mesa/prepare-variant.sh "$id" "/tmp/turnip-$id"
-    cd "/tmp/turnip-$id"
-    source_id=$(cat source-id)
-    build_turnip "${source_id}"
-    out=/work/out/rootfs${TURNIP_DIR}/$id
-    for arch in x86_64 i686; do
-        install -D -m 0644 "build-$arch/src/freedreno/vulkan/libvulkan_freedreno.so" "$out/$arch/libvulkan_freedreno.so"
-        sed -E "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"${TURNIP_DIR}/${id}/${arch}/libvulkan_freedreno.so\"|" \
-            "build-$arch/src/freedreno/vulkan/freedreno_icd.$arch.json" >"$out/icd.$arch.json"
-        grep -q "\"${TURNIP_DIR}/${id}/${arch}/libvulkan_freedreno.so\"" "$out/icd.$arch.json"
-        python3 -m json.tool "$out/icd.$arch.json" >/dev/null
-    done
-    # The default driver's dependencies are the ones known to load in the rootfs.
-    needed=$(objdump -p "$out/x86_64/libvulkan_freedreno.so" | awk '$1 == "NEEDED" {print $2}' | sort)
-    extra=$(comm -13 <(echo "$default_needed") <(echo "$needed"))
-    [ -z "$extra" ] || { echo "ERROR: variant $id needs libraries the default driver does not: $extra" >&2; exit 1; }
-done
 # container glibc == rootfs glibc (snapshot pin above), so newer symbol refs cannot load
 glibc_max=$(ldd --version | sed -n '1s/.* //p')
 for so in $(find /work/out/rootfs -name libvulkan_freedreno.so); do

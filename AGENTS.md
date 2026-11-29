@@ -63,7 +63,8 @@ you wrote against these rules.
   is needed, like an upstream commit message. `From:` is the human author's
   own identity, never an agent or tool name or the old
   `Armada <noreply@armada.local>` placeholder.
-- Leave imported patches' filenames, authors, and trailers as they are.
+- Number imported patches into the package's series; `source:` keeps the
+  original filename. Leave their authors and trailers as they are.
 - A fix to code that an imported patch introduced goes into that patch, with
   a `notes:` line. Fixes to upstream code get their own patch.
 - Record every patch in the package's `PATCHES.md`, following the fields

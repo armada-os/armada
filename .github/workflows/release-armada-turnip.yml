@@ -1,0 +1,160 @@
+name: Release Armada Turnip
+
+# Releases reach every image and Flatpak runtime; build.sh enforces that.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - packages/armada-turnip/**
+      - packages/mesa/turnip-build-id.sh
+      - packages/mesa/turnip-flatpak.sh
+      - packages/build-local.sh
+      - packages/toolchain.env
+      - .github/workflows/release-armada-turnip.yml
+  pull_request:
+    paths:
+      - packages/armada-turnip/**
+      - packages/mesa/turnip-build-id.sh
+      - packages/mesa/turnip-flatpak.sh
+      - packages/build-local.sh
+      - packages/toolchain.env
+      - .github/workflows/release-armada-turnip.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Per event: GitHub keeps one pending run per group, so a push would cancel
+# a queued release.
+concurrency:
+  group: release-armada-turnip-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RELEASE_REPO: armada-os/armada-turnip
+
+jobs:
+  release:
+    name: Build and publish
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      # main as it is now: a queued run must never publish an older build.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+
+      - name: Install container tools
+        run: |
+          set -euxo pipefail
+          need=""
+          command -v podman >/dev/null || need="$need podman"
+          # Runner crun mismatches podman ("crun: unknown version specified").
+          command -v runc >/dev/null || need="$need runc"
+          [ -z "$need" ] || { sudo apt-get update && sudo apt-get install -y $need; }
+          mkdir -p ~/.config/containers
+          printf '[engine]\nruntime = "runc"\n' > ~/.config/containers/containers.conf
+
+      - name: Build
+        run: packages/build-local.sh armada-turnip
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          version=$(. packages/armada-turnip/RELEASE.env && echo "${VERSION}")
+          # x.y.z only, compared numerically below.
+          if ! [[ "${version}" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]]; then
+            echo "::error::RELEASE.env VERSION ${version} is not x.y.z."
+            exit 1
+          fi
+          out=packages/armada-turnip/out
+          mesa_version=$(jq -er .mesaVersion "${out}/armada-turnip/meta.json")
+          mesa_commit=$(jq -er .mesaCommit "${out}/armada-turnip/meta.json")
+          {
+            echo "Mesa ${mesa_version} at https://gitlab.freedesktop.org/mesa/mesa/-/commit/${mesa_commit}"
+            echo
+            echo "Patches, in order:"
+            echo
+            (cd packages/armada-turnip && printf -- '- `%s`\n' patches/*.patch)
+          } >release-notes.md
+          (cd "${out}" && zip -qrX armada-turnip.zip armada-turnip && sha256sum armada-turnip.zip >armada-turnip.zip.sha256)
+          mkdir dist
+          mv "${out}/armada-turnip.zip" "${out}/armada-turnip.zip.sha256" dist/
+          echo "version=${version}" >>"${GITHUB_OUTPUT}"
+          echo "sha=$(git rev-parse HEAD)" >>"${GITHUB_OUTPUT}"
+          echo "mesa=Mesa ${mesa_version} @ ${mesa_commit::8}" >>"${GITHUB_OUTPUT}"
+
+      - name: Get release token
+        id: token
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: armada-os
+          repositories: armada-turnip
+          permission-contents: write
+
+      - name: Update prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SHA: ${{ steps.package.outputs.sha }}
+          MESA: ${{ steps.package.outputs.mesa }}
+        run: |
+          set -euo pipefail
+          title="Armada Turnip ${VERSION} prerelease (${MESA}, ${SHA::7})"
+          { echo "Test build of armada-os/armada@${SHA}. Armada Store never installs this one."; echo; cat release-notes.md; } >notes.md
+          if gh release view prerelease --repo "${RELEASE_REPO}" >/dev/null 2>&1; then
+            gh release upload prerelease dist/* --clobber --repo "${RELEASE_REPO}"
+            gh release edit prerelease --title "${title}" --notes-file notes.md --repo "${RELEASE_REPO}"
+          else
+            gh release create prerelease dist/* --prerelease \
+              --title "${title}" --notes-file notes.md --repo "${RELEASE_REPO}"
+          fi
+
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SHA: ${{ steps.package.outputs.sha }}
+          MESA: ${{ steps.package.outputs.mesa }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "${tag}" --repo "${RELEASE_REPO}" >/dev/null 2>&1; then
+            echo "::error::${tag} is already released. Bump VERSION in packages/armada-turnip/RELEASE.env."
+            exit 1
+          fi
+          # gh prints the error body on failure; only a 404 means no release yet.
+          if ! latest=$(gh api "repos/${RELEASE_REPO}/releases/latest" --jq .tag_name 2>/dev/null); then
+            [[ "${latest}" == *'"status":"404"'* ]] || { echo "::error::Could not read the latest release: ${latest}"; exit 1; }
+            latest=
+          fi
+          # Keeps releases/latest moving forward.
+          if [[ -n "${latest}" ]] && ! python3 - "${latest#v}" "${VERSION}" <<'PY'
+          import sys
+          def key(v):
+              parts = [int(p) for p in v.split(".")]
+              while len(parts) > 1 and parts[-1] == 0:
+                  parts.pop()
+              return parts
+          sys.exit(0 if key(sys.argv[2]) > key(sys.argv[1]) else 1)
+          PY
+          then
+            echo "::error::${tag} is not newer than the latest release, ${latest}."
+            exit 1
+          fi
+          { echo "Built from armada-os/armada@${SHA}."; echo; cat release-notes.md; } >notes.md
+          gh release create "${tag}" dist/* --latest \
+            --title "Armada Turnip ${VERSION} (${MESA})" \
+            --notes-file notes.md \
+            --repo "${RELEASE_REPO}"

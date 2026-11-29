@@ -11,10 +11,10 @@ Such directions give undefined results, so on A8XX replace NaN components
 with zero, clamp to finite values and turn the zero vector into +Z.
 ---
 diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
-index 97b55c8..30dc35e 100644
+index b706fe8..ca955aa 100644
 --- a/src/freedreno/common/freedreno_dev_info.h
 +++ b/src/freedreno/common/freedreno_dev_info.h
-@@ -492,6 +492,11 @@ struct fd_dev_info {
+@@ -550,6 +550,11 @@ struct fd_dev_info {
  
        /* On a750+ SUBPASS_FENCE also implicitly does CCU_RESOLVE_CLEAN */
        bool subpass_fence_cleans_resolve;
@@ -27,22 +27,22 @@ index 97b55c8..30dc35e 100644
  
  #define FD_QUIRK(info, name) (info)->quirks.name
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
-index d319b97..9e285fe 100644
+index 8b1d14e..8d6c2e0 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -1464,6 +1464,7 @@ a8xx_base = GPUProps(
+@@ -1470,6 +1470,7 @@ a8xx_base = GPUProps(
          round_robin_errata = False,
          max_texel_buffer_range_elements = (1 << 29) - 1,
          max_storage_buffer_range_bytes = (1 << 31) - 1,
 +        cube_coord_hang_quirk = True,
  
          QCTDD10204462 = False,
-         QCTDD11147232 = False,
+         QCTDD10497382 = False,
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index df8e07b..1937a9a 100644
+index cdce16a..130d978 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -721,6 +721,61 @@ ir3_nir_min_lod_workaround(nir_shader *shader)
+@@ -748,6 +748,61 @@ ir3_nir_min_lod_workaround(nir_shader *shader)
        nir_metadata_control_flow, NULL);
  }
  
@@ -104,7 +104,7 @@ index df8e07b..1937a9a 100644
  void
  ir3_finalize_nir(struct ir3_compiler *compiler,
                   const struct ir3_shader_nir_options *options,
-@@ -791,6 +846,9 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -818,6 +873,9 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
     NIR_PASS(_, s, ir3_nir_lower_sparse_residency);
     NIR_PASS(_, s, ir3_nir_min_lod_workaround);
  

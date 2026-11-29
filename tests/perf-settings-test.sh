@@ -408,7 +408,7 @@ try:
     for folder, content in user_libs.items():
         (user_root / folder).mkdir(parents=True)
         (user_root / folder / at.LIBRARY).write_bytes(content)
-    (user_root / "Banners.Turnip-1" / "meta.json").write_text('{"name": "Banners Linux"}')
+    (user_root / "Banners.Turnip-1" / "meta.json").write_text('{"name": "Banners Linux", "mesaVersion": "27.0.0-devel"}')
     for special in ("fifo-lib", "link-lib", "fifo-meta", "huge-meta", "n" * 101):
         (user_root / special).mkdir()
     os.mkfifo(user_root / "fifo-lib" / at.LIBRARY)
@@ -565,7 +565,7 @@ exit 0
     check("the picker lists exactly the drivers the launcher accepts",
           listed == [{"id": "stable", "label": "Stable", "version": "26.2.3"},
                      {"id": "devel", "label": "Devel", "version": "26.3.0-devel"},
-                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": ""},
+                     {"id": "user:Banners.Turnip-1", "label": "Banners Linux", "version": "27.0.0-devel"},
                      {"id": "user:fifo-meta", "label": "fifo-meta", "version": ""},
                      {"id": "user:has space (1)", "label": "has space (1)", "version": ""},
                      {"id": "user:huge-meta", "label": "huge-meta", "version": ""}]
