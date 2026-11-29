@@ -46,7 +46,7 @@ test("download subscriptions publish Steam's settled state and stop after cleanu
   await Promise.resolve();
   assert.deepEqual(seen, [{ enabled: true, onBattery: false }]);
   await app.api.setLowPowerDownloadsOnBattery(true);
-  assert.equal(app.api.getLowPowerDownloadSettings().onBattery, true);
+  assert.equal(app.api.getLowPowerDownloadSettings().onBattery, false);
   app.notify({ system_allow_battery_low_power_downloads: true });
   await Promise.resolve();
   assert.deepEqual(seen.at(-1), { enabled: true, onBattery: true });
@@ -77,7 +77,9 @@ test("download writes retain the latest intent across subscribers and permit ret
   await assert.rejects(app.api.setLowPowerDownloadsEnabled(true), /native failure/);
   assert.equal(app.api.getLowPowerDownloadSettings().enabled, false);
   app.wait(Promise.resolve());
-  await app.api.setLowPowerDownloadsEnabled(true);
+  const retry = app.api.setLowPowerDownloadsEnabled(true);
+  app.notify({ system_enable_low_power_downloads: true });
+  await retry;
   assert.equal(app.api.getLowPowerDownloadSettings().enabled, true);
   stop();
 });
