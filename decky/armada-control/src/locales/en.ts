@@ -174,7 +174,7 @@ export const en = {
   "compatibility.gameResolution": "Game Resolution",
   "compatibility.tool": "Compatibility Tool",
   "compatibility.fexPreset": "FEX Preset",
-  "compatibility.turnipStable": "Stable",
+  "compatibility.turnipStable": "Armada Stable",
   "compatibility.turnipBuiltinNote": "ARM64 and x86 compatibility tools",
   "compatibility.turnipUserNote": "ARM64 compatibility tools only",
   "common.advanced": "ADVANCED",

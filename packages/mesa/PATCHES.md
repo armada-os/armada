@@ -9,7 +9,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   notes: temporary diagnostic workaround for A740 GPU translation-fault storms;
   disables the graphics/sparse-queue cross-sync introduced by Mesa commit
   `0cc0e786e096dca8cfd88d7088ab7e1a0147d045`; context trimmed to apply to both
-  stable and devel
+  stable and Mesa main
 - `patches/0005-freedreno-a722-blob-regs.patch`
   source: https://github.com/Vauzi-17/710/blob/5db89bde562d/add_710_720_722.py
   affects: A722
@@ -40,7 +40,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: A740
 - `patches/0013-freedreno-a7xx-gen1-no-early-preamble.patch`
   source: armada
-  affects: A710, A720, A722, A725, A730 (A710 and A720 only on devel)
+  affects: A722, A725, A730
 - `patches/0015-ir3-array-to-ssa-resolve-trivial-phi-chains.patch`
   source: https://github.com/armada-os/armada/issues/748#issuecomment-6373073950
   affects: all GPUs
@@ -62,35 +62,3 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: all GPUs (Turnip only)
   notes: undoes the performance cost of https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/42159
   without reverting it; `TU_DEBUG=strictspec` restores upstream behavior
-
-## Variants
-
-Each `variants/<id>/` is an extra Turnip-only build. `VARIANT.env` sets its Mesa
-source (`SOURCE_URL` + `SOURCE_SHA256`, default BASE.env's) and which patches above
-apply (`BASE_PATCHES`, default all), or takes both from another variant
-(`BASED_ON`). Its own `patches/` go on top.
-
-### devel
-
-Mesa main with 0001, 0005-0013, 0015 and 0019.
-
-### winnative
-
-Based on devel, plus:
-
-- `variants/winnative/patches/0001-tu-emulate-mesh-shaders.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch
-  affects: A7xx and A8xx
-  notes: rebased onto the devel pin.
-- `variants/winnative/patches/0002-ir3-support-half-wave-subgroups.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0002-tu-ir3-Support-a-required-subgroup-size-of-half-a-wa.patch
-  affects: A722, A740, A750, A830 (not A650)
-  notes: offsets updated for the devel pin.
-- `variants/winnative/patches/0003-ir3-sanitize-a8xx-cube-map-directions.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0003-ir3-Sanitize-cube-map-directions-on-A8XX.patch
-  affects: A8xx
-  notes: offsets updated for the devel pin.
-- `variants/winnative/patches/0004-tu-invalidate-a8xx-bindless-descriptors.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0004-tu-Invalidate-bindless-descriptors-through-the-A8XX-.patch
-  affects: A8xx
-  notes: flush hunk dropped (upstream c88b6ebd3 covers it); offsets updated.

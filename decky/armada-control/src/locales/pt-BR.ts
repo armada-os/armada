@@ -176,7 +176,7 @@ export const ptBR = {
   "compatibility.gameResolution": "Resolução do jogo",
   "compatibility.tool": "Ferramenta de compatibilidade",
   "compatibility.fexPreset": "Predefinições do FEX",
-  "compatibility.turnipStable": "Estável",
+  "compatibility.turnipStable": "Armada Estável",
   "compatibility.turnipBuiltinNote": "Ferramentas ARM64 e x86",
   "compatibility.turnipUserNote": "Apenas ferramentas ARM64",
   "common.advanced": "AVANÇADO",

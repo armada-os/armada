@@ -176,7 +176,7 @@ export const zhCN = {
   "compatibility.gameResolution": "游戏分辨率",
   "compatibility.tool": "兼容性工具",
   "compatibility.fexPreset": "FEX 预设",
-  "compatibility.turnipStable": "稳定版",
+  "compatibility.turnipStable": "Armada 稳定版",
   "compatibility.turnipBuiltinNote": "ARM64 和 x86 兼容性工具",
   "compatibility.turnipUserNote": "仅 ARM64 兼容性工具",
   "common.advanced": "高级设置",

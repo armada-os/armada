@@ -286,6 +286,21 @@
       }
     },
     {
+      "id": "armada-turnip",
+      "name": "Armada Experimental Turnip",
+      "summary": "Turnip from Mesa main with Armada's experimental patches",
+      "category": "turnip",
+      "icon": "",
+      "install": {
+        "type": "turnip",
+        "releases": "https://api.github.com/repos/armada-os/armada-turnip/releases/latest",
+        "asset": "^armada-turnip\\.zip$",
+        "checksum": "^armada-turnip\\.zip\\.sha256$",
+        "path": "armada-turnip",
+        "version": "^v(.+)$"
+      }
+    },
+    {
       "id": "droiddeck-turnip",
       "name": "DroidDeck Turnip",
       "summary": "Turnip Vulkan driver built weekly from Mesa main",
