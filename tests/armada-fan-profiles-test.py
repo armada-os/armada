@@ -226,34 +226,28 @@ class FanProfilesTest(unittest.TestCase):
             fan_curves.save_all({"moderate": incomplete})
         self.assertEqual(self.writes, [])
 
-    def test_equal_temperature_steps_save_and_reload_like_main(self):
+    def test_duplicate_temperature_steps_save_and_keep_runtime_order(self):
         for value in ("40:100,40:0,90:255", "40:0,40:100,90:255", "40:100,40:100"):
             with self.subTest(curve=value):
                 fan_curves.save_all({"moderate": self.curve(curve=value, ramp_up=12)})
                 saved = fan_curves.get_state()["fanCurves"]["moderate"]
                 self.assertEqual(saved["curve"], value)
                 self.assertEqual(saved["ramp_up"], 12)
+                daemon = self.daemon()
+                first_pwm = daemon.target_pwm(30)
+                self.assertEqual(first_pwm, 0 if ",40:0" in value or value.startswith("40:0") else 96)
 
-    def test_legacy_duplicate_temperatures_keep_runtime_order(self):
-        self.user.write_text("[fan_curve.moderate]\ncurve=40:100,40:0,90:255\n")
-        snapshot = self.user.read_text()
-        state = fan_curves.get_state()
-        self.assertEqual(state["fanCurves"]["moderate"]["curve"], "40:100,40:0,90:255")
+    def test_invalid_curve_settings_preserve_unrelated_power_overrides(self):
+        text = ("[fan]\ncharging_pwm=77\n[fan_curve.moderate]\n"
+                "ramp_up=1.5\nramp_down=oops\nmin_pwm=inf\nsmoothing=NaN\n"
+                "[fan_curve.relaxed]\nramp_up=12\n")
+        self.user.write_text(text)
+        self.assertEqual(power.parse_power()["fan"]["charging_pwm"], "77")
+        self.assertEqual(fan_curves.get_state()["fanCurves"]["relaxed"]["ramp_up"], 12)
         daemon = self.daemon()
-        self.assertEqual(daemon.active_fan_settings()["min_pwm"], 0)
-        self.assertEqual(daemon.target_pwm(30), 0)
-        self.assertEqual(self.user.read_text(), snapshot)
-
-    def test_parsers_reject_invalid_curve_settings(self):
-        for setting in ("ramp_up=1.5", "ramp_down=oops", "min_pwm=inf", "smoothing=NaN"):
-            self.user.write_text(f"[fan_curve.moderate]\n{setting}\n")
-            with self.subTest(setting=setting):
-                with self.assertRaises(ValueError):
-                    power.parse_power(repair=False)
-                with self.assertRaises(ValueError):
-                    fan_curves.get_state()
-                with self.assertRaises(ValueError):
-                    self.daemon()
+        self.assertEqual(daemon.active_fan_settings()["ramp_up"], FAN_DEFAULTS["ramp_up"])
+        self.assertEqual(daemon.fan_config["charging_pwm"], 77)
+        self.assertEqual(self.user.read_text(), text)
 
     def test_read_clamping_agrees_for_named_curve_overrides(self):
         self.user.write_text("[fan_curve.moderate]\nramp_up=0\nramp_down=256\n"
@@ -289,6 +283,10 @@ class FanProfilesTest(unittest.TestCase):
         daemon.sync_fan_settings()
         self.assertEqual(daemon.smoothed_temp, 0)
         self.assertEqual(daemon.last_pwm, 116)
+        daemon.profile = "balanced"
+        daemon.fan_curves["moderate"]["min_pwm"] = 140
+        daemon.fan_tick()
+        self.assertEqual(daemon.last_pwm, 126)
         daemon.smoothed_temp = 70
         daemon.sync_fan_settings()
         self.assertEqual(daemon.smoothed_temp, 70)

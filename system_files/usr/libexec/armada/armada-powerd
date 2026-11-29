@@ -961,12 +961,12 @@ class ArmadaPower:
                     target = self.target_pwm(int(self.smoothed_temp))
                 else:
                     target = FAN_SAFE_PWM
-                target = self.charging_floor(target)
+                target = clamp(self.charging_floor(target), settings["min_pwm"], settings["max_pwm"])
                 if target > self.last_pwm:
                     next_pwm = min(target, self.last_pwm + settings["ramp_up"])
                 else:
                     next_pwm = max(target, self.last_pwm - settings["ramp_down"])
-                self.last_pwm = clamp(next_pwm, settings["min_pwm"], settings["max_pwm"])
+                self.last_pwm = clamp(next_pwm, 0, settings["max_pwm"])
 
             write_text(self.fan_pwm, self.last_pwm)
             if self.connection:
