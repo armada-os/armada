@@ -322,12 +322,21 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   if (selectedGame?.appid && !games.some((game) => game.appid === selectedGame.appid)) games.unshift(selectedGame);
   const libraryReady = !library || library.value !== null;
   const configured = new Set(Object.keys(config.tweaks.games));
-  const matching = games.filter((game) => game.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const matchingConfigured = matching.filter((game) => configured.has(game.appid));
-  const matchingOther = matching.filter((game) => !configured.has(game.appid));
+  const search = query.trim().toLocaleLowerCase();
+  const matchesSearch = (game: GameRef) => game.name.toLocaleLowerCase().includes(search);
+  const configuredGames = games.filter((game) => configured.has(game.appid));
+  const matchingConfigured = configuredGames.filter(matchesSearch);
+  const matchingOther = search ? games.filter((game) => !configured.has(game.appid) && matchesSearch(game)) : [];
+  const configuredCount = new Intl.NumberFormat(getCurrentLocale()).format(configuredGames.length);
   const rememberListPosition = (target: string) => {
     const scroller = listRef.current && findScrollParent(listRef.current);
     listPosition.current = scroller ? { scrollTop: scroller.scrollTop, target } : null;
+  };
+  const openDefault = () => {
+    rememberListPosition("default");
+    setEditingDefault(true);
+    setConfig((current) => current ? { ...current, selectedGame: null } : current);
+    setEnterEditor(true);
   };
   const openGame = (game: GameRef, create = false) => {
     setCreationStarted(false);
@@ -422,7 +431,13 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
       } : undefined}>
       {config.game?.appid && <NoticeSection>{t("compatibility.nextLaunchNotice")}</NoticeSection>}
       {!selectedGame && !editingDefault && <div className="armada-game-library" ref={listRef}>
-        <PanelSection title={t("gameSettings.perGame")}>
+        <PanelSection title={t("gameSettings.defaults")}>
+          <SectionDescription>{t("gameSettings.defaultsDescription")}</SectionDescription>
+          <div data-game-target="default">
+            <ButtonRow layout="below" bottomSeparator="none" onClick={openDefault}>{t("gameSettings.editDefaults")}</ButtonRow>
+          </div>
+        </PanelSection>
+        <PanelSection title={t("gameSettings.perGame", { count: configuredCount })}>
           {libraryReady && <SearchEdit label={t("gameLibrary.search")} value={query} onChange={setQuery} />}
           <div data-game-target="add"><ButtonRow variant="primary" layout="below" disabled={!libraryReady} onClick={chooseGame}>{t("gameLibrary.add")}</ButtonRow></div>
           <ButtonRow layout="below" bottomSeparator="none" disabled={!!resetting || changingProfile} onClick={confirmResetAllGames}>{resetting === "all" ? t("common.resetting") : t("gameLibrary.deleteAll")}</ButtonRow>
@@ -431,10 +446,8 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
             <ButtonRow layout="below" onClick={() => { void library.refresh(); }}>{t("common.retry")}</ButtonRow>
           </>}
           {resetAllError && <SupportingText className="armada-note-error">{resetAllError}</SupportingText>}
-        </PanelSection>
-        <div className="armada-section-divider"><PanelSection title={query.trim() ? t("gameLibrary.results") : `${t("gameLibrary.configured")} (${new Intl.NumberFormat(getCurrentLocale()).format(matchingConfigured.length)})`}>
-          <div className="armada-game-list"><div data-game-target="default"><DialogButton className="armada-game-list-button" onClick={() => { rememberListPosition("default"); setEditingDefault(true); setConfig((current) => current ? { ...current, selectedGame: null } : current); setEnterEditor(true); }}>{t("common.default")}</DialogButton></div></div>
-          {!libraryReady ? library?.loading && <LoadingState compact /> : query.trim() ? <>
+          {!libraryReady ? library?.loading && <LoadingState compact /> : search ? <>
+            <Subsection title={t("gameLibrary.results")}>{null}</Subsection>
             <Subsection title={t("gameLibrary.configured")}>{matchingConfigured.length
               ? <div className="armada-game-list">{matchingConfigured.map((game) => gameRow(game))}</div>
               : <SupportingText>{t("gameLibrary.noResults")}</SupportingText>}</Subsection>
@@ -443,7 +456,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
               : <SupportingText>{t("gameLibrary.noResults")}</SupportingText>}</Subsection>
           </> : matchingConfigured.length ? <div className="armada-game-list">{matchingConfigured.map((game) => gameRow(game))}</div>
             : <SupportingText>{t("gameLibrary.empty")}</SupportingText>}
-        </PanelSection></div>
+        </PanelSection>
       </div>}
       {(editingDefault || selectedGame) && <div className="armada-game-editor-start" ref={editorRef} />}
       {(editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
@@ -479,9 +492,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           setChangingProfile={setChangingProfile}
         />
       ) : null}
-      {editingDefault && <><PanelSection title={t("gameSettings.defaults")}>
-        <SectionDescription>{t("gameSettings.defaultsDescription")}</SectionDescription>
-      </PanelSection>
+      {editingDefault && <><PanelSection title={t("gameSettings.defaults")} />
       <CompatibilitySettings
         config={config}
         setConfig={setConfig}

@@ -311,7 +311,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
       const back = allElements(tree).find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.back");
       back?.props.onClick();
       render();
-      const button = allElements(tree).find((node) => node.type === "DialogButton" && node.props.children === "common.default");
+      const button = allElements(tree).find((node) => node.type === "ButtonRow" && node.props.children === "gameSettings.editDefaults");
       button!.props.onClick();
       render();
     },
@@ -452,18 +452,19 @@ test("single-game reset cannot replay the cached native policy into the main pan
 
 test("default settings open from the game library and Back returns to the list", () => {
   const app = setup({ game: null, selectedGame: undefined }, false, true);
-  const button = app.elements().find((node) => node.type === "DialogButton" && node.props.children === "common.default");
+  const button = app.elements().find((node) => node.type === "ButtonRow" && node.props.children === "gameSettings.editDefaults");
   assert.ok(button);
   button.props.onClick();
   app.setConfig((current: any) => ({ ...current, game: games[0] }));
   app.render();
   assert.ok(app.editor(null));
+  assert.equal(app.elements().some((node) => node.props.children === "gameSettings.defaultsDescription"), false);
   assert.equal(app.elements().some((node) => node.props.game?.appid === "1" && "saveTweaksNow" in node.props), false);
   const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
   assert.ok(scope);
   scope.props.onCancelButton({ preventDefault() {}, stopPropagation() {} });
   app.render();
-  assert.ok(app.elements().some((node) => node.type === "DialogButton" && node.props.children === "common.default"));
+  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameSettings.editDefaults"));
 });
 
 test("the launch notice follows the running game, not the selected game", () => {
@@ -509,7 +510,7 @@ test("search shows an empty message for each game group", () => {
   search.props.onChange("no matching game");
   app.render();
   assert.equal(app.elements().filter((node) => node.type === "SupportingText" && node.props.children === "gameLibrary.noResults").length, 2);
-  assert.ok(app.elements().some((node) => node.type === "DialogButton" && node.props.children === "common.default"));
+  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameSettings.editDefaults"));
 });
 
 test("the add-game picker confirms before creating a profile", () => {
@@ -875,7 +876,7 @@ test("explicit per-game settings stay separate from later defaults and a cleared
   app.render();
   assert.equal(app.config.selectedGame, null);
   assert.equal(app.config.game.appid, "1");
-  assert.ok(app.elements().some((node) => node.props.children === "common.default"));
+  assert.ok(app.elements().some((node) => node.props.children === "gameSettings.editDefaults"));
 });
 
 test("inherited FEX and environment settings follow defaults without deleting unrelated overrides", () => {
