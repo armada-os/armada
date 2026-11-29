@@ -21,7 +21,7 @@
 # TARGET is an image reference or, as with armada-rebase, a shorthand:
 #   testing, beta, <tag>     ghcr.io/armada-os/armada:<tag>
 #   user:branch              ghcr.io/user/armada:branch
-#   pr/958, PR URL           the PR's CI build (needs gh signed in)
+#   pr-958                   ghcr.io/armada-os/armada-pr:pr-958
 # A target already downloaded is reused until pulled again.
 #
 # Env: ARMADA_DEV_IMAGE (default localhost/armada:dev, the image just build makes),
@@ -33,8 +33,6 @@ image="${ARMADA_DEV_IMAGE:-localhost/armada:dev}"
 size="${ARMADA_DEV_SIZE:-1920x1080}"
 desktop_size="${ARMADA_DEV_DESKTOP_SIZE:-1280x720}"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/armada-dev"
-cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/armada-dev"
-pr_repo=armada-os/armada
 name=armada-dev
 home_vol=armada-dev-home
 fresh_home=0
@@ -62,59 +60,19 @@ down() { podman rm -f -t 10 "$name" >/dev/null 2>&1 || true; }
 
 # Sets image from TARGET; fetch=1 refreshes it, otherwise a local copy is reused.
 resolve() {
-    local t=$1 fetch=$2 pr="" owner
+    local t=$1 fetch=$2 owner
     case "$t" in
-        pr/*) pr=${t#pr/} ;;
-        https://github.com/*/*/pull/*)
-            pr_repo=$(cut -d/ -f4,5 <<<"$t")
-            pr=$(cut -d/ -f7 <<<"$t") ;;
+        pr-*)
+            [[ "$t" =~ ^pr-[1-9][0-9]*$ ]] || die "not a pull request: $t"
+            image="ghcr.io/armada-os/armada-pr:$t" ;;
         */*) image=$t ;;
         *:*) owner=${t%%:*}; image="ghcr.io/${owner,,}/armada:${t#*:}" ;;
         *) image="ghcr.io/armada-os/armada:$t" ;;
     esac
-    if [ -n "$pr" ]; then
-        [[ "$pr" =~ ^[0-9]+$ ]] || die "not a pull request: $t"
-        fetch_pr "$pr" "$fetch"
-    elif [[ "$image" == localhost/* ]]; then
+    if [[ "$image" == localhost/* ]]; then
         podman image exists "$image" || die "$image does not exist; build it first (just build)"
     elif [ "$fetch" = 1 ] || ! podman image exists "$image"; then
         podman pull "$image"
-    fi
-}
-
-# PR images are 7-day pr.yml artifacts, not on ghcr; the loaded run is recorded.
-fetch_pr() {
-    local pr=$1 fetch=$2 sha run record out loaded old
-    image="localhost/armada:pr-$pr"
-    if [ "$fetch" = 0 ] && podman image exists "$image"; then
-        return 0
-    fi
-    command -v gh >/dev/null || die "PR builds are downloaded with the GitHub CLI (gh)"
-    sha=$(gh pr view "$pr" -R "$pr_repo" --json headRefOid --jq .headRefOid) ||
-        die "could not look up PR $pr in $pr_repo; is gh signed in (gh auth login)?"
-    run=$(gh run list -R "$pr_repo" -w pr.yml -c "$sha" -L 1 --json databaseId --jq '.[0].databaseId // empty')
-    [ -n "$run" ] || die "PR $pr has no CI run for its head commit ${sha:0:12}"
-    record="$cache_dir/pr-$pr.run"
-    if podman image exists "$image" && [ "$(cat "$record" 2>/dev/null)" = "$run" ]; then
-        echo "==> Already have PR $pr's build of ${sha:0:12}"
-        return 0
-    fi
-    pr_dir="$cache_dir/pr-$pr"
-    rm -rf "$pr_dir"
-    trap 'rm -rf "$pr_dir"' EXIT
-    echo "==> Downloading PR $pr's build of ${sha:0:12} (several GB)"
-    gh run download "$run" -R "$pr_repo" -n "armada-container-pr$pr" -D "$pr_dir" ||
-        die "run $run has no container build yet; it may still be running"
-    echo "==> Loading it"
-    out=$(podman load -i "$pr_dir"/*.tar 2>&1) || { echo "$out" >&2; die "podman load failed"; }
-    loaded=$(sed -n 's/^Loaded image[^:]*: //p' <<<"$out" | tail -1)
-    [ -n "$loaded" ] || die "podman load found no image in the artifact"
-    old=$(podman image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)
-    podman tag "$loaded" "$image"
-    echo "$run" > "$record"
-    rm -rf "$pr_dir"
-    if [ -n "$old" ] && [ "$old" != "$(podman image inspect -f '{{.Id}}' "$image")" ]; then
-        podman rmi "$old" >/dev/null 2>&1 || true
     fi
 }
 
@@ -122,7 +80,6 @@ case "$cmd" in
     down) down; exit 0 ;;
     pull)
         [ "$#" -eq 1 ] || usage
-        mkdir -p "$cache_dir"
         resolve "$1" 1
         echo "==> $image is ready; boot it with: just run --image $1"
         exit 0 ;;
@@ -169,7 +126,6 @@ EOF
 
 up() {
     preflight
-    mkdir -p "$cache_dir"
     resolve "$image" 0
     local id
     id=$(podman image inspect -f '{{.Id}}' "$image" | cut -c1-12)

@@ -316,7 +316,7 @@ _changed-packages:
 sync:
     @tools/dev-container.sh sync
 
-# Download or refresh an image for run --image: testing, user:branch, pr/<number>, or a reference
+# Download or refresh an image for run --image: testing, user:branch, pr-<number>, or a reference
 [group('Container')]
 [positional-arguments]
 pull target:
