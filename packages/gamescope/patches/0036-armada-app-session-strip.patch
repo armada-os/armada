@@ -1,0 +1,640 @@
+diff --git a/src/ArmadaSessionStrip.hpp b/src/ArmadaSessionStrip.hpp
+new file mode 100644
+index 0000000..f8afd49
+--- /dev/null
++++ b/src/ArmadaSessionStrip.hpp
+@@ -0,0 +1,59 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++struct ArmadaSurfaceSize
++{
++	uint32_t width = 0;
++	uint32_t height = 0;
++
++	bool operator==( const ArmadaSurfaceSize & ) const = default;
++};
++
++struct ArmadaTouchTarget
++{
++	uint32_t windowId = 0;
++	ArmadaSurfaceSize surface;
++	double x = 0.0, y = 0.0, width = 0.0, height = 0.0;
++
++	bool Contains( double px, double py ) const
++	{
++		return windowId && px >= x && py >= y && px < x + width && py < y + height;
++	}
++};
++
++struct ArmadaTouchFrame
++{
++	uint32_t selectedWindow = 0;
++	ArmadaSurfaceSize output;
++	uint32_t contentHeight = 0;
++	ArmadaTouchTarget app, bar;
++};
++
++inline uint32_t ArmadaContentHeight( uint32_t height, uint32_t reservedBottom )
++{
++	return height ? height - std::min( reservedBottom, height - 1 ) : 0;
++}
++
++inline ArmadaTouchTarget ArmadaFitApp( uint32_t id, ArmadaSurfaceSize surface, const ArmadaTouchFrame &frame )
++{
++	if ( !surface.width || !surface.height || !frame.output.width || !frame.contentHeight )
++		return {};
++
++	const double scale = std::min( { 1.0, double( frame.output.width ) / surface.width,
++										 double( frame.contentHeight ) / surface.height } );
++	const double width = std::min( surface.width * scale, double( frame.output.width ) );
++	const double height = std::min( surface.height * scale, double( frame.contentHeight ) );
++	return { id, surface, ( frame.output.width - width ) / 2.0, ( frame.contentHeight - height ) / 2.0, width, height };
++}
++
++inline ArmadaTouchTarget ArmadaPlaceBar( uint32_t id, ArmadaSurfaceSize surface, ArmadaSurfaceSize desired, const ArmadaTouchFrame &frame )
++{
++	const uint32_t width = std::min( desired.width, frame.output.width );
++	const uint32_t height = std::min( desired.height, frame.output.height - frame.contentHeight );
++	if ( !width || !height || !surface.width || !surface.height )
++		return {};
++
++	return { id, surface, double( frame.output.width - width ), double( frame.output.height - height ), double( width ), double( height ) };
++}
+diff --git a/src/commit.h b/src/commit.h
+index be9c05a..02ebf3a 100644
+--- a/src/commit.h
++++ b/src/commit.h
+@@ -42,4 +42,5 @@ struct commit_t final : public gamescope::RcObject, public gamescope::IWaitable,
+ 
+ 	struct wlr_buffer *buf = nullptr;
++	ArmadaSurfaceSize surfaceSize, armadaBarSize;
+ 	gamescope::Rc<CVulkanTexture> vulkanTex;
+ 	std::optional<UpscaledTexture_t> upscaledTexture;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 409dd6e..ac85fc9 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2414,5 +2414,6 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
+ }
+ 
+-void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, struct FrameInfo_t *frameInfo)
++void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, struct FrameInfo_t *frameInfo,
++						const ArmadaTouchTarget *armadaApp)
+ {
+ 	if ( m_imageEmpty || wlserver.bCursorHidden )
+@@ -2451,22 +2452,27 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 	int cursorOffsetX, cursorOffsetY;
+ 
+-	calc_scale_factor(frameInfo->eUpscaleScaler, currentScaleRatio_x, currentScaleRatio_y, sourceWidth, sourceHeight);
+-
+-	cursorOffsetX = (currentOutputWidth - sourceWidth * currentScaleRatio_x) / 2.0f;
+-	cursorOffsetY = (currentOutputHeight - sourceHeight * currentScaleRatio_y) / 2.0f;
++	if ( armadaApp )
++	{
++		scaledX = armadaApp->x + winX * armadaApp->width / armadaApp->surface.width;
++		scaledY = armadaApp->y + winY * armadaApp->height / armadaApp->surface.height;
++	}
++	else
++	{
++		calc_scale_factor(frameInfo->eUpscaleScaler, currentScaleRatio_x, currentScaleRatio_y, sourceWidth, sourceHeight);
++		cursorOffsetX = (currentOutputWidth - sourceWidth * currentScaleRatio_x) / 2.0f;
++		cursorOffsetY = (currentOutputHeight - sourceHeight * currentScaleRatio_y) / 2.0f;
+ 
+-	// Actual point on scaled screen where the cursor hotspot should be.
+-	// Compositing ignores the focused window's X11 origin, so the cursor
+-	// must also ignore it to stay consistent with the composited output.
+-	bool isFocusWindow = (window == m_ctx->focus.focusWindow);
+-	int32_t winOriginX = isFocusWindow ? 0 : window->GetGeometry().nX;
+-	int32_t winOriginY = isFocusWindow ? 0 : window->GetGeometry().nY;
+-	scaledX = (winX - winOriginX) * currentScaleRatio_x + cursorOffsetX;
+-	scaledY = (winY - winOriginY) * currentScaleRatio_y + cursorOffsetY;
++		// Compositing ignores the focused window's X11 origin.
++		bool isFocusWindow = (window == m_ctx->focus.focusWindow);
++		int32_t winOriginX = isFocusWindow ? 0 : window->GetGeometry().nX;
++		int32_t winOriginY = isFocusWindow ? 0 : window->GetGeometry().nY;
++		scaledX = (winX - winOriginX) * currentScaleRatio_x + cursorOffsetX;
++		scaledY = (winY - winOriginY) * currentScaleRatio_y + cursorOffsetY;
+ 
+-	if ( zoomScaleRatio != 1.0 )
+-	{
+-		scaledX += ((sourceWidth / 2) - winX) * currentScaleRatio_x;
+-		scaledY += ((sourceHeight / 2) - winY) * currentScaleRatio_y;
++		if ( zoomScaleRatio != 1.0 )
++		{
++			scaledX += ((sourceWidth / 2) - winX) * currentScaleRatio_x;
++			scaledY += ((sourceHeight / 2) - winY) * currentScaleRatio_y;
++		}
+ 	}
+ 
+@@ -2615,5 +2621,6 @@ gamescope::ConVar<bool> cv_paint_debug_pause_base_plane( "paint_debug_pause_base
+ static FrameInfo_t::Layer_t *
+ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win_t *w, steamcompmgr_win_t *scaleW, struct FrameInfo_t *frameInfo,
+-			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr )
++			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr,
++			  const ArmadaTouchTarget *armadaTarget = nullptr )
+ 
+ {
+@@ -2647,5 +2654,11 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	layer->filter = ( flags & PaintWindowFlag::NoFilter ) ? GamescopeUpscaleFilter::LINEAR : frameInfo->eUpscaleFilter;
+ 
+-	layer->tex = lastCommit->GetTexture( layer->filter, frameInfo->eUpscaleScaler, layer->colorspace );
++	if ( armadaTarget )
++	{
++		layer->tex = lastCommit->vulkanTex;
++		layer->colorspace = lastCommit->colorspace();
++	}
++	else
++		layer->tex = lastCommit->GetTexture( layer->filter, frameInfo->eUpscaleScaler, layer->colorspace );
+ 
+ 	if ( flags & PaintWindowFlag::NoScale )
+@@ -2710,5 +2723,5 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	// window's own transform comes from the commit dimensions rather than those.
+ 	int baseXOffset = 0, baseYOffset = 0;
+-	if (baseWidth != (int32_t)currentOutputWidth || baseHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f)
++	if ( !armadaTarget && ( baseWidth != (int32_t)currentOutputWidth || baseHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f ) )
+ 	{
+ 		calc_scale_factor(frameInfo->eUpscaleScaler, baseScaleRatio_x, baseScaleRatio_y, baseWidth, baseHeight);
+@@ -2730,5 +2743,5 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	}
+ 
+-	if (sourceWidth != (int32_t)currentOutputWidth || sourceHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f)
++	if ( !armadaTarget && ( sourceWidth != (int32_t)currentOutputWidth || sourceHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f ) )
+ 	{
+ 		calc_scale_factor(frameInfo->eUpscaleScaler, currentScaleRatio_x, currentScaleRatio_y, sourceWidth, sourceHeight);
+@@ -2761,6 +2774,23 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	layer->offset.y = -drawYOffset;
+ 
+-	frameInfo->focusedWindowScale = { 1.0f / baseScaleRatio_x, 1.0f / baseScaleRatio_y };
+-	frameInfo->focusedWindowOffset = { float( -baseXOffset ), float( -baseYOffset ) };
++	if ( armadaTarget )
++	{
++		currentScaleRatio_x = armadaTarget->width / layer->tex->width();
++		currentScaleRatio_y = armadaTarget->height / layer->tex->height();
++		layer->scale = { 1.0f / currentScaleRatio_x, 1.0f / currentScaleRatio_y };
++		layer->offset = { float( -armadaTarget->x ), float( -armadaTarget->y ) };
++
++		if ( !w->isArmadaSessionBar )
++		{
++			frameInfo->focusedWindowScale = { float( armadaTarget->surface.width / armadaTarget->width ),
++											 float( armadaTarget->surface.height / armadaTarget->height ) };
++			frameInfo->focusedWindowOffset = layer->offset;
++		}
++	}
++	else
++	{
++		frameInfo->focusedWindowScale = { 1.0f / baseScaleRatio_x, 1.0f / baseScaleRatio_y };
++		frameInfo->focusedWindowOffset = { float( -baseXOffset ), float( -baseYOffset ) };
++	}
+ 
+ 	layer->blackBorder = flags & PaintWindowFlag::DrawBorders;
+@@ -2806,5 +2836,6 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ static void
+ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *scaleW, struct FrameInfo_t *frameInfo,
+-			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr )
++			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr,
++			  ArmadaTouchFrame *armadaFrame = nullptr )
+ {
+ 	gamescope::Rc<commit_t> lastCommit;
+@@ -2818,5 +2849,5 @@ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *
+ 			// If we're the base plane and have no valid contents
+ 			// pick up that buffer we've been holding onto if we have one.
+-			if ( pFocus->HeldCommits[ HELD_COMMIT_BASE ] != nullptr )
++			if ( !armadaFrame && pFocus->HeldCommits[ HELD_COMMIT_BASE ] != nullptr )
+ 			{
+ 				paint_cached_base_layer( pFocus->HeldCommits[ HELD_COMMIT_BASE ], pFocus->CachedPlanes[ HELD_COMMIT_BASE ], frameInfo, flOpacityScale, true );
+@@ -2834,5 +2865,17 @@ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *
+ 	}
+ 
+-	FrameInfo_t::Layer_t *layer = paint_window_commit( lastCommit, w, scaleW, frameInfo, cursor, flags, flOpacityScale, fit );
++	ArmadaTouchTarget armadaApp;
++	if ( armadaFrame )
++	{
++		if ( !lastCommit )
++			return;
++		armadaApp = ArmadaFitApp( w->xdg().id, lastCommit->surfaceSize, *armadaFrame );
++		if ( !armadaApp.windowId )
++			return;
++	}
++	FrameInfo_t::Layer_t *layer = paint_window_commit( lastCommit, w, scaleW, frameInfo, cursor, flags, flOpacityScale, fit,
++		armadaFrame ? &armadaApp : nullptr );
++	if ( layer && armadaFrame )
++		armadaFrame->app = armadaApp;
+ 
+ 	if ( layer && ( flags & PaintWindowFlag::BasePlane ) )
+@@ -3201,4 +3244,17 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 	fit = override;
+ 
++	ArmadaTouchFrame armadaFrame;
++	const uint32_t reservedBottom = wlserver_armada_reserved_bottom();
++	const uint32_t selectedWindow = wlserver_armada_selected_window();
++	const bool armadaApp = reservedBottom && w && w->type == steamcompmgr_win_type_t::XDG && w->xdg().id == selectedWindow;
++	if ( armadaApp )
++	{
++		armadaFrame.selectedWindow = selectedWindow;
++		armadaFrame.output = { currentOutputWidth, currentOutputHeight };
++		armadaFrame.contentHeight = ArmadaContentHeight( currentOutputHeight, reservedBottom );
++		// The previous full-size base plane can't fade behind the strip.
++		fadingOut = false;
++	}
++
+ 	if (++frameCounter == 300)
+ 	{
+@@ -3299,12 +3355,15 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 						}
+ 					}
+-					// Just draw focused window as normal, be it Steam or the game
+-					paint_window(pFocus, w, w, &frameInfo, pFocus->cursor, PaintWindowFlag::BasePlane | PaintWindowFlag::DrawBorders, 1.0f, fit);
+-
+-					bool needsScaling = frameInfo.layers.get( 0 ).scale.x < 0.999f && frameInfo.layers.get( 0 ).scale.y < 0.999f;
+-					GamescopeUpscaleFilter eLayer0Filter = ResolveUpscaleFilter( frameInfo.eUpscaleFilter, frameInfo.layers.get( 0 ).colorspace, frameInfo.layers.get( 0 ).isYcbcr() );
+-					frameInfo.useFSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::FSR && needsScaling;
+-					frameInfo.useNISLayer0 = eLayer0Filter == GamescopeUpscaleFilter::NIS && needsScaling;
+-					frameInfo.useSGSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::SGSR && needsScaling;
++					paint_window(pFocus, w, w, &frameInfo, pFocus->cursor, PaintWindowFlag::BasePlane | PaintWindowFlag::DrawBorders, 1.0f, fit,
++						armadaApp ? &armadaFrame : nullptr);
++
++					if ( frameInfo.layers.count() )
++					{
++						bool needsScaling = frameInfo.layers.get( 0 ).scale.x < 0.999f && frameInfo.layers.get( 0 ).scale.y < 0.999f;
++						GamescopeUpscaleFilter eLayer0Filter = ResolveUpscaleFilter( frameInfo.eUpscaleFilter, frameInfo.layers.get( 0 ).colorspace, frameInfo.layers.get( 0 ).isYcbcr() );
++						frameInfo.useFSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::FSR && needsScaling;
++						frameInfo.useNISLayer0 = eLayer0Filter == GamescopeUpscaleFilter::NIS && needsScaling;
++						frameInfo.useSGSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::SGSR && needsScaling;
++					}
+ 				}
+ 				if ( pFocus == GetCurrentMouseFocus() )
+@@ -3336,5 +3395,5 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 	// cannot push out the Steam overlay or the cursor. The mura plane is not reserved and yields
+ 	// when the frame is full.
+-	int nReservedLayers = 1; // cursor
++	int nReservedLayers = 1 + ( armadaApp ? 1 : 0 ); // cursor and session bar
+ 	if ( externalOverlay && externalOverlay->opacity && cv_paint_external_overlay_plane )
+ 		nReservedLayers++;
+@@ -3438,4 +3497,30 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 	}
+ 
++	if ( armadaFrame.app.windowId )
++	{
++		for ( const auto &bar : g_steamcompmgr_xdg_wins )
++		{
++			if ( !bar->xdg().surface.mapped || !bar->isArmadaSessionBar )
++				continue;
++
++			gamescope::Rc<commit_t> commit;
++			get_window_last_done_commit( bar.get(), commit );
++			if ( !commit )
++				continue;
++
++			const auto target = ArmadaPlaceBar( bar->xdg().id, commit->surfaceSize, commit->armadaBarSize, armadaFrame );
++			if ( !target.windowId )
++				continue;
++
++			if ( auto *layer = paint_window_commit( commit, bar.get(), bar.get(), &frameInfo, nullptr,
++					 PaintWindowFlag::NoScale | PaintWindowFlag::NoFilter, 1.0f, nullptr, &target ) )
++			{
++				layer->zpos = g_zposOverlay;
++				armadaFrame.bar = target;
++			}
++			break;
++		}
++	}
++
+ 	if (input)
+ 	{
+@@ -3448,6 +3533,6 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 	if (input && ShouldDrawCursor() && cv_paint_cursor_plane) {
+ 		pFocus->cursor->paint(
+-			input, w == input ? fit : nullptr,
+-			&frameInfo);
++			input, w == input ? fit : nullptr, &frameInfo,
++			w == input && armadaFrame.app.windowId ? &armadaFrame.app : nullptr);
+ 	}
+ 
+@@ -3593,4 +3678,11 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 	}
+ 
++	static bool s_bPublishedArmadaFrame = false;
++	if ( pFocus == GetCurrentMouseFocus() && ( armadaApp || s_bPublishedArmadaFrame ) )
++	{
++		wlserver_armada_set_touch_frame( armadaFrame );
++		s_bPublishedArmadaFrame = armadaApp;
++	}
++
+ 	// A torn frame can be replaced before the next vblank pass reports it.
+ 	commit_t *pTornCommit = async && pConnector ? pFocus->HeldCommits[ HELD_COMMIT_BASE ].get() : nullptr;
+@@ -5175,5 +5267,5 @@ steamcompmgr_xdg_determine_and_apply_focus( const std::vector< steamcompmgr_win_
+ 			g_steamcompmgr_xdg_focus.overlayWindow = window.get();
+ 
+-		if (window->isExternalOverlay)
++		if ( window->xdg().surface.mapped && !window->isArmadaSessionBar && window->isExternalOverlay )
+ 			g_steamcompmgr_xdg_focus.externalOverlayWindow = window.get();
+ 	}
+@@ -8149,4 +8241,6 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+ 
+ 	// Window just got a new available commit, determine if that's worth a repaint
++	if ( w->isArmadaSessionBar && wlserver_armada_reserved_bottom() )
++		hasRepaint = true;
+ 
+ 	// If this is a forwarded vr plane, repaint
+@@ -8666,5 +8760,6 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 	for ( const auto& existing_commit : w->commit_queue )
+ 	{
+-		if (existing_commit->buf == buf)
++		if ( existing_commit->buf == buf && existing_commit->surfaceSize == reslistentry.surfaceSize &&
++			 existing_commit->armadaBarSize == reslistentry.armadaBarSize )
+ 			already_exists = true;
+ 	}
+@@ -8701,4 +8796,6 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 	}
+ 
++	newCommit->surfaceSize = reslistentry.surfaceSize;
++	newCommit->armadaBarSize = reslistentry.armadaBarSize;
+ 	newCommit->bOverrideContent = reslistentry.surf == w->override_surface();
+ 	newCommit->pAcquirePoint = reslistentry.pAcquirePoint;
+@@ -9647,4 +9744,22 @@ void steamcompmgr_check_xdg(bool vblank, uint64_t vblank_idx)
+ 	}
+ 
++	static uint32_t s_configuredArmadaApp = 0;
++	static ArmadaSurfaceSize s_configuredArmadaSize;
++	const uint32_t reserved = wlserver_armada_reserved_bottom();
++	const uint32_t selected = wlserver_armada_selected_window();
++	const ArmadaSurfaceSize size = selected
++		? ArmadaSurfaceSize{ currentOutputWidth, ArmadaContentHeight( currentOutputHeight, reserved ) } : ArmadaSurfaceSize{};
++	if ( selected != s_configuredArmadaApp || size != s_configuredArmadaSize )
++	{
++		wlserver_lock();
++		const uint32_t currentReserved = wlserver_armada_reserved_bottom();
++		s_configuredArmadaApp = wlserver_armada_selected_window();
++		s_configuredArmadaSize = s_configuredArmadaApp
++			? ArmadaSurfaceSize{ currentOutputWidth, ArmadaContentHeight( currentOutputHeight, currentReserved ) } : ArmadaSurfaceSize{};
++		wlserver_armada_configure_app( s_configuredArmadaApp, s_configuredArmadaSize.width, s_configuredArmadaSize.height );
++		wlserver_unlock();
++		hasRepaint = true;
++	}
++
+ 	handle_done_commits_xdg( vblank, vblank_idx );
+ 
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index c1d1ab0..b31cddd 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -70,5 +70,6 @@ public:
+ 	int y() const;
+ 
+-	void paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, FrameInfo_t *frameInfo);
++	void paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, FrameInfo_t *frameInfo,
++		   const ArmadaTouchTarget *armadaApp = nullptr);
+ 	void setDirty();
+ 
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 9951393..28b46a8 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -10,4 +10,5 @@
+ #include "Timeline.h"
+ #include "gamescope-control-protocol.h"
++#include "ArmadaSessionStrip.hpp"
+ 
+ struct commit_t;
+@@ -57,5 +58,4 @@ struct wlserver_xdg_surface_info
+ 	struct wlr_layer_surface_v1 *layer_surface = nullptr;
+ 	steamcompmgr_win_t *win = nullptr;
+-	bool bDoneConfigure = false;
+ 
+ 	std::atomic<bool> mapped = { false };
+@@ -128,4 +128,5 @@ struct steamcompmgr_win_t {
+ 	bool isOverlay = false;
+ 	bool isExternalOverlay = false;
++	bool isArmadaSessionBar = false;
+ 	// mangoapp keeps the property but zeroes it while hidden.
+ 	bool bHasExternalOverlayProp = false;
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 731b17e..1eb7d9b 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -131,4 +131,37 @@ extern std::atomic<bool> hasRepaint;
+ extern std::atomic<bool> hasCursorRepaint;
+ 
++static steamcompmgr_win_t *wlserver_armada_find_window( uint32_t id )
++{
++	assert( wlserver_is_lock_held() );
++	if ( id )
++	{
++		for ( const auto &window : wlserver.xdg_wins )
++			if ( window->xdg().id == id && window->xdg().surface.mapped )
++				return window.get();
++	}
++	return nullptr;
++}
++
++static void wlserver_armada_set_app_size( uint32_t id, uint32_t width, uint32_t height )
++{
++	auto *w = wlserver_armada_find_window( id );
++	auto *xdg = w ? w->xdg().surface.xdg_surface : nullptr;
++	if ( !xdg || !xdg->initialized || xdg->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL )
++		return;
++
++	wlr_xdg_toplevel_set_maximized( xdg->toplevel, width && height );
++	wlr_xdg_toplevel_set_size( xdg->toplevel, width, height );
++}
++
++void wlserver_armada_configure_app( uint32_t window, uint32_t width, uint32_t height )
++{
++	assert( wlserver_is_lock_held() );
++	static uint32_t configuredWindow = 0;
++	if ( configuredWindow != window )
++		wlserver_armada_set_app_size( configuredWindow, 0, 0 );
++	wlserver_armada_set_app_size( window, width, height );
++	configuredWindow = window;
++}
++
+ std::vector<ResListEntry_t>& gamescope_xwayland_server_t::retrieve_commits()
+ {
+@@ -188,4 +221,13 @@ ResListEntry_t PrepareCommit( struct wlr_surface *surf, struct wlr_buffer *buf )
+ 		std::move( pReleasePoint ),
+ 	};
++	if ( auto *xdg = wl_surf->xdg_surface )
++	{
++		newEntry.surfaceSize = { uint32_t( std::max( surf->current.width, 0 ) ), uint32_t( std::max( surf->current.height, 0 ) ) };
++		if ( xdg->layer_surface && xdg->win->isArmadaSessionBar )
++		{
++			const auto &state = xdg->layer_surface->current;
++			newEntry.armadaBarSize = { state.desired_width, state.desired_height };
++		}
++	}
+ 	newEntry.damageExtents = *pixman_region32_extents( &surf->buffer_damage );
+ 	if ( wl_surf->x11_surface && wl_surf->x11_surface->override_surface && wl_surf->x11_surface->override_surface != surf )
+@@ -241,13 +283,13 @@ void xwayland_surface_commit(struct wlr_surface *wlr_surface) {
+ 	if ( wlserver_xdg_surface_info )
+ 	{
+-		if ( !wlserver_xdg_surface_info->bDoneConfigure )
+-		{
+-			if ( wlserver_xdg_surface_info->xdg_surface )
+-				wlr_xdg_surface_schedule_configure( wlserver_xdg_surface_info->xdg_surface );
++		if ( auto *xdg = wlserver_xdg_surface_info->xdg_surface; xdg && xdg->initial_commit )
++			wlr_xdg_surface_schedule_configure( xdg );
+ 
+-			if ( wlserver_xdg_surface_info->layer_surface )
+-				wlr_layer_surface_v1_configure( wlserver_xdg_surface_info->layer_surface, g_nNestedWidth, g_nNestedHeight );
+-
+-			wlserver_xdg_surface_info->bDoneConfigure = true;
++		if ( auto *layer = wlserver_xdg_surface_info->layer_surface; layer && layer->initial_commit )
++		{
++			if ( wlserver_xdg_surface_info->win->isArmadaSessionBar )
++				wlr_layer_surface_v1_configure( layer, layer->current.desired_width, layer->current.desired_height );
++			else
++				wlr_layer_surface_v1_configure( layer, g_nNestedWidth, g_nNestedHeight );
+ 		}
+ 	}
+@@ -2704,4 +2746,6 @@ void layer_shell_surface_new(struct wl_listener *listener, void *data)
+ 
+ 	surface_info->win->isExternalOverlay = true;
++	surface_info->win->isArmadaSessionBar = wlserver_armada_session_enabled() &&
++		strcmp( layer_surface->_namespace, "armada-session-bar" ) == 0;
+ }
+ 
+@@ -3155,5 +3199,5 @@ void wlserver_keyboardfocus( struct wlr_surface *surface, bool bConstrain )
+ 			if ( wl_surf && wl_surf->xdg_surface ) {
+ 				auto old_xdg = wlr_xdg_surface_try_from_wlr_surface( wlserver.kb_focus_surface );
+-				if ( old_xdg && old_xdg->toplevel )
++				if ( old_xdg && old_xdg->initialized && old_xdg->toplevel )
+ 					wlr_xdg_toplevel_set_activated( old_xdg->toplevel, false );
+ 			}
+@@ -3164,5 +3208,5 @@ void wlserver_keyboardfocus( struct wlr_surface *surface, bool bConstrain )
+ 			if ( wl_surf && wl_surf->xdg_surface ) {
+ 				auto new_xdg = wlr_xdg_surface_try_from_wlr_surface( surface );
+-				if ( new_xdg && new_xdg->toplevel )
++				if ( new_xdg && new_xdg->initialized && new_xdg->toplevel )
+ 					wlr_xdg_toplevel_set_activated( new_xdg->toplevel, true );
+ 			}
+@@ -3955,8 +3999,81 @@ uint32_t previous_tx = 0;
+ uint32_t previous_ty = 0;
+ 
++// The Wayland lock protects the published frame and these per-contact grabs.
++static ArmadaTouchFrame s_armadaTouchFrame;
++struct ArmadaTouchContact
++{
++	ArmadaSurfaceSize output;
++	ArmadaTouchTarget target;
++};
++static std::unordered_map<int, ArmadaTouchContact> s_armadaTouches;
++
++void wlserver_armada_set_touch_frame( const ArmadaTouchFrame &frame )
++{
++	wlserver_lock();
++	s_armadaTouchFrame = frame;
++	wlserver_unlock( false );
++}
++
++static bool wlserver_armada_touchdown( double x, double y, int touchId, uint32_t time, gamescope::IBackendConnector *connector )
++{
++	s_armadaTouches.erase( touchId );
++	const uint32_t reserved = wlserver_armada_reserved_bottom();
++	if ( !reserved )
++		return false;
++
++	if ( connector )
++		apply_touchscreen_orientation( connector->GetCurrentOrientation(), &x, &y );
++
++	const auto &frame = s_armadaTouchFrame;
++	const bool presented = frame.selectedWindow && frame.selectedWindow == wlserver_armada_selected_window();
++	const auto output = presented ? frame.output : ArmadaSurfaceSize{ uint32_t( g_nOutputWidth ), uint32_t( g_nOutputHeight ) };
++	const uint32_t contentHeight = presented ? frame.contentHeight : ArmadaContentHeight( output.height, reserved );
++	x *= output.width;
++	y *= output.height;
++	const bool inStrip = y >= contentHeight;
++
++	// Keep ordinary input above the strip until the selected app has a frame.
++	if ( !inStrip && ( !presented || !frame.app.windowId ) )
++		return false;
++
++	auto &contact = s_armadaTouches[touchId];
++	const auto &target = inStrip ? frame.bar : frame.app;
++	if ( !presented || !target.Contains( x, y ) || GetBackend()->GetTouchClickMode() == gamescope::TouchClickModes::Disabled )
++		return true;
++
++	auto *window = wlserver_armada_find_window( target.windowId );
++	auto *surface = window ? window->main_surface() : nullptr;
++	const double sx = ( x - target.x ) * target.surface.width / target.width;
++	const double sy = ( y - target.y ) * target.surface.height / target.height;
++	if ( surface && wlr_surface_point_accepts_input( surface, sx, sy ) &&
++		 wlr_seat_touch_notify_down( wlserver.wlr.seat, surface, time, touchId, sx, sy ) )
++	{
++		contact = { output, target };
++		wlr_seat_touch_notify_frame( wlserver.wlr.seat );
++	}
++	return true;
++}
++
+ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool bAlwaysWarpCursor, gamescope::IBackendConnector* connector )
+ {
+ 	assert( wlserver_is_lock_held() );
+ 
++	if ( auto it = s_armadaTouches.find( touch_id ); it != s_armadaTouches.end() )
++	{
++		const auto &[output, target] = it->second;
++		if ( target.windowId )
++		{
++			if ( connector )
++				apply_touchscreen_orientation( connector->GetCurrentOrientation(), &x, &y );
++
++			const double sx = ( x * output.width - target.x ) * target.surface.width / target.width;
++			const double sy = ( y * output.height - target.y ) * target.surface.height / target.height;
++			wlr_seat_touch_notify_motion( wlserver.wlr.seat, time, touch_id, sx, sy );
++			wlr_seat_touch_notify_frame( wlserver.wlr.seat );
++		}
++		bump_input_counter();
++		return;
++	}
++
+ 	if ( wlserver.mouse_focus_surface != NULL )
+ 	{
+@@ -4074,4 +4191,10 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+ 	assert( wlserver_is_lock_held() );
+ 
++	if ( wlserver_armada_touchdown( x, y, touch_id, time, connector ) )
++	{
++		bump_input_counter();
++		return;
++	}
++
+ 	if ( wlserver.mouse_focus_surface != NULL )
+ 	{
+@@ -4138,4 +4261,16 @@ void wlserver_touchup( int touch_id, uint32_t time )
+ 	assert( wlserver_is_lock_held() );
+ 
++	if ( auto it = s_armadaTouches.find( touch_id ); it != s_armadaTouches.end() )
++	{
++		if ( it->second.target.windowId )
++		{
++			wlr_seat_touch_notify_up( wlserver.wlr.seat, time, touch_id );
++			wlr_seat_touch_notify_frame( wlserver.wlr.seat );
++		}
++		s_armadaTouches.erase( it );
++		bump_input_counter();
++		return;
++	}
++
+ 	// Release whatever the touch pressed even if its surface is gone, or the seat keeps the button down.
+ 	bool bReleasedAny = false;
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index b975cc6..77f8885 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -52,4 +52,5 @@ struct ResListEntry_t {
+ 	pixman_box32_t damageExtents;
+ 	std::vector<pixman_box32_t> damage;
++	ArmadaSurfaceSize surfaceSize, armadaBarSize;
+ };
+ 
+@@ -291,4 +292,7 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+ void wlserver_touchup( int touch_id, uint32_t time );
+ 
++void wlserver_armada_configure_app( uint32_t window, uint32_t width, uint32_t height );
++void wlserver_armada_set_touch_frame( const ArmadaTouchFrame &frame );
++
+ void wlserver_send_frame_done( struct wlr_surface *surf, const struct timespec *when );
+ 

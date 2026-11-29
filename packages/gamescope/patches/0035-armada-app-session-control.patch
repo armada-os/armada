@@ -1,0 +1,427 @@
+diff --git a/protocol/armada-session-manager-v1.xml b/protocol/armada-session-manager-v1.xml
+new file mode 100644
+index 0000000..d411c30
+--- /dev/null
++++ b/protocol/armada-session-manager-v1.xml
+@@ -0,0 +1,33 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="armada_session_manager_v1">
++  <interface name="armada_session_manager_v1" version="1">
++    <description summary="manage native window sessions on the Armada bottom display">
++      Window IDs are nonzero for the lifetime of a toplevel. Only mapped
++      xdg_toplevels are listed. Requests for unknown or unmapped IDs are ignored.
++    </description>
++    <request name="destroy" type="destructor"/>
++    <request name="list"/>
++    <request name="present">
++      <description summary="select a window and reserve space along the bottom">
++        The first manager to select a window controls present and close until
++        its resource is destroyed. The selection clears if the window unmaps.
++      </description>
++      <arg name="window" type="uint"/>
++      <arg name="reserved_bottom" type="uint"/>
++    </request>
++    <request name="close">
++      <arg name="window" type="uint"/>
++    </request>
++    <event name="window">
++      <description summary="one window in the requested snapshot">
++        Flags bit 0 is keyboard focus and bit 1 is a floating transient toplevel.
++      </description>
++      <arg name="id" type="uint"/>
++      <arg name="pid" type="uint"/>
++      <arg name="flags" type="uint"/>
++      <arg name="app_id" type="string"/>
++      <arg name="title" type="string"/>
++    </event>
++    <event name="done"/>
++  </interface>
++</protocol>
+diff --git a/protocol/meson.build b/protocol/meson.build
+index 5480b51..13a0911 100644
+--- a/protocol/meson.build
++++ b/protocol/meson.build
+@@ -44,4 +44,5 @@ protocols = [
+ 	'gamescope-private.xml',
+ 	'gamescope-action-binding.xml',
++	'armada-session-manager-v1.xml',
+ 
+ 	# wlroots protocols
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 409dd6e..775a8d9 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4293,5 +4293,12 @@ is_focus_priority_greater( steamcompmgr_win_t *a, steamcompmgr_win_t *b )
+ 		return !a->is_dialog;
+ 
+-	if (a->type != steamcompmgr_win_type_t::XWAYLAND)
++	if ( wlserver_armada_session_enabled() )
++	{
++		if ( a->type != b->type )
++			return a->type == steamcompmgr_win_type_t::XDG;
++		if ( a->type == steamcompmgr_win_type_t::XDG )
++			return a->seq > b->seq;
++	}
++	else if ( a->type != steamcompmgr_win_type_t::XWAYLAND )
+ 	{
+ 		return true;
+@@ -5134,4 +5141,6 @@ steamcompmgr_xdg_get_possible_focus_windows()
+ 			continue;
+ 		}
++		if ( wlserver_armada_session_enabled() && !win->xdg().surface.mapped_toplevel )
++			continue;
+ 
+ 		windows.emplace_back( win.get() );
+@@ -5248,4 +5257,6 @@ static void
+ determine_and_apply_focus( global_focus_t *pFocus )
+ {
++	const bool bArmadaSessions = wlserver_armada_session_enabled();
++	const uint64_t ulFocusSerial = bArmadaSessions ? GetFocusSerial() : 0;
+ 	gamescope_xwayland_server_t *root_server = wlserver_get_xwayland_server(0);
+ 	xwayland_ctx_t *root_ctx = root_server->ctx.get();
+@@ -5328,7 +5339,35 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 					 (unsigned char *)focusable_windows.data(), focusable_windows.size() );
+ 
+-	gameFocused = pick_primary_focus_and_override( pFocus, root_ctx->focusControlWindow, vecPossibleFocusWindows, true, vecFocuscontrolAppIDs,
+-		pFocus->ulVirtualFocusKey,
+-		gamescope::cv_backend_virtual_connector_strategy );
++	steamcompmgr_win_t *armadaWindow = nullptr;
++	if ( uint32_t id = wlserver_armada_selected_window() )
++	{
++		for ( auto *win : vecPossibleFocusWindows )
++		{
++			if ( win->type == steamcompmgr_win_type_t::XDG && win->xdg().id == id && win->xdg().surface.mapped_toplevel &&
++				 ( gamescope::VirtualConnectorIsSingleOutput() ||
++				   win->GetVirtualConnectorKey( gamescope::cv_backend_virtual_connector_strategy ) == pFocus->ulVirtualFocusKey ) )
++			{
++				armadaWindow = win;
++				break;
++			}
++		}
++	}
++
++	if ( armadaWindow )
++	{
++		if ( window_has_commits( armadaWindow ) )
++		{
++			pFocus->focusWindow = armadaWindow;
++			gameFocused = true;
++		}
++		else
++			armadaWindow->outdatedInteractiveFocus = true;
++	}
++	else
++	{
++		gameFocused = pick_primary_focus_and_override( pFocus, root_ctx->focusControlWindow, vecPossibleFocusWindows, true, vecFocuscontrolAppIDs,
++			pFocus->ulVirtualFocusKey,
++			gamescope::cv_backend_virtual_connector_strategy );
++	}
+ 
+ 	if ( pFocus->overrideWindow != previousLocalFocus.overrideWindow )
+@@ -5382,5 +5421,5 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 
+ 	// Pick inputFocusWindow
+-	if ( gamescope::VirtualConnectorIsSingleOutput() &&
++	if ( !( armadaWindow && pFocus->focusWindow == armadaWindow ) && gamescope::VirtualConnectorIsSingleOutput() &&
+ 	     pFocus->overlayWindow && pFocus->overlayWindow->inputFocusMode )
+ 	{
+@@ -5713,5 +5752,5 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 	}
+ 
+-	pFocus->ulCurrentFocusSerial = GetFocusSerial();
++	pFocus->ulCurrentFocusSerial = bArmadaSessions ? ulFocusSerial : GetFocusSerial();
+ }
+ 
+@@ -9618,4 +9657,7 @@ void steamcompmgr_check_xdg(bool vblank, uint64_t vblank_idx)
+ 	if (wlserver_xdg_dirty())
+ 	{
++		g_steamcompmgr_xdg_focus.focusWindow = nullptr;
++		g_steamcompmgr_xdg_focus.overlayWindow = nullptr;
++		g_steamcompmgr_xdg_focus.externalOverlayWindow = nullptr;
+ 		for ( auto &iter : g_VirtualConnectorFocuses )
+ 		{
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 9951393..5bf7d3a 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -60,4 +60,5 @@ struct wlserver_xdg_surface_info
+ 
+ 	std::atomic<bool> mapped = { false };
++	std::atomic<bool> mapped_toplevel = { false };
+ 
+ 	struct wl_list link;
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 731b17e..ae51864 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -53,4 +53,5 @@
+ #include "wlr_end.hpp"
+ 
++#include "armada-session-manager-v1-protocol.h"
+ #include "gamescope-xwayland-protocol.h"
+ #include "gamescope-pipewire-protocol.h"
+@@ -115,4 +116,40 @@ struct wlserver_content_override {
+ std::mutex g_wlserver_xdg_shell_windows_lock;
+ 
++// The Wayland thread owns the manager. Publish the window ID and strip height together.
++static wl_resource *s_armada_session_owner = nullptr;
++static std::atomic<uint64_t> s_armada_session_selection{ 0 };
++
++bool wlserver_armada_session_enabled()
++{
++	static const bool s_bEnabled = [] {
++		const char *value = getenv( "ARMADA_GAMESCOPE_APP_SESSIONS" );
++		return value && strcmp( value, "1" ) == 0;
++	}();
++	return s_bEnabled;
++}
++
++uint32_t wlserver_armada_selected_window()
++{
++	return uint32_t( s_armada_session_selection.load() >> 32 );
++}
++
++uint32_t wlserver_armada_reserved_bottom()
++{
++	return uint32_t( s_armada_session_selection.load() );
++}
++
++static void armada_session_select( uint32_t window, uint32_t reservedBottom )
++{
++	const uint64_t selection = ( uint64_t( window ) << 32 ) | reservedBottom;
++	const uint64_t previous = s_armada_session_selection.exchange( selection );
++	if ( ( previous >> 32 ) != window )
++		MakeFocusDirty();
++	if ( previous != selection )
++	{
++		hasRepaint = true;
++		nudge_steamcompmgr();
++	}
++}
++
+ static struct wl_list pending_surfaces = {0};
+ 
+@@ -722,10 +759,7 @@ static void handle_wl_surface_commit( struct wl_listener *l, void *data )
+ static void wlserver_xdg_surface_info_finish( struct wlserver_xdg_surface_info *info )
+ {
+-	{
+-		std::unique_lock lock( g_wlserver_xdg_shell_windows_lock );
+-		std::erase_if( wlserver.xdg_wins,
+-			[=]( auto win ) { return win.get() == info->win; } );
+-	}
+-	wlserver.xdg_dirty = true;
++	steamcompmgr_win_t *win = info->win;
++	const bool selected = win->xdg().id == wlserver_armada_selected_window();
++	info->mapped_toplevel = false;
+ 	info->win = nullptr;
+ 
+@@ -738,4 +772,13 @@ static void wlserver_xdg_surface_info_finish( struct wlserver_xdg_surface_info *
+ 	wl_list_remove( &info->unmap.link );
+ 	wl_list_remove( &info->destroy.link );
++
++	{
++		std::unique_lock lock( g_wlserver_xdg_shell_windows_lock );
++		std::erase_if( wlserver.xdg_wins,
++			[=]( const auto &candidate ) { return candidate.get() == win; } );
++	}
++	wlserver.xdg_dirty = true;
++	if ( selected )
++		armada_session_select( 0, 0 );
+ }
+ 
+@@ -2585,4 +2628,5 @@ static void xdg_surface_map(struct wl_listener *listener, void *data) {
+ 		wl_container_of(listener, info, map);
+ 
++	info->mapped_toplevel = wlr_xdg_toplevel_try_from_wlr_surface( info->main_surface ) != nullptr;
+ 	info->mapped = true;
+ 	wlserver.xdg_dirty = true;
+@@ -2593,6 +2637,9 @@ static void xdg_surface_unmap(struct wl_listener *listener, void *data) {
+ 		wl_container_of(listener, info, unmap);
+ 
++	info->mapped_toplevel = false;
+ 	info->mapped = false;
+ 	wlserver.xdg_dirty = true;
++	if ( info->win->xdg().id == wlserver_armada_selected_window() )
++		armada_session_select( 0, 0 );
+ }
+ 
+@@ -2631,10 +2678,12 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 	}
+ 
+-	auto window = std::make_shared<steamcompmgr_win_t>();
++	static uint32_t s_window_serial = 0;
++	if ( s_window_serial == 0x7fffffffu )
+ 	{
+-		std::unique_lock lock(g_wlserver_xdg_shell_windows_lock);
+-		wlserver.xdg_wins.emplace_back(window);
++		wl_log.errorf( "Exhausted Wayland window IDs" );
++		return nullptr;
+ 	}
+ 
++	auto window = std::make_shared<steamcompmgr_win_t>();
+ 	window->seq = ++g_lastWinSeq;
+ 	window->type = steamcompmgr_win_type_t::XDG;
+@@ -2648,5 +2697,4 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 	window->_window_types.emplace<steamcompmgr_xdg_win_t>();
+ 
+-	static uint32_t s_window_serial = 0;
+ 	window->xdg().id = ++s_window_serial;
+ 
+@@ -2662,4 +2710,9 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 	wl_signal_add(&surface->events.unmap, &xdg_surface_info->unmap);
+ 
++	{
++		std::unique_lock lock(g_wlserver_xdg_shell_windows_lock);
++		wlserver.xdg_wins.emplace_back(std::move(window));
++	}
++
+ 	for (auto it = g_PendingCommits.begin(); it != g_PendingCommits.end();)
+ 	{
+@@ -2681,4 +2734,90 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ }
+ 
++static wlr_xdg_toplevel *armada_session_find_toplevel( uint32_t id )
++{
++	if ( !id )
++		return nullptr;
++
++	std::unique_lock lock( g_wlserver_xdg_shell_windows_lock );
++	for ( const auto &win : wlserver.xdg_wins )
++	{
++		const auto &xdg = win->xdg();
++		if ( xdg.id == id && xdg.surface.mapped_toplevel )
++			return wlr_xdg_toplevel_try_from_wlr_surface( xdg.surface.main_surface );
++	}
++	return nullptr;
++}
++
++static void armada_session_destroy( wl_client *, wl_resource *resource )
++{
++	wl_resource_destroy( resource );
++}
++
++static void armada_session_destroyed( wl_resource *resource )
++{
++	if ( resource == s_armada_session_owner )
++	{
++		s_armada_session_owner = nullptr;
++		armada_session_select( 0, 0 );
++	}
++}
++
++static void armada_session_list( wl_client *, wl_resource *resource )
++{
++	std::unique_lock lock( g_wlserver_xdg_shell_windows_lock );
++	const auto *focused = wlserver.wlr.seat->keyboard_state.focused_surface;
++	for ( const auto &win : wlserver.xdg_wins )
++	{
++		const auto &surface = win->xdg().surface;
++		if ( !surface.mapped_toplevel )
++			continue;
++
++		const auto *toplevel = surface.xdg_surface->toplevel;
++		uint32_t flags = surface.main_surface == focused ? 1u : 0u;
++		if ( toplevel->parent )
++			flags |= 2u;
++		armada_session_manager_v1_send_window( resource, win->xdg().id, uint32_t( std::max( pid_t( 0 ), win->pid ) ), flags,
++			toplevel->app_id ? toplevel->app_id : "", toplevel->title ? toplevel->title : "" );
++	}
++	armada_session_manager_v1_send_done( resource );
++}
++
++static void armada_session_present( wl_client *, wl_resource *resource, uint32_t id, uint32_t reservedBottom )
++{
++	if ( s_armada_session_owner && resource != s_armada_session_owner )
++		return;
++	if ( armada_session_find_toplevel( id ) )
++	{
++		s_armada_session_owner = resource;
++		armada_session_select( id, reservedBottom );
++	}
++}
++
++static void armada_session_close( wl_client *, wl_resource *resource, uint32_t id )
++{
++	if ( s_armada_session_owner && resource != s_armada_session_owner )
++		return;
++	if ( auto *toplevel = armada_session_find_toplevel( id ) )
++		wlr_xdg_toplevel_send_close( toplevel );
++}
++
++static const struct armada_session_manager_v1_interface armada_session_impl = {
++	.destroy = armada_session_destroy,
++	.list = armada_session_list,
++	.present = armada_session_present,
++	.close = armada_session_close,
++};
++
++static void armada_session_bind( wl_client *client, void *, uint32_t version, uint32_t id )
++{
++	wl_resource *resource = wl_resource_create( client, &armada_session_manager_v1_interface, version, id );
++	if ( !resource )
++	{
++		wl_client_post_no_memory( client );
++		return;
++	}
++	wl_resource_set_implementation( resource, &armada_session_impl, nullptr, armada_session_destroyed );
++}
++
+ void xdg_surface_new(struct wl_listener *listener, void *data)
+ {
+@@ -2686,4 +2825,6 @@ void xdg_surface_new(struct wl_listener *listener, void *data)
+ 
+ 	wlserver_xdg_surface_info *surface_info = waylandy_type_surface_new(xdg_surface->client->client, xdg_surface->surface);
++	if (!surface_info)
++		return;
+ 	surface_info->destroy.notify = waylandy_surface_destroy;
+ 	wl_signal_add(&xdg_surface->events.destroy, &surface_info->destroy);
+@@ -2698,4 +2839,6 @@ void layer_shell_surface_new(struct wl_listener *listener, void *data)
+ 
+ 	wlserver_xdg_surface_info *surface_info = waylandy_type_surface_new(nullptr, layer_surface->surface);
++	if (!surface_info)
++		return;
+ 	surface_info->destroy.notify = waylandy_surface_destroy;
+ 	wl_signal_add(&layer_surface->events.destroy, &surface_info->destroy);
+@@ -2900,4 +3043,11 @@ bool wlserver_init( void ) {
+ 	wl_signal_add(&wlserver.xdg_shell->events.new_toplevel, &wlserver.new_xdg_toplevel);
+ 
++	if ( wlserver_armada_session_enabled() &&
++		 !wl_global_create( wlserver.display, &armada_session_manager_v1_interface, 1, nullptr, armada_session_bind ) )
++	{
++		wl_log.errorf( "Unable to create Armada session manager" );
++		return false;
++	}
++
+ 	wlserver.layer_shell_v1 = wlr_layer_shell_v1_create(wlserver.display, 4);
+ 	if (!wlserver.layer_shell_v1)
+@@ -3099,8 +3249,6 @@ void wlserver_run(void)
+ 	}
+ 
+-	{
+-		std::unique_lock lock2(g_wlserver_xdg_shell_windows_lock);
+-		wlserver.xdg_wins.clear();
+-	}
++	// Keep the listener storage until client teardown, then release commits outside waylock.
++	auto xdgWindows = wlserver_get_xdg_shell_windows();
+ 
+ #if HAVE_LIBEIS
+@@ -3128,4 +3276,7 @@ void wlserver_run(void)
+ 
+ 	wl_display_destroy_clients(wlserver.display);
++	wlserver_unlock(false);
++	xdgWindows.clear();
++	wlserver_lock();
+ 	wl_display_destroy(wlserver.display);
+     wlserver.display = NULL;
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index b975cc6..38dd154 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -299,4 +299,7 @@ const std::shared_ptr<wlserver_vk_swapchain_feedback>& wlserver_surface_swapchai
+ std::vector<std::shared_ptr<steamcompmgr_win_t>> wlserver_get_xdg_shell_windows();
+ bool wlserver_xdg_dirty();
++bool wlserver_armada_session_enabled();
++uint32_t wlserver_armada_selected_window();
++uint32_t wlserver_armada_reserved_bottom();
+ 
+ struct wlserver_output_info {

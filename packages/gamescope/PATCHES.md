@@ -69,3 +69,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0034-vulkan-allow-linear-composition-output.patch`
   source: armada
+- `patches/0035-armada-app-session-control.patch`
+  source: armada
+  notes: Opt-in native window selection and graceful close for Armada View on the bottom Gamescope.
+- `patches/0036-armada-app-session-strip.patch`
+  source: armada
+  notes: Size native apps and route touch around the reserved bottom controls strip.
