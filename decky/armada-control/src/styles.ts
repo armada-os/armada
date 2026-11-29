@@ -12,7 +12,7 @@ const sectionStyles = classMap
         margin-block-end: 0;
       }
       .armada-control-tab-content .${classes.PanelSection} ~ .${classes.PanelSection}:has(> .${classes.PanelSectionTitle}),
-      .armada-control-tab-content .armada-game-library > .${classes.PanelSection}:first-child:has(> .${classes.PanelSectionTitle}) {
+      .armada-control-tab-content .armada-game-settings-scope:has(> .${classes.PanelSection} .armada-notice) > .armada-game-library > .${classes.PanelSection}:first-child:has(> .${classes.PanelSectionTitle}) {
         border-block-start: ${theme.separatorWidth} solid ${theme.separator};
         padding-block-start: ${theme.spaceLarge};
       }
@@ -27,6 +27,9 @@ const descriptionStyles = classMap
       .armada-control-tabs .${classes.FieldDescription},
       .armada-control-dialog .${classes.FieldDescription} {
         color: ${theme.supportingText};
+      }
+      .armada-control-tabs .armada-notice .${classes.FieldDescription} {
+        margin-block-start: 0;
       }
       .armada-control-tabs .armada-note-error .${classes.FieldDescription},
       .armada-control-dialog .armada-note-error .${classes.FieldDescription} {
@@ -54,6 +57,7 @@ const finalFieldStyles = `
 
 export const styles = `
       .armada-section-divider { border-block-start: ${theme.separatorWidth} solid ${theme.separator}; padding-block-start: ${theme.spaceLarge}; }
+      .armada-notice-text .armada-icon { display: inline-block; vertical-align: text-bottom; margin-inline-end: ${theme.spaceMedium}; }
       .armada-game-list { display: flex; flex-direction: column; gap: ${theme.spaceMedium}; margin-block-start: ${theme.spaceMedium}; }
       :is(.armada-control-tabs, .armada-control-dialog) .armada-game-list button.DialogButton { display: flex; width: 100%; box-sizing: border-box; justify-content: flex-start; align-items: center; text-align: start; padding: ${theme.spaceMedium} ${theme.spaceLarge}; }
       .armada-game-picker-body { margin-block-start: ${theme.spaceLarge}; }
@@ -63,7 +67,7 @@ export const styles = `
       .armada-game-label { display: flex; align-items: center; gap: ${theme.spaceMedium}; width: 100%; min-width: 0; }
       .armada-game-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .armada-game-label .armada-label-badge { margin-inline-start: ${theme.spaceMedium}; }
-      .armada-game-heading { margin-block: ${theme.spaceLarge} ${theme.spaceMedium}; font-size: var(--armada-game-heading-size, 1.125rem); font-weight: 600; }
+      .armada-game-heading { margin-block: 0 ${theme.spaceMedium}; font-size: var(--armada-game-heading-size, 1.125rem); font-weight: 600; }
       .armada-game-heading .armada-game-name { white-space: normal; overflow-wrap: anywhere; }
       .armada-game-icon { width: 2em; height: 2em; flex: none; background: ${theme.subtle}; }
       .armada-game-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -102,7 +106,8 @@ export const styles = `
         padding-block-start: ${theme.spaceLarge};
       }
       .armada-tab-panels:has(> .armada-control-tab-content > ${nativeSection}:first-child .armada-notice),
-      .armada-tab-panels:has(> .armada-control-tab-content > .armada-game-settings-scope > ${nativeSection}:first-child .armada-notice) {
+      .armada-tab-panels:has(> .armada-control-tab-content > .armada-game-settings-scope > ${nativeSection}:first-child .armada-notice),
+      .armada-tab-panels:has(> .armada-control-tab-content > .armada-game-settings-scope > .armada-game-editor-start:first-child) {
         padding-block-start: 0;
       }
       ${sectionStyles}

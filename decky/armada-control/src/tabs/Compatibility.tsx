@@ -288,19 +288,34 @@ export function Compatibility({ state, ...props }: CompatibilityProps & { state:
 
 export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial, onPolicyChange, mode, pending, onBackChange }: CompatibilityProps & { initial: InitialGameSettings; pending?: boolean; onPolicyChange?: (policy: { resolution: string; selection: string; tools: CompatTool[] }) => void }) {
   const compatTools = initial.compatTools;
-  const [editingGame, setEditingGame] = useState<GameRef | null>(() => mode === "game" ? (config.selectedGame === undefined ? config.game || null : config.selectedGame) : null);
+  const [editingDefault, setEditingDefault] = useState(false);
+  const [editingGame, setEditingGame] = useState<GameRef | null | undefined>(undefined);
   const [creatingGame, setCreatingGame] = useState<string | null>(null);
   const [creationStarted, setCreationStarted] = useState(false);
-  const [returnToTop, setReturnToTop] = useState(false);
+  const [returnToListRequest, setReturnToListRequest] = useState<"previous" | "top" | null>(null);
+  const listPosition = useRef<{ scrollTop: number; target: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const activeGame = useRef(editingGame);
-  activeGame.current = editingGame;
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [enterEditor, setEnterEditor] = useState(false);
   useLayoutEffect(() => {
-    if (!returnToTop || !listRef.current) return;
-    findScrollParent(listRef.current)?.scrollTo({ top: 0, behavior: "instant" });
-    listRef.current.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
-    setReturnToTop(false);
-  }, [returnToTop, pending]);
+    if (!enterEditor || pending || !editorRef.current) return;
+    findScrollParent(editorRef.current)?.scrollTo({ top: 0, behavior: "instant" });
+    editorRef.current.nextElementSibling?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    setEnterEditor(false);
+  }, [enterEditor, pending]);
+  const selectedGame = mode === "game" && editingGame !== undefined
+    ? editingGame : config.selectedGame === undefined ? config.game || null : config.selectedGame;
+  const activeGame = useRef(selectedGame);
+  activeGame.current = selectedGame;
+  useLayoutEffect(() => {
+    if (!returnToListRequest || !listRef.current) return;
+    const saved = returnToListRequest === "previous" ? listPosition.current : null;
+    const target = saved && [...listRef.current.querySelectorAll<HTMLElement>("[data-game-target]")]
+      .find((element) => element.dataset.gameTarget === saved.target)?.querySelector<HTMLElement>("button");
+    (target || listRef.current.querySelector<HTMLInputElement>("input"))?.focus({ preventScroll: true });
+    findScrollParent(listRef.current)?.scrollTo({ top: saved?.scrollTop ?? 0, behavior: "instant" });
+    setReturnToListRequest(null);
+  }, [returnToListRequest, pending]);
   const [query, setQuery] = useState("");
   const [resetVersion, setResetVersion] = useState(0);
   const [defaultResolution, setDefaultResolution] = useState(getGlobalResolution());
@@ -309,30 +324,36 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   const [resetAllError, setResetAllError] = useState("");
   const tweaksRef = useRef(config.tweaks);
   tweaksRef.current = config.tweaks;
-  const selectedGame = mode === "game" ? editingGame : config.selectedGame === undefined ? config.game || null : config.selectedGame;
   const games = availableGames(config);
   if (selectedGame?.appid && !games.some((game) => game.appid === selectedGame.appid)) games.unshift(selectedGame);
   const configured = new Set(Object.keys(config.tweaks.games));
   const matching = games.filter((game) => game.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const matchingConfigured = matching.filter((game) => configured.has(game.appid));
   const matchingOther = matching.filter((game) => !configured.has(game.appid));
+  const rememberListPosition = (target: string) => {
+    const scroller = listRef.current && findScrollParent(listRef.current);
+    listPosition.current = scroller ? { scrollTop: scroller.scrollTop, target } : null;
+  };
   const openGame = (game: GameRef, create = false) => {
     setCreationStarted(false);
     setCreatingGame(create ? game.appid : null);
     setConfig((current) => current ? { ...current, selectedGame: game } : current);
     setEditingGame(game);
+    setEnterEditor(true);
   };
   const returnToList = useCallback(() => {
     setEditingGame(null);
+    setEditingDefault(false);
     setCreatingGame(null);
     setCreationStarted(false);
     setConfig((current) => current ? { ...current, selectedGame: null } : current);
-    setReturnToTop(true);
+    setEnterEditor(false);
+    setReturnToListRequest("previous");
   }, []);
   useEffect(() => {
-    onBackChange?.(mode === "game" && selectedGame ? returnToList : null);
+    onBackChange?.(mode === "game" && (selectedGame || editingDefault) ? returnToList : null);
     return () => onBackChange?.(null);
-  }, [mode, selectedGame?.appid, onBackChange, returnToList]);
+  }, [mode, selectedGame?.appid, editingDefault, onBackChange, returnToList]);
   const confirmCreate = (game: GameRef) => showArmadaModal(<ArmadaConfirmModal
     title={t("gameLibrary.createTitle")}
     description={t("gameLibrary.createDescription", { game: game.name })}
@@ -341,10 +362,16 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     closeBeforeConfirm
     onConfirm={() => openGame(game, true)}
   />);
-  const gameRow = (game: GameRef, create = false) => <DialogButton key={game.appid} onClick={() => create ? confirmCreate(game) : openGame(game)}>
+  const gameRow = (game: GameRef, create = false) => <div key={game.appid} data-game-target={game.appid}><DialogButton onClick={() => {
+    rememberListPosition(game.appid);
+    if (create) confirmCreate(game); else openGame(game);
+  }}>
     <GameLabel game={game} inactive={config.tweaks.games[game.appid]?.enabled === false} />
-  </DialogButton>;
-  const chooseGame = () => showArmadaModal(<GamePicker games={games.filter((game) => !configured.has(game.appid))} onSelect={confirmCreate} />);
+  </DialogButton></div>;
+  const chooseGame = () => {
+    rememberListPosition("add");
+    return showArmadaModal(<GamePicker games={games.filter((game) => !configured.has(game.appid))} onSelect={confirmCreate} />);
+  };
 
   const resetAllGames = async () => {
     if (resetting || changingProfile) return;
@@ -417,21 +444,22 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
 
   return (
     <Focusable className="armada-game-settings-scope" flow-children="column" tabIndex={-1} noFocusRing
-      onCancelActionDescription={mode === "game" && selectedGame ? t("gameLibrary.back") : undefined}
-      onCancelButton={mode === "game" && selectedGame ? (event) => {
+      onCancelActionDescription={mode === "game" && (selectedGame || editingDefault) ? t("gameLibrary.back") : undefined}
+      onCancelButton={mode === "game" && (selectedGame || editingDefault) ? (event) => {
         event.preventDefault();
         event.stopPropagation();
         returnToList();
       } : undefined}>
-      <NoticeSection title={t("common.information")}>{t("compatibility.nextLaunchNotice")}</NoticeSection>
-      {mode === "game" && !selectedGame && <div className="armada-game-library" ref={listRef}>
+      {config.game?.appid && <NoticeSection>{t("compatibility.nextLaunchNotice")}</NoticeSection>}
+      {mode === "game" && !selectedGame && !editingDefault && <div className="armada-game-library" ref={listRef}>
         <PanelSection title={t("gameSettings.perGame")}>
           <SearchEdit label={t("gameLibrary.search")} value={query} onChange={setQuery} />
-          <ButtonRow variant="primary" layout="below" onClick={chooseGame}>{t("gameLibrary.add")}</ButtonRow>
+          <div data-game-target="add"><ButtonRow variant="primary" layout="below" onClick={chooseGame}>{t("gameLibrary.add")}</ButtonRow></div>
           <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={confirmResetAllGames}>{resetting === "all" ? t("common.resetting") : t("gameLibrary.deleteAll")}</ButtonRow>
           {resetAllError && <SupportingText className="armada-note-error">{resetAllError}</SupportingText>}
         </PanelSection>
         <div className="armada-section-divider"><PanelSection title={query.trim() ? t("gameLibrary.results") : `${t("gameLibrary.configured")} (${new Intl.NumberFormat(getCurrentLocale()).format(matchingConfigured.length)})`}>
+          <div className="armada-game-list"><div data-game-target="default"><DialogButton onClick={() => { rememberListPosition("default"); setEditingDefault(true); setEnterEditor(true); }}>{t("common.default")}</DialogButton></div></div>
           {query.trim() ? <>
             <Subsection title={t("gameLibrary.configured")}>{matchingConfigured.length
               ? <div className="armada-game-list">{matchingConfigured.map((game) => gameRow(game))}</div>
@@ -443,7 +471,9 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
             : <SupportingText>{t("gameLibrary.empty")}</SupportingText>}
         </PanelSection></div>
       </div>}
-      {mode === "game" && selectedGame && <PanelSection><ButtonRow layout="below" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow><div className="armada-game-heading" role="heading" aria-level={2}><GameLabel game={selectedGame} /></div></PanelSection>}
+      {mode === "game" && (editingDefault || selectedGame) && <div className="armada-game-editor-start" ref={editorRef} />}
+      {mode === "game" && (editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
+      {mode === "game" && selectedGame && <div className="armada-section-divider"><PanelSection><div className="armada-game-heading" role="heading" aria-level={2}><GameLabel game={selectedGame} /></div></PanelSection></div>}
       {!mode && <PanelSection title={t("gameSettings.perGame")}>
         <SectionDescription>{t("gameSettings.overrides")}</SectionDescription>
         <SelectEdit
@@ -475,6 +505,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           onGameReset={mode === "game" ? (appid) => {
             if (activeGame.current?.appid !== appid) return;
             returnToList();
+            setReturnToListRequest("top");
           } : undefined}
           initialPolicy={initial.policy}
           onPolicyChange={onPolicyChange}
@@ -487,7 +518,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           setChangingProfile={setChangingProfile}
         />
       ) : null}
-      {mode !== "game" && <><PanelSection title={t("gameSettings.defaults")}>
+      {(mode !== "game" || editingDefault) && <><PanelSection title={t("gameSettings.defaults")}>
         <SectionDescription>{t("gameSettings.defaultsDescription")}</SectionDescription>
       </PanelSection>
       <CompatibilitySettings

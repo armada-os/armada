@@ -30,7 +30,7 @@ const hasSystemConfig = (config: Config): config is Config & DeviceConfig & Expe
 
 export function Content() {
   useLocale();
-  const [tab, setTab] = useState(() => currentGame() ? "Compatibility" : "GlobalSettings");
+  const [tab, setTab] = useState("Compatibility");
   const [gameBack, setGameBack] = useState<(() => void) | null>(null);
   const updateGameBack = useCallback((handler: (() => void) | null) => setGameBack(() => handler), []);
   const [config, setConfig] = useState<Config | null>(null);
@@ -123,7 +123,6 @@ export function Content() {
   </PanelSection> : <LoadingState label={t("common.loadingSettings")} />;
   const panels: Record<string, ReactNode> = config ? {
     Compatibility: <Compatibility mode="game" onBackChange={updateGameBack} config={config} setConfig={setConfig} saveTweaksNow={saveTweaksNow} state={data.game} />,
-    GlobalSettings: <Compatibility mode="global" config={config} setConfig={setConfig} saveTweaksNow={saveTweaksNow} state={data.game} />,
     RGB: <RGB state={data.rgb} />,
     Controller: <ConfigSection config={config} state={data.controller} loaded={hasControllerConfig}>
       {(current) => <Controller config={current} setConfig={setConfig} />}
@@ -133,12 +132,9 @@ export function Content() {
     </ConfigSection>,
     Settings: <ConfigSection config={config} state={data.experimental} loaded={hasExperimentalConfig}>
       {current => <ConfigSection config={current} state={data.about} loaded={hasSettingsConfig}>
-        {loaded => <Settings config={loaded} setConfig={setConfig} />}
-      </ConfigSection>}
-    </ConfigSection>,
-    System: <ConfigSection config={config} state={data.device} loaded={hasDeviceConfig}>
-      {current => <ConfigSection config={current} state={data.experimental} loaded={hasSystemConfig}>
-        {loaded => <System config={loaded} setConfig={setConfig} logsState={data.logs} savingLogs={data.savingLogs} setSavingLogs={data.setSavingLogs} />}
+        {loaded => <><Settings config={loaded} setConfig={setConfig} /><ConfigSection config={loaded} state={data.device} loaded={hasSystemConfig}>
+          {system => <System config={system} setConfig={setConfig} logsState={data.logs} savingLogs={data.savingLogs} setSavingLogs={data.setSavingLogs} />}
+        </ConfigSection></>}
       </ConfigSection>}
     </ConfigSection>,
     About: <ConfigSection config={config} state={data.about} loaded={hasAboutConfig}>
@@ -153,13 +149,11 @@ export function Content() {
       onShowTab={setTab}
       onBack={tab === "Compatibility" ? gameBack : null}
       tabs={[
-        { id: "GlobalSettings", title: t("gameLibrary.globalTab"), icon: tabIcons.GlobalSettings },
         { id: "Compatibility", title: t("gameLibrary.gameTab"), icon: tabIcons.Compatibility },
         { id: "Profiles", title: t("navigation.profiles"), icon: tabIcons.Power },
         { id: "Controller", title: t("navigation.controller"), icon: tabIcons.Controller },
         ...(config?.rgbSupported ? [{ id: "RGB", title: t("navigation.rgb"), icon: tabIcons.RGB }] : []),
         { id: "Settings", title: t("navigation.settings"), icon: tabIcons.DeviceSettings },
-        { id: "System", title: t("navigation.system"), icon: tabIcons.System },
         { id: "About", title: t("navigation.about"), icon: tabIcons.About },
       ].map((item) => ({ ...item, content: config ? panels[item.id] : startup }))}
     />

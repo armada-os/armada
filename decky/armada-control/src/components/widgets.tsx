@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { ButtonItemProps, DialogButtonProps, FieldProps, TextFieldProps } from "@decky/ui";
 import type { DropdownChoice } from "../types";
 import { t } from "../i18n";
+import { tabIcons } from "../icons";
 
 type Option = string | DropdownChoice;
 type Separator = "standard" | "thick" | "none";
@@ -27,9 +28,9 @@ export function Subsection({ title, children }: { title: ReactNode; children: Re
   return <><div className="armada-subheader" role="heading" aria-level={3}>{title}</div>{children}</>;
 }
 
-export function NoticeSection({ title, children }: { title: ReactNode; children: ReactNode }) {
+export function NoticeSection({ children }: { children: ReactNode }) {
   return <PanelSection><ControlRow>
-    <Field className="armada-notice" label={title} description={children} bottomSeparator="none" focusable highlightOnFocus />
+    <Field className="armada-notice" description={<span className="armada-notice-text">{tabIcons.About}{children}</span>} bottomSeparator="none" focusable highlightOnFocus />
   </ControlRow></PanelSection>;
 }
 

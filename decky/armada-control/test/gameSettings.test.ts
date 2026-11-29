@@ -426,9 +426,49 @@ test("single-game reset cannot replay the cached native policy into the main pan
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
 });
 
+test("default settings open from the game library and Back returns to the list", () => {
+  const app = setup({}, false, "game");
+  const button = app.elements().find((node) => node.type === "DialogButton" && node.props.children === "common.default");
+  assert.ok(button);
+  button.props.onClick();
+  app.render();
+  assert.ok(app.editor(null));
+  const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
+  assert.ok(scope);
+  scope.props.onCancelButton({ preventDefault() {}, stopPropagation() {} });
+  app.render();
+  assert.ok(app.elements().some((node) => node.type === "DialogButton" && node.props.children === "common.default"));
+});
+
+test("the launch notice follows the running game, not the selected game", () => {
+  const app = setup({ game: null, selectedGame: games[0] }, false, "game");
+  assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
+  app.setConfig((current: any) => ({ ...current, game: games[1] }));
+  app.render();
+  assert.equal(app.elements().some((node) => node.type === "NoticeSection"), true);
+  app.setConfig((current: any) => ({ ...current, game: null }));
+  app.render();
+  assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
+});
+
 test("the game library explains how to add its first profile", () => {
   const app = setup({ tweaks: { global: {}, games: {} } }, false, "game");
   assert.ok(app.elements().some((node) => node.type === "SupportingText" && node.props.children === "gameLibrary.empty"));
+});
+
+test("late running-game detection opens its settings until selection is cleared", () => {
+  const app = setup({ game: null, selectedGame: undefined, tweaks: { global: {}, games: {} } }, false, "game");
+  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.add"));
+  app.setConfig((current: any) => ({ ...current, game: games[0] }));
+  app.render();
+  assert.ok(app.elements().some((node) => node.type === "SectionDescription" && node.props.children === "gameLibrary.noProfile"));
+  const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
+  assert.ok(scope);
+  scope.props.onCancelButton({ preventDefault() {}, stopPropagation() {} });
+  app.render();
+  app.setConfig((current: any) => ({ ...current, game: games[1] }));
+  app.render();
+  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.add"));
 });
 
 test("a selected game without a profile offers creation", async () => {
@@ -451,6 +491,7 @@ test("search shows an empty message for each game group", () => {
   search.props.onChange("no matching game");
   app.render();
   assert.equal(app.elements().filter((node) => node.type === "SupportingText" && node.props.children === "gameLibrary.noResults").length, 2);
+  assert.ok(app.elements().some((node) => node.type === "DialogButton" && node.props.children === "common.default"));
 });
 
 test("the add-game picker confirms before creating a profile", () => {

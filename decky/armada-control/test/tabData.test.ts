@@ -120,7 +120,7 @@ test("all tab payloads warm together without waiting for the first Game Settings
   assert.equal(app.state.about.loading, false);
   assert.equal(app.state.logs.loading, false);
   assert.equal(app.timers.size, 0);
-  app.select("System");
+  app.select("Settings");
   assert.equal(app.state.logs.loading, false);
   assert.equal(app.timers.size, 1);
   app.resolve("getProtonTools");
