@@ -1,0 +1,150 @@
+---
+name: PR builds trigger
+
+# Has armada-os/armada-pr publish a PR run's container as soon as its artifact is
+# up, then posts the rebase tag. Only API calls run here, never PR content.
+on:
+  workflow_run:
+    workflows: ["PR"]
+    types: [requested, in_progress]
+
+permissions: {}
+
+env:
+  PUBLISHER: armada-os/armada-pr
+  RUN_ID: ${{ github.event.workflow_run.id }}
+  ATTEMPT_STARTED: ${{ github.event.workflow_run.run_started_at }}
+
+jobs:
+  publish:
+    name: Publish
+    if: >-
+      github.repository == 'armada-os/armada' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      actions: read
+    # requested and in_progress both fire; serialized so only the first dispatches.
+    concurrency:
+      group: pr-builds-trigger-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+      cancel-in-progress: false
+    outputs:
+      published: ${{ steps.result.outputs.published }}
+    steps:
+      # Polls instead of waiting for the run to finish, which would hold the
+      # image back until the disk image is built.
+      - name: Wait for the container artifact
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # GITHUB_TOKEN allows 1,000 requests an hour, shared by every PR build
+          # waiting at once, so poll with one call and ride out errors.
+          poll=0
+          while :; do
+            poll=$((poll + 1))
+            sleep 30
+            # Read before the artifacts, so "completed" with none found is final.
+            status=""
+            if (( poll % 4 == 0 )); then
+              status=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .status) || continue
+            fi
+            # A re-run lists the earlier attempts' artifacts too.
+            found=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" |
+              jq --arg s "${ATTEMPT_STARTED}" '[.artifacts[] | select(.expired | not) | select(.created_at >= $s)
+                | select(.name | test("^armada-container-pr[0-9]+(\\.tar)?$"))] | length') || continue
+            if [ "${found}" -gt 0 ]; then
+              echo "ready=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            if [ "${status}" = completed ]; then
+              echo "Run ${RUN_ID} finished without a container artifact."
+              exit 0
+            fi
+          done
+
+      - name: Check for an earlier dispatch
+        id: earlier
+        if: steps.wait.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count=$(gh api "repos/${PUBLISHER}/actions/runs?event=repository_dispatch&per_page=100" |
+            jq --arg t "publish ${RUN_ID}" --arg s "${ATTEMPT_STARTED}" \
+              '[.workflow_runs[] | select(.display_title == $t and .created_at >= $s)] | length')
+          [ "${count}" = 0 ] || echo "found=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Create App token
+        if: steps.wait.outputs.ready == 'true' && steps.earlier.outputs.found != 'true'
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.PR_BUILDS_APP_ID }}
+          private-key: ${{ secrets.PR_BUILDS_APP_KEY }}
+          owner: armada-os
+          repositories: armada-pr
+          permission-contents: write
+
+      - name: Dispatch
+        if: steps.wait.outputs.ready == 'true' && steps.earlier.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          jq -n --arg id "${RUN_ID}" '{event_type: "pr-build-finished", client_payload: {run_id: $id}}' |
+            gh api -X POST "repos/${PUBLISHER}/dispatches" --input -
+
+      - name: Wait for the publish
+        id: result
+        if: steps.wait.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 600 ))
+          while :; do
+            sleep 20
+            pub=$(gh api "repos/${PUBLISHER}/actions/runs?event=repository_dispatch&per_page=100" |
+              jq -c --arg t "publish ${RUN_ID}" --arg s "${ATTEMPT_STARTED}" \
+                '[.workflow_runs[] | select(.display_title == $t and .created_at >= $s)] | sort_by(.created_at) | last') ||
+              continue
+            case "$(jq -r '.status // ""' <<<"${pub}")" in
+              completed) break ;;
+              "") [ "$(date +%s)" -lt "${deadline}" ] || { echo "::error::no publish run for ${RUN_ID}"; exit 1; } ;;
+            esac
+          done
+          id=$(jq -r .id <<<"${pub}")
+          if gh api "repos/${PUBLISHER}/actions/runs/${id}/jobs" |
+            jq -e '.jobs[] | select(.name == "Published" and .conclusion == "success")' >/dev/null; then
+            echo "published=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Publish run ${id} did not publish pr-N."
+          fi
+
+  # Separate job, so the PR write token never sits beside the App key.
+  comment:
+    name: Post the rebase tag
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-image-comment-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the comment script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Post
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/pr-image-comment.sh
