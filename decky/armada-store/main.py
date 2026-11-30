@@ -45,6 +45,12 @@ class Plugin:
     async def replace_app(self, app_id):
         return await asyncio.to_thread(jobs.start, app_id, "replace")
 
+    async def update_apps(self, app_ids):
+        return await asyncio.to_thread(jobs.start_updates, list(app_ids))
+
+    async def cancel_updates(self, app_ids):
+        return await asyncio.to_thread(jobs.cancel_updates, list(app_ids))
+
     async def cancel_job(self, app_id):
         return await asyncio.to_thread(jobs.cancel, app_id)
 

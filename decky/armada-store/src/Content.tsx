@@ -4,11 +4,11 @@ import { useState } from "react";
 import * as backend from "./armada-apps/backend";
 import { addIcon, searchIcon } from "./armada-apps/icons";
 import { addToSteam } from "./armada-apps/lib/shortcuts";
-import { AppRows, SectionMenu, SectionScreen, categoryTitle } from "./armada-apps/sections";
+import { AppRows, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
 import type { CatalogApp } from "./armada-apps/types";
 import { t } from "./armada-apps/i18n";
-import { useAppManager } from "./armada-apps/useAppManager";
+import { UPDATES_VIEW, useAppManager } from "./armada-apps/useAppManager";
 import { AndroidPages } from "./lib/android";
 
 let androidText = "";
@@ -127,6 +127,15 @@ export function Content() {
             <div>{message ?? t("common.loading")}</div>
           </PanelSectionRow>
         </PanelSection>
+      </div>
+    );
+  }
+
+  if (view === UPDATES_VIEW) {
+    return (
+      <div className={fontClass} lang={locale}>
+        <style>{styles}</style>
+        <UpdatesScreen manager={manager} />
       </div>
     );
   }

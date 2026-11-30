@@ -999,7 +999,7 @@ import armada_store
 from armada_apps import updates
 updates.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 for tag, expected in (("v1.2.0", False), ("1.1.0", False), ("nightly", False), ("v1.3", True)):
-    updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+    updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
     updates.resolve_release = lambda releases, asset, checksum=None, tag=tag: (tag, "https://example.org/p.zip", "", None)
     assert ("bundled-plugin" in updates.available()) == expected, tag
 # A feed with no release yet is an answer: the cache warms and later checks
@@ -1013,17 +1013,28 @@ for error, warm in ((urllib.error.HTTPError("u", 404, "Not Found", {}, None), Tr
     def missing(*a, error=error, **k):
         calls.append(1)
         raise error
-    updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+    updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
     updates.resolve_release = missing
     assert "bundled-plugin" not in updates.available(), error
     updates.available()
-    assert len(calls) == (1 if warm else 2), (error, len(calls))
+    assert len(calls) == 1, error
+    assert updates.state() == ("done" if warm else "incomplete"), error
+    updates.available(force=True)
+    assert len(calls) == 2, error
+    with updates._lock:
+        updates.available(force=True)
+    assert len(calls) == 2, error
+    updates._check["tried"] -= updates.RETRY + 1
+    updates.available()
+    assert len(calls) == (2 if warm else 3), (error, len(calls))
 
-# Flatpak versions come from the same list and remote-ls calls, tab separated
+# Flatpak versions and commits come from the same list and remote-ls calls, tab separated
 # and possibly empty.
-assert catalog.parse_flatpak_columns("org.a.App\t1.2.3\norg.b.App\t\n\n") == {"org.a.App": "1.2.3", "org.b.App": ""}
+assert catalog.parse_flatpak_columns("org.a.App\t1.2.3\norg.b.App\t\n\n") == {
+    "org.a.App": ("1.2.3", ""), "org.b.App": ("", "")}
+flatpak_commit = "old"
 def flatpak_run(argv, *a, **k):
-    out = "org.a.App\t2.0.0\n" if "remote-ls" in argv else "org.a.App\t1.2.3\norg.b.App\t\n"
+    out = "org.a.App\t2.0.0\tnew\n" if "remote-ls" in argv else "org.a.App\t1.2.3\t%s\norg.b.App\t\tb\n" % flatpak_commit
     return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
 updates.subprocess.run = flatpak_run
 catalog.invalidate_flatpak_cache()
@@ -1034,9 +1045,81 @@ app_b = entry("app-b", install={"type": "flatpak", "ref": "org.b.App"})
 assert catalog.installed_info(app_a, {}, refs) == {"installed": True, "version": "1.2.3"}
 assert catalog.installed_info(app_b, {}, refs) == {"installed": True}
 publish([app_a, app_b])
-updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
 assert updates.available() == {"app-a": {"latest": "2.0.0"}}, updates.available()
+assert jobs.status_payload()["updates"] == {"app-a": {"latest": "2.0.0"}}
+real_known, real_find, real_thread = updates.known, catalog.find_app, jobs.threading.Thread
+batch = {"p": {"type": "proton"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
+         "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
+updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
+catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
+real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs: [1] if app["id"] == "rival" else []
+class Idle:
+    def __init__(self, **kwargs): pass
+    def start(self): pass
+    def is_alive(self): return True
+jobs.threading.Thread = Idle
+jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
+records.add_pending_reload("Some Plugin")
+assert jobs.start_updates(["a", "plug", "b", "blocked", "rival", "p", "a"]) == ["a", "plug", "p"]
+assert jobs._queue == ["a", "plug", "p"] and all(job.batch for job in jobs._jobs.values())
+assert jobs.start_updates(["a"]) == []
+assert jobs.status_payload()["reload"] == []
+jobs._queue.pop(0)
+jobs._jobs["a"].phase = "downloading"
+jobs._jobs["plug"].action = "uninstall"
+assert jobs.cancel_updates(["a", "plug", "p", "gone"]) == ["a", "p"]
+assert jobs._jobs["a"].cancel.is_set() and jobs._jobs["a"].phase == "downloading"
+assert jobs._jobs["p"].phase == "cancelled" and jobs._queue == ["plug"]
+jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
+assert jobs.status_payload()["reload"] == ["Some Plugin"]
+records.clear_pending_reload("Some Plugin")
+catalog.present_conflicts = real_conflicts
+updates.known, catalog.find_app, jobs.threading.Thread = real_known, real_find, real_thread
+# An update applied since the check is no longer offered.
+flatpak_commit = "new"
 catalog.invalidate_flatpak_cache()
+assert updates.known() == {}, updates.known()
+saved_install = installers.install_flatpak, installers.override_flatpak
+installers.install_flatpak = installers.override_flatpak = lambda *a: None
+job = jobs.Job("app-a", "install", app_a)
+job.batch = True
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert "app-a" not in records.pending_shortcuts()
+job.batch = False
+jobs._execute(job)
+assert "app-a" in records.pending_shortcuts()
+records.clear_pending_shortcut("app-a")
+installers.install_flatpak, installers.override_flatpak = saved_install
+catalog.invalidate_flatpak_cache()
+
+image_a, image_b = (entry(name, install={"type": "appimage", "releases": "https://example.org/" + name,
+                                         "asset": "^x$", "filename": name + ".AppImage"}) for name in ("image-a", "image-b"))
+saved_install = installers.install_appimage, installers.write_desktop_entry
+installers.install_appimage = lambda install, *a: (install["filename"], "v1", "")
+installers.write_desktop_entry = lambda *a: None
+for app in (image_a, image_b):
+    (home / "Applications" / app["install"]["filename"]).write_text("")
+    job = jobs.Job(app["id"], "install", app)
+    job.batch = app is image_a
+    jobs._execute(job)
+    assert job.phase == "done", job.error
+    assert (app["id"] in records.pending_shortcuts()) != job.batch, app["id"]
+installers.install_appimage, installers.write_desktop_entry = saved_install
+# A feed the catalog gains while a check runs is looked up by that check.
+publish([image_a])
+def grows(*a, **k):
+    publish([image_a, image_b])
+    return ("v2", "https://example.org/x", "", None)
+updates.resolve_release = grows
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+assert set(updates.available()) == {"image-a", "image-b"}, updates.available()
+for app in (image_a, image_b):
+    (home / "Applications" / app["install"]["filename"]).unlink()
+    records.clear_pending_shortcut(app["id"])
+    records.clear_appimage(app["id"])
+    records.clear_entry(app["id"])
 
 # A fixed tag like "nightly" gets the upload date of its asset alongside.
 nightly = entry("nightly-app", install={"type": "appimage", "releases": "https://example.org/n",
@@ -1047,7 +1130,7 @@ nightly_state = {"appimages": {"nightly-app": {"filename": "Nightly.AppImage", "
 assert catalog.installed_info(nightly, nightly_state, set()) == {
     "installed": True, "version": "nightly", "date": "2026-11-20T04:00:00Z"}
 publish([nightly])
-updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
 updates.resolve_release = lambda releases, asset, checksum=None: ("nightly", "https://example.org/n.AppImage", "2026-11-26T04:00:00Z", None)
 real_load_state = records.load_state
 records.load_state = lambda: nightly_state
@@ -1152,7 +1235,7 @@ looked_up = []
 def resolve(releases, asset, checksum=None):
     looked_up.append(releases)
     return ("v2", "https://example.org/a", "2026-02-01T00:00:00Z", None)
-updates._cache.update({"at": None, "tags": {}, "stamps": {}})
+updates._check["tried"] = None; updates._cache.update({"at": None, "tags": {}, "stamps": {}})
 updates.resolve_release = resolve
 feed = entry("feed", install={"type": "appimage", "releases": "https://example.org/one",
                              "asset": "^F$", "filename": "F.AppImage"})

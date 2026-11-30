@@ -49,9 +49,19 @@ export const styles = `
       .armada-store-row-name {
         font-size: 16px;
         line-height: 22px;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        white-space: normal;
+      }
+      .armada-store-row-detail {
+        font-size: 12px;
+        line-height: 16px;
+        opacity: 0.65;
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .armada-store-row-state {
         flex: none;
@@ -67,6 +77,53 @@ export const styles = `
       .armada-store-row-state.armada-store-update {
         color: #1a9fff;
         opacity: 1;
+      }
+      .armada-store-toolbar {
+        display: flex;
+        gap: 8px;
+        padding: 4px 0 8px;
+      }
+      .armada-store-toolbar button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 40px;
+        min-width: 0 !important;
+        padding: 0 !important;
+        margin: 0;
+      }
+      .armada-store-toolbar button.armada-store-tool {
+        flex: none;
+        width: 40px;
+      }
+      .armada-store-toolbar button.armada-store-primary {
+        flex: 1;
+        width: auto;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .armada-store-toolbar button.armada-store-primary:not(.Disabled):not(:focus):not(.gpfocus):not(:hover) {
+        background: #1a9fff;
+        color: #fff;
+      }
+      .armada-store-message {
+        padding-bottom: 8px;
+        font-size: 13px;
+        opacity: 0.65;
+        text-align: center;
+      }
+      .armada-store-badge {
+        flex: none;
+        box-sizing: border-box;
+        min-width: 20px;
+        padding: 0 6px;
+        border-radius: 10px;
+        background: #1a9fff;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 20px;
+        text-align: center;
       }
       .armada-store-progress {
         height: 3px;

@@ -2,7 +2,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import catalog, installers, paths, records
+from . import catalog, installers, paths, records, updates
 from .profile import profile
 
 ACTIVE_PHASES = {"queued", "resolving", "downloading", "installing", "extracting", "removing"}
@@ -25,6 +25,7 @@ class Job:
         self.finished_at = None
         self.cancel = threading.Event()
         self.app = app
+        self.batch = False
 
     def snapshot(self):
         return {
@@ -48,32 +49,67 @@ def start(app_id, action):
         raise ValueError("The Store no longer offers this app")
     if action == "uninstall" and not catalog.removable(app):
         raise ValueError("This app ships with Armada")
-    global _worker
     with _lock:
-        existing = _jobs.get(app_id)
-        if existing and existing.phase in ACTIVE_PHASES:
+        if _active(app_id):
             raise ValueError("Already in progress")
-        job = Job(app_id, action, app)
-        _jobs[app_id] = job
-        _jobs.move_to_end(app_id)
-        _queue.append(app_id)
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=_run, name=profile.name + "-jobs", daemon=True)
-            _worker.start()
-    return job.snapshot()
+        return _enqueue(app_id, action, app).snapshot()
+
+
+def _active(app_id):
+    job = _jobs.get(app_id)
+    return job is not None and job.phase in ACTIVE_PHASES
+
+
+def _enqueue(app_id, action, app):
+    global _worker
+    job = Job(app_id, action, app)
+    _jobs[app_id] = job
+    _jobs.move_to_end(app_id)
+    _queue.append(app_id)
+    if _worker is None or not _worker.is_alive():
+        _worker = threading.Thread(target=_run, name=profile.name + "-jobs", daemon=True)
+        _worker.start()
+    return job
+
+
+def start_updates(app_ids):
+    """Queue the given apps that still have an update; returns the ids queued."""
+    pending = updates.known()
+    wanted = []
+    for app_id in dict.fromkeys(app_ids):
+        app = catalog.find_app(app_id) if app_id in pending else None
+        if app and app.get("canInstall", True) and not catalog.present_conflicts(app, catalog.flatpak_refs()):
+            wanted.append(app)
+
+    with _lock:
+        wanted = [app for app in wanted if not _active(app["id"])]
+        for app in wanted:
+            _enqueue(app["id"], "install", app).batch = True
+    return [app["id"] for app in wanted]
 
 
 def cancel(app_id):
     with _lock:
-        job = _jobs.get(app_id)
-        if job is None or job.phase not in ACTIVE_PHASES:
-            return False
-        if job.phase == "queued" and app_id in _queue:
-            _queue.remove(app_id)
-            job.phase = "cancelled"
-            job.finished_at = time.monotonic()
-        else:
-            job.cancel.set()
+        return _cancel(app_id)
+
+
+def cancel_updates(app_ids):
+    # One lock hold, so no queued update starts mid-cancel.
+    with _lock:
+        return [app_id for app_id in app_ids
+                if _active(app_id) and _jobs[app_id].action == "install" and _cancel(app_id)]
+
+
+def _cancel(app_id):
+    if not _active(app_id):
+        return False
+    job = _jobs[app_id]
+    if job.phase == "queued" and app_id in _queue:
+        _queue.remove(app_id)
+        job.phase = "cancelled"
+        job.finished_at = time.monotonic()
+    else:
+        job.cancel.set()
     return True
 
 
@@ -104,7 +140,7 @@ def _run():
     while True:
         with _lock:
             if not _queue:
-                # Hand off under the lock so start() never sees a dying worker as alive.
+                # Hand off under the lock so _enqueue never sees a dying worker as alive.
                 _worker = None
                 return
             app_id = _queue.pop(0)
@@ -201,6 +237,7 @@ def _remove_conflicts(job, app):
 
 
 def _execute_install(job, app, install, kind):
+    # A batch update adds no shortcuts: one the user removed would come back.
     if kind in profile.kinds:
         job.phase = "resolving"
         profile.kinds[kind].install(app, job.cancel, _download_progress(job))
@@ -220,7 +257,7 @@ def _execute_install(job, app, install, kind):
         if overrides:
             installers.override_flatpak(install["ref"], overrides)
         catalog.invalidate_flatpak_cache()
-        if catalog.launch_spec(app):
+        if catalog.launch_spec(app) and not job.batch:
             records.add_pending_shortcut(job.app_id)
     elif kind == "appimage":
         job.phase = "resolving"
@@ -242,7 +279,7 @@ def _execute_install(job, app, install, kind):
             print("{}: desktop entry skipped: {}".format(profile.name, error))
         # An app with no launch spec can never become a shortcut, so a pending
         # record for it would never clear.
-        if catalog.launch_spec(app):
+        if catalog.launch_spec(app) and not job.batch:
             records.add_pending_shortcut(job.app_id)
     elif kind == "deckyplugin":
         job.phase = "resolving"
@@ -314,11 +351,16 @@ def status_payload():
     can never find."""
     current = profile.source.active()
     hidden = profile.hidden_ids
+    active = status()
+    busy = any(job["phase"] in ACTIVE_PHASES for job in active)
     return {
         "catalogRevision": current["revision"],
-        "jobs": status(),
+        "jobs": active,
         "installed": catalog.installed_map(current),
         "shortcuts": {key: value for key, value in records.shortcuts().items() if key not in hidden},
         "pending": [app_id for app_id in records.pending_shortcuts() if app_id not in hidden],
-        "reload": records.pending_reloads(),
+        "updates": updates.known(current),
+        "updateCheck": updates.state(),
+        # A failed reload restarts Decky, losing this plugin's queue.
+        "reload": [] if busy else records.pending_reloads(),
     }
