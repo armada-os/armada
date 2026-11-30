@@ -1,0 +1,102 @@
+#!/usr/bin/bash
+# Runs inside Valve's Proton SDK image. See ../build-local.sh for the contract.
+# Builds the Armada Proton Store release, not an image package.
+set -euxo pipefail
+
+source ./BASE.env
+source ./RELEASE.env
+[[ "${PROTON_TAG}" =~ ^experimental-([0-9]+\.[0-9]+)-([0-9]{8})[a-z]?$ ]]
+base="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+[[ "${VERSION}" =~ ^"${base}"-[1-9][0-9]*$ ]] ||
+    { echo "VERSION ${VERSION} should be ${base}-<revision>" >&2; exit 1; }
+
+src=/tmp/proton
+obj=/tmp/proton-build
+dist=/work/out/armada-proton
+notes=/work/out/release-notes.md
+rm -rf out "${src}" "${obj}"
+mkdir -p out "${obj}"
+
+git init -q "${src}"
+git -C "${src}" remote add origin "${PROTON_REPO}"
+git -C "${src}" fetch -q --depth=1 origin "refs/tags/${PROTON_TAG}:refs/tags/${PROTON_TAG}"
+[[ "$(git -C "${src}" rev-parse "${PROTON_TAG}^{commit}")" == "${PROTON_COMMIT}" ]]
+git -C "${src}" checkout -q "${PROTON_COMMIT}"
+
+# PROTON_SDK_IMAGE is a digest, so a base bump that needs a new image fails here.
+grep -qF "${PROTON_SDK_IMAGE%@*}:${PROTON_SDK_VERSION}" "${src}/Makefile.in"
+
+# Commits without trees: git describe and the pin check need history.
+git -C "${src}" submodule update -q --init --recursive --filter=tree:0 --jobs 8
+
+echo "Proton ${PROTON_TAG} at https://github.com/ValveSoftware/Proton/commit/${PROTON_COMMIT}, with:" >"${notes}"
+echo >>"${notes}"
+while read -r name; do
+    commit=${COMPONENT_COMMITS[${name}]:-}
+    tree=${src}/${name}
+    # In a missing submodule git would resolve to the Proton repo instead.
+    [[ -e "${tree}/.git" ]] || { echo "${name} is not a submodule" >&2; exit 1; }
+    # The FEX and DXVK builds name themselves with git describe.
+    git -C "${tree}" fetch -q --tags --filter=tree:0 origin
+    if [[ -n "${commit}" ]]; then
+        # Valve may already be past the pin after a base bump.
+        git -C "${tree}" merge-base --is-ancestor HEAD "${commit}" ||
+            { echo "${name}: ${commit} does not contain Proton's own pin" >&2; exit 1; }
+        git -C "${tree}" checkout -q "${commit}"
+        git -C "${tree}" submodule update -q --init --recursive --filter=tree:0
+    fi
+    label=$(git -C "${tree}" describe --tags --always --abbrev=8)
+    url=$(git -C "${tree}" remote get-url origin)
+    head=$(git -C "${tree}" rev-parse HEAD)
+    echo "- ${name} ${label}: ${url} at ${head}" >>"${notes}"
+done < <(printf '%s\n' FEX dxvk vkd3d-proton wine "${!COMPONENT_COMMITS[@]}" | LC_ALL=C sort -u)
+
+sarek=${src}/dxvk-sarek
+git init -q "${sarek}"
+git -C "${sarek}" remote add origin "${SAREK_REPO}"
+git -C "${sarek}" fetch -q --tags --filter=tree:0 origin "${SAREK_COMMIT}"
+git -C "${sarek}" checkout -q "${SAREK_COMMIT}"
+git -C "${sarek}" submodule update -q --init --recursive --filter=tree:0
+label=$(git -C "${sarek}" describe --tags --always --abbrev=8)
+echo "- DXVK-Sarek ${label}: ${SAREK_REPO} at ${SAREK_COMMIT}" >>"${notes}"
+
+echo -e '\nEvery other submodule is at the commit that Proton tag pins.\n\nPatches, in order:\n' >>"${notes}"
+patches=$(find patches -name '*.patch' | LC_ALL=C sort)
+while read -r patch; do
+    [[ "${patch}" == patches/*/* ]] || { echo "${patch} is not in a source tree directory" >&2; exit 1; }
+    name=$(dirname "${patch#patches/}")
+    tree=${src}
+    [[ "${name}" == proton ]] || tree=${src}/${name}
+    [[ -e "${tree}/.git" ]] || { echo "${patch}: ${name} is not a source tree" >&2; exit 1; }
+    git -C "${tree}" apply --whitespace=nowarn "/work/${patch}"
+    echo "- \`${patch}\`" >>"${notes}"
+done <<<"${patches}"
+
+# What configure.sh would write, minus its container-engine probe.
+cat >"${obj}/Makefile" <<EOF
+SRCDIR := ${src}
+BUILD_NAME := Armada Proton ${VERSION}
+INTERNAL_TOOL_NAME := armada-proton
+TARGET_ARCH := arm64
+include \$(SRCDIR)/Makefile.in
+EOF
+
+export CARGO_HOME=/tmp/cargo
+# Build time, not the tag's: a rebuild must not reuse a release's PE timestamps.
+make -C "${obj}" CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$(date +%s)" -j"$(nproc)" all
+
+mv "${obj}/dist" "${dist}"
+
+read -r stamp name <"${dist}/version"
+echo "${stamp} ${name}-armada-${VERSION}" >"${dist}/version"
+
+for f in proton toolmanifest.vdf compatibilitytool.vdf \
+    files/bin-arm64/{wine,wineserver} \
+    files/lib/wine/aarch64-unix/{ntdll.so,libarm64ecfex.so} \
+    files/lib/wine/aarch64-windows/{ntdll,libarm64ecfex,libwow64fex}.dll \
+    files/share/fex-emu/Config.json \
+    files/lib/wine/{dxvk,dxvk-sarek}/{aarch64,i386}-windows/d3d11.dll \
+    files/lib/wine/vkd3d-proton/{aarch64,i386}-windows/d3d12core.dll \
+    files/lib/wine/nvapi/aarch64-windows/nvapi64.dll; do
+    [[ -s "${dist}/${f}" ]] || { echo "missing ${f}" >&2; exit 1; }
+done

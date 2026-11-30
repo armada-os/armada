@@ -1,0 +1,166 @@
+name: Release Armada Proton
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - packages/armada-proton/**
+      - packages/build-local.sh
+      - .github/workflows/release-armada-proton.yml
+  pull_request:
+    paths:
+      - packages/armada-proton/**
+      - packages/build-local.sh
+      - .github/workflows/release-armada-proton.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Per event: GitHub keeps one pending run per group, so a push would cancel
+# a queued release.
+concurrency:
+  group: release-armada-proton-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RELEASE_REPO: armada-os/armada-proton
+
+jobs:
+  release:
+    name: Build and publish
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      # main as it is now: a queued run must never publish an older build.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+
+      - name: Install container tools
+        run: |
+          set -euxo pipefail
+          need=""
+          command -v podman >/dev/null || need="$need podman"
+          # Runner crun mismatches podman ("crun: unknown version specified").
+          command -v runc >/dev/null || need="$need runc"
+          [ -z "$need" ] || { sudo apt-get update && sudo apt-get install -y $need; }
+          mkdir -p ~/.config/containers
+          printf '[engine]\nruntime = "runc"\n' > ~/.config/containers/containers.conf
+
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          df -h /
+          [ "$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)" -ge 32 ] || { echo "::error::Not enough free disk to build Proton."; exit 1; }
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: packages/armada-proton/.ccache
+          key: ccache-armada-proton-${{ runner.arch }}-${{ hashFiles('packages/armada-proton/**') }}
+          restore-keys: ccache-armada-proton-${{ runner.arch }}-
+
+      - name: Build
+        timeout-minutes: 270
+        run: packages/build-local.sh armada-proton
+
+      # PR-scoped saves would evict main's from the 10 GB quota.
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.ccache.outputs.cache-primary-key != '' && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: packages/armada-proton/.ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          version=$(. packages/armada-proton/RELEASE.env && echo "${VERSION}")
+          # series-date-revision only, compared numerically below.
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+-[0-9]{8}-[0-9]+$ ]]; then
+            echo "::error::RELEASE.env VERSION ${version} is not <series>-<YYYYMMDD>-<revision>."
+            exit 1
+          fi
+          out=packages/armada-proton/out
+          proton_tag=$(. packages/armada-proton/BASE.env && echo "${PROTON_TAG}")
+          cp "${out}/release-notes.md" release-notes.md
+          (cd "${out}" && tar --owner=0 --group=0 --numeric-owner -cf - armada-proton | gzip -9 >armada-proton.tar.gz && sha256sum armada-proton.tar.gz >armada-proton.tar.gz.sha256)
+          mkdir dist
+          mv "${out}/armada-proton.tar.gz" "${out}/armada-proton.tar.gz.sha256" dist/
+          echo "version=${version}" >>"${GITHUB_OUTPUT}"
+          echo "sha=$(git rev-parse HEAD)" >>"${GITHUB_OUTPUT}"
+          echo "base=${proton_tag}" >>"${GITHUB_OUTPUT}"
+
+      - name: Get release token
+        id: token
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: armada-os
+          repositories: armada-proton
+          permission-contents: write
+
+      - name: Update prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SHA: ${{ steps.package.outputs.sha }}
+          BASE: ${{ steps.package.outputs.base }}
+        run: |
+          set -euo pipefail
+          title="Armada Proton ${VERSION} prerelease (${BASE}, ${SHA::7})"
+          { echo "Test build of armada-os/armada@${SHA}. Armada Store never installs this one."; echo; cat release-notes.md; } >notes.md
+          if gh release view prerelease --repo "${RELEASE_REPO}" >/dev/null 2>&1; then
+            gh release upload prerelease dist/* --clobber --repo "${RELEASE_REPO}"
+            gh release edit prerelease --title "${title}" --notes-file notes.md --repo "${RELEASE_REPO}"
+          else
+            gh release create prerelease dist/* --prerelease \
+              --title "${title}" --notes-file notes.md --repo "${RELEASE_REPO}"
+          fi
+
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SHA: ${{ steps.package.outputs.sha }}
+          BASE: ${{ steps.package.outputs.base }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "${tag}" --repo "${RELEASE_REPO}" >/dev/null 2>&1; then
+            echo "::error::${tag} is already released. Bump VERSION in packages/armada-proton/RELEASE.env."
+            exit 1
+          fi
+          # gh prints the error body on failure; only a 404 means no release yet.
+          if ! latest=$(gh api "repos/${RELEASE_REPO}/releases/latest" --jq .tag_name 2>/dev/null); then
+            [[ "${latest}" == *'"status":"404"'* ]] || { echo "::error::Could not read the latest release: ${latest}"; exit 1; }
+            latest=
+          fi
+          # Keeps releases/latest moving forward.
+          if [[ -n "${latest}" ]] && ! python3 - "${latest#v}" "${VERSION}" <<'PY'
+          import re, sys
+          def key(v):
+              return [int(p) for p in re.split("[.-]", v)]
+          sys.exit(0 if key(sys.argv[2]) > key(sys.argv[1]) else 1)
+          PY
+          then
+            echo "::error::${tag} is not newer than the latest release, ${latest}."
+            exit 1
+          fi
+          { echo "Built from armada-os/armada@${SHA}."; echo; cat release-notes.md; } >notes.md
+          gh release create "${tag}" dist/* --latest \
+            --title "Armada Proton ${VERSION} (${BASE})" \
+            --notes-file notes.md \
+            --repo "${RELEASE_REPO}"
