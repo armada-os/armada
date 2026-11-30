@@ -56,6 +56,7 @@ export interface GameTweak {
   fexConfig?: Record<string, string>;
   steamCompatTool?: string;
   steamResolution?: string;
+  autoHdr?: boolean;
   turnipDriver?: string;
   thunks?: Record<string, boolean>;
   [key: string]: any;
@@ -176,6 +177,7 @@ export interface InitialConfig {
   perf?: PerfInfo;
   cpuDeviceClass: string;
   rgbSupported: boolean;
+  autoHdrSupported: boolean;
   protonDefaults: string[];
   game?: GameRef | null;
   selectedGame?: GameRef | null;
