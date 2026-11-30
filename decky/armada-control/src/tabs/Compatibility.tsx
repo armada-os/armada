@@ -1402,6 +1402,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
               }))} onChange={setSteamResolution} />
             </>
           )}
+          {config.autoHdrSupported ? (
+            <ToggleRow
+              label={t("compatibility.autoHdr")}
+              description={t("compatibility.autoHdrDescription")}
+              value={values.autoHdr === true}
+              onChange={(enabled) => patchSettings({ autoHdr: enabled })}
+            />
+          ) : null}
           {resolutionMessage ? <Field className="armada-note-error" label={t("common.status")} description={resolutionMessage} bottomSeparator="none" /> : null}
           <SelectEdit label={t("compatibility.fexPreset")} value={inheritedFex ? "" : fexValue} options={fexOptions} onChange={onSelectFex} />
           {isCustom ? (

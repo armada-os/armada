@@ -324,6 +324,45 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   };
 }
 
+test("AutoHDR follows display capability and stays below resolution only for active profiles", () => {
+  const app = setup({ autoHdrSupported: false });
+  const hdrControls = () => app.elements().filter((node) => node.type === "ToggleRow" && node.props.label === "compatibility.autoHdr");
+  assert.equal(hdrControls().length, 0);
+  app.setConfig((current: any) => ({ ...current, autoHdrSupported: true }));
+  app.render();
+  const controls = allElements(app.editor("1").rendered).filter((node) => node.type === "SelectEdit" || node.type === "ToggleRow");
+  const resolution = controls.indexOf(app.control("1", "SelectEdit", "compatibility.gameResolution"));
+  assert.equal(controls[resolution + 1], app.control("1", "ToggleRow", "compatibility.autoHdr"));
+  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks,
+    games: { ...current.tweaks.games, "1": { enabled: false } },
+  } }));
+  app.render();
+  assert.equal(hdrControls().length, 0);
+  app.unmount();
+});
+
+test("AutoHDR defaults are inherited and a per-game toggle preserves the global value", () => {
+  const app = setup({ autoHdrSupported: true, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, autoHdr: false },
+    games: { "1": { enabled: true, nice: -5 }, "2": { enabled: true } },
+  } });
+  app.openDefault();
+  app.control(null, "ToggleRow", "compatibility.autoHdr").props.onChange(true);
+  app.render();
+  assert.equal(app.config.tweaks.global.autoHdr, true);
+  assert.equal(app.config.tweaks.games["1"].autoHdr, undefined);
+  app.select("1");
+  assert.equal(app.control("1", "ToggleRow", "compatibility.autoHdr").props.value, true);
+  app.control("1", "ToggleRow", "compatibility.autoHdr").props.onChange(false);
+  app.render();
+  assert.equal(app.config.tweaks.games["1"].autoHdr, false);
+  assert.equal(app.config.tweaks.games["1"].nice, -5);
+  assert.equal(app.config.tweaks.global.autoHdr, true);
+  app.select("2");
+  assert.equal(app.control("2", "ToggleRow", "compatibility.autoHdr").props.value, true);
+  assert.equal(app.config.tweaks.games["2"].autoHdr, undefined);
+  app.unmount();
+});
 const variablePresets = [
   { name: "COMMON_OPTION", description: "A documented choice", options: [{ data: "on", label: "On" }, { data: "off", label: "Off" }] },
   { name: "COMMON_TEXT", description: "A documented text value", example: "example" },
