@@ -1,9 +1,11 @@
-import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
+import { ButtonItem, DialogButton, Focusable, PanelSection, PanelSectionRow, Router } from "@decky/ui";
 import type { ReactNode } from "react";
-import { AppRow, TERMINAL_PHASES } from "./components/AppRow";
+import { AppRow } from "./components/AppRow";
 import { t } from "./i18n";
+import { backIcon, cancelIcon, updatesIcon } from "./icons";
+import { isActive } from "./lib/updates";
 import type { CatalogApp, CatalogCategory } from "./types";
-import type { useAppManager } from "./useAppManager";
+import { UPDATES_VIEW, type useAppManager } from "./useAppManager";
 
 type Manager = ReturnType<typeof useAppManager>;
 
@@ -27,15 +29,17 @@ export function categoryIcon(category: CatalogCategory): ReactNode {
   );
 }
 
-export function AppRows({ manager, apps }: { manager: Manager; apps: CatalogApp[] }) {
-  const { jobs, status, updates, openMenu } = manager;
+export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: CatalogApp[]; detailed?: boolean }) {
+  const { jobs, locale, status, updates, openMenu } = manager;
   return <>{apps.map((app) => (
     <AppRow
       key={app.id}
       app={app}
       job={jobs.get(app.id) || null}
       info={status?.installed?.[app.id] || null}
-      updateAvailable={updates[app.id] != null}
+      update={updates[app.id]}
+      locale={locale}
+      detailed={detailed}
       onMenu={() => openMenu(app)}
     />
   ))}</>;
@@ -53,17 +57,52 @@ export function SectionScreen({ manager, category }: { manager: Manager; categor
   );
 }
 
+function updatesMessage(manager: Manager): string | null {
+  const { jobs, status, listed, running, pendingUpdates } = manager;
+  if (!status?.updateCheck || status.updateCheck === "checking") return t("updates.checking");
+  const held = Router.MainRunningApp && listed.some((app) => app.installType === "proton"
+    && status.updates?.[app.id] && !isActive(jobs.get(app.id)));
+  if (held) return t("updates.gameRunning");
+  if (status.updateCheck === "incomplete") return t("updates.incomplete");
+  return pendingUpdates.length || running.length ? null : t("updates.none");
+}
+
+export function UpdatesScreen({ manager }: { manager: Manager }) {
+  const { status, listed, startable, running, updateAll, cancelAll, checkForUpdates } = manager;
+  const message = updatesMessage(manager);
+  const busy = !!running.length;
+  return (
+    <PanelSection title={t("updates.title")}>
+      <PanelSectionRow>
+        <Focusable className="armada-store-toolbar">
+          <DialogButton className="armada-store-tool" aria-label={t("common.back")}
+            onOKActionDescription={t("common.back")} onClick={() => manager.setView(null)}>{backIcon}</DialogButton>
+          <DialogButton className="armada-store-primary" disabled={!startable.length} onClick={updateAll}>
+            {startable.length ? `${t("updates.updateAll")} (${startable.length})` : t("updates.updateAll")}
+          </DialogButton>
+          <DialogButton className="armada-store-tool" aria-label={t(busy ? "updates.cancelAll" : "updates.check")}
+            onOKActionDescription={t(busy ? "updates.cancelAll" : "updates.check")}
+            disabled={!busy && (!status || status.updateCheck === "checking")}
+            onClick={busy ? cancelAll : checkForUpdates}>{busy ? cancelIcon : updatesIcon}</DialogButton>
+        </Focusable>
+      </PanelSectionRow>
+      {message && <PanelSectionRow><div className="armada-store-message">{message}</div></PanelSectionRow>}
+      <AppRows manager={manager} apps={listed} detailed />
+    </PanelSection>
+  );
+}
+
 // The panel's first screen: one row per section, with any active job's
-// progress, then whatever the plugin adds below.
+// progress, then updates and whatever the plugin adds below.
 export function SectionMenu({ manager, title, children }: { manager: Manager; title: string; children?: ReactNode }) {
-  const { catalog, jobs, locale, setView, categoryApps } = manager;
+  const { catalog, jobs, locale, pendingUpdates, setView, categoryApps } = manager;
   return (
     <PanelSection title={title}>
       {catalog?.notice && <PanelSectionRow><div>{catalog.notice}</div></PanelSectionRow>}
       {(catalog?.categories || []).map((category) => {
         const activeJob = categoryApps(category.id)
           .map((app) => jobs.get(app.id))
-          .find((job) => job && !TERMINAL_PHASES.includes(job.phase));
+          .find((job) => isActive(job));
         const state = activeJob ? (activeJob.percent != null ? `${activeJob.percent}%` : "...") : "";
         return (
           <PanelSectionRow key={category.id}>
@@ -79,6 +118,17 @@ export function SectionMenu({ manager, title, children }: { manager: Manager; ti
           </PanelSectionRow>
         );
       })}
+      {!!catalog?.categories.length && <PanelSectionRow>
+        <ButtonItem layout="below" onClick={() => setView(UPDATES_VIEW)}>
+          <div className="armada-store-row">
+            {updatesIcon}
+            <div className="armada-store-row-text">
+              <div className="armada-store-row-name">{t("updates.title")}</div>
+            </div>
+            {!!pendingUpdates.length && <div className="armada-store-badge">{pendingUpdates.length}</div>}
+          </div>
+        </ButtonItem>
+      </PanelSectionRow>}
       {children}
     </PanelSection>
   );

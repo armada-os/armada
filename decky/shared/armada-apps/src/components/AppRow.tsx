@@ -2,7 +2,8 @@ import { ButtonItem, PanelSectionRow } from "@decky/ui";
 import type { ReactNode } from "react";
 import { t, type TranslationKey } from "../i18n";
 import { stateIcons } from "../icons";
-import type { CatalogApp, InstalledInfo, Job } from "../types";
+import { displayVersion, isActive } from "../lib/updates";
+import type { CatalogApp, InstalledInfo, Job, Update } from "../types";
 
 const PHASE_LABELS: Record<string, TranslationKey> = {
   queued: "jobs.queued",
@@ -15,8 +16,6 @@ const PHASE_LABELS: Record<string, TranslationKey> = {
   done: "jobs.done",
 };
 
-export const TERMINAL_PHASES = ["done", "error", "cancelled"];
-
 export function jobLabel(job: Job): string {
   if (job.phase === "error") return job.error || t("common.failed");
   const key = PHASE_LABELS[job.phase];
@@ -24,14 +23,16 @@ export function jobLabel(job: Job): string {
   return job.percent != null ? `${label} ${job.percent}%` : label;
 }
 
-export function AppRow({ app, job, info, updateAvailable, onMenu }: {
+export function AppRow({ app, job, info, update, locale, detailed, onMenu }: {
   app: CatalogApp;
   job: Job | null;
   info: InstalledInfo | null;
-  updateAvailable: boolean;
+  update?: Update;
+  locale: string;
+  detailed?: boolean;
   onMenu: () => void;
 }) {
-  const active = !!job && !TERMINAL_PHASES.includes(job.phase);
+  const active = isActive(job);
   const failed = job?.phase === "error";
   const installed = !!info?.installed;
   // A rival packaging is still an install the user has, and replacing it is the
@@ -39,14 +40,17 @@ export function AppRow({ app, job, info, updateAvailable, onMenu }: {
   const conflicted = !!info?.conflicts?.length;
   let state: ReactNode = null;
   let stateClass = "armada-store-row-state";
-  if (active && job) state = job.percent != null ? `${job.percent}%` : "...";
+  if (active && job) state = job.percent != null ? `${job.percent}%` : detailed ? null : "...";
   else if (failed) {
     state = stateIcons.error;
     stateClass += " armada-store-error";
-  } else if (conflicted || (installed && updateAvailable)) {
+  } else if (conflicted || (installed && update)) {
     state = stateIcons.update;
     stateClass += " armada-store-update";
   } else if (installed) state = stateIcons.installed;
+  let detail = "";
+  if (detailed && job && !(update && job.phase === "done")) detail = jobLabel(job);
+  else if (detailed && update) detail = displayVersion(locale, update.latest, update.date) || t("status.update");
   return (
     <PanelSectionRow>
       <ButtonItem layout="below" onClick={onMenu}>
@@ -58,6 +62,7 @@ export function AppRow({ app, job, info, updateAvailable, onMenu }: {
           )}
           <div className="armada-store-row-text">
             <div className="armada-store-row-name">{app.name}</div>
+            {detail && <div className="armada-store-row-detail">{detail}</div>}
             {active && job?.percent != null && (
               <div className="armada-store-progress">
                 <div style={{ width: `${Math.max(0, Math.min(100, job.percent))}%` }} />

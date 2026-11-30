@@ -65,12 +65,22 @@ export interface InstalledInfo {
   conflicts?: Conflict[];
 }
 
+export interface Update {
+  latest: string;
+  date?: string;
+}
+
+export type Updates = Record<string, Update>;
+
 export interface Status {
   catalogRevision?: string;
   jobs: Job[];
   installed: Record<string, InstalledInfo>;
   shortcuts: Record<string, number>;
   pending: string[];
+  updates?: Updates;
+  // Empty until the first check.
+  updateCheck?: "" | "checking" | "done" | "incomplete";
   // Updated plugins, by Decky name, still running their old code.
   reload?: string[];
 }

@@ -8,6 +8,7 @@ from .proc import clean_env
 from .installers import resolve_release
 
 TTL = 3600.0
+RETRY = 300.0  # after a check some source did not answer
 # Where each release-fed install type keeps its records.
 RELEASE_BUCKETS = {"appimage": "appimages", "deckyplugin": "plugins", "proton": "components", "turnip": "components"}
 
@@ -15,6 +16,7 @@ _lock = threading.Lock()
 # at=None, not 0.0: monotonic() is seconds since boot, so a zero epoch would
 # make the first check look fresh (and skip) on a recently booted device.
 _cache = {"at": None, "flatpak": {}, "tags": {}, "stamps": {}}
+_check = {"state": "", "tried": None}
 
 
 def _release_key(install):
@@ -70,12 +72,24 @@ def _refresh(apps, state, refs, force):
                     stamps[key] = stamp
             _cache.update({"tags": tags, "stamps": stamps})
         return
+    tried = _check["tried"]
+    if not force and tried is not None and _cache["at"] is None and time.monotonic() - tried <= RETRY:
+        return
+    _check["state"] = "checking"
+    complete = False
+    try:
+        complete = _fetch(release_apps)
+    finally:
+        _check.update({"state": "done" if complete else "incomplete", "tried": time.monotonic()})
+
+
+def _fetch(release_apps):
     # A failed lookup must never cache as "nothing to update", so the TTL
     # starts only when every source answered.
     complete = True
     try:
         result = subprocess.run(
-            ["flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application,version", "flathub"],
+            ["flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application,version,commit", "flathub"],
             capture_output=True,
             text=True,
             timeout=60,
@@ -101,21 +115,33 @@ def _refresh(apps, state, refs, force):
             stamps[_release_key(install)] = stamp
     _cache.update({"at": time.monotonic() if complete else None, "flatpak": flatpak_updates,
                    "tags": tags, "stamps": stamps})
+    return complete
+
+
+def state():
+    return _check["state"]
 
 
 def available(force=False):
-    # Only the network half is cached; the comparison reruns every call so a
-    # just-installed update clears its badge without another fetch.
+    # Waiting for a running check would tie up a thread per panel mount.
+    if _lock.acquire(blocking=False):
+        try:
+            # The catalog can change during the first pass; the second looks up what it added.
+            for forced in (force, False):
+                apps = [app for app in catalog.all_apps() if not app.get("retired")]
+                _refresh(apps, records.load_state(), catalog.flatpak_refs(), forced)
+        finally:
+            _lock.release()
+    return known()
+
+
+def known(current=None):
+    """Updates from the last check; never waits on the network."""
     state = records.load_state()
     refs = catalog.flatpak_refs()
-    # One snapshot of the catalog for the whole check; retired entries are
-    # only kept for removal, never updated.
-    apps = [app for app in catalog.all_apps() if not app.get("retired")]
-    with _lock:
-        _refresh(apps, state, refs, force)
-        flatpak_updates = dict(_cache["flatpak"])
-        tags = dict(_cache["tags"])
-        stamps = dict(_cache["stamps"])
+    # Retired entries are only kept for removal, never updated.
+    apps = [app for app in catalog.all_apps(current, state) if not app.get("retired")]
+    flatpak_updates, tags, stamps = _cache["flatpak"], _cache["tags"], _cache["stamps"]
     updates = {}
     for app in apps:
         app_id = app.get("id")
@@ -124,27 +150,32 @@ def available(force=False):
         if kind == "flatpak":
             ref = install.get("ref")
             if ref in refs and ref in flatpak_updates:
-                updates[app_id] = {"latest": flatpak_updates[ref]}
+                latest, commit = flatpak_updates[ref]
+                if not commit or commit != catalog.flatpak_commit(ref):
+                    updates[app_id] = {"latest": latest}
         elif kind in RELEASE_BUCKETS:
+            key = _release_key(install)
+            tag = tags.get(key)
+            if not tag:
+                continue
             info = catalog.installed_info(app, state, refs)
             if not info.get("installed"):
                 continue
-            key = _release_key(install)
             if kind == "deckyplugin" and install.get("dir"):
                 # Seeded by the image, so there is no record: the installed
                 # package.json against the release tag, newer only.
-                current = catalog.parse_version(info.get("version"))
-                latest = catalog.parse_version((tags.get(key) or "").lstrip("v"))
-                if current and latest and latest > current:
-                    updates[app_id] = {"latest": catalog.version_label(app, tags.get(key) or "")}
+                have = catalog.parse_version(info.get("version"))
+                latest = catalog.parse_version(tag.lstrip("v"))
+                if have and latest and latest > have:
+                    updates[app_id] = {"latest": catalog.version_label(app, tag)}
                 continue
             record = (state.get(RELEASE_BUCKETS[kind]) or {}).get(app_id) or {}
-            current, latest = record.get("stamp") or "", stamps.get(key) or ""
-            if not (current and latest):
+            have, latest = record.get("stamp") or "", stamps.get(key) or ""
+            if not (have and latest):
                 # A mutable tag like "nightly" never changes, so the release
                 # date is the only signal; fall back for pre-stamp records.
-                current, latest = info.get("version") or "", tags.get(key) or ""
-            if latest and current and latest != current:
-                updates[app_id] = {"latest": catalog.version_label(app, tags.get(key) or ""),
+                have, latest = info.get("version") or "", tag
+            if latest and have and latest != have:
+                updates[app_id] = {"latest": catalog.version_label(app, tag),
                                    "date": stamps.get(key) or ""}
     return updates

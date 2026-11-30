@@ -1,8 +1,8 @@
 import { PanelSection, PanelSectionRow } from "@decky/ui";
-import { SectionMenu, SectionScreen } from "./armada-apps/sections";
+import { SectionMenu, SectionScreen, UpdatesScreen } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
 import { t } from "./armada-apps/i18n";
-import { useAppManager } from "./armada-apps/useAppManager";
+import { UPDATES_VIEW, useAppManager } from "./armada-apps/useAppManager";
 
 export function Content() {
   const manager = useAppManager("Armada Emulation");
@@ -25,7 +25,9 @@ export function Content() {
   return (
     <div className={fontClass} lang={locale}>
       <style>{styles}</style>
-      {section
+      {view === UPDATES_VIEW && catalog.categories.length
+        ? <UpdatesScreen manager={manager} />
+        : section
         ? <SectionScreen manager={manager} category={section} />
         : <SectionMenu manager={manager} title="Armada Emulation" />}
     </div>

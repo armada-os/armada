@@ -1,10 +1,10 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, showContextMenu } from "@decky/ui";
+import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
-import { TERMINAL_PHASES } from "./components/AppRow";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
+import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
@@ -25,6 +25,11 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 let rememberedView: string | null = null;
 let catalogInFlight: Promise<void> | null = null;
 let cachedCatalog: Catalog | null = null;
+let cachedStatus: Status | null = null;
+// Finished rows stay listed so focus does not jump.
+const keptUpdates = new Set<string>();
+// The colon keeps it from matching a category id.
+export const UPDATES_VIEW = ":updates";
 // Module scope: the panel remounts constantly, and AddShortcut may have run
 // before a failure, so a retry would duplicate. Removal is safe to repeat.
 const autoAddAttempted = new Set<string>();
@@ -33,19 +38,6 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
-
-// A tag with no digits, like "nightly", is reused for every build, so the
-// upload date tells builds apart.
-function displayVersion(locale: string, value?: string, date?: string) {
-  let version = (value || "").trim().replace(/^v(?=\d)/, "");
-  const when = date ? new Date(date) : null;
-  if (version && !/\d/.test(version) && when && !isNaN(when.getTime())) {
-    const sameYear = when.getFullYear() === new Date().getFullYear();
-    const day = when.toLocaleDateString(locale, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
-    version = `${version} ${day}`;
-  }
-  return version;
-}
 
 export function useAppManager(title: string) {
   const locale = useLocale();
@@ -59,8 +51,8 @@ export function useAppManager(title: string) {
     </span>
   );
   const [catalog, setCatalogState] = useState<Catalog | null>(cachedCatalog);
-  const [status, setStatus] = useState<Status | null>(null);
-  const [updates, setUpdates] = useState<Record<string, { latest: string; date?: string }>>({});
+  const [status, setStatus] = useState<Status | null>(cachedStatus);
+  const staleStatus = useRef(cachedStatus);
   const [view, setViewState] = useState<string | null>(rememberedView);
   const [message, setMessage] = useState<string | null>(null);
   const setCatalog = useCallback((next: Catalog | null) => {
@@ -69,6 +61,7 @@ export function useAppManager(title: string) {
   }, []);
   const setView = useCallback((next: string | null) => {
     rememberedView = next;
+    keptUpdates.clear();
     setViewState(next);
   }, []);
   const prevJobs = useRef(new Map<string, Job>());
@@ -99,6 +92,7 @@ export function useAppManager(title: string) {
     statusInFlight.current = true;
     try {
       const next = await backend.getStatus();
+      cachedStatus = next;
       if (!unmounted.current) setStatus(next);
     } catch (error) {
     } finally {
@@ -113,11 +107,7 @@ export function useAppManager(title: string) {
         if (!unmounted.current) setMessage(String(error));
       });
     refreshStatus();
-    backend.checkUpdates()
-      .then((available) => {
-        if (!unmounted.current) setUpdates(available);
-      })
-      .catch(() => {});
+    backend.checkUpdates().catch(() => {});
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
@@ -141,9 +131,6 @@ export function useAppManager(title: string) {
         if (cachedCatalog?.revision !== catalogRevision) throw new Error("stale catalog");
         return backend.checkUpdates();
       })
-      .then((available) => {
-        if (!unmounted.current) setUpdates(available);
-      })
       .catch(() => {
         fetchedRevision.current = undefined;
         retry = window.setTimeout(() => setCatalogRetry((n) => n + 1), 5000);
@@ -160,44 +147,35 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     if (!status || !catalog) return;
-    let installFinished = false;
-    let uninstallFinished = false;
+    let finished = false;
     for (const job of status.jobs) {
       const prev = prevJobs.current.get(job.appId);
-      if (!prev || TERMINAL_PHASES.includes(prev.phase) || !TERMINAL_PHASES.includes(job.phase)) continue;
+      if (!isActive(prev) || isActive(job)) continue;
       const app = catalog.apps.find((entry) => entry.id === job.appId);
       if (!app) continue;
       if (job.phase === "error") {
         toast(app.name, job.error || t("common.failed"));
       } else if (job.phase === "done") {
+        finished = true;
         if (job.action !== "uninstall") {
-          installFinished = true;
           // Steam lists compatibility tools only at startup.
           toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
         } else {
-          uninstallFinished = true;
           toast(app.name, t("common.uninstalled"));
         }
       }
     }
     prevJobs.current = new Map(status.jobs.map((job) => [job.appId, job]));
     // A retired app is listed only while something of it is installed.
-    if (installFinished || uninstallFinished) refreshCatalog().catch(() => {});
-    if (installFinished) {
-      // Latest tags stay cached; only the installed-version comparison reruns,
-      // so a just-applied update clears its badge immediately.
-      backend.checkUpdates()
-        .then((available) => {
-          if (!unmounted.current) setUpdates(available);
-        })
-        .catch(() => {});
-    }
+    if (finished) refreshCatalog().catch(() => {});
   }, [status, catalog, toast]);
 
   // Decky reloads a plugin only through its own update path; this is that
   // path's route. It is internal to Decky, and the image installs Decky's
   // latest release, so when the route fails all of Decky restarts instead.
   useEffect(() => {
+    // An old reload request may already be done.
+    if (status === staleStatus.current) return;
     const decky = (window as unknown as { DeckyBackend?: { call: (route: string, ...args: unknown[]) => Promise<unknown> } }).DeckyBackend;
     for (const name of status?.reload || []) {
       if (reloadsInFlight.has(name)) continue;
@@ -263,7 +241,7 @@ export function useAppManager(title: string) {
   // The backend keeps the pending list until a shortcut is recorded, so an
   // install that finished with the panel closed is still picked up later.
   useEffect(() => {
-    if (!status || !catalog) return;
+    if (!status || !catalog || status === staleStatus.current) return;
     const pending = status.pending || [];
     if (pending.some((id) => !catalog.apps.some((app) => app.id === id))) {
       refreshCatalog().catch(() => {});
@@ -311,7 +289,7 @@ export function useAppManager(title: string) {
 
   const openMenu = (app: CatalogApp) => {
     const job = jobs.get(app.id) || null;
-    const active = !!job && !TERMINAL_PHASES.includes(job.phase);
+    const active = isActive(job);
     const installed = !!status?.installed?.[app.id]?.installed;
     const conflicts = status?.installed?.[app.id]?.conflicts || [];
     const shortcut = status?.shortcuts?.[app.id];
@@ -428,8 +406,24 @@ export function useAppManager(title: string) {
       .filter((app) => app.category === key)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
+  const updates = status?.updates || {};
+  const apps = catalog?.apps || [];
+  const pendingUpdates = status ? listedUpdates(apps, status, jobs) : [];
+  if (view === UPDATES_VIEW) for (const app of pendingUpdates) keptUpdates.add(app.id);
+  const listed = status ? listedUpdates(apps, status, jobs, keptUpdates) : [];
+  const startable = status ? startableUpdates(listed, status, jobs, !!Router.MainRunningApp) : [];
+  const running = runningUpdates(listed, jobs);
+  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)));
+  const cancelAll = () => run(backend.cancelUpdates(running.map((app) => app.id)));
+  const checkForUpdates = () => {
+    keptUpdates.clear();
+    run(backend.checkUpdates(true));
+    refreshStatus();
+  };
+
   return {
     locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView,
     run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
+    pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };
 }
