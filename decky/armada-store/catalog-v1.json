@@ -258,6 +258,21 @@
       }
     },
     {
+      "id": "armada-proton",
+      "name": "Armada Proton",
+      "summary": "Proton Experimental with Armada's ARM64 fixes",
+      "category": "proton",
+      "icon": "",
+      "install": {
+        "type": "proton",
+        "releases": "https://api.github.com/repos/armada-os/armada-proton/releases/latest",
+        "asset": "^armada-proton\\.tar\\.gz$",
+        "checksum": "^armada-proton\\.tar\\.gz\\.sha256$",
+        "path": "armada-proton",
+        "version": "^v(.+)$"
+      }
+    },
+    {
       "id": "droiddeck-proton",
       "name": "DroidDeck Proton",
       "summary": "GE-Proton for ARM64 with Valve bleeding-edge Wine and DroidDeck fixes",
