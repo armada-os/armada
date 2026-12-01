@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:46:59 +0100
+Subject: [PATCH] drm/msm/dpu: drive DSC on the DisplayPort interface
+
+Hook the DP DSC config into the DPU encoder, following the Qualcomm
+downstream SDE driver:
+
+- get the DSC config from the DP driver like it is done for DSI, and
+  reserve two DSC encoders for DP modes that need compression
+- keep the wide bus timing for DP, set DCE_DATA_COMPRESS for DP too and
+  limit the INTF data window to the DSC DTO count, so only the
+  compressed bytes are sent
+- for DP, compute the encoder initial lines with the SDE model of the
+  DSC 1.2 encoder latency. DSI keeps its current calculation
+
+DP decides on DSC again at mode_set. If that brings a DSC config while
+atomic check reserved no DSC blocks, the encoder now drops DSC instead
+of dividing by zero while setting up blocks it does not have. Both
+decisions only differ when the sink changes between atomic check and
+the commit; the next modeset sets the blocks up again.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 61 +++++++++++++++++--
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_vid.c  |  8 +++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c   | 14 +++--
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h   |  1 +
+ 4 files changed, 75 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index de6b49944..5a5f77e00 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -685,6 +685,8 @@ struct drm_dsc_config *dpu_encoder_get_dsc_config(struct drm_encoder *drm_enc)
+ 
+ 	if (dpu_enc->disp_info.intf_type == INTF_DSI)
+ 		return msm_dsi_get_dsc_config(priv->kms->dsi[index]);
++	else if (dpu_enc->disp_info.intf_type == INTF_DP)
++		return msm_dp_get_dsc_config(priv->kms->dp[index]);
+ 
+ 	return NULL;
+ }
+@@ -701,7 +703,7 @@ void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
+ 	struct drm_connector *connector;
+ 	struct drm_connector_state *conn_state;
+ 	struct drm_framebuffer *fb;
+-	struct drm_dsc_config *dsc;
++	bool needs_dsc;
+ 
+ 	int i;
+ 
+@@ -709,10 +711,15 @@ void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
+ 		if (dpu_enc->phys_encs[i])
+ 			topology->num_intf++;
+ 
+-	dsc = dpu_encoder_get_dsc_config(drm_enc);
++	/* DP picks DSC per mode, the config is only built at mode_set */
++	if (disp_info->intf_type == INTF_DP)
++		needs_dsc = msm_dp_needs_dsc(priv->kms->dp[disp_info->h_tile_instance[0]],
++					     adj_mode);
++	else
++		needs_dsc = dpu_encoder_get_dsc_config(drm_enc);
+ 
+ 	/* We only support 2 DSC mode (with 2 LM and 1 INTF) */
+-	if (dsc) {
++	if (needs_dsc) {
+ 		/*
+ 		 * Use 2 DSC encoders, 2 layer mixers and 1 or 2 interfaces
+ 		 * when Display Stream Compression (DSC) is enabled,
+@@ -1398,6 +1405,12 @@ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
+ 	dpu_enc->dsc = dpu_encoder_get_dsc_config(drm_enc);
+ 
++	/* DP picks DSC again at mode_set, which must agree with atomic check */
++	if (dpu_enc->dsc && !dpu_enc->hw_dsc[0]) {
++		DPU_ERROR_ENC(dpu_enc, "DSC config without reserved DSC blocks\n");
++		dpu_enc->dsc = NULL;
++	}
++
+ 	atomic_set(&dpu_enc->frame_done_timeout_cnt, 0);
+ 
+ 	mutex_lock(&dpu_enc->enc_lock);
+@@ -2042,6 +2055,42 @@ dpu_encoder_dsc_initial_line_calc(struct drm_dsc_config *dsc,
+ 	return DIV_ROUND_UP(total_pixels, dsc->slice_width);
+ }
+ 
++/* DSC 1.2 encoder latency model of the Qualcomm SDE driver, used for DP */
++static u32
++dpu_encoder_dsc_initial_line_calc_v1_2(struct drm_dsc_config *dsc,
++				       u32 enc_ip_width, u32 common_mode)
++{
++	u32 slices_per_enc = enc_ip_width / dsc->slice_width;
++	const int rtl_max_bpc = 10, rtl_output_data_width = 64;
++	const int pipeline_latency = 28;
++	int max_muxword_size = rtl_max_bpc >= 12 ? 64 : 48;
++	int max_se_size = 4 * (rtl_max_bpc + 1);
++	int max_ssm_delay = max_se_size + max_muxword_size - 1;
++	int mux_word_size = dsc->bits_per_component >= 12 ? 64 : 48;
++	int bpp = dsc->bits_per_pixel >> 4;
++	int ob_data_width = rtl_output_data_width >= max_muxword_size ?
++			    rtl_output_data_width : 2 * rtl_output_data_width;
++	int input_ssm_out_latency, obuf_latency, base_hs_latency;
++	int chunk_bits, extra_bits;
++
++	input_ssm_out_latency = pipeline_latency +
++				3 * (max_ssm_delay + 2) * slices_per_enc;
++	obuf_latency = DIV_ROUND_UP(9 * ob_data_width + mux_word_size, bpp) + 1;
++	base_hs_latency = dsc->initial_xmit_delay + input_ssm_out_latency +
++			  obuf_latency;
++
++	chunk_bits = 8 * dsc->slice_chunk_size;
++	if (((common_mode & DSC_MODE_SPLIT_PANEL) && (common_mode & DSC_MODE_MULTIPLEX)) ||
++	    (slices_per_enc > 1 && ob_data_width > bpp))
++		extra_bits = chunk_bits;
++	else
++		extra_bits = ((ob_data_width - bpp) * chunk_bits) >>
++			     (ob_data_width == 128 ? 7 : 6);
++
++	return DIV_ROUND_UP(base_hs_latency + DIV_ROUND_UP(extra_bits, bpp),
++			    dsc->slice_width);
++}
++
+ static void dpu_encoder_dsc_pipe_cfg(struct dpu_hw_ctl *ctl,
+ 				     struct dpu_hw_dsc *hw_dsc,
+ 				     struct dpu_hw_pingpong *hw_pp,
+@@ -2107,7 +2156,11 @@ static void dpu_encoder_prep_dsc(struct dpu_encoder_virt *dpu_enc,
+ 	intf_ip_w = this_frame_slices * dsc->slice_width;
+ 
+ 	enc_ip_w = intf_ip_w / num_dsc;
+-	initial_lines = dpu_encoder_dsc_initial_line_calc(dsc, enc_ip_w);
++	if (dpu_enc->disp_info.intf_type == INTF_DP)
++		initial_lines = dpu_encoder_dsc_initial_line_calc_v1_2(dsc, enc_ip_w,
++								       dsc_common_mode);
++	else
++		initial_lines = dpu_encoder_dsc_initial_line_calc(dsc, enc_ip_w);
+ 
+ 	for (i = 0; i < num_dsc; i++)
+ 		dpu_encoder_dsc_pipe_cfg(ctl, hw_dsc[i], hw_pp[i],
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index ba810f26e..209e8ae6b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -139,6 +139,14 @@ static void drm_mode_to_intf_timing_params(
+ 		timing->xres = timing->width;
+ 		timing->dce_bytes_per_line = msm_dsc_get_bytes_per_line(dsc);
+ 	}
++
++	/* DP: wide bus paced by the DSC DTO; 8 bpp of 24 always fits the window */
++	if (phys_enc->hw_intf->cap->type == INTF_DP && timing->compression_en) {
++		struct drm_dsc_config *dsc =
++		       dpu_encoder_get_dsc_config(phys_enc->parent);
++
++		timing->extra_dto_cycles = msm_dsc_dp_dto_count(dsc);
++	}
+ }
+ 
+ static u32 get_horizontal_total(const struct dpu_hw_intf_timing_params *timing)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+index e7c29711a..22000f3da 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -185,8 +185,7 @@ static void dpu_hw_intf_setup_timing_engine(struct dpu_hw_intf *intf,
+ 	 * For compressed stream, data validity window needs to be adjusted for
+ 	 * compression ratio and then further halved.
+ 	 *
+-	 * For the compression mode in DP case, the p->width is already
+-	 * adjusted in drm_mode_to_intf_timing_params().
++	 * For DP with compression, the data window is the DSC DTO count.
+ 	 */
+ 	if (p->compression_en && !dp_intf) {
+ 		if (p->wide_bus_en)
+@@ -197,9 +196,7 @@ static void dpu_hw_intf_setup_timing_engine(struct dpu_hw_intf *intf,
+ 		data_width = p->width >> 1;
+ 	}
+ 
+-	/* TODO: handle DSC+DP case, we only handle DSC+DSI case so far */
+-	if (p->compression_en && !dp_intf &&
+-	    intf->mdss_ver->core_major_ver >= 7)
++	if (p->compression_en && intf->mdss_ver->core_major_ver >= 7)
+ 		intf_cfg2 |= INTF_CFG2_DCE_DATA_COMPRESS;
+ 
+ 	hsync_data_start_x = hsync_start_x;
+@@ -221,6 +218,13 @@ static void dpu_hw_intf_setup_timing_engine(struct dpu_hw_intf *intf,
+ 		display_hctl = active_hctl;
+ 
+ 		intf_cfg |= INTF_CFG_ACTIVE_H_EN | INTF_CFG_ACTIVE_V_EN;
++
++		/* compressed data is valid for one DSC DTO count per line */
++		if (p->compression_en) {
++			active_data_hctl = ((hsync_start_x + p->extra_dto_cycles) << 16) |
++					   hsync_start_x;
++			display_data_hctl = active_data_hctl;
++		}
+ 	}
+ 
+ 	den_polarity = 0;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+index 76370ad46..068b297ad 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -36,6 +36,7 @@ struct dpu_hw_intf_timing_params {
+ 	bool wide_bus_en;
+ 	bool compression_en;
+ 	u32 dce_bytes_per_line;
++	u32 extra_dto_cycles;	/* DP DSC only */
+ };
+ 
+ struct dpu_hw_intf_prog_fetch {
