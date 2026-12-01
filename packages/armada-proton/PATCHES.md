@@ -38,3 +38,7 @@ Patches apply in path order: directories by name, then files by name.
   notes: Black Ops III, together with FEX 0001
 - `patches/wine/0005-ntdll-Skip-guard-pages-when-copying-hybrid-pointers.patch`
   source: ours, on top of 0004
+- `patches/wine/0006-dinput-Make-GetDeviceState-hotpatchable-on-ARM64EC.patch`
+  source: https://github.com/ValveSoftware/Proton/issues/10167
+  notes: RE Engine games with REFramework v1.5.9.1 or nightlies before 01437; `static` is dropped
+  because clang emits no thunk for a static function
