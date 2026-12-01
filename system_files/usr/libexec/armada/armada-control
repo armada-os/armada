@@ -474,6 +474,11 @@ def gamescope_control(*args, timeout=2):
     )
 
 
+def gamescope_running():
+    user = os.environ.get("ARMADA_SESSION_USER", "armada")
+    return Path(f"/run/user/{pwd.getpwnam(user).pw_uid}/gamescope-primary").exists()
+
+
 def gamescope_swipe_gestures(enabled):
     # A valueless convar call resets it; use help to check support instead.
     for args in (("help",), ("enable_touch_gestures", str(int(enabled)))):
@@ -835,12 +840,15 @@ class PerfManager:
                 merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
                 override = self.gamescope_layer(merged)
                 override.update({"appid": old.get("appid"), "pid": old["pid"]})
-                if old.get("autoHdr") is True and self.auto_hdr.supported:
+                if self.auto_hdr_requested(merged):
                     override["autoHdr"] = True
                 state["override"] = override
         if self.auto_hdr.active is not False:
             state["autoHdr"] = True
         armada_perf.write_state(state)
+
+    def auto_hdr_requested(self, settings):
+        return self.auto_hdr.supported and armada_game_tweaks.hdr_mode(settings) == "auto"
 
     def retry_auto_hdr(self):
         if not self.auto_hdr.supported:
@@ -851,7 +859,11 @@ class PerfManager:
         previous = self.auto_hdr.active
         if enabled == previous:
             return
-        self.auto_hdr.apply(enabled)
+        if gamescope_running():
+            self.auto_hdr.apply(enabled)
+        else:
+            # Gamescope always starts with Auto HDR off.
+            self.auto_hdr.active = False
         if self.auto_hdr.active != previous:
             self.refresh(keep_override=True)
 
@@ -935,13 +947,12 @@ class PerfManager:
         override.update({"appid": appid, "pid": session_pid})
         state = armada_perf.read_state()
         if self.arm_pidfd(session_pid):
-            if self.auto_hdr.supported and merged.get("autoHdr") is True:
+            if self.auto_hdr_requested(merged):
                 override["autoHdr"] = True
             state["override"] = override
             if self.auto_hdr.active is not False:
                 state["autoHdr"] = True
             armada_perf.write_state(state)
-            self.retry_auto_hdr()
         else:
             old = state.get("override")
             if (self.auto_hdr.active is not False

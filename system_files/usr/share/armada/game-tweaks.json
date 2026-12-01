@@ -1,11 +1,11 @@
 {
   "global": {
-    "autoHdr": false,
     "cores": null,
     "fexProfile": "default",
     "gamescopeCores": null,
     "gamescopeNice": -20,
     "gamescopeVulkanRealtime": true,
+    "hdr": "game",
     "nice": 0,
     "scheduler": null,
     "thunks": {

@@ -111,11 +111,11 @@ test("late reads preserve newer intent even when it returns to the original valu
 
 test("startup refresh updates AutoHDR capability without replacing edited game settings", () => {
   const baseline: any = { autoHdrSupported: false, tweaks: { global: {}, games: {} } };
-  const current = { ...baseline, tweaks: { global: { autoHdr: true }, games: {} } };
+  const current = { ...baseline, tweaks: { global: { hdr: "auto" }, games: {} } };
   const refreshed = configSections.mergeConfigSection(current, baseline, { autoHdrSupported: true }, configSections.initialConfigFields, () => true);
   assert.equal(refreshed.autoHdrSupported, true);
   assert.equal(refreshed.tweaks, current.tweaks);
   const unavailable = configSections.mergeConfigSection(refreshed, refreshed, { autoHdrSupported: false }, configSections.initialConfigFields, () => true);
   assert.equal(unavailable.autoHdrSupported, false);
-  assert.equal(unavailable.tweaks.global.autoHdr, true);
+  assert.equal(unavailable.tweaks.global.hdr, "auto");
 });

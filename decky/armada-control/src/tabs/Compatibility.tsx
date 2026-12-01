@@ -19,6 +19,7 @@ import type { BackendState } from "../hooks/useBackendState";
 import type { InitialGameSettings } from "../hooks/useGameSettingsState";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
 import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../lib/envPresets";
+import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
 import { availableGames } from "../lib/games";
@@ -977,6 +978,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const storedConfig = values.fexConfig as Record<string, string> | undefined;
   const hasPreset = !!(storedProfile && presets[storedProfile]);
   const isCustom = customSelected || (!hasPreset && !!storedConfig);
+  const hdrLabels = { game: t("compatibility.hdrGame"), auto: t("compatibility.autoHdr"), off: t("compatibility.hdrOff") };
+  const hdrDescriptions = { game: t("compatibility.hdrGameDescription"), auto: t("compatibility.autoHdrDescription"), off: t("compatibility.hdrOffDescription") };
+  const inheritedHdr = !editingDefault && gameSettings.hdr === undefined;
+  const hdrValue = hdrSelection(inheritedHdr ? tweaks.global.hdr : values.hdr, config.autoHdrSupported);
+  const hdrOptions = [
+    ...(!editingDefault ? [{ data: "", label: t("gameSettings.inherit", { value: hdrLabels[hdrSelection(tweaks.global.hdr, config.autoHdrSupported)] }) }] : []),
+    ...hdrModes(config.autoHdrSupported).map((mode) => ({ data: mode, label: hdrLabels[mode] })),
+  ];
   const inheritedFex = !editingDefault && !Object.prototype.hasOwnProperty.call(gameSettings, "fexProfile")
     && !Object.prototype.hasOwnProperty.call(gameSettings, "fexConfig");
   const fexValue = isCustom ? "custom" : hasPreset ? storedProfile! : "default";
@@ -1402,12 +1411,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
               }))} onChange={setSteamResolution} />
             </>
           )}
-          {config.autoHdrSupported ? (
-            <ToggleRow
-              label={t("compatibility.autoHdr")}
-              description={t("compatibility.autoHdrDescription")}
-              value={values.autoHdr === true}
-              onChange={(enabled) => patchSettings({ autoHdr: enabled })}
+          {config.hdrSupported ? (
+            <SelectEdit
+              label={t("compatibility.hdr")}
+              description={hdrDescriptions[hdrValue]}
+              value={inheritedHdr ? "" : hdrValue}
+              options={hdrOptions}
+              onChange={(mode) => patchSettings({ hdr: mode || undefined })}
             />
           ) : null}
           {resolutionMessage ? <Field className="armada-note-error" label={t("common.status")} description={resolutionMessage} bottomSeparator="none" /> : null}
