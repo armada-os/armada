@@ -10,6 +10,12 @@ source tree it patches:
 
 Patches apply in path order: directories by name, then files by name.
 
+- `patches/FEX/0001-Windows-Track-executable-memory-when-a-guest-fetch-is-refused.patch`
+  source: ours; replaces 0003 and 0006 of DroidDeck-Proton's FEX series, which pointed to the problem
+  notes: Black Ops III and Diablo II: Resurrected
+- `patches/FEX/0002-DiskCache-Only-copy-decoded-guest-code-when-storing-a-block.patch`
+  source: ours; the same code is in FEX main
+  notes: Diablo II: Resurrected hangs on a black screen with a cold code cache without it
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
@@ -21,3 +27,14 @@ Patches apply in path order: directories by name, then files by name.
   probe fails, distinct PE timestamps and only the compiler thread option
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`
   source: https://gitlab.winehq.org/wine/wine/-/commit/c5a96a0b6c635995718602ca0d0792833de1f46f
+- `patches/wine/0002-ntdll-Pass-the-right-exception-record-to-the-ARM64EC-exception-hook.patch`
+  source: ours; the same line is in WineHQ master, the mismatch came with a721639db8
+  notes: Diablo II: Resurrected
+- `patches/wine/0003-ntdll-Fail-NtGetContextThread-on-a-NULL-context-on-ARM64EC.patch`
+  source: https://github.com/Droid-Deck/DroidDeck-Proton/pull/24
+  notes: Crash Bandicoot N. Sane Trilogy
+- `patches/wine/0004-ntdll-Fill-ARM64EC-dispatch-pointers-in-second-image-mappings.patch`
+  source: https://github.com/Droid-Deck/DroidDeck-Proton/pull/34
+  notes: Black Ops III, together with FEX 0001
+- `patches/wine/0005-ntdll-Skip-guard-pages-when-copying-hybrid-pointers.patch`
+  source: ours, on top of 0004

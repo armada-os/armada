@@ -1,0 +1,19 @@
+Subject: [PATCH] ntdll: Pass the right exception record to the ARM64EC exception hook.
+
+KiUserExceptionDispatcher grew its context from 0x4d0 to 0x670 bytes in
+a721639db8, but the x64 thunk still looks for the exception record at the old
+offset, so Wow64PrepareForException receives a pointer into the context.
+Programs that install that hook and act on the record misbehave.
+
+---
+--- a/dlls/ntdll/signal_x86_64.c
++++ b/dlls/ntdll/signal_x86_64.c
+@@ -83,7 +83,7 @@
+                    "test %rax,%rax\n\t"
+                    "jz 1f\n\t"
+                    "subq $0x28,%rsp\n\t"
+-                   "leaq 0x30+0x3b0+0x4d0(%rsp),%rcx\n\t" /* rec */
++                   "leaq 0x30+0x3b0+0x670(%rsp),%rcx\n\t" /* rec */
+                    "leaq 0x30(%rsp),%rdx\n\t"             /* context */
+                    "call *%rax\n"
+                    "addq $0x28,%rsp\n"
