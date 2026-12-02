@@ -23,7 +23,8 @@ from armada_control import config, power, system, tweaks
 
 INITIAL_KEYS = {
     "tweaks", "tweaksDefaults", "installedGames", "fexProfiles", "turnipDrivers",
-    "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "protonDefaults",
+    "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "hdrSupported", "autoHdrSupported",
+    "protonDefaults",
 }
 PROFILES_KEYS = {"power", "powerDefaults", "freqLimits"}
 CONTROLLER_KEYS = {"controllerType", "controllerTypes", "calibratedAt", "hasCalibration", "gyro"}

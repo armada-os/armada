@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as hdrLib from "../src/lib/hdr.ts";
 import { runGameSettingsMutation } from "../src/lib/gameSettingsQueue.ts";
 import { elements as allElements, type Element } from "./helpers/elements.ts";
 import { loadModule } from "./helpers/loadModule.ts";
@@ -192,6 +193,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     };
     if (id === "../lib/util") return { clone };
     if (id === "../lib/envPresets") return envPresets;
+    if (id === "../lib/hdr") return hdrLib;
     if (id === "../lib/games") return { availableGames: (current: any) => [...current.installedGames] };
     if (id === "../lib/steamCompat") return compat;
     if (id === "../lib/gameSettings") return gamePolicy;
@@ -323,6 +325,74 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     },
   };
 }
+
+test("HDR follows display capability and stays below resolution only for active profiles", () => {
+  const app = setup({ hdrSupported: false, autoHdrSupported: false });
+  const hdrControls = () => app.elements().filter((node) => node.type === "SelectEdit" && node.props.label === "compatibility.hdr");
+  assert.equal(hdrControls().length, 0);
+  app.setConfig((current: any) => ({ ...current, hdrSupported: true }));
+  app.render();
+  const controls = allElements(app.editor("1").rendered).filter((node) => node.type === "SelectEdit" || node.type === "ToggleRow");
+  const resolution = controls.indexOf(app.control("1", "SelectEdit", "compatibility.gameResolution"));
+  const hdr = app.control("1", "SelectEdit", "compatibility.hdr");
+  assert.equal(controls[resolution + 1], hdr);
+  assert.deepEqual(Array.from(hdr.props.options, (option: any) => option.data), ["", "game", "off"]);
+  assert.equal(hdr.props.description, "compatibility.hdrGameDescription");
+  app.setConfig((current: any) => ({ ...current, autoHdrSupported: true }));
+  app.render();
+  assert.deepEqual(Array.from(app.control("1", "SelectEdit", "compatibility.hdr").props.options, (option: any) => option.data), ["", "game", "auto", "off"]);
+  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks,
+    games: { ...current.tweaks.games, "1": { enabled: false } },
+  } }));
+  app.render();
+  assert.equal(hdrControls().length, 0);
+  app.unmount();
+});
+
+test("HDR defaults are inherited and a game can override and return to them", () => {
+  const app = setup({ hdrSupported: true, autoHdrSupported: true, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, hdr: "game" },
+    games: { "1": { enabled: true, nice: -5 }, "2": { enabled: true } },
+  } });
+  const hdr = (appid: string | null) => app.control(appid, "SelectEdit", "compatibility.hdr").props;
+  app.openDefault();
+  assert.equal(hdr(null).value, "game");
+  hdr(null).onChange("off");
+  app.render();
+  assert.equal(app.config.tweaks.global.hdr, "off");
+  app.select("1");
+  assert.equal(hdr("1").value, "");
+  assert.equal(hdr("1").options[0].label, "gameSettings.inherit:compatibility.hdrOff");
+  assert.equal(hdr("1").description, "compatibility.hdrOffDescription");
+  hdr("1").onChange("auto");
+  app.render();
+  assert.equal(hdr("1").description, "compatibility.autoHdrDescription");
+  hdr("1").onChange("game");
+  app.render();
+  assert.equal(hdr("1").value, "game");
+  assert.equal(hdr("1").description, "compatibility.hdrGameDescription");
+  assert.equal(app.config.tweaks.games["1"].hdr, "game");
+  assert.equal(app.config.tweaks.global.hdr, "off");
+  hdr("1").onChange("");
+  app.render();
+  assert.equal(hdr("1").value, "");
+  assert.equal("hdr" in app.config.tweaks.games["1"], false);
+  assert.equal(app.config.tweaks.games["1"].nice, -5);
+  app.select("2");
+  assert.equal("hdr" in app.config.tweaks.games["2"], false);
+  app.unmount();
+});
+
+test("HDR modes the display or the app does not know show as set by game", () => {
+  const app = setup({ hdrSupported: true, autoHdrSupported: false, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, hdr: "auto" },
+    games: { "1": { enabled: true, hdr: "bogus" } },
+  } });
+  const hdr = app.control("1", "SelectEdit", "compatibility.hdr").props;
+  assert.equal(hdr.value, "game");
+  assert.equal(hdr.options[0].label, "gameSettings.inherit:compatibility.hdrGame");
+  app.unmount();
+});
 
 const variablePresets = [
   { name: "COMMON_OPTION", description: "A documented choice", options: [{ data: "on", label: "On" }, { data: "off", label: "Off" }] },

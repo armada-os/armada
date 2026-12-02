@@ -75,3 +75,12 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0036-wayland-forward-touchpad-scrolling.patch`
   source: armada
+
+- `patches/0037-color-add-auto-hdr-inverse-tone-mapping.patch`
+  source: armada
+
+- `patches/0038-drm-add-direct-auto-hdr.patch`
+  source: armada
+
+- `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
+  source: armada
