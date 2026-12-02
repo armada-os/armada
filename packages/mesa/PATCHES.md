@@ -62,3 +62,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: all GPUs (Turnip only)
   notes: undoes the performance cost of https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/42159
   without reverting it; `TU_DEBUG=strictspec` restores upstream behavior
+- `patches/0024-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)
