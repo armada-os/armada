@@ -23,7 +23,8 @@ function containsText(value: any, text: string): boolean {
   if (Array.isArray(value)) return value.some((child) => containsText(child, text));
   return !!value && typeof value === "object" && containsText(value.props?.children, text);
 }
-function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList = false) {
+function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList = false, steamNames: Record<number, string> = {}) {
+  const installations = new Map<number, boolean>();
   let config: any = {
     installedGames: clone(games), game: games[0], selectedGame: games[0],
     tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, fexProfile: "default" }, games: { "1": { enabled: true } } },
@@ -163,10 +164,19 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   const queue = loadModule("lib/gameSettingsQueue.ts", {});
   const advanced = loadModule("lib/advancedSettings.ts", { "./util": { clone } });
 
+  const steamGames = loadModule("lib/games.ts", {
+    "@decky/ui": { Router: {} },
+    "./steamCompat": { isManagedType: (type: number) => type === 1 },
+    "../i18n": { t: (key: string) => key },
+  }, { window: { appStore: { GetAppOverviewByAppID: (appid: number) => ({
+    app_type: 1,
+    display_name: steamNames[appid],
+    GetPerClientData: () => installations.has(appid) ? { installed: installations.get(appid) } : undefined,
+  }) } } });
   const modalView = loadModule("components/useModalView.tsx", { react });
   const exports = loadModule("tabs/Compatibility.tsx", (id: string) => {
     if (id === "react") return react;
-    if (id === "@decky/ui") return { ...Object.fromEntries(componentNames.map((name) => [name, name])), DialogButtonPrimary: "DialogButton" };
+    if (id === "@decky/ui") return { ...Object.fromEntries(componentNames.map((name) => [name, name])), DialogButtonPrimary: "DialogButton", Marquee: "Marquee" };
     if (id === "../components/modalFocusView") return { showArmadaModal: (modal: Element, _parent: unknown, options?: { fnOnClose?: () => void }) => {
       const entry = { element: modal, open: true, Close: () => {
         if (!entry.open) return;
@@ -194,7 +204,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/util") return { clone };
     if (id === "../lib/envPresets") return envPresets;
     if (id === "../lib/hdr") return hdrLib;
-    if (id === "../lib/games") return { availableGames: (current: any) => [...current.installedGames] };
+    if (id === "../lib/games") return steamGames;
     if (id === "../lib/steamCompat") return compat;
     if (id === "../lib/gameSettings") return gamePolicy;
     if (id === "../lib/gameSettingsQueue") return queue;
@@ -237,7 +247,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
       }
       return { ...node, props: { ...node.props, children: expand(node.props?.children, `${path}/children`) } };
     };
-    const selected = config.selectedGame === undefined ? config.game : config.selectedGame;
+    const selected = config.selectedGame;
     const initial = {
       compatTools: [{ id: "stable", label: "Stable" }, { id: "preview", label: "Preview" }],
       policy: selected ? { resolution: resolutions.get(Number(selected.appid)) || "Default", tools: [], state: compatStates.get(selected.appid) || { tool: "", priority: 0 } } : null,
@@ -294,6 +304,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     },
     respondAdvanced: (response: () => Promise<void>) => { advancedResponse = response; },
     get config() { return config; },
+    setInstalled: (appid: number, installed: boolean) => { installations.set(appid, installed); render(); },
     elements: () => allElements(tree),
     modalElements: (index = modalEntries.length - 1) => allElements(modalTrees[index]),
     modalOpen: (index = modalEntries.length - 1) => modalEntries[index]?.open ?? false,
@@ -528,6 +539,7 @@ test("default settings open from the game library and Back returns to the list",
   app.setConfig((current: any) => ({ ...current, game: games[0] }));
   app.render();
   assert.ok(app.editor(null));
+  assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.back"));
   assert.equal(app.elements().some((node) => node.props.children === "gameSettings.defaultsDescription"), false);
   assert.equal(app.elements().some((node) => node.props.game?.appid === "1" && "saveTweaksNow" in node.props), false);
   const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
@@ -537,26 +549,52 @@ test("default settings open from the game library and Back returns to the list",
   assert.ok(app.elements().some((node) => node.type === "ButtonRow" && node.props.children === "gameSettings.editDefaults"));
 });
 
-test("the launch notice follows the running game, not the selected game", () => {
+test("the launch notice only appears in a configuration while a game is running", () => {
   const app = setup({ game: null, selectedGame: games[0] }, false, true);
   assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
   app.setConfig((current: any) => ({ ...current, game: games[1] }));
   app.render();
+  assert.equal(app.elements().some((node) => node.type === "NoticeSection"), true);
+  app.select("");
+  assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
+  app.openDefault();
   assert.equal(app.elements().some((node) => node.type === "NoticeSection"), true);
   app.setConfig((current: any) => ({ ...current, game: null }));
   app.render();
   assert.equal(app.elements().some((node) => node.type === "NoticeSection"), false);
 });
 
-test("late detection opens an unconfigured game, and Back keeps the library open", async () => {
-  const app = setup({ game: null, selectedGame: undefined, tweaks: { global: {}, games: {} } }, false, true);
+test("Game Settings offers Create or Edit for the viewed game, with a running-game fallback", async () => {
+  const app = setup({ game: games[1], viewedGame: games[0], selectedGame: undefined, tweaks: { global: {}, games: {} } });
+  const currentSection = () => app.elements().find((node) => node.type === "PanelSection" && containsText(node.props.title, "gameLibrary.current"));
+  const assertNotInstalled = () => {
+    const section = currentSection();
+    assert.equal(section?.props.title.type, "LabelWithBadge");
+    assert.equal(section?.props.title.props.badge, "gameLibrary.notInstalled");
+    assert.equal(section?.props.title.props.inline, true);
+    assert.ok(!allElements(section).some((node) => node.type === "ButtonRow"));
+  };
+  const action = (label: string, game: (typeof games)[number]) => {
+    const section = currentSection();
+    assert.ok(allElements(section).some((node) => node.props["data-game-target"] === `current:${game.appid}`));
+    const button = allElements(section).find((node) => node.type === "ButtonRow" && node.props.children === label);
+    assert.ok(button);
+    return button;
+  };
   assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.empty"));
-  app.setConfig((current: any) => ({ ...current, game: games[0] }));
+  app.setConfig((current: any) => ({ ...current, viewedGame: { ...games[0], installed: false } }));
   app.render();
-  const create = app.elements().find((node) => node.type === "ButtonRow" && node.props.children === "gameLibrary.createTitle");
-  assert.ok(create);
-  create.props.onClick();
+  assertNotInstalled();
+  app.setConfig((current: any) => ({ ...current, viewedGame: { ...games[0], installed: true } }));
+  app.render();
+  action("gameLibrary.createTitle", games[0]).props.onClick();
   assert.equal(app.modals.at(-1)!.props.title, "gameLibrary.createTitle");
+  assert.equal(app.config.selectedGame, undefined);
+  app.setInstalled(1, false);
+  app.modals.at(-1)!.props.onConfirm();
+  assert.equal(app.config.selectedGame, undefined);
+  app.setInstalled(1, true);
+  action("gameLibrary.createTitle", games[0]).props.onClick();
   app.modals.at(-1)!.props.onConfirm();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].enabled, true);
@@ -567,10 +605,48 @@ test("late detection opens an unconfigured game, and Back keeps the library open
   let consumed = 0;
   scope.props.onCancelButton({ preventDefault: () => consumed++, stopPropagation: () => consumed++ });
   assert.equal(consumed, 2);
-  app.setConfig((current: any) => ({ ...current, game: games[1] }));
+  app.setConfig((current: any) => ({ ...current, viewedGame: null }));
   app.render();
-  assert.ok(app.elements().some((node) => node.props.children === "gameLibrary.add"));
-  assert.ok(app.config.tweaks.games["1"]);
+  assert.equal(app.config.selectedGame, null);
+  action("gameLibrary.createTitle", games[1]);
+
+  app.setConfig((current: any) => ({ ...current, viewedGame: { ...games[0], installed: false } }));
+  app.render();
+  assertNotInstalled();
+  app.setConfig((current: any) => ({ ...current, game: games[0], viewedGame: null }));
+  app.render();
+  const confirmationCount = app.modals.length;
+  action("gameLibrary.editTitle", games[0]).props.onClick();
+  app.render();
+  assert.equal(app.modals.length, confirmationCount);
+  assert.ok(app.editor("1"));
+});
+
+test("the configuration list, search and editor use Steam's localized title", () => {
+  const localizedName = "Título localizado";
+  const app = setup({}, false, true, { 1: localizedName });
+  const search = app.elements().find((node) => node.type === "SearchEdit");
+  assert.ok(search);
+  search.props.onChange(localizedName);
+  app.render();
+  const listRow = () => app.elements().find((node) => node.props["data-game-target"] === "1");
+  const row = listRow();
+  assert.ok(allElements(row).some((node) => node.props.className === "armada-game-name" && node.props.children === localizedName));
+  app.setInstalled(1, false);
+  assert.equal(listRow(), undefined);
+  app.setInstalled(1, true);
+  const button = allElements(listRow()).find((node) => node.type === "DialogButton");
+  assert.ok(button);
+  button.props.onGamepadFocus();
+  app.render();
+  app.render();
+  assert.ok(allElements(listRow()).some((node) => node.type === "Marquee" && node.props.children === localizedName));
+  button.props.onGamepadBlur();
+  app.render();
+  assert.ok(!allElements(listRow()).some((node) => node.type === "Marquee"));
+  app.select("1");
+  const heading = app.elements().find((node) => node.props.className === "armada-game-heading");
+  assert.ok(allElements(heading).some((node) => node.props.className === "armada-game-name" && node.props.children === localizedName));
 });
 
 test("search shows an empty message for each game group", () => {

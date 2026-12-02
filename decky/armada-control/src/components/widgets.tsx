@@ -39,8 +39,11 @@ export function NoticeSection({ children }: { children: ReactNode }) {
   </ControlRow></PanelSection>;
 }
 
-export function LabelWithBadge({ children, badge }: { children: ReactNode; badge: ReactNode }) {
-  return <span className="armada-label-with-badge"><span className="armada-label-with-badge-text">{children}</span><span className="armada-label-badge">{badge}</span></span>;
+export function LabelWithBadge({ children, badge, inline }: { children: ReactNode; badge: ReactNode; inline?: boolean }) {
+  return <span className="armada-label-with-badge" data-inline={inline || undefined}>
+    <span className="armada-label-with-badge-text">{children}</span>
+    <span className="armada-label-badge">{badge}</span>
+  </span>;
 }
 
 export function ButtonRow({ children, variant = "secondary", bottomSeparator = "standard", ...props }: ButtonItemProps & { variant?: "primary" | "secondary" }) {

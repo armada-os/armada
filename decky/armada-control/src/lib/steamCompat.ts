@@ -23,7 +23,7 @@ const STEAM_SHORTCUT_APP_TYPE = 1073741824;
 // Linux Runtimes and FEX never get launch options or a compat pin.
 const MANAGED_APP_TYPES = new Set([1, 2, 8]);
 
-function isManagedType(type: number | null): boolean {
+export function isManagedType(type: number | null): boolean {
   return type !== null && MANAGED_APP_TYPES.has(type);
 }
 
@@ -622,6 +622,10 @@ export async function resetCompatToolToDefault(appid: string, pinnedAppids?: str
   return route === "windows" ? tool : "";
 }
 
+export function isShortcutType(type: number | null | undefined): boolean {
+  return type === STEAM_SHORTCUT_APP_TYPE;
+}
+
 // Unknown app_type (overview not loaded yet) is treated as a game so a real game is never hidden.
 export function isGameApp(appid: string): boolean {
   try {
@@ -634,8 +638,7 @@ export function isGameApp(appid: string): boolean {
 
 export function isNonSteamApp(appid: string): boolean {
   try {
-    return (window as any).appStore?.GetAppOverviewByAppID?.(Number(appid))?.app_type
-      === STEAM_SHORTCUT_APP_TYPE;
+    return isShortcutType(window.appStore?.GetAppOverviewByAppID?.(Number(appid))?.app_type);
   } catch (error) {
     return false;
   }

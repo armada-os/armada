@@ -225,7 +225,9 @@ export interface ControllerConfig {
 }
 
 export type FullConfig = InitialConfig & ProfilesConfig & ControllerConfig & DeviceConfig & ExperimentalConfig & AboutConfig;
-export type Config = InitialConfig & Partial<ProfilesConfig & ControllerConfig & DeviceConfig & ExperimentalConfig & AboutConfig>;
+export type Config = InitialConfig & Partial<ProfilesConfig & ControllerConfig & DeviceConfig & ExperimentalConfig & AboutConfig> & {
+  viewedGame?: (GameRef & { installed?: boolean }) | null;
+};
 
 export interface DropdownChoice {
   data: string;

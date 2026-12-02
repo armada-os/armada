@@ -75,17 +75,27 @@ async function setupSelection() {
   return app;
 }
 
-test("startup without a game preserves automatic following through runtime changes and config reload", async () => {
+test("runtime game changes leave the editor unselected through config reload", async () => {
   const app = await setupSelection();
   assert.equal(app.config.selectedGame, undefined);
   app.setRuntime(games[0]);
   assert.equal(app.config.game.appid, "1");
+  app.setLibraryPage("/library/app/2");
+  assert.equal(app.config.viewedGame.name, games[1].name);
+  assert.equal(app.config.viewedGame.installed, false);
+  app.setInstalled(true);
+  assert.equal(app.config.viewedGame.installed, true);
   assert.equal(app.config.selectedGame, undefined);
   await app.reload();
   await app.settle();
   assert.equal(app.config.selectedGame, undefined);
   app.setRuntime(games[1]);
   assert.equal(app.config.game.appid, "2");
+  assert.equal(app.config.viewedGame.appid, "2");
+  app.setLibraryPage("/library/app/1", false);
+  assert.equal(app.config.viewedGame, null);
+  app.setLibraryPage("/library/home");
+  assert.equal(app.config.viewedGame, null);
   assert.equal(app.config.selectedGame, undefined);
 });
 

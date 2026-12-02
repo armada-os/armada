@@ -18,8 +18,7 @@ export interface InitialGameSettings {
 }
 
 export function useGameSettingsState(config: Config | null, host: RefObject<HTMLDivElement | null>, active: boolean) {
-  const game = config?.selectedGame === undefined ? config?.game : config.selectedGame;
-  const appid = game?.appid;
+  const appid = config?.selectedGame?.appid;
   const read = useCallback(async (): Promise<InitialGameSettings> => {
     await waitForPendingSaves();
     const [compatTools, policy] = await Promise.all([
