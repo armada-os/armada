@@ -16,8 +16,13 @@ export function ReadOnlyRow({ label, description, bottomSeparator = "standard" }
   return <ControlRow><Field label={label} description={description} focusable highlightOnFocus bottomSeparator={bottomSeparator} /></ControlRow>;
 }
 
-export function SupportingText({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <Field className={["armada-supporting-text", className].filter(Boolean).join(" ")} description={children} bottomSeparator="none" focusable={false} highlightOnFocus={false} />;
+export function SupportingText({ children, className = "", focusable = false, compact = false }: {
+  children: ReactNode;
+  className?: string;
+  focusable?: boolean;
+  compact?: boolean;
+}) {
+  return <Field className={["armada-supporting-text", className].filter(Boolean).join(" ")} description={children} bottomSeparator="none" padding={compact ? "compact" : undefined} focusable={focusable} highlightOnFocus={focusable} />;
 }
 
 export function SectionDescription({ children }: { children: ReactNode }) {
@@ -78,19 +83,21 @@ export function SelectEdit({ label, description, value, options, onChange, disab
   </ControlRow>;
 }
 
-export function TextEdit({ label, description, value, onChange, disabled, bottomSeparator = "standard", ...inputProps }: Omit<TextFieldProps, "label" | "description" | "onChange" | "value"> & {
+export function TextEdit({ label, description, value, onChange, disabled, compact = false, bottomSeparator = "standard", ...inputProps }: Omit<TextFieldProps, "label" | "description" | "onChange" | "value"> & {
   label: string;
   description?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
   bottomSeparator?: Separator;
 }) {
-  return <ControlRow>
-    <Field label={label} description={description} childrenLayout="below" bottomSeparator={bottomSeparator} disabled={disabled}>
-      <TextField {...inputProps} aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
-    </Field>
-  </ControlRow>;
+  const field = <Field label={label} description={description} childrenLayout="below"
+    bottomSeparator={compact ? "none" : bottomSeparator} padding={compact ? "none" : undefined}
+    spacingBetweenLabelAndChild={compact ? "none" : undefined} disabled={disabled}>
+    <TextField {...inputProps} aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
+  </Field>;
+  return compact ? field : <ControlRow>{field}</ControlRow>;
 }
 
 const SearchTextField = TextField as ComponentType<TextFieldProps & { placeholder?: string }>;

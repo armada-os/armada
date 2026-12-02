@@ -58,7 +58,7 @@ export function FanCurveEditorModal({ initial, curveId, createdCurve, onSaved, c
     onConfirm={() => { void persist(true); }}
   />);
 
-  return <ArmadaModalRoot bAllowFullSize bDisableBackgroundDismiss={saving} bCancelDisabled={saving} onCancel={cancel}>
+  return <ArmadaModalRoot className="armada-fan-dialog" bAllowFullSize bDisableBackgroundDismiss={saving} bCancelDisabled={saving} onCancel={cancel}>
     <ArmadaDialogHeader>{t("profiles.editFan", { profile: label })}</ArmadaDialogHeader>
     <ArmadaDialogBody className="afc-scope">
       {saveError ? <div className="afc-error" role="alert">{saveError}</div> : null}

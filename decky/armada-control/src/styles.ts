@@ -201,7 +201,8 @@ export const styles = `
         line-height: 1.4;
         color: ${theme.error};
       }
-      .armada-control-dialog { max-block-size: var(--armada-dialog-max-height, calc(100vh - 7rem)); }
+      .armada-control-dialog { max-block-size: ${theme.dialogMaxHeight}; }
+      .armada-control-dialog.armada-fan-dialog { block-size: ${theme.dialogMaxHeight}; }
       .armada-control-dialog .DialogContent_InnerWidth { min-block-size: 0; }
       /* Match Steam's dialog rule specificity on the body. */
       .armada-control-dialog .armada-control-dialog-body { min-block-size: 0; overflow-y: auto; }
@@ -224,13 +225,22 @@ export const styles = `
         width: auto;
         margin: 0;
       }
+      .afc-scope .afc-curve-section { margin-block-start: 0; }
+      .afc-scope .afc-curve-section .afc-curve-heading {
+        margin-block-start: ${theme.spaceMedium};
+        padding-block-start: ${theme.spaceSmall};
+      }
       .afc-scope .afc-graph-focusable[aria-disabled="true"] {
         opacity: ${theme.disabledOpacity};
         cursor: not-allowed;
       }
       .afc-scope .afc-graph-focusable {
         display: block;
-        width: 100%;
+        container-type: inline-size;
+        padding-block-end: ${theme.spaceSmall};
+        inline-size: 100%;
+        max-inline-size: ${theme.graphWidth};
+        margin-inline: auto;
         box-sizing: border-box;
         border-radius: ${theme.radius};
         border: 2px solid transparent;
@@ -244,26 +254,32 @@ export const styles = `
         box-shadow: 0 0 0 2px ${theme.warning};
       }
       .afc-scope .afc-points-drawer {
-        margin: ${theme.spaceSmall} 0 ${theme.spaceSmall} ${theme.spaceLarge};
-        padding: ${theme.spaceSmall} 0 ${theme.spaceSmall} ${theme.spaceMedium};
-        background: ${theme.subtle};
-        border-left: 2px solid ${theme.accent};
+        display: grid;
+        gap: ${theme.spaceMedium};
+        margin-block: ${theme.spaceSmall};
+        padding: ${theme.spaceMedium};
+        border-inline-start: 2px solid ${theme.accent};
       }
       .afc-scope .afc-point-row {
-        padding: 0 ${theme.spaceLarge};
-      }
-      .afc-scope .afc-point-row + .afc-point-row {
-        margin-top: calc(-1 * ${theme.spaceMedium});
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+        align-items: end;
+        gap: ${theme.spaceMedium};
+        padding: ${theme.spaceMedium};
+        background: ${theme.subtle};
+        border-radius: ${theme.radius};
+        overflow-wrap: anywhere;
       }
       .afc-scope .afc-collapse {
         animation: armada-reveal ${theme.motion} ease;
       }
       @keyframes armada-reveal { from { opacity: 0; } to { opacity: 1; } }
+      .afc-scope .afc-controller-hint[aria-hidden="true"] { visibility: hidden; }
       .afc-scope .afc-controller-hint {
         box-sizing: border-box;
         width: 100%;
-        margin-top: ${theme.spaceSmall};
-        padding: 0 0 ${theme.spaceSmall};
+        padding-block: ${theme.spaceSmall};
+        padding-inline: ${theme.spaceMedium};
         font-size: ${theme.textCaption};
         line-height: 1.4;
         color: ${theme.warning};

@@ -1,9 +1,9 @@
-import { DialogButton, DialogControlsSection, DialogControlsSectionHeader, SliderField, ToggleField } from "@decky/ui";
+import { DialogButton, DialogControlsSection, DialogControlsSectionHeader, Focusable, SliderField, ToggleField } from "@decky/ui";
 import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { AnimatedCollapse } from "./AnimatedCollapse";
 import { FanCurveGraph } from "./FanCurveGraph";
-import { SupportingText, TextEdit } from "./widgets";
+import { CompactButton, SupportingText, TextEdit } from "./widgets";
 import { t, translateLabel } from "../i18n";
 import { buildFanStopPoints, DEFAULT_POINT, formatCurve, parseCurve, CURVE_PWM_MAX, CURVE_PWM_MIN, CURVE_TEMP_MAX, CURVE_TEMP_MIN, percentToPwm, pwmToPercent, restoreFanStopPoints } from "../lib/fanCurve";
 import type { CurvePoint } from "../lib/fanCurve";
@@ -52,17 +52,17 @@ export function FanCurveEditor({ curve, setCurve, custom, profiles, currentTemp,
     }
   };
   return <>
-    <DialogControlsSection>
+    <DialogControlsSection className="afc-curve-section">
       {custom ? <TextEdit
         label={t("fanCurve.name")}
-        description={assignment}
         value={curve.label}
         disabled={disabled}
         onChange={(label) => setCurve((current) => ({ ...current, label: label.slice(0, 80) }))}
-      /> : <SupportingText>{assignment}</SupportingText>}
-      <DialogControlsSectionHeader>{t("power.fanCurve")}</DialogControlsSectionHeader>
+      /> : null}
+      <SupportingText compact>{assignment}</SupportingText>
+      <DialogControlsSectionHeader className="afc-curve-heading">{t("power.fanCurve")}</DialogControlsSectionHeader>
+      <SupportingText focusable compact>{t("fanCurve.advancedEditInstructions", { min: CURVE_PWM_MIN, max: CURVE_PWM_MAX })}</SupportingText>
       <FanCurveGraph points={points} onChange={commitPoints} currentTemp={currentTemp} disabled={disabled} />
-      <SupportingText>{t("fanCurve.advancedEditInstructions", { min: CURVE_PWM_MIN, max: CURVE_PWM_MAX })}</SupportingText>
       {!fanStopEnabled && points.some((point) => point.pwm < curve.min_pwm) ? <DialogButton disabled={disabled} onClick={() => {
         setSetting("min_pwm", clamp(Math.min(...points.map((point) => point.pwm)), CURVE_PWM_MIN, CURVE_PWM_MAX));
       }}>{t("fanCurve.belowMinimumWarning")}</DialogButton> : null}
@@ -82,14 +82,14 @@ export function FanCurveEditor({ curve, setCurve, custom, profiles, currentTemp,
         {showPoints ? t("fanCurve.hidePoints") : t("fanCurve.editPoints")}
       </DialogButton>
       <AnimatedCollapse isOpen={showPoints}>
-        <div className="afc-points-drawer">
+        <Focusable className="afc-points-drawer" flow-children="grid" tabIndex={-1} noFocusRing>
           {points.map((point, index) => <div className="afc-point-row" key={index}>
-            <PointNumber label={`P${index + 1}: ${t("fanCurve.temperature")}`} value={point.temp} min={CURVE_TEMP_MIN} max={CURVE_TEMP_MAX} disabled={disabled} onChange={(value) => setPoint(index, "temp", value)} />
-            <PointNumber label={`PWM (${CURVE_PWM_MIN}-${CURVE_PWM_MAX})`} value={point.pwm} min={CURVE_PWM_MIN} max={CURVE_PWM_MAX} disabled={disabled} onChange={(value) => setPoint(index, "pwm", value)} />
-            <DialogButton disabled={disabled || points.length < 2} onClick={() => commitPoints(points.filter((_, i) => i !== index))}>{t("common.delete")}</DialogButton>
+            <PointNumber label={`P${index + 1}: ${t("fanCurve.temperature")}`} value={point.temp} min={CURVE_TEMP_MIN} max={CURVE_TEMP_MAX} disabled={disabled} compact onChange={(value) => setPoint(index, "temp", value)} />
+            <PointNumber label={`PWM (${CURVE_PWM_MIN}-${CURVE_PWM_MAX})`} value={point.pwm} min={CURVE_PWM_MIN} max={CURVE_PWM_MAX} disabled={disabled} compact onChange={(value) => setPoint(index, "pwm", value)} />
+            <CompactButton disabled={disabled || points.length < 2} onClick={() => commitPoints(points.filter((_, i) => i !== index))}>{t("common.delete")}</CompactButton>
           </div>)}
           <DialogButton disabled={disabled} onClick={addPoint}>{t("fanCurve.addPoint")}</DialogButton>
-        </div>
+        </Focusable>
       </AnimatedCollapse>
     </DialogControlsSection>
     <DialogControlsSection>
@@ -102,12 +102,13 @@ export function FanCurveEditor({ curve, setCurve, custom, profiles, currentTemp,
   </>;
 }
 
-function PointNumber({ label, value, min, max, disabled, onChange }: {
+function PointNumber({ label, value, min, max, disabled, compact, onChange }: {
   label: string;
   value: number;
   min: number;
   max: number;
   disabled: boolean;
+  compact?: boolean;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -115,6 +116,7 @@ function PointNumber({ label, value, min, max, disabled, onChange }: {
     label={label}
     value={draft ?? String(value)}
     disabled={disabled}
+    compact={compact}
     mustBeNumeric
     rangeMin={min}
     rangeMax={max}

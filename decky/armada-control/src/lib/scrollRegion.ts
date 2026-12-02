@@ -29,7 +29,7 @@ export function isEdgeFocusableRegion(container: HTMLElement, region: HTMLElemen
   return false;
 }
 
-export function revealScrollRegion(scroller: HTMLElement, target: HTMLElement, visibleTop: number, edge?: ScrollEdge) {
+export function revealScrollRegion(scroller: HTMLElement, target: Element, visibleTop: number, edge?: ScrollEdge) {
   const viewport = scroller.getBoundingClientRect();
   const bounds = target.getBoundingClientRect();
   const scale = (scroller.offsetHeight ? viewport.height / scroller.offsetHeight : 1) || 1;

@@ -1,6 +1,6 @@
 import { Focusable, GamepadButton } from "@decky/ui";
 import type { FocusableProps, GamepadEvent } from "@decky/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, PointerEvent as ReactPointerEvent } from "react";
 import { t } from "../i18n";
 import {
@@ -9,33 +9,19 @@ import {
   CURVE_TEMP_MAX as TEMP_MAX,
   CURVE_TEMP_MIN as TEMP_MIN,
   compareCurvePoints,
-  percentToPwm,
   pwmToPercent,
 } from "../lib/fanCurve";
 import type { CurvePoint } from "../lib/fanCurve";
+import { fanChartLayout, fanChartViewBox } from "../lib/fanChartLayout";
+import { findScrollParent, revealScrollRegion } from "../lib/scrollRegion";
 import { clamp } from "../lib/util";
 
-const WIDTH = 280;
-const HEIGHT = 170;
-const PAD_LEFT = 26;
-const PAD_RIGHT = 8;
-const PAD_TOP = 10;
-const PAD_BOTTOM = 18;
-const PLOT_W = WIDTH - PAD_LEFT - PAD_RIGHT;
-const PLOT_H = HEIGHT - PAD_TOP - PAD_BOTTOM;
-const TEMP_TICKS = [0, 20, 40, 60, 80, 100, 120];
-const PWM_TICK_PERCENTS = [0, 25, 50, 75, 100];
+const { width: BASE_WIDTH, height: BASE_HEIGHT, columns, rows, padding } = fanChartLayout;
+const TEMP_TICKS = Array.from({ length: columns + 1 }, (_, i) => TEMP_MIN + i * (TEMP_MAX - TEMP_MIN) / columns);
+const PWM_TICK_PERCENTS = Array.from({ length: rows + 1 }, (_, i) => i * 100 / rows);
 const CONTROLLER_TEMP_STEP = 1;
 const CONTROLLER_PWM_STEP = 5;
 const GraphFocusable = Focusable as ComponentType<FocusableProps & { focusable: boolean }>;
-
-function xForTemp(temp: number) {
-  return PAD_LEFT + (clamp(temp, TEMP_MIN, TEMP_MAX) - TEMP_MIN) / (TEMP_MAX - TEMP_MIN) * PLOT_W;
-}
-
-function yForPwm(pwm: number) {
-  return PAD_TOP + (1 - (clamp(pwm, PWM_MIN, PWM_MAX) - PWM_MIN) / (PWM_MAX - PWM_MIN)) * PLOT_H;
-}
 
 interface DragState {
   initial: CurvePoint[];
@@ -56,6 +42,10 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
   disabled?: boolean;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
+  const tickLabelRef = useRef<SVGTextElement>(null);
+  const [chartHeight, setChartHeight] = useState(BASE_HEIGHT);
+  const [viewBox, setViewBox] = useState({ width: BASE_WIDTH, height: BASE_HEIGHT, scale: 1 });
   const dragRef = useRef<DragState | null>(null);
   const [livePoints, setLivePoints] = useState<CurvePoint[] | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -72,22 +62,72 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
     setActiveIndex(null);
     setControllerActive(false);
   }, [disabled]);
-  if (!sorted.length) return null;
+  const hasPoints = sorted.length > 0;
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    const frame = svg?.parentElement;
+    const scrollport = frame && findScrollParent(frame);
+    const hint = hintRef.current;
+    const view = svg?.ownerDocument.defaultView;
+    if (!svg || !frame || !view?.ResizeObserver) return;
+
+    const measure = () => {
+      if (scrollport && hint) {
+        const style = view.getComputedStyle(frame);
+        const insets = [style.borderBlockStartWidth, style.borderBlockEndWidth, style.paddingBlockStart, style.paddingBlockEnd];
+        const frameSpace = insets.reduce((total, inset) => total + (Number.parseFloat(inset) || 0), 0);
+        const bottomGap = Number.parseFloat(style.paddingBlockEnd) || 0;
+        // The dialog height keeps this measurement independent of the SVG size.
+        const available = scrollport.clientHeight - hint.offsetHeight - frameSpace - bottomGap;
+        setChartHeight(Math.max(1, Math.floor(available)));
+      }
+      const bounds = svg.getBoundingClientRect();
+      if (bounds.width > 0 && bounds.height > 0) {
+        const fontSize = Number.parseFloat(view.getComputedStyle(svg).fontSize) || fanChartLayout.labelSize;
+        const next = fanChartViewBox(bounds.width / bounds.height, fontSize);
+        setViewBox((current) => current.width === next.width && current.height === next.height && current.scale === next.scale ? current : next);
+      }
+      if (editing && scrollport) {
+        const target = frame.offsetHeight <= scrollport.clientHeight ? frame : svg;
+        revealScrollRegion(scrollport, target, scrollport.getBoundingClientRect().top);
+      }
+    };
+    const observer = new view.ResizeObserver(measure);
+    observer.observe(svg);
+    if (scrollport) observer.observe(scrollport);
+    if (hint) observer.observe(hint);
+    if (tickLabelRef.current) observer.observe(tickLabelRef.current);
+    measure();
+    return () => observer.disconnect();
+  }, [hasPoints, editing]);
+
+  if (!hasPoints) return null;
+
+  const { scale } = viewBox;
+  const padLeft = padding.left * scale;
+  const padRight = padding.right * scale;
+  const padTop = padding.top * scale;
+  const padBottom = padding.bottom * scale;
+  const plotWidth = viewBox.width - padLeft - padRight;
+  const plotHeight = viewBox.height - padTop - padBottom;
+  const xForTemp = (temp: number) => padLeft + (clamp(temp, TEMP_MIN, TEMP_MAX) - TEMP_MIN) / (TEMP_MAX - TEMP_MIN) * plotWidth;
+  const yForPwm = (pwm: number) => padTop + (1 - (clamp(pwm, PWM_MIN, PWM_MAX) - PWM_MIN) / (PWM_MAX - PWM_MIN)) * plotHeight;
 
   const eventToPoint = (e: ReactPointerEvent): CurvePoint | null => {
     const svg = svgRef.current;
-    if (!svg) return null;
-    const rect = svg.getBoundingClientRect();
-    const fracX = clamp((e.clientX - rect.left) / rect.width, 0, 1);
-    const fracY = clamp((e.clientY - rect.top) / rect.height, 0, 1);
-    const vbX = fracX * WIDTH;
-    const vbY = fracY * HEIGHT;
-    const temp = Math.round(TEMP_MIN + clamp((vbX - PAD_LEFT) / PLOT_W, 0, 1) * (TEMP_MAX - TEMP_MIN));
-    const pwm = Math.round(PWM_MAX - clamp((vbY - PAD_TOP) / PLOT_H, 0, 1) * (PWM_MAX - PWM_MIN));
+    const transform = svg?.getScreenCTM();
+    if (!svg || !transform) return null;
+    const pointer = svg.createSVGPoint();
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    const { x: vbX, y: vbY } = pointer.matrixTransform(transform.inverse());
+    if (!Number.isFinite(vbX) || !Number.isFinite(vbY)) return null;
+    const temp = Math.round(TEMP_MIN + clamp((vbX - padLeft) / plotWidth, 0, 1) * (TEMP_MAX - TEMP_MIN));
+    const pwm = Math.round(PWM_MAX - clamp((vbY - padTop) / plotHeight, 0, 1) * (PWM_MAX - PWM_MIN));
     return { temp: clamp(temp, TEMP_MIN, TEMP_MAX), pwm: clamp(pwm, PWM_MIN, PWM_MAX) };
   };
   const onPointerDown = (index: number) => (e: ReactPointerEvent<SVGCircleElement>) => {
-    if (disabled) return;
+    if (disabled || dragRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { initial: points, points: points.map((p) => ({ ...p })), index, target: e.currentTarget, pointerId: e.pointerId };
     setActiveIndex(index);
@@ -96,15 +136,15 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
   const onPointerMove = (e: ReactPointerEvent<SVGCircleElement>) => {
     if (disabled) return;
     const drag = dragRef.current;
-    if (!drag) return;
+    if (drag?.pointerId !== e.pointerId) return;
     const next = eventToPoint(e);
     if (!next) return;
     drag.points[drag.index] = next;
     setLivePoints([...drag.points]);
   };
-  const finishDrag = (commit: boolean) => {
+  const finishDrag = (e: ReactPointerEvent<SVGCircleElement>, commit: boolean) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (drag?.pointerId !== e.pointerId) return;
     dragRef.current = null;
     setActiveIndex(null);
     setLivePoints(null);
@@ -172,10 +212,10 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
   const pathD = [
-    `M ${PAD_LEFT} ${yForPwm(first.pwm)}`,
+    `M ${padLeft} ${yForPwm(first.pwm)}`,
     `L ${xForTemp(first.temp)} ${yForPwm(first.pwm)}`,
     ...sorted.slice(1).map((p) => `L ${xForTemp(p.temp)} ${yForPwm(p.pwm)}`),
-    `L ${PAD_LEFT + PLOT_W} ${yForPwm(last.pwm)}`,
+    `L ${padLeft + plotWidth} ${yForPwm(last.pwm)}`,
   ].join(" ");
   const fanStopActive = first.pwm === 0;
   let fanStopBoundaryTemp = first.temp;
@@ -226,25 +266,26 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
     >
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        height={chartHeight}
+        viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
         className="armada-fan-graph"
       >
-        <rect className="armada-fan-graph-surface" x={PAD_LEFT} y={PAD_TOP} width={PLOT_W} height={PLOT_H} />
+        <rect className="armada-fan-graph-surface" x={padLeft} y={padTop} width={plotWidth} height={plotHeight} />
       {fanStopActive ? (
         <g pointerEvents="none">
-          <rect className="armada-fan-graph-stop" x={PAD_LEFT} y={PAD_TOP} width={Math.max(0, fanStopX - PAD_LEFT)} height={PLOT_H} />
-          <line className="armada-fan-graph-stop-line" x1={fanStopX} x2={fanStopX} y1={PAD_TOP} y2={PAD_TOP + PLOT_H} strokeDasharray="2,2" />
-          <text className="armada-fan-graph-warning" x={PAD_LEFT + 2} y={PAD_TOP + 9} textAnchor="start">
+          <rect className="armada-fan-graph-stop" x={padLeft} y={padTop} width={Math.max(0, fanStopX - padLeft)} height={plotHeight} />
+          <line className="armada-fan-graph-stop-line" x1={fanStopX} x2={fanStopX} y1={padTop} y2={padTop + plotHeight} strokeDasharray="2,2" />
+          <text className="armada-fan-graph-warning" x={padLeft + 2 * scale} y={padTop + 9 * scale} textAnchor="start">
             {t("fanCurve.stopped")}
           </text>
         </g>
       ) : null}
       {PWM_TICK_PERCENTS.map((percent) => {
-        const pwm = percentToPwm(percent);
+        const y = padTop + (1 - percent / 100) * plotHeight;
         return (
           <g key={`pwm-${percent}`}>
-            <line className="armada-fan-graph-grid" x1={PAD_LEFT} x2={PAD_LEFT + PLOT_W} y1={yForPwm(pwm)} y2={yForPwm(pwm)} />
-            <text x={PAD_LEFT - 4} y={yForPwm(pwm) + 3} textAnchor="end">
+            <line className="armada-fan-graph-grid" x1={padLeft} x2={padLeft + plotWidth} y1={y} y2={y} />
+            <text ref={percent === 100 ? tickLabelRef : undefined} x={padLeft - 4 * scale} y={y + 3 * scale} textAnchor="end">
               {`${percent}%`}
             </text>
           </g>
@@ -252,8 +293,8 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
       })}
       {TEMP_TICKS.map((temp) => (
         <g key={`temp-${temp}`}>
-          <line className="armada-fan-graph-grid" x1={xForTemp(temp)} x2={xForTemp(temp)} y1={PAD_TOP} y2={PAD_TOP + PLOT_H} />
-          <text x={xForTemp(temp)} y={HEIGHT - 4} textAnchor="middle">
+          <line className="armada-fan-graph-grid" x1={xForTemp(temp)} x2={xForTemp(temp)} y1={padTop} y2={padTop + plotHeight} />
+          <text x={xForTemp(temp)} y={viewBox.height - 4 * scale} textAnchor="middle">
             {temp}
           </text>
         </g>
@@ -264,8 +305,8 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
           <circle className="armada-fan-graph-marker-halo" cx={currentTempX} cy={currentTempY} r={7} />
           <circle className="armada-fan-graph-marker" cx={currentTempX} cy={currentTempY} r={3.5} strokeWidth={1.5} />
           <text
-            x={clamp(currentTempX, PAD_LEFT + 14, PAD_LEFT + PLOT_W - 14)}
-            y={currentTempY - 10 < PAD_TOP ? currentTempY + 15 : currentTempY - 10}
+            x={clamp(currentTempX, padLeft + 14 * scale, padLeft + plotWidth - 14 * scale)}
+            y={currentTempY - 10 * scale < padTop ? currentTempY + 15 * scale : currentTempY - 10 * scale}
             className="armada-fan-graph-temperature"
             textAnchor="middle"
           >
@@ -287,8 +328,9 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
               className="armada-fan-graph-hit-target"
               onPointerDown={onPointerDown(index)}
               onPointerMove={onPointerMove}
-              onPointerUp={() => finishDrag(true)}
-              onPointerCancel={() => finishDrag(false)}
+              onPointerUp={(event) => finishDrag(event, true)}
+              onPointerCancel={(event) => finishDrag(event, false)}
+              onLostPointerCapture={(event) => finishDrag(event, false)}
             />
             <circle
               cx={xForTemp(point.temp)}
@@ -302,7 +344,7 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
             {isActive ? (
               <text
                 x={xForTemp(point.temp)}
-                y={yForPwm(point.pwm) - 12 < PAD_TOP ? yForPwm(point.pwm) + 14 : yForPwm(point.pwm) - 12}
+                y={yForPwm(point.pwm) - 12 < padTop ? yForPwm(point.pwm) + 14 : yForPwm(point.pwm) - 12}
                 className="armada-fan-graph-warning"
                 textAnchor="middle"
               >
@@ -313,14 +355,12 @@ export function FanCurveGraph({ points, onChange, currentTemp, disabled = false 
         );
       })}
       </svg>
-      {editing ? (
-        <div className="afc-controller-hint">
-          {t("fanCurve.controllerEditStatus", {
-            current: clamp(controllerIndex, 0, points.length - 1) + 1,
-            total: points.length,
-          })}
-        </div>
-      ) : null}
+      <div ref={hintRef} className="afc-controller-hint" aria-hidden={!editing}>
+        {t("fanCurve.controllerEditStatus", {
+          current: clamp(controllerIndex, 0, points.length - 1) + 1,
+          total: points.length,
+        })}
+      </div>
     </GraphFocusable>
   );
 }
