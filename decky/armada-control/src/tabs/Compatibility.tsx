@@ -1179,14 +1179,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         disabled={advancedSaving}
         onChange={(v) => patchAdvanced({ nice: v })}
       />
-      <SliderEdit
-        label={t("compatibility.gamescopeProcessPriority")}
-        description={t("compatibility.processPriorityDescription")}
-        value={advancedValues.gamescopeNice ?? 0}
-        min={-20} max={19} step={1}
-        disabled={advancedSaving}
-        onChange={(v) => patchAdvanced({ gamescopeNice: v })}
-      />
       <SelectEdit
         label={t("compatibility.gamescopeCpuCores")}
         value={gsCoresIsCustom ? "custom" : gsCoresValue}
@@ -1215,6 +1207,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         />
       ) : null}
       {gsCoresError ? <SupportingText className="armada-note-error">{gsCoresError}</SupportingText> : null}
+      <SliderEdit
+        label={t("compatibility.gamescopeProcessPriority")}
+        description={t("compatibility.processPriorityDescription")}
+        value={advancedValues.gamescopeNice ?? 0}
+        min={-20} max={19} step={1}
+        disabled={advancedSaving}
+        onChange={(v) => patchAdvanced({ gamescopeNice: v })}
+      />
       <SelectEdit
         label={t("compatibility.cpuScheduler")}
         value={String(draft.scheduler ?? "")}
