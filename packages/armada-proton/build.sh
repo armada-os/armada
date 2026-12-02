@@ -72,6 +72,10 @@ while read -r patch; do
     echo "- \`${patch}\`" >>"${notes}"
 done <<<"${patches}"
 
+# Game fixes: fail before the long build if one is wrong.
+python3 -B game-fixes/compile.py game-fixes/fixes /tmp/game_fixes.json
+echo -e "\nGame fixes: $(ls game-fixes/fixes/*.json | wc -l) in \`game-fixes/fixes/\`." >>"${notes}"
+
 # What configure.sh would write, minus its container-engine probe.
 cat >"${obj}/Makefile" <<EOF
 SRCDIR := ${src}
@@ -86,11 +90,12 @@ export CARGO_HOME=/tmp/cargo
 make -C "${obj}" CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$(date +%s)" -j"$(nproc)" all
 
 mv "${obj}/dist" "${dist}"
+install -m 0644 game-fixes/game_fixes.py /tmp/game_fixes.json "${dist}/"
 
 read -r stamp name <"${dist}/version"
 echo "${stamp} ${name}-armada-${VERSION}" >"${dist}/version"
 
-for f in proton toolmanifest.vdf compatibilitytool.vdf \
+for f in proton game_fixes.py game_fixes.json toolmanifest.vdf compatibilitytool.vdf \
     files/bin-arm64/{wine,wineserver} \
     files/lib/wine/aarch64-unix/{ntdll.so,libarm64ecfex.so} \
     files/lib/wine/aarch64-windows/{ntdll,libarm64ecfex,libwow64fex}.dll \
