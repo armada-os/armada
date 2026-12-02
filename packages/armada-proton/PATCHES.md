@@ -25,6 +25,10 @@ Patches apply in path order: directories by name, then files by name.
   to Valve's tree without the extras toggle, D7VK or `itertools.groupby`, with a
   `storageBuffer8BitAccess` check, the Sarek choice in the prefix config, a DXVK fallback when the
   probe fails, distinct PE timestamps and only the compiler thread option
+- `patches/proton/0002-proton-Keep-per-game-FEX-profiles-with-a-launcher-config.patch`
+  source: armada
+- `patches/proton/0003-proton-Apply-game-fixes.patch`
+  source: armada
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`
   source: https://gitlab.winehq.org/wine/wine/-/commit/c5a96a0b6c635995718602ca0d0792833de1f46f
 - `patches/wine/0002-ntdll-Pass-the-right-exception-record-to-the-ARM64EC-exception-hook.patch`

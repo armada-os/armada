@@ -1,0 +1,59 @@
+# Game fixes
+
+Fixes Armada Proton applies by itself when a game starts. Each file in `fixes/` is
+one fix. `compile.py` checks them and writes `game_fixes.json`, which ships beside
+the `proton` script with `game_fixes.py`. Patch `proton/0003` applies them.
+
+A fix is for one cause and can cover any number of games:
+
+    {
+      "id": "slay-the-spire-2-vulkan",
+      "title": "Use Vulkan",
+      "why": "Its D3D12 renderer asks for a composition swap chain, which Wine does not have",
+      "when": { "game.steam_appid": ["2868840"], "program.name": ["slaythespire2.exe"] },
+      "change": { "args": [{ "add": ["--rendering-driver", "vulkan"], "unless": ["--rendering-driver"] }] }
+    }
+
+The example is condensed. Files are written as `json.dumps(fix, indent=2)` writes
+them, with a final newline, and the tests check that.
+
+- `id`: the file name, never reused.
+- `when`: one condition, or a list that must all hold.
+- `except`: optional list of conditions; if one holds, the fix does not apply.
+
+Conditions: every fact named must match one of its values.
+
+| Fact | Match | Example |
+|---|---|---|
+| `game.steam_appid` | exact | `2868840` |
+| `game.files` | pattern | `coreclr.dll` anywhere, `bin/x.dll` from the game folder, `**/d3d12/d3d12core.dll` |
+| `program.name` | pattern | the program Steam starts: `slaythespire2.exe`, `*-win64-shipping.exe` |
+| `device.gpu` | exact | `adreno-650`, `adreno-740`, `adreno-830` (list in `game_fixes.py`) |
+
+Facts are named by what they describe; a store's name appears only in values that
+belong to one store. Patterns use `*` and `?`, are not case-sensitive, and follow
+`.gitignore` for paths. `when` must name `game.steam_appid`, `game.files` or
+`program.name`. A program name also limits a fix to the game itself, not the
+installers and launchers Steam runs under the same app ID.
+
+Changes: `env` (allowed names are in `game_fixes.py`; null removes),
+`dll` (lower case names; `n`, `b`, `n,b`, `b,n`, `d`, or empty), `args` (added
+unless one of `unless` was given), `fex` (FEX settings by their config name).
+When `armada-game-launch` starts the game it passes its own FEX config without
+saying which settings the user chose, so every setting in that config counts as
+the user's: a fix's FEX setting applies only if the config leaves it out, and
+only if no per-program override in it (`AppOverrides`) sets it either. FEX
+settings are applied after everything else, so they go in a fix of their own.
+
+Anything the user set wins: a variable already set, a DLL in their
+`WINEDLLOVERRIDES`, an option in the launch arguments, a FEX setting in a config
+they passed. Two fixes that set the same thing differently are both left out: the same
+variable, DLL (`dxgi` and `dxgi.dll` are one), FEX setting or option.
+`PROTON_GAME_FIXES=0` turns all fixes off, `PROTON_GAME_FIXES_OFF=id,id` some.
+Steam's log, and the `PROTON_LOG` file when one is written, show
+`Game fix <id>: applied` or why not. An error in the fixes never stops the game:
+no fix applies and the log says why.
+
+Before adding one, reproduce the failure on our hardware without it and the fix
+with it, and say how in the commit message. A fix that is not only for one game
+must do nothing where it is not needed.

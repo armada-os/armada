@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 2 Dec 2026 13:53:33 -0500
+Subject: [PATCH] proton: Apply game fixes
+
+Before Proton reads its PROTON_* options, look up the fixes in game_fixes.json
+for this game and apply them: environment variables, DLL overrides, arguments,
+FEX settings. Anything already set wins. FEX settings go into the same copy of
+the FEX config as the per-game profiles, unless a per-program override in that
+config sets them too.
+
+All changes are worked out on copies first, so a broken data file or any error
+leaves the launch as it was and only logs why. The outcome of each fix is logged
+once it is final, and also written to the PROTON_LOG file.
+---
+ proton | 82 +++++++++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 78 insertions(+), 4 deletions(-)
+
+diff --git a/proton b/proton
+index 0df436d..ea1cfc3 100755
+--- a/proton
++++ b/proton
+@@ -1769,6 +1769,58 @@ class Session:
+ 
+         return app_config
+ 
++    def apply_game_fixes(self):
++        """Game fixes (game_fixes.json beside this script). Anything already set wins.
++        Nothing here may stop the game: on any error no fix applies."""
++        self.game_fixes = None
++        self.game_fix_plan = []
++        self.game_fix_log = []
++        if len(sys.argv) < 3 or sys.argv[1] not in ("waitforexitandrun", "run"):
++            return
++        def note(msg):
++            # Names and errors from the data file may hold text no log can take.
++            msg = msg.encode("utf-8", "backslashreplace").decode("utf-8")
++            self.game_fix_log.append(msg)
++            log(msg)
++        try:
++            import game_fixes
++            fixes, problems = game_fixes.load(g_proton.path("game_fixes.json"))
++            for ident, problem in problems:
++                note("Game fix %s skipped: %s" % (ident, problem))
++            env = dict(self.env)
++            # FEX settings set some other way are the user's too: Steam's own option, or a
++            # FEX config from a launcher that does not say which settings the user chose.
++            user_fex = [k for k in env.get(game_fixes.FEX_USER_KEYS, "").split(",") if k]
++            if env.get("STEAM_COMPAT_FEX_CONFIG"):
++                # Proton writes both from it, named or not.
++                user_fex += ["TSOEnabled", "Multiblock"]
++            if "FEX_APP_CONFIG" in env and game_fixes.FEX_USER_KEYS not in env:
++                try:
++                    with open(env["FEX_APP_CONFIG"]) as f:
++                        user_fex += list((json.load(f).get("Config") or {}).keys())
++                except (OSError, ValueError, AttributeError):
++                    user_fex += list(game_fixes.FEX)
++            env[game_fixes.FEX_USER_KEYS] = ",".join(user_fex)
++            launch = game_fixes.Launch(env, sys.argv)
++            plan = game_fixes.plan(fixes, launch, sys.argv[3:] + self.cmdlineappend)
++            if launch.files_note:
++                note("Game fixes: " + launch.files_note)
++            # On copies, so a failure leaves the launch as it was.
++            new_env, new_args = game_fixes.apply(plan, self.env, self.cmdlineappend)
++            # FEX fixes are logged once their config is written.
++            lines = ["Game fix %s: %s (%s)" % (fix["id"], status, reason or game_fixes.summary(fix))
++                     for fix, status, reason in plan if not (status == "applied" and fix["change"].get("fex"))]
++        except Exception as e:
++            note("Game fixes skipped: %s" % e)
++            return
++        self.env.clear()
++        self.env.update(new_env)
++        self.cmdlineappend[:] = new_args
++        for line in lines:
++            note(line)
++        self.game_fixes = game_fixes
++        self.game_fix_plan = plan
++
+     def init_session(self, update_prefix_files):
+         self.env["WINEPREFIX"] = g_compatdata.prefix_dir
+ 
+@@ -1787,6 +1839,9 @@ class Session:
+                 log("%s" % sys.exc_info()[1])
+                 log("************************************************")
+ 
++        # Before Proton reads its own PROTON_* options, so fixes can set them too.
++        self.apply_game_fixes()
++
+         if "PROTON_LOG" in self.env and nonzero(self.env["PROTON_LOG"]):
+             self.env.setdefault("WINEDEBUG", "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree")
+             self.env.setdefault("DXVK_LOG_LEVEL", "info")
+@@ -2046,6 +2101,8 @@ class Session:
+                     self.log_file.write("SteamGameId: " + self.env["SteamGameId"] + "\n")
+                 self.log_file.write("Command: " + str(sys.argv[2:] + self.cmdlineappend) + "\n")
+                 self.log_file.write("Options: " + str(self.compat_config) + "\n")
++                for line in getattr(self, "game_fix_log", []):
++                    self.log_file.write("Proton: " + line + "\n")
+ 
+                 self.try_log_slr_versions()
+ 
+@@ -2144,6 +2201,11 @@ class Session:
+                 ]:
+                 self.env["PROTON_LIMIT_ADDRESS_SPACE"] = "1"
+ 
++        # Last, as setting up the prefix sets its own DLL modes.
++        for fix, status, reason in self.game_fix_plan:
++            if status == "applied":
++                self.dlloverrides.update(fix["change"].get("dll", {}))
++
+         s = ""
+         for dll in self.dlloverrides:
+             setting = self.dlloverrides[dll]
+@@ -2159,19 +2221,20 @@ class Session:
+                 # https://github.com/microsoft/mimalloc/issues/958
+                 self.env["MIMALLOC_DISABLE_REDIRECT"] = "1"
+ 
++            fex_fixes = [e for e in self.game_fix_plan if e[1] == "applied" and e[0]["change"].get("fex")]
+             game_profile = fex_application_profiles.get(os.environ.get("SteamGameId", ""))
+             app_config = None
+             if not 'FEX_APP_CONFIG' in self.env:
+                 # custom per-app config driven by Steam env vars
+                 app_config = self.generate_fex_app_config()
+-            elif game_profile:
+-                # A launcher's config: keep it, and add Valve's per-game profile in a copy.
++            elif fex_fixes or game_profile:
++                # A launcher's config: keep it, and add Valve's per-game profile and game fixes in a copy.
+                 try:
+                     with open(self.env['FEX_APP_CONFIG']) as f:
+                         app_config = json.load(f)
+                     if not isinstance(app_config, dict):
+                         raise ValueError("not a JSON object")
+-                    if "AppOverrides" not in app_config:
++                    if game_profile and "AppOverrides" not in app_config:
+                         # FEX applies AppOverrides after Config, so leave out what the launcher set.
+                         chosen = app_config.get("Config", {})
+                         if not isinstance(chosen, dict):
+@@ -2184,11 +2247,22 @@ class Session:
+                 except (OSError, ValueError, AttributeError, TypeError) as e:
+                     log("FEX config %s left as it is: %s" % (self.env['FEX_APP_CONFIG'], e))
+                     app_config = None
++            outcomes = [(fix, "not applied", "FEX config not written") for fix, _, _ in fex_fixes]
+             if app_config is not None:
+                 try:
++                    if fex_fixes:
++                        app_config, merged = self.game_fixes.merge_fex(app_config, fex_fixes)
+                     self.env['FEX_APP_CONFIG'] = self.write_fex_config(app_config)
+-                except OSError as e:
++                    if fex_fixes:
++                        outcomes = merged
++                except (OSError, ValueError, TypeError, AttributeError) as e:
+                     log("FEX config not written: %s" % e)
++            for fix, status, reason in outcomes:
++                msg = "Game fix %s: %s (%s)" % (fix["id"], status, reason or self.game_fixes.summary(fix))
++                self.game_fix_log.append(msg)
++                log(msg)
++                if self.log_file:
++                    self.log_file.write("Proton: " + msg + "\n")
+ 
+             self.env["FEX_APP_CONFIG_LOCATION"] = os.path.join(g_proton.dist_dir, "share/fex-emu/")
+ 
