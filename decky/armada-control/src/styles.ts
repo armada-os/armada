@@ -206,6 +206,10 @@ export const styles = `
       .armada-control-dialog .DialogContent_InnerWidth { min-block-size: 0; }
       /* Match Steam's dialog rule specificity on the body. */
       .armada-control-dialog .armada-control-dialog-body { min-block-size: 0; overflow-y: auto; }
+      .armada-control-dialog :is(.armada-control-dialog-body, .armada-game-picker-list) {
+        scrollbar-width: thin;
+        scrollbar-color: ${theme.muted} transparent;
+      }
       .armada-control-dialog-scroll {
         display: contents;
       }
