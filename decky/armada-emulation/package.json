@@ -1,6 +1,6 @@
 {
   "name": "armada-emulation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "sync-shared": "shx rm -rf src/armada-apps && shx cp -r ../shared/armada-apps/src src/armada-apps",
