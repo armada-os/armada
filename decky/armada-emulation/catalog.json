@@ -269,7 +269,7 @@
       "icon": "https://gitlab.com/uploads/-/system/project/avatar/18817634/emulationstation_1024x1024.png",
       "install": {
         "type": "appimage",
-        "releases": "https://gitlab.com/api/v4/projects/es-de%2Femulationstation-de/releases?per_page=10",
+        "releases": "https://git.es-de.org/api/v1/repos/application/es-de-frontend/releases?limit=2",
         "asset": "^ES-DE_aarch64\\.AppImage$",
         "filename": "ES-DE.AppImage"
       }
