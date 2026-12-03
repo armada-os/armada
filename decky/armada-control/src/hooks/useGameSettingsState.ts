@@ -3,7 +3,7 @@ import { waitForPendingSaves } from "../lib/configSaveQueue";
 import type { RefObject } from "react";
 import { getAppCompatTools, getProtonTools, resolveCompatState } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
-import { getGameResolution } from "../lib/steamSettings";
+import { getGameResolution, getGlobalResolution } from "../lib/steamSettings";
 import type { Config } from "../types";
 import { useBackendState } from "./useBackendState";
 
@@ -11,8 +11,9 @@ const STEAM_SETTINGS_REFRESH_MS = 5000;
 
 export interface InitialGameSettings {
   compatTools: CompatTool[];
+  globalResolution: string;
   policy: {
-    resolution: string;
+    resolution: string | null;
     tools: CompatTool[];
     state: Awaited<ReturnType<typeof resolveCompatState>>;
     selection?: string;
@@ -26,12 +27,12 @@ export function useGameSettingsState(config: Config | null, host: RefObject<HTML
     const [compatTools, policy] = await Promise.all([
       getProtonTools(),
       appid ? Promise.all([
-        getGameResolution(appid),
+        getGameResolution(appid, true).catch(() => null),
         getAppCompatTools(appid),
         resolveCompatState(appid),
-      ]).then(([resolution, tools, state]) => ({ resolution: resolution || "Default", tools, state })) : Promise.resolve(null),
+      ]).then(([resolution, tools, state]) => ({ resolution, tools, state })) : Promise.resolve(null),
     ]);
-    return { compatTools, policy };
+    return { compatTools, policy, globalResolution: getGlobalResolution() };
   }, [appid]);
-  return useBackendState(read, appid ? STEAM_SETTINGS_REFRESH_MS : 0, !config, host, active);
+  return useBackendState(read, STEAM_SETTINGS_REFRESH_MS, !config, host, active);
 }

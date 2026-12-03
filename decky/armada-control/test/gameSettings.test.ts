@@ -250,6 +250,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     const selected = config.selectedGame;
     const initial = {
       compatTools: [{ id: "stable", label: "Stable" }, { id: "preview", label: "Preview" }],
+      globalResolution,
       policy: selected ? { resolution: resolutions.get(Number(selected.appid)) || "Default", tools: [], state: compatStates.get(selected.appid) || { tool: "", priority: 0 } } : null,
     };
     const target = selected?.appid || "";
@@ -293,6 +294,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   render();
   return {
     render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
+    setGlobalResolution: (value: string) => { globalResolution = value; },
     notifyCompat: (appid: string, state: any) => { for (const listener of compatListeners.get(appid) || []) listener(state); },
     refreshInitial: () => initialState.refresh(),
     loadInitial: async () => { releaseInitial(); await initialRequest.catch(() => {}); await new Promise((resolve) => setImmediate(resolve)); render(); },
@@ -774,13 +776,13 @@ test("reset all preserves a profile added while its save is pending", async () =
   assert.equal(app.config.tweaks.games["2"].nice, -5);
 });
 
-test("profile toggles preserve saved overrides despite stale native settings and restore them when reenabling", async () => {
+test("profile toggles preserve Steam overrides and restore them when reenabling", async () => {
   const app = setup({ tweaks: {
     global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, fexProfile: "default" },
     games: { "1": { fexProfile: "fast", nice: -5, steamCompatTool: "preview", steamResolution: "960x540" }, "2": { scheduler: "lavd" } },
   } });
-  app.resolutions.set(1, "Default");
-  app.compatStates.set("1", { tool: "", priority: 0 });
+  app.resolutions.set(1, "960x540");
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
   await app.settle();
   assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, true);
   app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
@@ -980,6 +982,52 @@ test("Steam updates preserve inactive profile drafts and inherited selections", 
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
   assert.equal(app.config.tweaks.games["1"].steamResolution, "960x540");
+});
+
+test("disabling a profile preserves Steam changes made since the last refresh", async () => {
+  const app = setup({ tweaks: {
+    global: { windowsCompatTool: "stable" },
+    games: { "1": { enabled: true, steamCompatTool: "stable", steamResolution: "Native" } },
+  } }, true);
+  app.compatStates.set("1", { tool: "stable", priority: 250 });
+  app.resolutions.set(1, "Native");
+  await app.loadInitial();
+  await app.settle();
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  app.resolutions.set(1, "1920x1080");
+  app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
+  await app.settle();
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "1920x1080");
+  app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(true);
+  await app.settle();
+  assert.equal(app.compatStates.get("1").tool, "preview");
+  assert.equal(app.resolutions.get(1), "1920x1080");
+});
+
+test("unavailable Steam resolution reads do not replace saved settings", async () => {
+  const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true, steamResolution: "960x540" } } } }, true);
+  app.apps.GetResolutionOverrideForApp = async () => { throw new Error("unavailable"); };
+  await app.loadInitial();
+  await app.settle();
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "960x540");
+  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "960x540");
+});
+
+test("global resolution refresh updates the default selector and inherited label", async () => {
+  const app = setup({}, true);
+  await app.loadInitial();
+  await app.settle();
+  app.setGlobalResolution("1920x1080");
+  await app.refreshInitial();
+  await app.settle();
+  const options = app.control("1", "SelectEdit", "compatibility.gameResolution").props.options;
+  assert.equal(options.find((option: any) => option.data === "Default").label, "gameSettings.inherit:1920x1080");
+  app.select("");
+  await app.settle();
+  app.openDefault();
+  await app.settle();
+  assert.equal(app.control(null, "SelectEdit", "compatibility.gameResolution").props.value, "1920x1080");
 });
 
 test("native game refresh waits for a pending save and still reflects external resolution changes", async () => {

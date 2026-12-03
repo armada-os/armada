@@ -60,7 +60,7 @@ function setup() {
       if (id === "../lib/configMutation") return configMutation;
       if (id === "../lib/configSaveQueue") return configSaveQueue;
       if (id === "../lib/steamCompat") return { getProtonTools: backend.getProtonTools };
-      if (id === "../lib/steamSettings") return { getGameResolution: async () => "Default" };
+      if (id === "../lib/steamSettings") return { getGameResolution: async () => "Default", getGlobalResolution: () => "Default" };
       if (id === "./useDebouncedApply") return { waitForPendingApplies: async () => {} };
       if (id.startsWith("./")) return load(id.slice(2));
       throw Error(id);
@@ -113,7 +113,7 @@ test("all tab payloads warm together without waiting for the first Game Settings
   await app.settle();
   app.select("Compatibility");
   assert.equal(app.state.game.loading, false);
-  assert.equal(app.timers.size, 0);
+  assert.equal(app.timers.size, 1);
   app.unmount();
   assert.ok([...app.listeners.values()].every((callbacks) => callbacks.size === 0));
 });
@@ -166,12 +166,12 @@ test("completing an install refreshes the game list in place", async () => {
   assert.equal(app.state.library.value.length, 0);
   app.resolve(reader, 1);
   await app.settle();
-  assert.equal(app.timers.size, 1);
-  for (const sync of app.timers.values()) sync();
+  assert.equal(app.timers.size, 2);
+  [...app.timers.values()].at(-1)!();
   assert.equal(app.requests.get(reader)!.length, 3);
   app.resolve(reader, 2, [{ appid: "1", name: "New title" }]);
   await app.settle();
   assert.equal(app.state.library.value[0].appid, "1");
-  assert.equal(app.timers.size, 0);
+  assert.equal(app.timers.size, 1);
   app.unmount();
 });

@@ -33,7 +33,6 @@ import { advancedChanges, advancedSettings, patchGameSettings } from "../lib/adv
 import {
   FOLLOW_STEAM_COMPAT,
   USE_DEFAULT_COMPAT,
-  compatSelection,
   defaultWindowsCompatTool,
   getAppCompatTools,
   markCompatHandled,
@@ -383,6 +382,10 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   const [query, setQuery] = useState("");
   const [resetVersion, setResetVersion] = useState(0);
   const [defaultResolution, setDefaultResolution] = useState(getGlobalResolution());
+  const pendingDefaultResolution = useRef(0);
+  useEffect(() => {
+    if (!pendingDefaultResolution.current) setDefaultResolution(initial.globalResolution);
+  }, [initial.globalResolution]);
   const [resetting, setResetting] = useState<"game" | "all" | null>(null);
   const [changingProfile, setChangingProfile] = useState(false);
   const [resetAllError, setResetAllError] = useState("");
@@ -569,6 +572,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           compatTools={compatTools}
           defaultResolution={defaultResolution}
           setDefaultResolution={setDefaultResolution}
+          pendingDefaultResolution={pendingDefaultResolution}
           resetting={resetting}
           setResetting={setResetting}
           changingProfile={changingProfile}
@@ -584,6 +588,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         compatTools={compatTools}
         defaultResolution={defaultResolution}
         setDefaultResolution={setDefaultResolution}
+        pendingDefaultResolution={pendingDefaultResolution}
         resetting={resetting}
         setResetting={setResetting}
         changingProfile={changingProfile}
@@ -593,7 +598,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   );
 }
 
-function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
+function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, pendingDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
   createOnOpen?: boolean;
   onCreateStarted?: () => void;
   onGameReset?: (appid: string) => void;
@@ -607,6 +612,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   initialPolicy?: InitialGameSettings["policy"];
   onPolicyChange?: (policy: { resolution: string; selection: string; tools: CompatTool[] }) => void;
   defaultResolution: string;
+  pendingDefaultResolution: { current: number };
   setDefaultResolution: (value: string) => void;
   resetting: "game" | "all" | null;
   setResetting: (value: "game" | "all" | null) => void;
@@ -671,7 +677,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const currentSettings = () => game ? tweaksRef.current.games[game.appid] || {} : {};
   useEffect(() => {
-    if (!game || !initialPolicy || pendingResolution.current || profileTransition.current) return;
+    if (!game || !initialPolicy || initialPolicy.resolution === null || pendingResolution.current || profileTransition.current) return;
     const settings = currentSettings();
     if (settings.enabled === false) return;
     if (onPolicyChange && tweaksRef.current.games[game.appid] && settings.steamResolution !== initialPolicy.resolution) {
@@ -825,7 +831,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       },
       restoreCompat: (state) => specifyCompatTool(appid, state.priority >= 250 ? state.tool : ""),
       writeResolution: (value) => setGameResolution(appid, value),
-      compatSelection: (state) => compatSelection(state, currentGlobalTool()),
+      compatSelection: (state) => steamCompatSelection(settings, state, currentGlobalTool()),
       persist,
     });
   };
@@ -963,6 +969,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const setSteamDefaultResolution = async (value: string) => {
     const revision = ++defaultResolutionRequest.current;
+    pendingDefaultResolution.current++;
     setDefaultResolution(value);
     try {
       await mutateAndSave(async () => {
@@ -977,6 +984,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         setDefaultResolution(getGlobalResolution());
         setResolutionMessage(t("compatibility.setDefaultResolutionError"));
       }
+    } finally {
+      pendingDefaultResolution.current--;
+      if (!pendingDefaultResolution.current) setDefaultResolution(getGlobalResolution());
     }
   };
   const confirmResetGame = () => {

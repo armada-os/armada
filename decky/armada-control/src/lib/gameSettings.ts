@@ -42,8 +42,8 @@ export async function changeGameProfile(
   if (!compat) throw new Error("Steam compatibility settings are unavailable");
   const patch = {
     enabled,
-    steamCompatTool: settings.steamCompatTool ?? (enabled ? USE_DEFAULT_COMPAT : steam.compatSelection(compat)),
-    steamResolution: settings.steamResolution ?? (enabled ? "Default" : resolution || "Default"),
+    steamCompatTool: enabled ? settings.steamCompatTool ?? USE_DEFAULT_COMPAT : steam.compatSelection(compat),
+    steamResolution: enabled ? settings.steamResolution ?? "Default" : resolution || "Default",
   };
   try {
     await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
