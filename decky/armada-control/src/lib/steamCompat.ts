@@ -53,7 +53,9 @@ let pendingPolicy: {
 let protonToolsCache: CompatTool[] = [];
 let protonToolsCachedAt = 0;
 let protonToolsRequest: Promise<CompatTool[]> | null = null;
-const compatWrites = new Map<string, CompatState>();
+const STEAM_WRITE_GRACE_MS = 5000;
+type PendingCompat = { value: CompatState; previous: CompatState | null; expires: number };
+const compatWrites = new Map<string, PendingCompat>();
 const compatListeners = new Map<string, Set<(state: CompatState | null) => void>>();
 const detailsRequests = new Map<string, Promise<any>>();
 const failedMigrations = new Map<string, { previousTool: string; state: CompatState | null }>();
@@ -62,12 +64,14 @@ function compatState(appid: string, details: any): CompatState | null {
   const state = typeof details?.strCompatToolName === "string" ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
   const written = compatWrites.get(appid);
   if (!written) return state;
-  const confirmed = state && (written.priority < 250 ? state.priority < 250 : state.priority >= 250 && state.tool === written.tool);
-  if (confirmed) {
-    compatWrites.delete(appid);
-    return state;
+  const matches = (first: CompatState, second: CompatState) =>
+    first.priority < 250 ? second.priority < 250 : second.priority >= 250 && first.tool === second.tool;
+  const stale = state && (!written.previous || matches(written.previous, state));
+  if (Date.now() < written.expires && (!state || stale) && !(state && matches(written.value, state))) {
+    return written.value.priority < 250 && state ? { ...state, priority: 0 } : written.value;
   }
-  return written.priority < 250 && state ? { ...state, priority: 0 } : written;
+  compatWrites.delete(appid);
+  return state;
 }
 
 export function subscribeCompatState(appid: string, listener: (state: CompatState | null) => void): () => void {
@@ -267,10 +271,11 @@ export async function specifyCompatTool(appid: string, toolName: string): Promis
   const store = apps();
   if (!store?.SpecifyCompatTool) throw new Error("Steam compatibility settings are unavailable");
   const tool = toolName === FOLLOW_STEAM_COMPAT ? "" : toolName;
+  const previous = compatState(appid, appDetails(appid));
   await store.SpecifyCompatTool(Number(appid), tool);
   // Steam can acknowledge the write before its details cache changes.
   const state = { tool, priority: tool ? 250 : 0 };
-  compatWrites.set(appid, state);
+  compatWrites.set(appid, { value: state, previous, expires: Date.now() + STEAM_WRITE_GRACE_MS });
   for (const listener of compatListeners.get(appid) || []) listener(state);
 }
 
