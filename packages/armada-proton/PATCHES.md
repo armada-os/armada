@@ -57,3 +57,9 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0009-ntdll-Apply-cross-process-emulator-work-inside-a-syscall-callback.patch`
   source: https://github.com/GameNative/proton-wine/blob/a23e5548d1e4d8073f2a5a7ce5722cce05c4fda2/android/patches/arm64ec/dlls_ntdll_signal_arm64ec_c_cross_process_work_callback.patch
   notes: header added
+- `patches/wine/0010-msi-Report-the-real-Windows-version-to-64-bit-redists-on-ARM64.patch`
+  source: ours; limits Valve's `msi: HACK: Report older Windows version for ... redists` commits
+  (from https://github.com/ValveSoftware/wine/commit/faf0f71be9) to 32-bit packages on ARM64 hosts
+  notes: Valve added them so these games use Microsoft's UCRT and avoid multiplayer desyncs
+  (https://github.com/ValveSoftware/Proton/issues/2907#issuecomment-3168132553); x64 games on ARM64
+  now use Wine's UCRT instead
