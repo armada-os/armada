@@ -98,12 +98,14 @@ class Patterns(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def test_match_and_user_wins(self):
+    def test_match_and_fix_wins(self):
         f = fix()
         self.assertEqual(statuses([f], FakeLaunch(facts={"game.steam_appid": "100"})), {"test-fix": "applied"})
         self.assertEqual(statuses([f], FakeLaunch(facts={"game.steam_appid": "200"})), {})
         user = FakeLaunch(env={"VKD3D_FEATURE_LEVEL": "12_1"}, facts={"game.steam_appid": "100"})
-        self.assertEqual(statuses([f], user), {"test-fix": "overridden"})
+        [(_, status, reason)] = gf.plan([f], user, [])
+        self.assertEqual((status, reason), ("applied", "replacing VKD3D_FEATURE_LEVEL=12_1"))
+        self.assertIn("replacing VKD3D_FEATURE_LEVEL=12_1", gf.line(f, status, reason))
 
     def test_unknown_fact_never_turns_on(self):
         gpu = fix(when={"game.steam_appid": ["100"], "device.gpu": ["adreno-740"]})
@@ -133,34 +135,36 @@ class Plan(unittest.TestCase):
             self.assertEqual(len(problems), 4)
 
 
-    def test_disabled_fix_is_not_matched(self):
+    def test_fixes_off(self):
         f = fix(when={"game.files": ["coreclr.dll"]})
 
         class Counting(FakeLaunch):
             def files(self):
                 raise AssertionError("scanned")
-        self.assertEqual(statuses([f], Counting(env={"PROTON_GAME_FIXES_OFF": "test-fix"})), {})
+        self.assertEqual(statuses([f], Counting(env={"PROTON_GAME_FIXES": "0"})), {})
 
-    def test_off_switches(self):
-        f = fix()
-        launch = FakeLaunch(env={"PROTON_GAME_FIXES_OFF": "other, test-fix"}, facts={"game.steam_appid": "100"})
-        self.assertEqual(statuses([f], launch), {"test-fix": "off"})
-        self.assertEqual(statuses([f], FakeLaunch(env={"PROTON_GAME_FIXES": "0"}, facts={"game.steam_appid": "100"})), {})
-
-    def test_dll_fex_args_yield_to_the_user(self):
-        launch = FakeLaunch(env={"WINEDLLOVERRIDES": "TabTip.exe=n;dxgi=b", "ARMADA_FEX_USER_KEYS": "Multiblock",
-                                 "FEX_TSOENABLED": "1"}, facts={"game.steam_appid": "100"})
+    def test_fix_wins_except_given_arguments(self):
+        env = {"WINEDLLOVERRIDES": "TabTip.exe=n;dxgi=b", "FEX_TSOENABLED": "1"}
+        launch = FakeLaunch(env=env, facts={"game.steam_appid": "100"})
         cases = {
             "a-dll": {"dll": {"tabtip.exe": "d"}},
-            "b-fex": {"fex": {"Multiblock": "0"}},
-            "c-fexenv": {"fex": {"TSOEnabled": "0"}},
-            "d-args": {"args": [{"add": ["--rendering-driver", "vulkan"], "unless": ["--rendering-driver"]}]},
-            "e-fine": {"fex": {"X87ReducedPrecision": "0"}},
+            "b-fexenv": {"fex": {"TSOEnabled": "0"}},
+            "c-args": {"args": [{"add": ["--rendering-driver", "vulkan"], "unless": ["--rendering-driver"]}]},
         }
         fixes = [fix(id=k, change=v) for k, v in cases.items()]
-        got = statuses(fixes, launch, ["--Rendering-Driver=opengl3"])
-        self.assertEqual(got, {"a-dll": "overridden", "b-fex": "overridden", "c-fexenv": "overridden",
-                               "d-args": "overridden", "e-fine": "applied"})
+        plan = gf.plan(fixes, launch, ["--Rendering-Driver=opengl3"])
+        self.assertEqual({f["id"]: (s, r) for f, s, r in plan}, {
+            "a-dll": ("applied", "replacing WINEDLLOVERRIDES tabtip.exe"),
+            "b-fexenv": ("applied", "replacing FEX_TSOENABLED"),
+            "c-args": ("skipped", "the launch arguments already give --rendering-driver")})
+        new_env, _ = gf.apply(plan, env, [])
+        # FEX_* stays until the FEX config with the fix's value is written.
+        self.assertEqual(new_env, {"WINEDLLOVERRIDES": "dxgi=b", "FEX_TSOENABLED": "1"})
+        self.assertEqual(gf.fex_env(plan), ["FEX_TSOENABLED"])
+        paths = gf.apply([(fixes[0], "applied", "")], {"WINEDLLOVERRIDES": "C:\\x\\TabTip.exe=n;*tabtip.exe=b;d3d11=n"}, [])[0]
+        self.assertEqual(paths, {"WINEDLLOVERRIDES": "d3d11=n"})
+        only_dll = gf.apply([(fixes[0], "applied", "")], {"WINEDLLOVERRIDES": "TabTip.exe=b"}, [])[0]
+        self.assertNotIn("WINEDLLOVERRIDES", only_dll)
 
     def test_conflict_applies_neither(self):
         a = fix(id="a-fix")
@@ -213,18 +217,18 @@ class Plan(unittest.TestCase):
     def test_merge_fex(self):
         f = fix(change={"fex": {"X87ReducedPrecision": "0"}})
         config = {"Config": {"TSOEnabled": "1"}, "ThunksDB": {}}
-        merged, outcomes = gf.merge_fex(config, [(f, "applied", "")])
+        merged = gf.merge_fex(config, [(f, "applied", "")])
         self.assertEqual(merged["Config"], {"TSOEnabled": "1", "X87ReducedPrecision": "0"})
         self.assertEqual(merged["ThunksDB"], {})
         self.assertEqual(config["Config"], {"TSOEnabled": "1"})
-        self.assertEqual([o[1] for o in outcomes], ["applied"])
 
-    def test_merge_fex_yields_to_per_program_overrides(self):
+    def test_merge_fex_wins_over_per_program_overrides(self):
         f = fix(change={"fex": {"X87ReducedPrecision": "1"}})
-        config = {"Config": {}, "AppOverrides": {"setup*": {"X87ReducedPrecision": "0"}}}
-        merged, outcomes = gf.merge_fex(config, [(f, "applied", "")])
-        self.assertEqual(merged["Config"], {})
-        self.assertEqual([o[1] for o in outcomes], ["overridden"])
+        config = {"Config": {}, "AppOverrides": {"setup*": {"X87ReducedPrecision": "0"}, "game*": {"Multiblock": "0"}}}
+        merged = gf.merge_fex(config, [(f, "applied", "")])
+        self.assertEqual(merged["Config"], {"X87ReducedPrecision": "1"})
+        # FEX takes the first matching entry: an emptied one stays, in its place.
+        self.assertEqual(list(merged["AppOverrides"].items()), [("setup*", {}), ("game*", {"Multiblock": "0"})])
         for bad in ({"Config": True}, {"AppOverrides": []}, {"AppOverrides": {"x": 1}}, []):
             with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError, AttributeError)):
                 gf.merge_fex(bad, [(f, "applied", "")])

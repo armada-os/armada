@@ -4,7 +4,8 @@ Shipped next to Proton's `proton` script, which calls `plan()` and applies the r
 Standard library only. The data is `game_fixes.json`, built from `fixes/*.json`
 by `compile.py`; both ship with this file, so they always match.
 
-A fix applies whole or not at all. Anything the user set wins over a fix.
+A fix applies whole or not at all, and wins over the user's own settings:
+PROTON_GAME_FIXES=0 turns fixes off.
 """
 
 import fnmatch
@@ -76,8 +77,6 @@ GPUS = {
 PATTERN_RESERVED = re.compile(r"[\[\]{}\\!]")
 MAX_FILES = 50000
 OFF_ALL = "PROTON_GAME_FIXES"
-OFF_IDS = "PROTON_GAME_FIXES_OFF"
-FEX_USER_KEYS = "ARMADA_FEX_USER_KEYS"
 
 
 class Invalid(ValueError):
@@ -337,7 +336,8 @@ def _option_given(name, args):
 
 
 def _dll_key(name):
-    name = name.strip().lower().lstrip("*")
+    # "C:\\x\\dxgi.dll" and "*dxgi" name the same DLL as "dxgi" for this purpose.
+    name = re.split(r"[\\/]", name.strip().lower())[-1].lstrip("*")
     return name[:-4] if name.endswith(".dll") else name
 
 
@@ -355,34 +355,28 @@ def _dll_names(overrides):
 def plan(fixes, launch, args):
     """[(fix, status, reason)] for every fix that matches, in id order.
 
-    `launch.env` is the environment as Proton received it, so anything in it was
-    set by the user, Steam or the launcher, and wins. `args` are the game's own
-    arguments and any added so far. Status: applied, off, overridden, conflict.
+    A fix wins over what the user set, and the reason names what it replaces.
+    Game arguments are the exception: an option the launch already gives keeps
+    its value, as two values make a broken command line. `args` are the game's
+    own arguments and any added so far. Status: applied, skipped, conflict.
     """
     env = launch.env
     if env.get(OFF_ALL, "").strip() == "0":
         return []
-    off = {s.strip() for s in env.get(OFF_IDS, "").split(",") if s.strip()}
     user_dlls = _dll_names(env.get("WINEDLLOVERRIDES"))
-    user_fex = {k.strip() for k in env.get(FEX_USER_KEYS, "").split(",") if k.strip()}
     result = []
     for fix in sorted(fixes, key=lambda f: f["id"]):
-        if fix["id"] in off:
-            # Not matched, so it costs nothing; listed only if it names this game.
-            if any(launch.facts.get("game.steam_appid") in c.get("game.steam_appid", ()) for c in fix["when"]):
-                result.append([fix, "off", "turned off"])
-            continue
         if not _matches(fix, launch):
             continue
         change = fix["change"]
-        taken = [n for n in change.get("env", {}) if n in env]
-        taken += [n for n in change.get("dll", {}) if _dll_key(n) in user_dlls]
-        taken += [k for k in change.get("fex", {}) if k in user_fex or "FEX_" + k.upper() in env]
-        taken += [a["add"][0] for a in change.get("args", []) if any(_option_given(u, args) for u in a.get("unless", []))]
-        if taken:
-            result.append([fix, "overridden", "set by the user: " + ", ".join(taken)])
-        else:
-            result.append([fix, "applied", ""])
+        given = [a["add"][0] for a in change.get("args", []) if any(_option_given(u, args) for u in a.get("unless", []))]
+        if given:
+            result.append([fix, "skipped", "the launch arguments already give " + ", ".join(given)])
+            continue
+        replaced = ["%s=%s" % (n, env[n]) for n, v in change.get("env", {}).items() if n in env and env[n] != v]
+        replaced += ["WINEDLLOVERRIDES " + n for n in change.get("dll", {}) if _dll_key(n) in user_dlls]
+        replaced += ["FEX_" + k.upper() for k in change.get("fex", {}) if "FEX_" + k.upper() in env]
+        result.append([fix, "applied", "replacing " + ", ".join(replaced) if replaced else ""])
     # Two fixes that set the same thing differently: neither applies.
     applied = [r for r in result if r[1] == "applied"]
     values = {}
@@ -414,21 +408,49 @@ def _settings(change):
 
 def apply(plan, env, args):
     """(env, args): copies with the applied fixes' variables and arguments. Proton
-    applies DLL modes and FEX settings itself, later in its setup."""
+    applies DLL modes and FEX settings itself, later in its setup; here the user's
+    own DLL modes for the same DLLs are taken out, so the fix's take effect."""
     env, args = dict(env), list(args)
     for fix, status, _ in plan:
         if status != "applied":
             continue
-        for name, value in fix["change"].get("env", {}).items():
+        change = fix["change"]
+        for name, value in change.get("env", {}).items():
             if value is None:
                 env.pop(name, None)
             else:
                 env[name] = value
-        for arg in fix["change"].get("args", []):
+        if change.get("dll") and env.get("WINEDLLOVERRIDES"):
+            env["WINEDLLOVERRIDES"] = _without_dlls(env["WINEDLLOVERRIDES"], {_dll_key(n) for n in change["dll"]})
+            if not env["WINEDLLOVERRIDES"]:
+                del env["WINEDLLOVERRIDES"]
+        for arg in change.get("args", []):
             add = arg["add"]
             if not any(args[i:i + len(add)] == add for i in range(len(args))):
                 args.extend(add)
     return env, args
+
+
+def _without_dlls(overrides, names):
+    """WINEDLLOVERRIDES with the given DLLs taken out."""
+    entries = []
+    for entry in overrides.split(";"):
+        if "=" not in entry:
+            entries.append(entry)
+            continue
+        dlls, mode = entry.split("=", 1)
+        keep = [d for d in re.split(r"[, \t]", dlls) if d.strip() and _dll_key(d) not in names]
+        if keep:
+            entries.append(",".join(keep) + "=" + mode)
+    return ";".join(e for e in entries if e)
+
+
+def line(fix, status, reason):
+    """The log line for one fix."""
+    detail = summary(fix) if status == "applied" else reason
+    if status == "applied" and reason:
+        detail += "; " + reason
+    return "Game fix %s: %s (%s)" % (fix["id"], status, detail)
 
 
 def summary(fix):
@@ -441,22 +463,22 @@ def summary(fix):
 
 
 def merge_fex(config, entries):
-    """(config, outcomes): the FEX app config with the applied fixes' settings added
-    under "Config", and (fix, status, reason) for each of those fixes. A malformed
-    config raises.
-
-    FEX applies a matching "AppOverrides" entry after "Config", so a fix whose
-    setting an override also sets would not take effect: it is left out."""
+    """The FEX app config with the applied fixes' settings added under "Config" and
+    taken out of "AppOverrides", which FEX applies after "Config". FEX uses the first
+    matching override, so overrides keep their order, empty or not. A malformed
+    config raises."""
+    names = {name for fix, status, _ in entries if status == "applied" for name in fix["change"]["fex"]}
     config = dict(config, Config=dict(config.get("Config", {})))
-    overridden = {name for settings in config.get("AppOverrides", {}).values() for name in settings}
-    outcomes = []
     for fix, status, _ in entries:
-        if status != "applied":
-            continue
-        taken = sorted(set(fix["change"]["fex"]) & overridden)
-        if taken:
-            outcomes.append((fix, "overridden", "set per program in the FEX config: " + ", ".join(taken)))
-        else:
+        if status == "applied":
             config["Config"].update(fix["change"]["fex"])
-            outcomes.append((fix, "applied", ""))
-    return config, outcomes
+    if "AppOverrides" in config:
+        config["AppOverrides"] = {program: {k: v for k, v in settings.items() if k not in names}
+                                  for program, settings in config["AppOverrides"].items()}
+    return config
+
+
+def fex_env(entries):
+    """FEX_* variables to take out once the fixes' FEX settings are written: FEX reads
+    them after its config."""
+    return ["FEX_" + name.upper() for fix, status, _ in entries if status == "applied" for name in fix["change"].get("fex", {})]
