@@ -62,3 +62,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: all GPUs (Turnip only)
   notes: undoes the performance cost of https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/42159
   without reverting it; `TU_DEBUG=strictspec` restores upstream behavior
+- `patches/0020-tu-a8xx-reset-lrz-cntl-after-lrz-flush.patch`
+  source: https://github.com/Droid-Deck/Drivers/blob/b3b8cd7880b7bfa7ac79b8e2a92bca6999088491/patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch
+  affects: A8xx
+  notes: header and description added
