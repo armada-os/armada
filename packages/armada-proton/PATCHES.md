@@ -63,3 +63,5 @@ Patches apply in path order: directories by name, then files by name.
   notes: Valve added them so these games use Microsoft's UCRT and avoid multiplayer desyncs
   (https://github.com/ValveSoftware/Proton/issues/2907#issuecomment-3168132553); x64 games on ARM64
   now use Wine's UCRT instead
+- `patches/wine/0011-mmdevapi-Retrieve-the-period-from-the-device.patch`
+  source: https://gitlab.winehq.org/wine/wine/-/commit/8891603b59c12a61b156e7b36499123dc1ad49ed
