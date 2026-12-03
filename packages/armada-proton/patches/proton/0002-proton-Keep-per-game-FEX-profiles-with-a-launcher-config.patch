@@ -19,7 +19,7 @@ a half-written file.
  1 file changed, 38 insertions(+), 3 deletions(-)
 
 diff --git a/proton b/proton
-index 069f194..0df436d 100755
+index 069f194..7b32a06 100755
 --- a/proton
 +++ b/proton
 @@ -2159,15 +2159,50 @@ class Session:
@@ -65,7 +65,7 @@ index 069f194..0df436d 100755
 +    def write_fex_config(self, app_config):
 +        """The config's path. Named after its content and written whole, so launches
 +        sharing a prefix never read each other's settings or a half-written file."""
-+        text = json.dumps(app_config, indent=2, sort_keys=True)
++        text = json.dumps(app_config, indent=2)
 +        path = g_compatdata.path("proton-fex-config-%s.json" % uuid.uuid5(uuid.NAMESPACE_OID, text).hex[:16])
 +        tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex)
 +        with open(tmp, "w") as f:

@@ -39,20 +39,22 @@ installers and launchers Steam runs under the same app ID.
 Changes: `env` (allowed names are in `game_fixes.py`; null removes),
 `dll` (lower case names; `n`, `b`, `n,b`, `b,n`, `d`, or empty), `args` (added
 unless one of `unless` was given), `fex` (FEX settings by their config name).
-When `armada-game-launch` starts the game it passes its own FEX config without
-saying which settings the user chose, so every setting in that config counts as
-the user's: a fix's FEX setting applies only if the config leaves it out, and
-only if no per-program override in it (`AppOverrides`) sets it either. FEX
-settings are applied after everything else, so they go in a fix of their own.
+FEX settings are applied after everything else, so they go in a fix of their own.
 
-Anything the user set wins: a variable already set, a DLL in their
-`WINEDLLOVERRIDES`, an option in the launch arguments, a FEX setting in a config
-they passed. Two fixes that set the same thing differently are both left out: the same
-variable, DLL (`dxgi` and `dxgi.dll` are one), FEX setting or option.
-`PROTON_GAME_FIXES=0` turns all fixes off, `PROTON_GAME_FIXES_OFF=id,id` some.
+A fix wins over the user's own settings: a variable already set, a DLL in their
+`WINEDLLOVERRIDES`, a `FEX_*` variable, Armada's FEX profile, and a per-program
+override in the FEX config. Settings are often left over from an old tip, and a
+fix that lost to them would never apply. Game arguments are the exception: an
+option the launch already gives keeps its value, as two values would make a
+broken command line. `PROTON_GAME_FIXES=0` turns fixes off, for one game in its
+launch options or for all. Two fixes that set the same thing differently are both
+left out: the same variable, DLL (`dxgi` and `dxgi.dll` are one), FEX setting or
+option.
+
 Steam's log, and the `PROTON_LOG` file when one is written, show
-`Game fix <id>: applied` or why not. An error in the fixes never stops the game:
-no fix applies and the log says why.
+`Game fix <id>: applied` or why not; for a variable, DLL or `FEX_*` setting the
+user had set, it also names what it replaced. An error in the fixes
+never stops the game: no fix applies and the log says why.
 
 Before adding one, reproduce the failure on our hardware without it and the fix
 with it, and say how in the commit message. A fix that is not only for one game
