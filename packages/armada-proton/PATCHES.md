@@ -29,6 +29,8 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
 - `patches/proton/0003-proton-Apply-game-fixes.patch`
   source: armada
+- `patches/proton/0004-proton-Apply-launcher-game-fixes-first.patch`
+  source: armada
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`

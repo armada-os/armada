@@ -19,3 +19,4 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Call of Duty: Black Ops III**: failed to start.
 - **Crash Bandicoot N. Sane Trilogy**: crashed.
 - **Monster Hunter Rise, Resident Evil 2** and other RE Engine games with REFramework: crashed.
+- **Armored Core VI** and other games behind Easy Anti-Cheat that allow offline play: stopped at "Failed to load the anti-cheat module", as EAC has no ARM64 runtime. They now start offline without it.

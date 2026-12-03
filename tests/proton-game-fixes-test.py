@@ -307,6 +307,93 @@ class Scan(unittest.TestCase):
         self.assertEqual(statuses([f], launch), {})
 
 
+class SkipLauncher(unittest.TestCase):
+    """Launcher fixes, with a real game folder: Armored Core VI's layout."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        game = os.path.join(self.tmp.name, "Game")
+        os.makedirs(os.path.join(game, "EasyAntiCheat"))
+        for name in ("start_protected_game.exe", "armoredcore6.exe"):
+            with open(os.path.join(game, name), "wb") as f:
+                f.write(b"MZ")
+        with open(os.path.join(game, "EasyAntiCheat", "settings.json"), "w", encoding="utf-8") as f:
+            f.write('\ufeff{"executable": "armoredcore6.exe",}')
+        self.launcher = os.path.join(game, "start_protected_game.exe")
+        self.game = os.path.join(game, "armoredcore6.exe")
+        self.eac = fix(id="eac", when={"program.name": ["start_protected_game*.exe"]},
+                       change={"skip_launcher": "eac"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def launch(self, program=None, env=None):
+        argv = ["proton", "waitforexitandrun", program or self.launcher, "-x"]
+        return gf.Launch(env or {"SteamGameId": "1888160"}, argv, device_tree=os.devnull)
+
+    def test_validate(self):
+        for change in ({"skip_launcher": "rockstar"}, {"skip_launcher": "eac", "args": [{"add": ["-x"]}]},
+                       {"skip_launcher": ""}, {"skip_launcher": ["eac"]}):
+            with self.assertRaises(gf.Invalid, msg=change):
+                fix(change=change)
+
+    def test_starts_the_game_and_other_fixes_match_it(self):
+        game_fix = fix(id="ac6", when={"program.name": ["armoredcore6.exe"]},
+                       change={"env": {"VKD3D_FEATURE_LEVEL": "12_0"}})
+        launcher_fix = fix(id="launcher-args", when={"program.name": ["start_protected_game.exe"]},
+                           change={"args": [{"add": ["-y"]}]})
+        fixes = [self.eac, game_fix, launcher_fix]
+        launch = self.launch()
+        entries, argv = gf.skip_launcher(fixes, launch)
+        self.assertEqual([(f["id"], s) for f, s, _ in entries], [("eac", "applied")])
+        self.assertEqual(argv, ["proton", "waitforexitandrun", self.game, "-x"])
+        moved = launch.with_argv(argv)
+        self.assertEqual(moved.facts["program.name"], "armoredcore6.exe")
+        self.assertEqual(moved.facts["game.steam_appid"], "1888160")
+        self.assertEqual(statuses(fixes, moved, argv[3:]), {"ac6": "applied"})
+        self.assertIn("skip the eac launcher", gf.line(*entries[0]))
+
+    def test_other_programs_and_off(self):
+        self.assertEqual(gf.skip_launcher([self.eac], self.launch(self.game)), ([], None))
+        env = {"SteamGameId": "1888160", "PROTON_GAME_FIXES": "0"}
+        self.assertEqual(gf.skip_launcher([self.eac], self.launch(env=env)), ([], None))
+        self.assertEqual(statuses([self.eac], self.launch()), {})
+
+    def test_unusable_settings_skip_the_fix(self):
+        with open(os.path.join(self.tmp.name, "Game", "EasyAntiCheat", "settings.json"), "w") as f:
+            f.write('{"executable": "gone.exe"}')
+        entries, argv = gf.skip_launcher([self.eac], self.launch())
+        self.assertIsNone(argv)
+        self.assertEqual(entries[0][1], "skipped")
+        self.assertIn("gone.exe", entries[0][2])
+        self.assertIn("skipped (", gf.line(*entries[0]))
+
+    def test_except_by_appid(self):
+        online = fix(id="eac", when={"program.name": ["start_protected_game*.exe"]},
+                     change={"skip_launcher": "eac"}, **{"except": [{"game.steam_appid": ["1888160"]}]})
+        self.assertEqual(gf.skip_launcher([online], self.launch()), ([], None))
+
+    def test_same_target_twice_applies(self):
+        other = dict(self.eac, id="eac-2")
+        entries, argv = gf.skip_launcher([self.eac, other], self.launch())
+        self.assertEqual([s for _, s, _ in entries], ["applied", "applied"])
+        self.assertEqual(argv[2], self.game)
+
+    def test_different_targets_conflict(self):
+        other = fix(id="other", when={"program.name": ["start_protected_game.exe"]},
+                    change={"skip_launcher": "eac"})
+        other["change"] = {"skip_launcher": "stub"}
+        old = dict(gf.LAUNCHERS)
+        gf.LAUNCHERS["stub"] = lambda program, args: ("/elsewhere.exe", args)
+        try:
+            entries, argv = gf.skip_launcher([self.eac, other], self.launch())
+        finally:
+            gf.LAUNCHERS.clear()
+            gf.LAUNCHERS.update(old)
+        self.assertIsNone(argv)
+        self.assertEqual([s for _, s, _ in entries], ["conflict", "conflict"])
+
+
 class Shipped(unittest.TestCase):
     def test_files_are_formatted_alike(self):
         # Two-space indent, one item per line, a final newline: json.dumps(indent=2).
@@ -336,6 +423,9 @@ class Shipped(unittest.TestCase):
             self.assertNotIn("hades-2-feature-level", statuses(fixes, hades))
             hades.facts["device.gpu"] = "adreno-740"
             self.assertEqual(statuses(fixes, hades)["hades-2-feature-level"], "applied")
+            ac6 = FakeLaunch(facts={"game.steam_appid": "1888160", "program.name": "start_protected_game.exe"})
+            self.assertEqual([f["id"] for f in fixes if gf._matches(f, ac6) and "skip_launcher" in f["change"]],
+                             ["eac-launcher"])
 
 
 if __name__ == "__main__":
