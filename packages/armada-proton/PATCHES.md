@@ -48,3 +48,12 @@ Patches apply in path order: directories by name, then files by name.
   source: https://github.com/ValveSoftware/Proton/issues/10167
   notes: RE Engine games with REFramework v1.5.9.1 or nightlies before 01437; `static` is dropped
   because clang emits no thunk for a static function
+- `patches/wine/0007-ntdll-Let-system-calls-write-into-RWX-pages-the-emulator-write-protected.patch`
+  source: https://github.com/GameNative/proton-wine/blob/a23e5548d1e4d8073f2a5a7ce5722cce05c4fda2/android/patches/arm64ec/dlls_ntdll_unix_virtual_c_emulated_code_write.patch
+  notes: header added; extended to image sections marked writable and executable
+- `patches/wine/0008-ntdll-Report-system-call-writes-into-emulated-code-to-the-emulator.patch`
+  source: https://github.com/GameNative/proton-wine/blob/a23e5548d1e4d8073f2a5a7ce5722cce05c4fda2/android/patches/arm64ec/dlls_ntdll_unix_virtual_c_report_emulated_code_write.patch
+  notes: header added
+- `patches/wine/0009-ntdll-Apply-cross-process-emulator-work-inside-a-syscall-callback.patch`
+  source: https://github.com/GameNative/proton-wine/blob/a23e5548d1e4d8073f2a5a7ce5722cce05c4fda2/android/patches/arm64ec/dlls_ntdll_signal_arm64ec_c_cross_process_work_callback.patch
+  notes: header added
