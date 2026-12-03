@@ -804,7 +804,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       persist,
     });
   };
-  const setGameProfileEnabled = async (enabled: boolean) => {
+  const setGameProfileEnabled = async (enabled: boolean, preserveSteam = false) => {
     if (!game?.appid || resetting || changingProfile || profileTransition.current) return;
     const appid = game.appid;
     profileTransition.current = true;
@@ -813,7 +813,19 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        await changeNativeGameProfile(appid, enabled, persistSettings);
+        if (preserveSteam) {
+          const [state, nativeResolution] = await Promise.all([
+            resolveCompatState(appid),
+            getGameResolution(appid, true),
+          ]);
+          if (!state) throw new Error("Steam compatibility settings are unavailable");
+          const selection = state.priority >= 250 && state.tool ? state.tool : FOLLOW_STEAM_COMPAT;
+          await persistSettings({ enabled: true, steamCompatTool: selection, steamResolution: nativeResolution });
+          setCurrentTool(selection);
+          setResolution(nativeResolution);
+        } else {
+          await changeNativeGameProfile(appid, enabled, persistSettings);
+        }
         if (!game.nonSteam) {
           markCompatHandled(appid);
           persistHandledGames();
@@ -831,7 +843,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   useEffect(() => {
     if (!createOnOpen || !game?.appid) return;
     onCreateStarted?.();
-    void setGameProfileEnabled(true);
+    void setGameProfileEnabled(true, true);
   }, [createOnOpen, game?.appid]);
   const resetGame = async (appid: string) => {
     if (resetting || changingProfile) return;

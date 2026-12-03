@@ -587,6 +587,8 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   assertNotInstalled();
   app.setConfig((current: any) => ({ ...current, viewedGame: { ...games[0], installed: true } }));
   app.render();
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  app.resolutions.set(1, "960x540");
   action("gameLibrary.createTitle", games[0]).props.onClick();
   assert.equal(app.modals.at(-1)!.props.title, "gameLibrary.createTitle");
   assert.equal(app.config.selectedGame, undefined);
@@ -598,6 +600,10 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   app.modals.at(-1)!.props.onConfirm();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].enabled, true);
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "960x540");
+  assert.equal(app.compatStates.get("1").tool, "preview");
+  assert.deepEqual(app.resolutionWrites, []);
   assert.ok(app.editor("1"));
 
   const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
