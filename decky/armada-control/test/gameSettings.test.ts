@@ -589,6 +589,7 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   app.render();
   app.compatStates.set("1", { tool: "preview", priority: 250 });
   app.resolutions.set(1, "960x540");
+  app.launchOptions.set("1", "CUSTOM=1 %command% --user-option");
   action("gameLibrary.createTitle", games[0]).props.onClick();
   assert.equal(app.modals.at(-1)!.props.title, "gameLibrary.createTitle");
   assert.equal(app.config.selectedGame, undefined);
@@ -604,6 +605,7 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   assert.equal(app.config.tweaks.games["1"].steamResolution, "960x540");
   assert.equal(app.compatStates.get("1").tool, "preview");
   assert.deepEqual(app.resolutionWrites, []);
+  assert.equal(app.launchOptions.get("1"), "CUSTOM=1 %command% --user-option");
   assert.ok(app.editor("1"));
 
   const scope = app.elements().find((node) => node.type === "Focusable" && node.props.onCancelButton);
@@ -933,6 +935,49 @@ test("failed native metadata saves restore Proton, resolution and toggle state b
   assert.equal(app.compatStates.get("1").tool, "stable");
   assert.equal(app.resolutions.get(1), "Native");
   assert.equal(app.control("1", "ToggleRow", "gameSettings.usePerGame").props.value, true);
+});
+
+test("external Steam Proton and resolution changes update the active profile", async () => {
+  const app = setup({ tweaks: {
+    global: { windowsCompatTool: "stable" },
+    games: { "1": { enabled: true, steamCompatTool: "stable", steamResolution: "Native", env: { CUSTOM: "1" } } },
+  } }, true);
+  app.compatStates.set("1", { tool: "stable", priority: 250 });
+  app.resolutions.set(1, "Native");
+  await app.loadInitial();
+  await app.settle();
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  app.notifyCompat("1", { tool: "preview", priority: 250 });
+  app.resolutions.set(1, "1280x720");
+  await app.refreshInitial();
+  await app.settle();
+  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
+  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1280x720");
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "1280x720");
+  assert.deepEqual(app.config.tweaks.games["1"].env, { CUSTOM: "1" });
+  app.select("");
+  app.select("1");
+  await app.settle();
+  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
+  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1280x720");
+});
+
+test("Steam updates preserve inactive profile drafts and inherited selections", async () => {
+  const app = setup({ tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT },
+    games: { "1": { enabled: false, steamCompatTool: "preview", steamResolution: "960x540" } },
+  } }, true);
+  app.compatStates.set("1", { tool: "", priority: 0 });
+  app.resolutions.set(1, "Default");
+  await app.loadInitial();
+  await app.settle();
+  app.notifyCompat("1", { tool: "stable", priority: 250 });
+  app.resolutions.set(1, "Native");
+  await app.refreshInitial();
+  await app.settle();
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "960x540");
 });
 
 test("native game refresh waits for a pending save and still reflects external resolution changes", async () => {

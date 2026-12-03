@@ -24,7 +24,7 @@ import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
 import { availableGames, isGameLocallyInstalled } from "../lib/games";
-import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled } from "../lib/gameSettings";
+import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, steamCompatSelection } from "../lib/gameSettings";
 import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
@@ -669,7 +669,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const currentSettings = () => game ? tweaksRef.current.games[game.appid] || {} : {};
   useEffect(() => {
-    if (game && initialPolicy && !pendingResolution.current) setResolution(currentSettings().steamResolution ?? initialPolicy.resolution);
+    if (!game || !initialPolicy || pendingResolution.current || profileTransition.current) return;
+    const settings = currentSettings();
+    if (settings.enabled === false) return;
+    if (onPolicyChange && tweaksRef.current.games[game.appid] && settings.steamResolution !== initialPolicy.resolution) {
+      patchSettings({ steamResolution: initialPolicy.resolution });
+    }
+    setResolution(onPolicyChange ? initialPolicy.resolution : settings.steamResolution ?? initialPolicy.resolution);
   }, [initialPolicy?.resolution, game?.appid]);
   useEffect(() => {
     if (game && initialPolicy && !pendingTool.current) setCurrentTool(gameCompatSelection(currentSettings(), initialPolicy.state, currentGlobalTool(), initialPolicy.selection));
@@ -678,7 +684,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     if (initialPolicy) setPerGameTools(initialPolicy.tools);
   }, [initialPolicy?.tools]);
   useEffect(() => {
-    if (game && currentTool) onPolicyChange?.({ resolution, selection: currentTool, tools: perGameTools });
+    if (game && currentTool && (!initialPolicy || initialPolicy.resolution === resolution || pendingResolution.current)) {
+      onPolicyChange?.({ resolution, selection: currentTool, tools: perGameTools });
+    }
   }, [resolution, currentTool, perGameTools, onPolicyChange, game?.appid]);
   const persistHandledGames = () => persistCompatHandledGames(saveCompatApplied).catch(() => {});
   // null means the pin state could not be established, which callers must not read as "none".
@@ -746,7 +754,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     const appid = game.appid;
     return subscribeCompatState(appid, (state) => {
       if (!pendingTool.current && selectedAppidRef.current === appid) {
-        setCurrentTool(gameCompatSelection(currentSettings(), state, currentGlobalTool()));
+        if (!profileTransition.current) syncSteamCompat(state);
       }
     });
   }, [game?.appid]);
@@ -773,6 +781,17 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       if (Object.keys(policy).length) updateGameCompatProfile(game.appid, policy);
     }
     setConfig((current) => current ? { ...current, tweaks: update(current.tweaks) } : current);
+  };
+  const syncSteamCompat = (state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string) => {
+    const settings = currentSettings();
+    if (settings.enabled === false) return;
+    const selection = state
+      ? steamCompatSelection(settings, state, currentGlobalTool())
+      : gameCompatSelection(settings, state, currentGlobalTool(), cached);
+    setCurrentTool(selection);
+    if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool) {
+      patchSettings({ steamCompatTool: selection });
+    }
   };
   const persistSettings = async (patch: Record<string, any>) => {
     markConfigFieldChange(setConfig, "tweaks", Object.keys(patch).map((key) => game ? ["games", game.appid, key] : ["global", key]));
