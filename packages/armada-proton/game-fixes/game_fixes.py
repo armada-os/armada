@@ -8,10 +8,13 @@ A fix applies whole or not at all, and wins over the user's own settings:
 PROTON_GAME_FIXES=0 turns fixes off.
 """
 
+import copy
 import fnmatch
 import json
 import os
 import re
+
+import eac
 
 # What a fix may change. Exact names; nothing that loads code or names a path.
 ENV = frozenset((
@@ -51,6 +54,7 @@ FEX = frozenset((
     "JITFeatures",
 ))
 DLL_MODES = frozenset(("n", "b", "n,b", "b,n", "d", ""))
+LAUNCHERS = {"eac": eac.game}
 DLL_NAME = re.compile(r"[a-z0-9_.+-]{1,64}")
 
 # Conditions: how each fact is matched.
@@ -157,7 +161,7 @@ def validate(fix):
     change = fix.get("change")
     if not isinstance(change, dict) or not change:
         raise Invalid("change is missing")
-    unknown = set(change) - {"env", "dll", "args", "fex"}
+    unknown = set(change) - {"env", "dll", "args", "fex", "skip_launcher"}
     if unknown:
         raise Invalid("unknown change " + ", ".join(sorted(unknown)))
     for key in ("env", "dll", "fex"):
@@ -187,6 +191,12 @@ def validate(fix):
         # FEX settings are applied later than the rest and can still fail then; on
         # their own, a fix never applies only in part.
         raise Invalid("fex settings go in a fix of their own")
+    if "skip_launcher" in change:
+        if not isinstance(change["skip_launcher"], str) or change["skip_launcher"] not in LAUNCHERS:
+            raise Invalid("skip_launcher must be one of " + ", ".join(sorted(LAUNCHERS)))
+        if len(change) > 1:
+            # It is matched against the launcher; any other change belongs to the game.
+            raise Invalid("skip_launcher goes in a fix of its own")
     return dict(fix, when=when, except_=excepts)
 
 
@@ -231,6 +241,12 @@ def _translate(pattern):
     return re.compile(("" if anchored else "(?:.*/)?") + body + r"\Z", re.S)
 
 
+def _program(argv):
+    if len(argv) > 2 and argv[1] in ("waitforexitandrun", "run"):
+        return {"program.name": os.path.basename(argv[2].replace("\\", "/")).lower()}
+    return {}
+
+
 class Launch:
     """Facts about one launch. `files` is read only when a fix asks for it."""
 
@@ -244,8 +260,7 @@ class Launch:
         appid = env.get("SteamGameId") or env.get("SteamAppId") or env.get("STEAM_COMPAT_APP_ID")
         if appid and appid.isdigit() and appid != "0":
             self.facts["game.steam_appid"] = appid
-        if len(argv) > 2 and argv[1] in ("waitforexitandrun", "run"):
-            self.facts["program.name"] = os.path.basename(argv[2].replace("\\", "/")).lower()
+        self.facts.update(_program(argv))
         try:
             with open(device_tree, "rb") as f:
                 compatible = [c.decode("ascii", "replace") for c in f.read().split(b"\0") if c]
@@ -255,6 +270,14 @@ class Launch:
         gpus = {GPUS[entry.split(",", 1)[-1]] for entry in compatible if entry.split(",", 1)[-1] in GPUS}
         if len(gpus) == 1:
             self.facts["device.gpu"] = gpus.pop()
+
+    def with_argv(self, argv):
+        other = copy.copy(self)
+        other.argv = argv
+        other.facts = dict(self.facts)
+        other.facts.pop("program.name", None)
+        other.facts.update(_program(argv))
+        return other
 
     def files(self):
         """Lower-case paths below the game's folder, or None when unknown."""
@@ -366,7 +389,7 @@ def plan(fixes, launch, args):
     user_dlls = _dll_names(env.get("WINEDLLOVERRIDES"))
     result = []
     for fix in sorted(fixes, key=lambda f: f["id"]):
-        if not _matches(fix, launch):
+        if "skip_launcher" in fix["change"] or not _matches(fix, launch):
             continue
         change = fix["change"]
         given = [a["add"][0] for a in change.get("args", []) if any(_option_given(u, args) for u in a.get("unless", []))]
@@ -389,6 +412,32 @@ def plan(fixes, launch, args):
         if hit:
             entry[1], entry[2] = "conflict", ", ".join(hit) + " set differently by another fix"
     return [tuple(r) for r in result]
+
+
+def skip_launcher(fixes, launch):
+    """(entries, argv): [(fix, status, reason)] for the launcher fixes that match, and
+    the argv to start instead, or None. Status: applied, skipped, conflict."""
+    argv = launch.argv
+    if launch.env.get(OFF_ALL, "").strip() == "0" or len(argv) < 3:
+        return [], None
+    result, chosen = [], set()
+    for fix in sorted(fixes, key=lambda f: f["id"]):
+        kind = fix["change"].get("skip_launcher")
+        if not kind or not _matches(fix, launch):
+            continue
+        try:
+            program, args = LAUNCHERS[kind](argv[2], argv[3:])
+        except (OSError, ValueError) as error:
+            result.append([fix, "skipped", str(error) or type(error).__name__])
+            continue
+        chosen.add(tuple(argv[:2] + [program] + list(args)))
+        result.append([fix, "applied", "starting " + os.path.basename(program)])
+    if len(chosen) > 1:
+        for entry in result:
+            if entry[1] == "applied":
+                entry[1], entry[2] = "conflict", "another launcher fix starts a different program"
+        return [tuple(r) for r in result], None
+    return [tuple(r) for r in result], (list(chosen.pop()) if chosen else None)
 
 
 def _settings(change):
@@ -459,6 +508,8 @@ def summary(fix):
     parts += ["dll %s=%s" % kv for kv in change.get("dll", {}).items()]
     parts += [" ".join(a["add"]) for a in change.get("args", [])]
     parts += ["FEX %s=%s" % kv for kv in change.get("fex", {}).items()]
+    if "skip_launcher" in change:
+        parts.append("skip the %s launcher" % change["skip_launcher"])
     return ", ".join(parts)
 
 

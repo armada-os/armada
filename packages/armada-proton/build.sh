@@ -90,12 +90,12 @@ export CARGO_HOME=/tmp/cargo
 make -C "${obj}" CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$(date +%s)" -j"$(nproc)" all
 
 mv "${obj}/dist" "${dist}"
-install -m 0644 game-fixes/game_fixes.py /tmp/game_fixes.json "${dist}/"
+install -m 0644 game-fixes/game_fixes.py game-fixes/eac.py /tmp/game_fixes.json "${dist}/"
 
 read -r stamp name <"${dist}/version"
 echo "${stamp} ${name}-armada-${VERSION}" >"${dist}/version"
 
-for f in proton game_fixes.py game_fixes.json toolmanifest.vdf compatibilitytool.vdf \
+for f in proton game_fixes.py game_fixes.json eac.py toolmanifest.vdf compatibilitytool.vdf \
     files/bin-arm64/{wine,wineserver} \
     files/lib/wine/aarch64-unix/{ntdll.so,libarm64ecfex.so} \
     files/lib/wine/aarch64-windows/{ntdll,libarm64ecfex,libwow64fex}.dll \

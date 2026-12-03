@@ -1,0 +1,13 @@
+{
+  "id": "eac-launcher",
+  "title": "Start the game instead of Easy Anti-Cheat's launcher",
+  "why": "Easy Anti-Cheat has no ARM64 runtime, so its launcher always stops with \"Failed to load the anti-cheat module\"",
+  "when": {
+    "program.name": [
+      "start_protected_game*.exe"
+    ]
+  },
+  "change": {
+    "skip_launcher": "eac"
+  }
+}

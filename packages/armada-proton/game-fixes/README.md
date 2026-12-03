@@ -2,7 +2,8 @@
 
 Fixes Armada Proton applies by itself when a game starts. Each file in `fixes/` is
 one fix. `compile.py` checks them and writes `game_fixes.json`, which ships beside
-the `proton` script with `game_fixes.py`. Patch `proton/0003` applies them.
+the `proton` script with `game_fixes.py` and `eac.py`. Patches `proton/0003` and
+`proton/0004` apply them.
 
 A fix is for one cause and can cover any number of games:
 
@@ -27,7 +28,7 @@ Conditions: every fact named must match one of its values.
 |---|---|---|
 | `game.steam_appid` | exact | `2868840` |
 | `game.files` | pattern | `coreclr.dll` anywhere, `bin/x.dll` from the game folder, `**/d3d12/d3d12core.dll` |
-| `program.name` | pattern | the program Steam starts: `slaythespire2.exe`, `*-win64-shipping.exe` |
+| `program.name` | pattern | the program that runs; for a `skip_launcher` fix, the one Steam starts: `slaythespire2.exe`, `*-win64-shipping.exe` |
 | `device.gpu` | exact | `adreno-650`, `adreno-740`, `adreno-830` (list in `game_fixes.py`) |
 
 Facts are named by what they describe; a store's name appears only in values that
@@ -38,8 +39,17 @@ installers and launchers Steam runs under the same app ID.
 
 Changes: `env` (allowed names are in `game_fixes.py`; null removes),
 `dll` (lower case names; `n`, `b`, `n,b`, `b,n`, `d`, or empty), `args` (added
-unless one of `unless` was given), `fex` (FEX settings by their config name).
+unless one of `unless` was given), `fex` (FEX settings by their config name),
+`skip_launcher` (a launcher kind from `LAUNCHERS` in `game_fixes.py`).
 FEX settings are applied after everything else, so they go in a fix of their own.
+
+`skip_launcher` starts the program a launcher would start, instead of the launcher.
+Code beside `game_fixes.py` finds that program, so a fix never names one: for `eac`,
+`eac.py` reads the `executable` in the launcher's Easy Anti-Cheat settings and drops
+the launcher's own `-anticheat_settings=` option. A `skip_launcher` fix has no other
+change, is matched against the program Steam starts, and is worked out before the
+other fixes, which then match the new program. When that program cannot be found,
+the fix is skipped and the log says why.
 
 A fix wins over the user's own settings: a variable already set, a DLL in their
 `WINEDLLOVERRIDES`, a `FEX_*` variable, Armada's FEX profile, and a per-program
