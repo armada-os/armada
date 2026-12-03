@@ -1,0 +1,19 @@
+# Armada Proton
+
+Valve's Proton Experimental for ARM64, built from the tag pinned in `BASE.env` with Armada's patches (`PATCHES.md`) and game fixes (`game-fixes/`), and released through Armada Store.
+
+## Games this fixes
+
+Games confirmed to fail on Proton Experimental at our base tag and work with Armada Proton. Many fixes are not specific to one game, so other games with the same problems may work too.
+
+- **Code Vein, Hogwarts Legacy, Persona 5 Strikers**: crashed or hung at launch.
+- **Stellar Blade** and other games with the PlayStation PC SDK: crashed about 30 seconds in.
+- **Batman: Arkham City GOTY**: hung during install, then crashed at start.
+- **Hades II, Final Fantasy Tactics - The Ivalice Chronicles, The Witcher 3 (DirectX 12)**: refused to start on Adreno 740 and older.
+- **Final Fantasy VII Rebirth**: refused to start.
+- **Ratchet & Clank: Rift Apart**: graphics corruption, then a crash.
+- **Slay the Spire 2**: black screen.
+- **Diablo II: Resurrected**: hung at launch, then showed a black screen.
+- **Call of Duty: Black Ops III**: failed to start.
+- **Crash Bandicoot N. Sane Trilogy**: crashed.
+- **Monster Hunter Rise, Resident Evil 2** and other RE Engine games with REFramework: crashed.
