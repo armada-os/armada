@@ -103,7 +103,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     },
   };
 
-  const backendState = loadModule("hooks/useBackendState.ts", { react }, { window: { document: { hidden: false, addEventListener: () => {}, removeEventListener: () => {} }, addEventListener: () => {}, removeEventListener: () => {}, clearInterval } });
+  const backendState = loadModule("hooks/useBackendState.ts", { react }, { window: { document: { hidden: false, addEventListener: () => {}, removeEventListener: () => {} }, addEventListener: () => {}, removeEventListener: () => {}, setInterval: () => 1, clearInterval: () => {} } });
   const useInitialState = (read: () => Promise<any>, ...args: any[]) => {
     const gated = react.useCallback(() => {
       const request = initialGate.then(read);

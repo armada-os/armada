@@ -680,7 +680,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setResolution(onPolicyChange ? initialPolicy.resolution : settings.steamResolution ?? initialPolicy.resolution);
   }, [initialPolicy?.resolution, game?.appid]);
   useEffect(() => {
-    if (game && initialPolicy && !pendingTool.current) setCurrentTool(gameCompatSelection(currentSettings(), initialPolicy.state, currentGlobalTool(), initialPolicy.selection));
+    if (game && initialPolicy && !pendingTool.current && !profileTransition.current) {
+      if (onPolicyChange) syncSteamCompat(initialPolicy.state, initialPolicy.selection);
+      else setCurrentTool(gameCompatSelection(currentSettings(), initialPolicy.state, currentGlobalTool(), initialPolicy.selection));
+    }
   }, [initialPolicy?.state, game?.appid]);
   useEffect(() => {
     if (initialPolicy) setPerGameTools(initialPolicy.tools);
@@ -791,7 +794,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       ? steamCompatSelection(settings, state, currentGlobalTool())
       : gameCompatSelection(settings, state, currentGlobalTool(), cached);
     setCurrentTool(selection);
-    if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool) {
+    if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
+        !(selection === USE_DEFAULT_COMPAT && settings.steamCompatTool === undefined)) {
       patchSettings({ steamCompatTool: selection });
     }
   };

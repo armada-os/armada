@@ -7,6 +7,8 @@ import { getGameResolution } from "../lib/steamSettings";
 import type { Config } from "../types";
 import { useBackendState } from "./useBackendState";
 
+const STEAM_SETTINGS_REFRESH_MS = 5000;
+
 export interface InitialGameSettings {
   compatTools: CompatTool[];
   policy: {
@@ -31,5 +33,5 @@ export function useGameSettingsState(config: Config | null, host: RefObject<HTML
     ]);
     return { compatTools, policy };
   }, [appid]);
-  return useBackendState(read, 0, !config, host, active);
+  return useBackendState(read, appid ? STEAM_SETTINGS_REFRESH_MS : 0, !config, host, active);
 }
