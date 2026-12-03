@@ -952,7 +952,9 @@ test("external Steam Proton and resolution changes update the active profile", a
   await app.refreshInitial();
   await app.settle();
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
-  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1280x720");
+  const resolution = app.control("1", "SelectEdit", "compatibility.gameResolution").props;
+  assert.equal(resolution.value, "1280x720");
+  assert.ok(resolution.options.some((option: any) => option.data === "1280x720" && option.label === "1280x720"));
   assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
   assert.equal(app.config.tweaks.games["1"].steamResolution, "1280x720");
   assert.deepEqual(app.config.tweaks.games["1"].env, { CUSTOM: "1" });

@@ -623,6 +623,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const defaultResolutionLabel = translateLabel(
     resolutionOptions.find((option) => option.data === defaultResolution)?.label || defaultResolution,
   );
+  const resolutionChoices = (value: string) => resolutionOptions.some((option) => option.data === value)
+    ? resolutionOptions : [...resolutionOptions, { data: value, label: value }];
   const [customSelected, setCustomSelected] = useState(false);
   const advancedModal = useRef<ReturnType<typeof showArmadaModal> | null>(null);
   const [advancedDraft, setAdvancedDraft] = useState<Record<string, any> | null>(null);
@@ -1505,12 +1507,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
                   }}
                 />
               ) : null}
-              <SelectEdit label={t("compatibility.gameResolution")} value={defaultResolution} options={resolutionOptions.map((option) => ({ ...option, label: translateLabel(option.label) }))} onChange={setSteamDefaultResolution} />
+              <SelectEdit label={t("compatibility.gameResolution")} value={defaultResolution} options={resolutionChoices(defaultResolution).map((option) => ({ ...option, label: translateLabel(option.label) }))} onChange={setSteamDefaultResolution} />
             </>
           ) : (
             <>
               <SelectEdit label={t("compatibility.tool")} value={currentTool} options={perGameToolOptions} onChange={onSelectPerGameTool} />
-              <SelectEdit label={t("compatibility.gameResolution")} value={resolution} options={resolutionOptions.map((option) => ({
+              <SelectEdit label={t("compatibility.gameResolution")} value={resolution} options={resolutionChoices(resolution).map((option) => ({
                 ...option,
                 label: option.data === "Default"
                   ? t("gameSettings.inherit", { value: defaultResolutionLabel })
