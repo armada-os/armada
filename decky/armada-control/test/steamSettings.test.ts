@@ -45,6 +45,11 @@ test("a newer Steam resolution wins before the plugin write is observed", async 
   await api.setGameResolution("1", "Default");
   assert.equal(api.getGlobalResolution(), "Default");
   assert.equal(await api.getGameResolution("1"), "Default");
+  await api.setGlobalResolution("960x540");
+  await api.setGameResolution("1", "960x540");
+  global = game = "Default";
+  assert.equal(api.getGlobalResolution(), "960x540");
+  assert.equal(await api.getGameResolution("1"), "960x540");
   global = game = "1280x720";
   assert.equal(api.getGlobalResolution(), "1280x720");
   assert.equal(await api.getGameResolution("1"), "1280x720");

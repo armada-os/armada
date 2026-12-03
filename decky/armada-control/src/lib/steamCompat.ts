@@ -54,7 +54,7 @@ let protonToolsCache: CompatTool[] = [];
 let protonToolsCachedAt = 0;
 let protonToolsRequest: Promise<CompatTool[]> | null = null;
 const STEAM_WRITE_GRACE_MS = 5000;
-type PendingCompat = { value: CompatState; previous: CompatState | null; expires: number };
+type PendingCompat = { value: CompatState; previous: CompatState[]; expires: number };
 const compatWrites = new Map<string, PendingCompat>();
 const compatListeners = new Map<string, Set<(state: CompatState | null) => void>>();
 const detailsRequests = new Map<string, Promise<any>>();
@@ -66,7 +66,7 @@ function compatState(appid: string, details: any): CompatState | null {
   if (!written) return state;
   const matches = (first: CompatState, second: CompatState) =>
     first.priority < 250 ? second.priority < 250 : second.priority >= 250 && first.tool === second.tool;
-  const stale = state && (!written.previous || matches(written.previous, state));
+  const stale = state && (!written.previous.length || written.previous.some((previous) => matches(previous, state)));
   if (Date.now() < written.expires && (!state || stale) && !(state && matches(written.value, state))) {
     return written.value.priority < 250 && state ? { ...state, priority: 0 } : written.value;
   }
@@ -271,7 +271,12 @@ export async function specifyCompatTool(appid: string, toolName: string): Promis
   const store = apps();
   if (!store?.SpecifyCompatTool) throw new Error("Steam compatibility settings are unavailable");
   const tool = toolName === FOLLOW_STEAM_COMPAT ? "" : toolName;
-  const previous = compatState(appid, appDetails(appid));
+  const details = appDetails(appid);
+  const native = typeof details?.strCompatToolName === "string"
+    ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
+  const pending = compatWrites.get(appid);
+  const previous = pending && pending.expires > Date.now() ? [...pending.previous, pending.value] : [];
+  if (native) previous.push(native);
   await store.SpecifyCompatTool(Number(appid), tool);
   // Steam can acknowledge the write before its details cache changes.
   const state = { tool, priority: tool ? 250 : 0 };

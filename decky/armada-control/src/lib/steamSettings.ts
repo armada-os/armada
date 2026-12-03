@@ -1,11 +1,17 @@
 const GLOBAL_RESOLUTION_KEY = "gamescope_game_resolution_global";
 const STEAM_WRITE_GRACE_MS = 5000;
-type PendingResolution = { value: string; previous: string | undefined; expires: number };
+type PendingResolution = { value: string; previous: string[]; expires: number };
 let globalResolutionWrite: PendingResolution | undefined;
 
 function reconcileResolution(native: string, pending: PendingResolution): boolean {
   return Date.now() < pending.expires && native !== pending.value
-    && (pending.previous === undefined || native === pending.previous);
+    && (!pending.previous.length || pending.previous.includes(native));
+}
+
+function pendingResolution(value: string, native: string | undefined, pending?: PendingResolution): PendingResolution {
+  const previous = pending && pending.expires > Date.now() ? [...pending.previous, pending.value] : [];
+  if (native !== undefined) previous.push(native);
+  return { value, previous, expires: Date.now() + STEAM_WRITE_GRACE_MS };
 }
 
 export function getGlobalResolution(): string {
@@ -23,7 +29,7 @@ export async function setGlobalResolution(value: string): Promise<string> {
   if (!setter) throw new Error("Steam settings are unavailable");
   const previous = setting?.[0] || "Default";
   await Promise.resolve(setter(value));
-  globalResolutionWrite = { value, previous, expires: Date.now() + STEAM_WRITE_GRACE_MS };
+  globalResolutionWrite = pendingResolution(value, previous, globalResolutionWrite);
   return value;
 }
 
@@ -49,5 +55,5 @@ export async function setGameResolution(appid: string, value: string): Promise<v
   } catch {
   }
   await apps.SetAppResolutionOverride(Number(appid), value);
-  resolutionWrites.set(appid, { value, previous, expires: Date.now() + STEAM_WRITE_GRACE_MS });
+  resolutionWrites.set(appid, pendingResolution(value, previous, resolutionWrites.get(appid)));
 }

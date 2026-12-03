@@ -948,21 +948,21 @@ test("external Steam Proton and resolution changes update the active profile", a
   await app.settle();
   app.compatStates.set("1", { tool: "preview", priority: 250 });
   app.notifyCompat("1", { tool: "preview", priority: 250 });
-  app.resolutions.set(1, "1280x720");
+  app.resolutions.set(1, "1920x1080");
   await app.refreshInitial();
   await app.settle();
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
   const resolution = app.control("1", "SelectEdit", "compatibility.gameResolution").props;
-  assert.equal(resolution.value, "1280x720");
-  assert.ok(resolution.options.some((option: any) => option.data === "1280x720" && option.label === "1280x720"));
+  assert.equal(resolution.value, "1920x1080");
+  assert.ok(resolution.options.some((option: any) => option.data === "1920x1080" && option.label === "1920x1080"));
   assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
-  assert.equal(app.config.tweaks.games["1"].steamResolution, "1280x720");
+  assert.equal(app.config.tweaks.games["1"].steamResolution, "1920x1080");
   assert.deepEqual(app.config.tweaks.games["1"].env, { CUSTOM: "1" });
   app.select("");
   app.select("1");
   await app.settle();
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
-  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1280x720");
+  assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1920x1080");
 });
 
 test("Steam updates preserve inactive profile drafts and inherited selections", async () => {

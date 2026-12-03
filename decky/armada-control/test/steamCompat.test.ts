@@ -208,6 +208,10 @@ test("a newer Steam Proton selection wins before the previous write is observed"
   app.lagWrites();
   await app.api.specifyCompatTool("1", experimental);
   assert.equal((await app.api.resolveCompatState("1"))?.tool, experimental);
+  await app.api.specifyCompatTool("1", "another-proton");
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, "another-proton");
+  app.publish(1, experimental, 250);
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, "another-proton");
   app.publish(1, "external-proton", 250);
   assert.equal((await app.api.resolveCompatState("1"))?.tool, "external-proton");
 });
