@@ -19,6 +19,9 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0003-ARM64EC-Pass-stack-arguments-correctly-when-the-caller-leaves-RSP-misaligned.patch`
   source: ours
   notes: x64 calls into ARM64EC code with more than four arguments made with RSP misaligned by 8, such as direct syscalls from protected games (Immortals Fenyx Rising)
+- `patches/FEX/0004-Windows-Raise-the-divide-error-on-DIV-and-IDIV-with-a-zero-divisor.patch`
+  source: based on the reference patch in https://github.com/FEX-Emu/FEX/issues/6097, reworked (register allocation and flag handling, config option, guest address built only on the fault path)
+  notes: programs that catch the divide-by-zero exception, such as Enigma Protector (Breath of Fire IV); FEX_RAISEDIVIDEERRORS=0 turns it off
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
