@@ -141,6 +141,19 @@ test("panel scrolling reveals trailing space without hiding an oversized field's
   assert.equal(oversized.getBoundingClientRect().top, 140);
 });
 
+test("Back keeps the row visible after layout or sticky padding changes", () => {
+  const { modal, document, add } = setup(1.5);
+  const button = add({ top: 620, height: 40 });
+  modal.scrollTop = 560;
+  const offset = scrollRegion.scrollAnchorOffset(modal as any, button as any);
+  button.top += 140;
+  scrollRegion.restoreScrollAnchor(modal as any, button as any, offset);
+  assert.equal(modal.scrollTop, 700);
+  document.defaultView.getComputedStyle = () => ({ scrollPaddingTop: "90px" });
+  scrollRegion.restoreScrollAnchor(modal as any, button as any, offset);
+  assert.equal(modal.scrollTop, 670);
+});
+
 test("native scroll ownership and responsive padding survive updates and cleanup", () => {
   const { document, modal, boundary } = setup();
   assert.equal(scrollRegion.findScrollParent(boundary as any), modal);

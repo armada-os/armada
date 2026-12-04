@@ -13,6 +13,26 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
   const readers: string[] = [];
   let pending: Array<() => void> = [];
   let runtimeGame: Game | null = null;
+  const location = { pathname: "/library/home" };
+  const mainWindow = { m_history: { location } };
+  const gameOverlay = {};
+  let focusedWindow = mainWindow as object;
+  let localInstallation = false;
+  const steamGames = loadModule("lib/games.ts", {
+    "@decky/ui": { Router: {
+      get MainRunningApp() { return runtimeGame && { appid: runtimeGame.appid, display_name: runtimeGame.name }; },
+      WindowStore: { GamepadUIMainWindowInstance: mainWindow },
+    } },
+    "./steamCompat": { isManagedType: (type: number) => type === 1, isNonSteamApp: () => false, isShortcutType: () => false },
+    "../i18n": { t: (key: string) => key },
+  }, { window: {
+    appStore: { GetAppOverviewByAppID: (id: number) => ({
+      app_type: 1,
+      display_name: games.find((game) => Number(game.appid) === id)?.name,
+      GetPerClientData: (client: string) => client === "local" ? { installed: localInstallation } : { installed: true },
+    }) },
+    SteamUIStore: { GetFocusedWindowInstance: () => focusedWindow },
+  } });
   let cursor = 0;
   let saveOptions: any;
   let tree: any;
@@ -74,7 +94,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "./hooks/useDebouncedSave": { useDebouncedSave: (options: any) => { saveOptions = options; } },
     "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
     "./hooks/useLocale": { useLocale: () => {} },
-    "./lib/games": { currentGame: () => runtimeGame },
+    "./lib/games": steamGames,
     "./i18n": { t: (key: string) => key },
     "./icons": { tabIcons: {} },
     ...Object.fromEntries(components.map((path) => { const name = path.split("/").at(-1)!; return [`./${path}`, { [name]: name }]; })),
@@ -109,6 +129,17 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     },
     setRuntime: (game: Game | null) => {
       runtimeGame = game;
+      for (const callback of timers) callback();
+      render();
+    },
+    setInstalled: (installed: boolean) => {
+      localInstallation = installed;
+      for (const callback of timers) callback();
+      render();
+    },
+    setLibraryPage: (path: string, inForeground = true) => {
+      location.pathname = path;
+      focusedWindow = inForeground ? mainWindow : gameOverlay;
       for (const callback of timers) callback();
       render();
     },

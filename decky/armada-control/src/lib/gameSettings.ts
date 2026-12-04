@@ -6,6 +6,17 @@ export function gameCompatSelection(settings: GameTweak, state: CompatState | nu
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
 }
 
+export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string): string {
+  const saved = settings.steamCompatTool;
+  if (state.priority >= 250 && state.tool) {
+    if (saved === state.tool) return saved;
+    if ((!saved || saved === USE_DEFAULT_COMPAT) && state.tool === defaultTool) return USE_DEFAULT_COMPAT;
+    return state.tool;
+  }
+  return saved === USE_DEFAULT_COMPAT && defaultTool === FOLLOW_STEAM_COMPAT
+    ? USE_DEFAULT_COMPAT : FOLLOW_STEAM_COMPAT;
+}
+
 export function gameProfileEnabled(settings: GameTweak, tool: string, resolution: string): boolean {
   if (typeof settings.enabled === "boolean") return settings.enabled;
   if (Object.keys(settings).some((key) => key !== "name")) return true;
@@ -31,8 +42,8 @@ export async function changeGameProfile(
   if (!compat) throw new Error("Steam compatibility settings are unavailable");
   const patch = {
     enabled,
-    steamCompatTool: settings.steamCompatTool ?? (enabled ? USE_DEFAULT_COMPAT : steam.compatSelection(compat)),
-    steamResolution: settings.steamResolution ?? (enabled ? "Default" : resolution || "Default"),
+    steamCompatTool: enabled ? settings.steamCompatTool ?? USE_DEFAULT_COMPAT : steam.compatSelection(compat),
+    steamResolution: enabled ? settings.steamResolution ?? "Default" : resolution || "Default",
   };
   try {
     await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);

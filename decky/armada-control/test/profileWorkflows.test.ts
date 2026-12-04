@@ -34,7 +34,7 @@ function setup() {
   const frames = new Map<string, any[]>();
   let slots: any[];
   let cursor = 0;
-  const componentNames = ["DialogBody", "DialogButton", "DialogControlsSection", "DialogControlsSectionHeader", "Dropdown", "Field", "PanelSection", "SliderField", "ToggleField"];
+  const componentNames = ["DialogBody", "DialogButton", "DialogControlsSection", "DialogControlsSectionHeader", "Dropdown", "Field", "Focusable", "PanelSection", "SliderField", "ToggleField"];
   const element = (type: Element["type"], props: any, key?: string): Element => ({ type, props, key });
   const react = {
     useState: (initial: any) => {

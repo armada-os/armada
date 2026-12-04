@@ -11,8 +11,7 @@ const sectionStyles = classMap
       .armada-control-tab-content .${classes.PanelSection} {
         margin-block-end: 0;
       }
-      .armada-control-tab-content .${classes.PanelSection} ~ .${classes.PanelSection}:has(> .${classes.PanelSectionTitle}),
-      .armada-control-tab-content .armada-game-settings-scope:has(> .${classes.PanelSection} .armada-notice) > .armada-game-library > .${classes.PanelSection}:first-child:has(> .${classes.PanelSectionTitle}) {
+      .armada-control-tab-content .${classes.PanelSection} ~ .${classes.PanelSection}:has(> .${classes.PanelSectionTitle}) {
         border-block-start: ${theme.separatorWidth} solid ${theme.separator};
         padding-block-start: ${theme.spaceLarge};
       }
@@ -55,10 +54,22 @@ export const styles = `
       .armada-control-dialog.armada-game-picker { max-block-size: 100%; }
       .armada-game-picker-list { margin-block-start: ${theme.spaceLarge}; max-block-size: var(--armada-picker-list-height, calc(11em + 16 * ${theme.spaceMedium})); overflow-y: auto; }
       .armada-game-label { display: flex; align-items: center; gap: ${theme.spaceMedium}; width: 100%; min-width: 0; }
-      .armada-game-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .armada-game-label .armada-label-badge { margin-inline-start: ${theme.spaceMedium}; }
-      .armada-game-heading { margin-block: 0 ${theme.spaceMedium}; font-size: var(--armada-game-heading-size, 1.125rem); font-weight: 600; }
-      .armada-game-heading .armada-game-name { white-space: normal; overflow-wrap: anywhere; }
+      .armada-game-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .armada-game-label > .armada-label-badge { margin-inline-start: ${theme.spaceMedium}; }
+      .armada-game-heading {
+        margin-block: 0 ${theme.spaceMedium};
+        font-size: var(--armada-game-heading-size, 1.125rem);
+        font-weight: 600;
+      }
+      .armada-game-heading .armada-game-icon { inline-size: 2lh; block-size: 2lh; }
+      .armada-game-heading .armada-game-name {
+        max-inline-size: 100%;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
       .armada-game-icon { width: 2em; height: 2em; flex: none; background: ${theme.subtle}; }
       .armada-game-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
 
@@ -141,6 +152,7 @@ export const styles = `
         inline-size: 100%;
         min-inline-size: 0;
       }
+      .armada-label-with-badge[data-inline] { display: inline-flex; inline-size: auto; max-inline-size: 100%; vertical-align: middle; }
       .armada-label-with-badge-text {
         flex: 1;
         min-inline-size: 0;
@@ -201,10 +213,15 @@ export const styles = `
         line-height: 1.4;
         color: ${theme.error};
       }
-      .armada-control-dialog { max-block-size: var(--armada-dialog-max-height, calc(100vh - 7rem)); }
+      .armada-control-dialog { max-block-size: ${theme.dialogMaxHeight}; }
+      .armada-control-dialog.armada-fan-dialog { block-size: ${theme.dialogMaxHeight}; }
       .armada-control-dialog .DialogContent_InnerWidth { min-block-size: 0; }
       /* Match Steam's dialog rule specificity on the body. */
       .armada-control-dialog .armada-control-dialog-body { min-block-size: 0; overflow-y: auto; }
+      .armada-control-dialog :is(.armada-control-dialog-body, .armada-game-picker-list) {
+        scrollbar-width: thin;
+        scrollbar-color: ${theme.muted} transparent;
+      }
       .armada-control-dialog-scroll {
         display: contents;
       }
@@ -224,13 +241,22 @@ export const styles = `
         width: auto;
         margin: 0;
       }
+      .afc-scope .afc-curve-section { margin-block-start: 0; }
+      .afc-scope .afc-curve-section .afc-curve-heading {
+        margin-block-start: ${theme.spaceMedium};
+        padding-block-start: ${theme.spaceSmall};
+      }
       .afc-scope .afc-graph-focusable[aria-disabled="true"] {
         opacity: ${theme.disabledOpacity};
         cursor: not-allowed;
       }
       .afc-scope .afc-graph-focusable {
         display: block;
-        width: 100%;
+        container-type: inline-size;
+        padding-block-end: ${theme.spaceSmall};
+        inline-size: 100%;
+        max-inline-size: ${theme.graphWidth};
+        margin-inline: auto;
         box-sizing: border-box;
         border-radius: ${theme.radius};
         border: 2px solid transparent;
@@ -244,26 +270,32 @@ export const styles = `
         box-shadow: 0 0 0 2px ${theme.warning};
       }
       .afc-scope .afc-points-drawer {
-        margin: ${theme.spaceSmall} 0 ${theme.spaceSmall} ${theme.spaceLarge};
-        padding: ${theme.spaceSmall} 0 ${theme.spaceSmall} ${theme.spaceMedium};
-        background: ${theme.subtle};
-        border-left: 2px solid ${theme.accent};
+        display: grid;
+        gap: ${theme.spaceMedium};
+        margin-block: ${theme.spaceSmall};
+        padding: ${theme.spaceMedium};
+        border-inline-start: 2px solid ${theme.accent};
       }
       .afc-scope .afc-point-row {
-        padding: 0 ${theme.spaceLarge};
-      }
-      .afc-scope .afc-point-row + .afc-point-row {
-        margin-top: calc(-1 * ${theme.spaceMedium});
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+        align-items: end;
+        gap: ${theme.spaceMedium};
+        padding: ${theme.spaceMedium};
+        background: ${theme.subtle};
+        border-radius: ${theme.radius};
+        overflow-wrap: anywhere;
       }
       .afc-scope .afc-collapse {
         animation: armada-reveal ${theme.motion} ease;
       }
       @keyframes armada-reveal { from { opacity: 0; } to { opacity: 1; } }
+      .afc-scope .afc-controller-hint[aria-hidden="true"] { visibility: hidden; }
       .afc-scope .afc-controller-hint {
         box-sizing: border-box;
         width: 100%;
-        margin-top: ${theme.spaceSmall};
-        padding: 0 0 ${theme.spaceSmall};
+        padding-block: ${theme.spaceSmall};
+        padding-inline: ${theme.spaceMedium};
         font-size: ${theme.textCaption};
         line-height: 1.4;
         color: ${theme.warning};

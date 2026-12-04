@@ -6,10 +6,11 @@ import {
   DialogControlsSectionHeader,
   Field,
   Focusable,
+  Marquee,
   PanelSection,
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
 import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
@@ -22,17 +23,16 @@ import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../
 import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
-import { availableGames } from "../lib/games";
-import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled } from "../lib/gameSettings";
+import { availableGames, isGameLocallyInstalled } from "../lib/games";
+import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, steamCompatSelection } from "../lib/gameSettings";
 import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
-import { findScrollParent } from "../lib/scrollRegion";
+import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
 import { markConfigFieldChange } from "../lib/configMutation";
 import { advancedChanges, advancedSettings, patchGameSettings } from "../lib/advancedSettings";
 import {
   FOLLOW_STEAM_COMPAT,
   USE_DEFAULT_COMPAT,
-  compatSelection,
   defaultWindowsCompatTool,
   getAppCompatTools,
   markCompatHandled,
@@ -209,7 +209,9 @@ function EnvVarModal({
   );
 }
 
-function GameLabel({ game, inactive = false }: { game: GameRef; inactive?: boolean }) {
+const GAME_TITLE_SCROLL_DELAY_SECONDS = 0.35;
+
+function GameLabel({ game, inactive = false, scrollTitle = false }: { game: GameRef; inactive?: boolean; scrollTitle?: boolean }) {
   const [icon, setIcon] = useState("");
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -237,7 +239,67 @@ function GameLabel({ game, inactive = false }: { game: GameRef; inactive?: boole
     loadIcon();
     return () => clearTimeout(timer);
   }, [game.appid]);
-  return <span className="armada-game-label"><span className="armada-game-icon">{icon && <img src={icon} alt="" onError={() => setIcon("")} />}</span><span className="armada-game-name">{game.name}</span>{inactive && <span className="armada-label-badge">{t("gameLibrary.inactive")}</span>}</span>;
+  return <span className="armada-game-label">
+    <span className="armada-game-icon">{icon && <img src={icon} alt="" onError={() => setIcon("")} />}</span>
+    {scrollTitle && Marquee
+      ? <Marquee key={game.name} className="armada-game-name" play delay={GAME_TITLE_SCROLL_DELAY_SECONDS}>{game.name}</Marquee>
+      : <span className="armada-game-name">{game.name}</span>}
+    {inactive && <span className="armada-label-badge">{t("gameLibrary.inactive")}</span>}
+  </span>;
+}
+
+function GameHeading({ children, level = 2 }: { children: ReactNode; level?: number }) {
+  return <div className="armada-game-heading" role="heading" aria-level={level}>{children}</div>;
+}
+
+function GameConfigurationRow({ game, inactive, onOpen }: { game: GameRef; inactive: boolean; onOpen: () => void }) {
+  const [focused, setFocused] = useState(false);
+  const [motionAllowed, setMotionAllowed] = useState(false);
+  useEffect(() => {
+    if (!focused) return;
+    const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const update = () => setMotionAllowed(!preference?.matches);
+    update();
+    preference?.addEventListener("change", update);
+    return () => preference?.removeEventListener("change", update);
+  }, [focused]);
+  const focus = () => setFocused(true);
+  const blur = () => setFocused(false);
+  return <div data-game-target={game.appid} onFocus={focus} onBlur={blur}>
+    <DialogButton className="armada-game-list-button" aria-label={inactive ? `${game.name}, ${t("gameLibrary.inactive")}` : game.name}
+      onGamepadFocus={focus} onGamepadBlur={blur} onClick={onOpen}>
+      <GameLabel game={game} inactive={inactive} scrollTitle={focused && motionAllowed} />
+    </DialogButton>
+  </div>;
+}
+
+function gameListButton(list: HTMLElement, target: string) {
+  return [...list.querySelectorAll<HTMLElement>("[data-game-target]")]
+    .find((row) => row.dataset.gameTarget === target)?.querySelector<HTMLButtonElement>("button");
+}
+
+// Steam renders the section title as children, though Decky types it as a string.
+const CurrentGamePanel = PanelSection as ComponentType<Omit<ComponentProps<typeof PanelSection>, "title"> & { title: ReactNode }>;
+
+function CurrentGameSection({ game, profile, canCreate, notInstalled, onOpen }: {
+  game: GameRef;
+  canCreate: boolean;
+  notInstalled: boolean;
+  profile?: Tweaks["games"][string];
+  onOpen: (game: GameRef, target: string, create: boolean) => void;
+}) {
+  const target = `current:${game.appid}`;
+  const title = t("gameLibrary.current");
+  return <CurrentGamePanel title={notInstalled ? <LabelWithBadge inline badge={t("gameLibrary.notInstalled")}>{title}</LabelWithBadge> : title}>
+    <div data-game-target={target}>
+      <GameHeading level={3}>
+        <GameLabel key={game.appid} game={game} inactive={!notInstalled && profile?.enabled === false} />
+      </GameHeading>
+      {!notInstalled && (profile || canCreate) && <ButtonRow variant={profile ? "secondary" : "primary"} layout="below" bottomSeparator="none" onClick={() => onOpen(game, target, !profile)}>
+        {t(profile ? "gameLibrary.editTitle" : "gameLibrary.createTitle")}
+      </ButtonRow>}
+    </div>
+  </CurrentGamePanel>;
 }
 
 function GamePicker({ games, onSelect, closeModal }: { games: GameRef[]; onSelect: (game: GameRef) => void; closeModal?: () => void }) {
@@ -289,7 +351,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   const [creatingGame, setCreatingGame] = useState<string | null>(null);
   const [creationStarted, setCreationStarted] = useState(false);
   const [returnToListRequest, setReturnToListRequest] = useState<"previous" | "top" | null>(null);
-  const listPosition = useRef<{ scrollTop: number; target: string } | null>(null);
+  const listPosition = useRef<{ offset: number; target: string; fallback?: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const [enterEditor, setEnterEditor] = useState(false);
@@ -299,39 +361,53 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     editorRef.current.nextElementSibling?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
     setEnterEditor(false);
   }, [enterEditor, pending]);
-  const selectedGame = editingDefault ? null : config.selectedGame === undefined ? config.game || null : config.selectedGame;
-  const activeGame = useRef(selectedGame);
-  activeGame.current = selectedGame;
+  const runningGame = config.game?.appid ? config.game : null;
+  const configured = new Set(Object.keys(config.tweaks.games));
+  const selection = config.selectedGame;
+  const selectedGame = !editingDefault && selection && (configured.has(selection.appid) || creatingGame === selection.appid) ? selection : null;
+  const activeGame = useRef(selection);
+  activeGame.current = selection;
+  const currentGame = config.viewedGame ?? runningGame;
   useLayoutEffect(() => {
     if (!returnToListRequest || !listRef.current) return;
+    const list = listRef.current;
     const saved = returnToListRequest === "previous" ? listPosition.current : null;
-    const target = saved && [...listRef.current.querySelectorAll<HTMLElement>("[data-game-target]")]
-      .find((element) => element.dataset.gameTarget === saved.target)?.querySelector<HTMLElement>("button");
-    (target || listRef.current.querySelector<HTMLInputElement>("input"))?.focus({ preventScroll: true });
-    findScrollParent(listRef.current)?.scrollTo({ top: saved?.scrollTop ?? 0, behavior: "instant" });
+    const target = saved && (gameListButton(list, saved.target) || (saved.fallback && gameListButton(list, saved.fallback)));
+    (target || list.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
+    const scroller = findScrollParent(list);
+    if (scroller && saved && target) restoreScrollAnchor(scroller, target, saved.offset);
+    else scroller?.scrollTo({ top: 0, behavior: "instant" });
     setReturnToListRequest(null);
   }, [returnToListRequest, pending]);
   const [query, setQuery] = useState("");
   const [resetVersion, setResetVersion] = useState(0);
   const [defaultResolution, setDefaultResolution] = useState(getGlobalResolution());
+  const pendingDefaultResolution = useRef(0);
+  useEffect(() => {
+    if (!pendingDefaultResolution.current) setDefaultResolution(initial.globalResolution);
+  }, [initial.globalResolution]);
   const [resetting, setResetting] = useState<"game" | "all" | null>(null);
   const [changingProfile, setChangingProfile] = useState(false);
   const [resetAllError, setResetAllError] = useState("");
   const tweaksRef = useRef(config.tweaks);
   tweaksRef.current = config.tweaks;
   const games = availableGames(config);
-  if (selectedGame?.appid && !games.some((game) => game.appid === selectedGame.appid)) games.unshift(selectedGame);
   const libraryReady = !library || library.value !== null;
-  const configured = new Set(Object.keys(config.tweaks.games));
+  const listed = games.some((game) => game.appid === currentGame?.appid);
+  const viewed = config.viewedGame;
+  const notInstalled = !!viewed && !viewed.nonSteam
+    && (viewed.installed === false || (viewed.installed === undefined && libraryReady && !listed));
   const search = query.trim().toLocaleLowerCase();
   const matchesSearch = (game: GameRef) => game.name.toLocaleLowerCase().includes(search);
   const configuredGames = games.filter((game) => configured.has(game.appid));
   const matchingConfigured = configuredGames.filter(matchesSearch);
   const matchingOther = search ? games.filter((game) => !configured.has(game.appid) && matchesSearch(game)) : [];
   const configuredCount = new Intl.NumberFormat(getCurrentLocale()).format(configuredGames.length);
-  const rememberListPosition = (target: string) => {
-    const scroller = listRef.current && findScrollParent(listRef.current);
-    listPosition.current = scroller ? { scrollTop: scroller.scrollTop, target } : null;
+  const rememberListPosition = (target: string, fallback?: string) => {
+    const list = listRef.current;
+    const scroller = list && findScrollParent(list);
+    const button = list && gameListButton(list, target);
+    listPosition.current = scroller && button ? { offset: scrollAnchorOffset(scroller, button), target, fallback } : null;
   };
   const openDefault = () => {
     rememberListPosition("default");
@@ -363,14 +439,16 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
     confirmText={t("gameLibrary.create")}
     cancelText={t("common.cancel")}
     closeBeforeConfirm
-    onConfirm={() => openGame(game, true)}
+    onConfirm={() => {
+      if (game.nonSteam || isGameLocallyInstalled(game.appid) !== false) openGame(game, true);
+    }}
   />);
-  const gameRow = (game: GameRef, create = false) => <div key={game.appid} data-game-target={game.appid}><DialogButton className="armada-game-list-button" onClick={() => {
-    rememberListPosition(game.appid);
+  const openFromList = (game: GameRef, target: string, create: boolean) => {
+    rememberListPosition(target, target !== game.appid ? game.appid : undefined);
     if (create) confirmCreate(game); else openGame(game);
-  }}>
-    <GameLabel game={game} inactive={config.tweaks.games[game.appid]?.enabled === false} />
-  </DialogButton></div>;
+  };
+  const gameRow = (game: GameRef, create = false) => <GameConfigurationRow key={game.appid} game={game}
+    inactive={config.tweaks.games[game.appid]?.enabled === false} onOpen={() => openFromList(game, game.appid, create)} />;
   const chooseGame = () => {
     rememberListPosition("add");
     return showArmadaModal(<GamePicker games={games.filter((game) => !configured.has(game.appid))} onSelect={confirmCreate} />);
@@ -430,8 +508,15 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         event.stopPropagation();
         returnToList();
       } : undefined}>
-      {config.game?.appid && <NoticeSection>{t("compatibility.nextLaunchNotice")}</NoticeSection>}
+      {runningGame && (selectedGame || editingDefault) && <NoticeSection>{t("compatibility.nextLaunchNotice")}</NoticeSection>}
       {!selectedGame && !editingDefault && <div className="armada-game-library" ref={listRef}>
+        {currentGame && <CurrentGameSection
+          game={currentGame}
+          profile={config.tweaks.games[currentGame.appid]}
+          canCreate={listed}
+          notInstalled={notInstalled}
+          onOpen={openFromList}
+        />}
         <PanelSection title={t("gameSettings.defaults")}>
           <SectionDescription>{t("gameSettings.defaultsDescription")}</SectionDescription>
           <div data-game-target="default">
@@ -463,16 +548,10 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
       {(editingDefault || selectedGame) && <PanelSection><ButtonRow layout="below" bottomSeparator="none" onClick={returnToList}>{t("gameLibrary.back")}</ButtonRow></PanelSection>}
       {(editingDefault || selectedGame) && <div className="armada-section-divider">
         <PanelSection>
-          <div className="armada-game-heading" role="heading" aria-level={2}>
-            {selectedGame ? <GameLabel game={selectedGame} /> : <span className="armada-game-name">{t("gameSettings.defaults")}</span>}
-          </div>
+          <GameHeading>{selectedGame ? <GameLabel game={selectedGame} /> : <span className="armada-game-name">{t("gameSettings.defaults")}</span>}</GameHeading>
         </PanelSection>
       </div>}
-      {selectedGame?.appid && !configured.has(selectedGame.appid) && creatingGame !== selectedGame.appid && <PanelSection>
-        <SectionDescription>{t("gameLibrary.noProfile")}</SectionDescription>
-        <ButtonRow variant="primary" layout="below" bottomSeparator="none" onClick={() => confirmCreate(selectedGame)}>{t("gameLibrary.createTitle")}</ButtonRow>
-      </PanelSection>}
-      {selectedGame?.appid && (configured.has(selectedGame.appid) || creatingGame === selectedGame.appid) ? (
+      {selectedGame ? (
         <CompatibilitySettings
           key={`${selectedGame.appid}-${resetVersion}`}
           config={config}
@@ -493,6 +572,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           compatTools={compatTools}
           defaultResolution={defaultResolution}
           setDefaultResolution={setDefaultResolution}
+          pendingDefaultResolution={pendingDefaultResolution}
           resetting={resetting}
           setResetting={setResetting}
           changingProfile={changingProfile}
@@ -508,6 +588,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         compatTools={compatTools}
         defaultResolution={defaultResolution}
         setDefaultResolution={setDefaultResolution}
+        pendingDefaultResolution={pendingDefaultResolution}
         resetting={resetting}
         setResetting={setResetting}
         changingProfile={changingProfile}
@@ -517,7 +598,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
   );
 }
 
-function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
+function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, game, compatTools, initialPolicy, defaultResolution, setDefaultResolution, pendingDefaultResolution, resetting, setResetting, changingProfile, setChangingProfile, onPolicyChange, createOnOpen, onCreateStarted, onGameReset, setResetVersionForGame }: {
   createOnOpen?: boolean;
   onCreateStarted?: () => void;
   onGameReset?: (appid: string) => void;
@@ -531,6 +612,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   initialPolicy?: InitialGameSettings["policy"];
   onPolicyChange?: (policy: { resolution: string; selection: string; tools: CompatTool[] }) => void;
   defaultResolution: string;
+  pendingDefaultResolution: { current: number };
   setDefaultResolution: (value: string) => void;
   resetting: "game" | "all" | null;
   setResetting: (value: "game" | "all" | null) => void;
@@ -547,6 +629,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const defaultResolutionLabel = translateLabel(
     resolutionOptions.find((option) => option.data === defaultResolution)?.label || defaultResolution,
   );
+  const resolutionChoices = (value: string) => resolutionOptions.some((option) => option.data === value)
+    ? resolutionOptions : [...resolutionOptions, { data: value, label: value }];
   const [customSelected, setCustomSelected] = useState(false);
   const advancedModal = useRef<ReturnType<typeof showArmadaModal> | null>(null);
   const [advancedDraft, setAdvancedDraft] = useState<Record<string, any> | null>(null);
@@ -593,16 +677,27 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const currentSettings = () => game ? tweaksRef.current.games[game.appid] || {} : {};
   useEffect(() => {
-    if (game && initialPolicy && !pendingResolution.current) setResolution(currentSettings().steamResolution ?? initialPolicy.resolution);
+    if (!game || !initialPolicy || initialPolicy.resolution === null || pendingResolution.current || profileTransition.current) return;
+    const settings = currentSettings();
+    if (settings.enabled === false) return;
+    if (onPolicyChange && tweaksRef.current.games[game.appid] && settings.steamResolution !== initialPolicy.resolution) {
+      patchSettings({ steamResolution: initialPolicy.resolution });
+    }
+    setResolution(onPolicyChange ? initialPolicy.resolution : settings.steamResolution ?? initialPolicy.resolution);
   }, [initialPolicy?.resolution, game?.appid]);
   useEffect(() => {
-    if (game && initialPolicy && !pendingTool.current) setCurrentTool(gameCompatSelection(currentSettings(), initialPolicy.state, currentGlobalTool(), initialPolicy.selection));
+    if (game && initialPolicy && !pendingTool.current && !profileTransition.current) {
+      if (onPolicyChange) syncSteamCompat(initialPolicy.state, initialPolicy.selection);
+      else setCurrentTool(gameCompatSelection(currentSettings(), initialPolicy.state, currentGlobalTool(), initialPolicy.selection));
+    }
   }, [initialPolicy?.state, game?.appid]);
   useEffect(() => {
     if (initialPolicy) setPerGameTools(initialPolicy.tools);
   }, [initialPolicy?.tools]);
   useEffect(() => {
-    if (game && currentTool) onPolicyChange?.({ resolution, selection: currentTool, tools: perGameTools });
+    if (game && currentTool && (!initialPolicy || initialPolicy.resolution === resolution || pendingResolution.current)) {
+      onPolicyChange?.({ resolution, selection: currentTool, tools: perGameTools });
+    }
   }, [resolution, currentTool, perGameTools, onPolicyChange, game?.appid]);
   const persistHandledGames = () => persistCompatHandledGames(saveCompatApplied).catch(() => {});
   // null means the pin state could not be established, which callers must not read as "none".
@@ -670,7 +765,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     const appid = game.appid;
     return subscribeCompatState(appid, (state) => {
       if (!pendingTool.current && selectedAppidRef.current === appid) {
-        setCurrentTool(gameCompatSelection(currentSettings(), state, currentGlobalTool()));
+        if (!profileTransition.current) syncSteamCompat(state);
       }
     });
   }, [game?.appid]);
@@ -698,6 +793,18 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     }
     setConfig((current) => current ? { ...current, tweaks: update(current.tweaks) } : current);
   };
+  const syncSteamCompat = (state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string) => {
+    const settings = currentSettings();
+    if (settings.enabled === false) return;
+    const selection = state
+      ? steamCompatSelection(settings, state, currentGlobalTool())
+      : gameCompatSelection(settings, state, currentGlobalTool(), cached);
+    setCurrentTool(selection);
+    if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
+        !(selection === USE_DEFAULT_COMPAT && settings.steamCompatTool === undefined)) {
+      patchSettings({ steamCompatTool: selection });
+    }
+  };
   const persistSettings = async (patch: Record<string, any>) => {
     markConfigFieldChange(setConfig, "tweaks", Object.keys(patch).map((key) => game ? ["games", game.appid, key] : ["global", key]));
     const saved = await saveTweaksNow((current) => patchGameSettings(current, game, patch));
@@ -724,11 +831,11 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       },
       restoreCompat: (state) => specifyCompatTool(appid, state.priority >= 250 ? state.tool : ""),
       writeResolution: (value) => setGameResolution(appid, value),
-      compatSelection: (state) => compatSelection(state, currentGlobalTool()),
+      compatSelection: (state) => steamCompatSelection(settings, state, currentGlobalTool()),
       persist,
     });
   };
-  const setGameProfileEnabled = async (enabled: boolean) => {
+  const setGameProfileEnabled = async (enabled: boolean, preserveSteam = false) => {
     if (!game?.appid || resetting || changingProfile || profileTransition.current) return;
     const appid = game.appid;
     profileTransition.current = true;
@@ -737,7 +844,19 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        await changeNativeGameProfile(appid, enabled, persistSettings);
+        if (preserveSteam) {
+          const [state, nativeResolution] = await Promise.all([
+            resolveCompatState(appid),
+            getGameResolution(appid, true),
+          ]);
+          if (!state) throw new Error("Steam compatibility settings are unavailable");
+          const selection = state.priority >= 250 && state.tool ? state.tool : FOLLOW_STEAM_COMPAT;
+          await persistSettings({ enabled: true, steamCompatTool: selection, steamResolution: nativeResolution });
+          setCurrentTool(selection);
+          setResolution(nativeResolution);
+        } else {
+          await changeNativeGameProfile(appid, enabled, persistSettings);
+        }
         if (!game.nonSteam) {
           markCompatHandled(appid);
           persistHandledGames();
@@ -755,7 +874,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   useEffect(() => {
     if (!createOnOpen || !game?.appid) return;
     onCreateStarted?.();
-    void setGameProfileEnabled(true);
+    void setGameProfileEnabled(true, true);
   }, [createOnOpen, game?.appid]);
   const resetGame = async (appid: string) => {
     if (resetting || changingProfile) return;
@@ -850,6 +969,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const setSteamDefaultResolution = async (value: string) => {
     const revision = ++defaultResolutionRequest.current;
+    pendingDefaultResolution.current++;
     setDefaultResolution(value);
     try {
       await mutateAndSave(async () => {
@@ -864,6 +984,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         setDefaultResolution(getGlobalResolution());
         setResolutionMessage(t("compatibility.setDefaultResolutionError"));
       }
+    } finally {
+      pendingDefaultResolution.current--;
+      if (!pendingDefaultResolution.current) setDefaultResolution(getGlobalResolution());
     }
   };
   const confirmResetGame = () => {
@@ -1179,14 +1302,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         disabled={advancedSaving}
         onChange={(v) => patchAdvanced({ nice: v })}
       />
-      <SliderEdit
-        label={t("compatibility.gamescopeProcessPriority")}
-        description={t("compatibility.processPriorityDescription")}
-        value={advancedValues.gamescopeNice ?? 0}
-        min={-20} max={19} step={1}
-        disabled={advancedSaving}
-        onChange={(v) => patchAdvanced({ gamescopeNice: v })}
-      />
       <SelectEdit
         label={t("compatibility.gamescopeCpuCores")}
         value={gsCoresIsCustom ? "custom" : gsCoresValue}
@@ -1215,6 +1330,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         />
       ) : null}
       {gsCoresError ? <SupportingText className="armada-note-error">{gsCoresError}</SupportingText> : null}
+      <SliderEdit
+        label={t("compatibility.gamescopeProcessPriority")}
+        description={t("compatibility.processPriorityDescription")}
+        value={advancedValues.gamescopeNice ?? 0}
+        min={-20} max={19} step={1}
+        disabled={advancedSaving}
+        onChange={(v) => patchAdvanced({ gamescopeNice: v })}
+      />
       <SelectEdit
         label={t("compatibility.cpuScheduler")}
         value={String(draft.scheduler ?? "")}
@@ -1398,12 +1521,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
                   }}
                 />
               ) : null}
-              <SelectEdit label={t("compatibility.gameResolution")} value={defaultResolution} options={resolutionOptions.map((option) => ({ ...option, label: translateLabel(option.label) }))} onChange={setSteamDefaultResolution} />
+              <SelectEdit label={t("compatibility.gameResolution")} value={defaultResolution} options={resolutionChoices(defaultResolution).map((option) => ({ ...option, label: translateLabel(option.label) }))} onChange={setSteamDefaultResolution} />
             </>
           ) : (
             <>
               <SelectEdit label={t("compatibility.tool")} value={currentTool} options={perGameToolOptions} onChange={onSelectPerGameTool} />
-              <SelectEdit label={t("compatibility.gameResolution")} value={resolution} options={resolutionOptions.map((option) => ({
+              <SelectEdit label={t("compatibility.gameResolution")} value={resolution} options={resolutionChoices(resolution).map((option) => ({
                 ...option,
                 label: option.data === "Default"
                   ? t("gameSettings.inherit", { value: defaultResolutionLabel })

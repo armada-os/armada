@@ -201,3 +201,17 @@ test("late native snapshots cannot resurrect a cleared Proton pin and closed sub
   await Promise.resolve();
   assert.equal(seen.length, count);
 });
+
+test("a newer Steam Proton selection wins before the previous write is observed", async () => {
+  const app = setup();
+  app.game(1, stable, 250);
+  app.lagWrites();
+  await app.api.specifyCompatTool("1", experimental);
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, experimental);
+  await app.api.specifyCompatTool("1", "another-proton");
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, "another-proton");
+  app.publish(1, experimental, 250);
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, "another-proton");
+  app.publish(1, "external-proton", 250);
+  assert.equal((await app.api.resolveCompatState("1"))?.tool, "external-proton");
+});

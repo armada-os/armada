@@ -1,3 +1,5 @@
+import { fanChartLayout } from "./lib/fanChartLayout";
+
 const color = (name: string, fallback: string, native?: string) =>
   `var(--armada-theme-${name}, ${native ? `var(--${native}, ${fallback})` : fallback})`;
 
@@ -37,6 +39,8 @@ export const theme = {
   stickSize: "var(--armada-calibration-stick-size, 8.25em)",
   markerSize: "var(--armada-calibration-marker-size, 1.125em)",
   markerGutter: "var(--armada-calibration-marker-gutter, 1.5em)",
-  graphLabelSize: "var(--armada-graph-label-size, 7px)",
+  dialogMaxHeight: "var(--armada-dialog-max-height, calc(100vh - 7rem))",
+  graphMinHeight: "var(--armada-graph-min-height, 8rem)",
+  graphLabelSize: `var(--armada-graph-label-size, ${fanChartLayout.labelSize}px)`,
   graphWidth: "var(--armada-graph-max-width, 100%)",
 };

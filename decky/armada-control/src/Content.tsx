@@ -9,7 +9,7 @@ import { useTabData } from "./hooks/useTabData";
 import { useLocale } from "./hooks/useLocale";
 import { t } from "./i18n";
 import { tabIcons } from "./icons";
-import { currentGame } from "./lib/games";
+import { runningGame, sameGame, viewedGame } from "./lib/games";
 import { ArmadaStyles } from "./components/ArmadaStyles";
 import { LoadingState } from "./components/LoadingState";
 import { ConfigSection } from "./components/ConfigSection";
@@ -45,13 +45,14 @@ export function Content() {
     const baseline = latestConfig.current;
     const revisions = new Map<keyof Config, number>(initialConfigFields.map((field) => [field, configFieldRevision(setConfig, field)]));
     try {
-      const next = { ...await read(), game: currentGame() };
+      const next = { ...await read(), game: runningGame(), viewedGame: viewedGame() };
       if (!mounted.current || request !== loadRequest.current) return;
       savedTweaksSnapshot.current = JSON.stringify(next.tweaks);
       const reconcile = (current: Config | null): Config => current && baseline ? {
         ...mergeConfigSection(current, baseline, next, initialConfigFields,
           (field) => configFieldRevision(setConfig, field) === revisions.get(field)),
         game: next.game,
+        viewedGame: next.viewedGame,
       } : { ...next, selectedGame: current?.selectedGame, installedGames: current?.installedGames || next.installedGames };
       const recovered = reconcile(latestConfig.current);
       setConfig(reconcile);
@@ -70,29 +71,17 @@ export function Content() {
   }, [load]);
   useEffect(() => {
     if (!config) return;
-    let cancelled = false;
-    const refreshRuntime = async () => {
-      try {
-        const runtimeGame = currentGame();
-        if (cancelled) return;
-        setConfig((current) => {
-          if (!current) return current;
-          const currentApp = current.game?.appid || "";
-          const nextApp = runtimeGame?.appid || "";
-          const currentName = current.game?.name || "";
-          const nextName = runtimeGame?.name || "";
-          if (currentApp === nextApp && currentName === nextName) return current;
-          return { ...current, game: runtimeGame };
-        });
-      } catch (error) {
-      }
+    const refreshRuntime = () => {
+      const game = runningGame();
+      const viewed = viewedGame();
+      setConfig((current) => current && (!sameGame(current.game, game)
+        || !sameGame(current.viewedGame, viewed) || current.viewedGame?.installed !== viewed?.installed)
+        ? { ...current, game, viewedGame: viewed }
+        : current);
     };
     const timer = window.setInterval(refreshRuntime, 2000);
     refreshRuntime();
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    return () => window.clearInterval(timer);
   }, [!!config]);
   const host = useRef<HTMLDivElement>(null);
   const data = useTabData(config, setConfig, tab, host);

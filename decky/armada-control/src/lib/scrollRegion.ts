@@ -29,14 +29,32 @@ export function isEdgeFocusableRegion(container: HTMLElement, region: HTMLElemen
   return false;
 }
 
-export function revealScrollRegion(scroller: HTMLElement, target: HTMLElement, visibleTop: number, edge?: ScrollEdge) {
+function scrollScale(scroller: HTMLElement, height: number) {
+  return (scroller.offsetHeight ? height / scroller.offsetHeight : 1) || 1;
+}
+
+export function scrollAnchorOffset(scroller: HTMLElement, target: Element) {
+  const viewport = scroller.getBoundingClientRect();
+  return (target.getBoundingClientRect().top - viewport.top) / scrollScale(scroller, viewport.height);
+}
+
+export function restoreScrollAnchor(scroller: HTMLElement, target: Element, offset: number) {
+  const viewport = scroller.getBoundingClientRect();
+  const padding = Number.parseFloat(scroller.ownerDocument.defaultView?.getComputedStyle(scroller).scrollPaddingTop || "") || 0;
+  revealScrollRegion(scroller, target, viewport.top + padding * scrollScale(scroller, viewport.height), undefined, offset);
+}
+
+export function revealScrollRegion(scroller: HTMLElement, target: Element, visibleTop: number, edge?: ScrollEdge, anchorOffset?: number) {
   const viewport = scroller.getBoundingClientRect();
   const bounds = target.getBoundingClientRect();
-  const scale = (scroller.offsetHeight ? viewport.height / scroller.offsetHeight : 1) || 1;
+  const scale = scrollScale(scroller, viewport.height);
   const top = Math.max(viewport.top + scroller.clientTop * scale, visibleTop);
   const bottom = viewport.top + (scroller.clientTop + scroller.clientHeight) * scale;
   let offset = scroller.scrollTop;
-  if (bounds.top < top || bounds.height > bottom - top) offset += (bounds.top - top) / scale;
+  if (anchorOffset !== undefined) {
+    const anchorTop = Math.max(top, Math.min(viewport.top + anchorOffset * scale, bottom - bounds.height));
+    offset += (bounds.top - anchorTop) / scale;
+  } else if (bounds.top < top || bounds.height > bottom - top) offset += (bounds.top - top) / scale;
   else if (bounds.bottom > bottom) offset += (bounds.bottom - bottom) / scale;
   // Preserve leading content when the first control still fits at the top.
   if (edge === "start" && bounds.bottom + scroller.scrollTop * scale <= bottom) offset = 0;

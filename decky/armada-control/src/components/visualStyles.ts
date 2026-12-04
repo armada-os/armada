@@ -1,4 +1,7 @@
 import { theme } from "../theme";
+import { squareGridHeightRatio } from "../lib/fanChartLayout";
+
+const graphMaxHeight = `${squareGridHeightRatio * 100}cqi`;
 
 export const visualStyles = `
   .armada-control-dialog .armada-measured-rate { font-size: ${theme.textDisplay}; font-weight: 600; }
@@ -44,8 +47,15 @@ export const visualStyles = `
   .armada-calibration-marker-progress[data-progressing="true"] { transition: stroke-dashoffset ${theme.motionFast} linear; }
   .armada-calibration-marker-check { fill: none; stroke: ${theme.text}; }
   .armada-calibration-instructions { text-align: center; }
-  .armada-fan-graph { width: 100%; max-width: ${theme.graphWidth}; height: auto; margin-inline: auto; display: block; touch-action: none; user-select: none; }
-  .armada-fan-graph text { font-size: ${theme.graphLabelSize}; fill: ${theme.muted}; }
+  .armada-fan-graph {
+    display: block;
+    inline-size: 100%;
+    max-block-size: ${graphMaxHeight};
+    min-block-size: min(${graphMaxHeight}, ${theme.graphMinHeight});
+    font-size: ${theme.graphLabelSize};
+    user-select: none;
+  }
+  .armada-fan-graph text { fill: ${theme.muted}; }
   .armada-fan-graph-surface { fill: ${theme.subtle}; stroke: ${theme.separator}; }
   .armada-fan-graph-grid { stroke: ${theme.grid}; }
   .armada-fan-graph-stop { fill: ${theme.warning}; opacity: .14; }
@@ -55,7 +65,9 @@ export const visualStyles = `
   .armada-fan-graph-marker-halo { fill: ${theme.text}; opacity: .18; }
   .armada-fan-graph-marker { fill: ${theme.text}; stroke: ${theme.surface}; }
   .armada-fan-graph .armada-fan-graph-temperature { fill: ${theme.text}; }
-  .armada-fan-graph-hit-target { fill: transparent; cursor: grab; touch-action: none; }
+  /* Chromium ignores touch-action on inline SVG shapes. */
+  .armada-fan-graph-hit-target { display: block; fill: transparent; cursor: grab; touch-action: none; }
+  .afc-graph-focusable[aria-disabled="true"] .armada-fan-graph-hit-target { pointer-events: none; }
   .armada-fan-graph-point { fill: ${theme.accent}; stroke: ${theme.surface}; }
   .armada-fan-graph-point[data-active="true"] { fill: ${theme.warning}; }
   @media (prefers-reduced-motion: reduce) {

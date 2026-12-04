@@ -34,6 +34,12 @@ function setup() {
     removeEventListener: (name: string, callback: () => void) => listeners.get(name)?.delete(callback),
     setInterval: (callback: () => void) => { timers.set(++timerId, callback); return timerId; },
     clearInterval: (id: number) => timers.delete(id),
+    setTimeout: (callback: () => void) => {
+      const id = ++timerId;
+      timers.set(id, () => { timers.delete(id); callback(); });
+      return id;
+    },
+    clearTimeout: (id: number) => timers.delete(id),
   };
   events.document = events;
   const host = { current: { ownerDocument: { defaultView: events } } };
@@ -54,7 +60,7 @@ function setup() {
       if (id === "../lib/configMutation") return configMutation;
       if (id === "../lib/configSaveQueue") return configSaveQueue;
       if (id === "../lib/steamCompat") return { getProtonTools: backend.getProtonTools };
-      if (id === "../lib/steamSettings") return { getGameResolution: async () => "Default" };
+      if (id === "../lib/steamSettings") return { getGameResolution: async () => "Default", getGlobalResolution: () => "Default" };
       if (id === "./useDebouncedApply") return { waitForPendingApplies: async () => {} };
       if (id.startsWith("./")) return load(id.slice(2));
       throw Error(id);
@@ -75,7 +81,8 @@ function setup() {
     get state() { return state; }, requests, timers, listeners, settle, render,
     open: async () => { config = { tweaks: { global: {}, games: {} }, installedGames: [], rgbSupported: true }; render(); await settle(); },
     select: (tab: string) => { active = tab; render(); },
-    resolve: (name: string, index = 0) => requests.get(name)![index].resolve(seeds[name]),
+    view: (viewedGame: { appid: string; installed: boolean }) => { config = { ...config, viewedGame }; render(); },
+    resolve: (name: string, index = 0, value = seeds[name]) => requests.get(name)![index].resolve(value),
     reject: (name: string) => requests.get(name)![0].reject(new Error("offline")),
     unmount: hooks.unmount,
   };
@@ -106,7 +113,7 @@ test("all tab payloads warm together without waiting for the first Game Settings
   await app.settle();
   app.select("Compatibility");
   assert.equal(app.state.game.loading, false);
-  assert.equal(app.timers.size, 0);
+  assert.equal(app.timers.size, 1);
   app.unmount();
   assert.ok([...app.listeners.values()].every((callbacks) => callbacks.size === 0));
 });
@@ -142,5 +149,29 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   await app.settle();
   assert.equal(app.state.library.error, "");
   assert.equal(app.state.library.value.length, 0);
+  app.unmount();
+});
+
+test("completing an install refreshes the game list in place", async () => {
+  const app = setup();
+  await app.open();
+  const reader = "getStartupInstalledGames";
+  app.resolve(reader);
+  await app.settle();
+  app.view({ appid: "1", installed: false });
+  assert.equal(app.requests.get(reader)!.length, 1);
+  app.view({ appid: "1", installed: true });
+  app.render();
+  assert.equal(app.requests.get(reader)!.length, 2);
+  assert.equal(app.state.library.value.length, 0);
+  app.resolve(reader, 1);
+  await app.settle();
+  assert.equal(app.timers.size, 2);
+  [...app.timers.values()].at(-1)!();
+  assert.equal(app.requests.get(reader)!.length, 3);
+  app.resolve(reader, 2, [{ appid: "1", name: "New title" }]);
+  await app.settle();
+  assert.equal(app.state.library.value[0].appid, "1");
+  assert.equal(app.timers.size, 1);
   app.unmount();
 });
