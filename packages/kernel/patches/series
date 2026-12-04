@@ -137,6 +137,15 @@ v3_20261002_anandu_e_misc_fastrpc_fix_context_leak_and_hang_on_signal_interrupte
 0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch
 0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch
 0537-usb-xhci-pci-renesas-let-the-controller-power-off-in-suspend.patch
+0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch
+0539-scsi-ufs-core-fix-a-deadlock-between-clock-scaling-and-device-commands.patch
+0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch
+0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch
+0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch
+0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch
+0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch
+0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch
+0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch
 0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch
 0567-clk-qcom-gcc-sm8650-let-the-pcie-gdscs-collapse-in-suspend.patch
 0568-arm64-dts-qcom-sm8250-cpu-ddr-votes-active-only.patch
