@@ -8,6 +8,7 @@ Type=dbus
 BusName=org.armada.Power
 NotifyAccess=main
 ExecStart=/usr/libexec/armada/armada-powerd
+ExecStartPost=/usr/bin/bash /usr/libexec/armada/powerd-session-recover
 ExecStopPost=/usr/libexec/armada/armada-powerd --fan-safe
 Restart=always
 RestartSec=1
