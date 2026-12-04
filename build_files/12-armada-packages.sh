@@ -34,6 +34,8 @@ pkgs=(
     # Patched NetworkManager: /etc/NetworkManager/ignore-sleep keeps wifi up across fake-suspend.
     /packages/networkmanager/*.rpm
     /packages/wpa_supplicant/*.rpm
+    # Patched WirePlumber: per-game audio groups get a stereo channel layout.
+    /packages/wireplumber/*.rpm
 
 
     # Boot splash for Armada, runs all the way from initramfs into gamescope
@@ -93,6 +95,9 @@ pkgs=(
     /packages/protontricks/protontricks-[0-9]*.rpm
 )
 
+# Fedora's WirePlumber, before the rebuilt one replaces it.
+wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
 # A stale rebuilt kwin/powerdevil downgrades part of Plasma and KWin fails to start.
@@ -102,3 +107,8 @@ for pkg in kwin powerdevil; do
     [ "$ver" = "$plasma_ver" ] \
         || { echo "ERROR: $pkg $ver does not match Plasma $plasma_ver; rebase packages/$pkg"; exit 1; }
 done
+
+# A stale rebuilt WirePlumber would replace a newer Fedora one.
+wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+[ "$wp_ver" = "${wp_base}.armada" ] \
+    || { echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber"; exit 1; }
