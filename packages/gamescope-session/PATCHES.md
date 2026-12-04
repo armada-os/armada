@@ -37,3 +37,5 @@ to a commit, or `armada` if it is original; a URL source with no `notes` is verb
   source: armada
 - `patches/0012-skip-libdecor-plugins-when-nested.patch`
   source: armada
+- `patches/0013-add-odin-2-portal-v2-display.patch`
+  source: armada

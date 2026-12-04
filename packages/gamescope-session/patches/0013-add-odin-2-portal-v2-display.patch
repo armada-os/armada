@@ -1,0 +1,43 @@
+From 329b94d27e39d591f88e866d73c01f84c3e29338 Mon Sep 17 00:00:00 2001
+From: JPyke3 <github@pyk.ee>
+Date: Sat, 5 Dec 2026 06:49:20 +1000
+Subject: [PATCH] gamescope-session: support the Odin 2 Portal V2 display
+
+The V2 device tree has a distinct model string so OpenABL can select it.
+Keep the Portal's rotation and refresh-rate options for both revisions.
+Allow a panel-specific display ID so the V2 panel does not inherit the
+original panel's HDR profile.
+---
+ usr/share/gamescope-session-plus/device-quirks          | 2 +-
+ usr/share/gamescope-session-plus/gamescope-session-plus | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index 419b659..c02c6b7 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -297,7 +297,7 @@ if [[ ":AYN Odin 2:AYN Odin 2 Mini:" =~ ":$SYS_ID:" ]]; then
+   export STEAM_DISPLAY_REFRESH_LIMITS=60
+ fi
+ 
+-if [[ ":AYN Odin 2 Portal:" =~ ":$SYS_ID:" ]]; then
++if [[ ":AYN Odin 2 Portal:AYN Odin 2 Portal V2 Display:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+   CUSTOM_REFRESH_RATES=60,120
+   OUTPUT_CONNECTOR='*,DSI-1'
+diff --git a/usr/share/gamescope-session-plus/gamescope-session-plus b/usr/share/gamescope-session-plus/gamescope-session-plus
+index 84e7b88..c44b91b 100755
+--- a/usr/share/gamescope-session-plus/gamescope-session-plus
++++ b/usr/share/gamescope-session-plus/gamescope-session-plus
+@@ -271,7 +271,7 @@ if [ -z "$GAMESCOPECMD" ]; then
+ 	fi
+ 
+ 	# The device id lets gamescope match a panel profile for EDID-less internal displays.
+-	export GAMESCOPE_INTERNAL_DEVICE_ID="${ARMADA_DEVICE_ID:-}"
++	export GAMESCOPE_INTERNAL_DEVICE_ID="${ARMADA_GAMESCOPE_DISPLAY_ID:-${ARMADA_DEVICE_ID:-}}"
+ 
+ 	if [ ${ARMADA_HDR_NITS:-0} -ne 0 ]; then
+ 		HDR_OPTIONS="$HDR_OPTIONS --hdr-itm-target-nits $ARMADA_HDR_NITS"
+-- 
+2.56.1
+

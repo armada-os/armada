@@ -14,6 +14,7 @@ case "$model" in
     "AYN Odin 2") profile=ayn-odin-2 ;;
     "AYN Odin 2 Mini") profile=ayn-odin-2-mini ;;
     "AYN Odin 2 Portal") profile=ayn-odin-2-portal ;;
+    "AYN Odin 2 Portal V2 Display") profile=ayn-odin-2-portal-v2-display ;;
     "AYN Thor") profile=ayn-thor ;;
     "AYN Thor Lite") profile=ayn-thor-lite ;;
     "MANGMI Air Y Pro") profile=mangmi-air-y-pro ;;
@@ -136,6 +137,7 @@ vars=(
     ARMADA_SECONDARY_FORCE_LINEAR
     ARMADA_GAMESCOPE_USE_ROTATION_SHADER
     ARMADA_GAMESCOPE_FAKE_OUTPUT_MM
+    ARMADA_GAMESCOPE_DISPLAY_ID
     ARMADA_HDR_NITS
     ARMADA_GAMEPAD_QUIRK
     ARMADA_IP_TARGETS
