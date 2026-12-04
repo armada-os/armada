@@ -1,0 +1,28 @@
+#!/usr/bin/bash
+# armada-powerd (re)started: rebuild steamos-manager's remote relay.
+#
+# steamos-manager relays PerformanceProfile1/GpuPerformanceLevel1/CpuScaling1/
+# LowPowerMode1 from org.armada.Power. When armada-powerd goes away, that relay
+# can deadlock on the stale owner and stop answering the session bus: Steam
+# hides the performance profile dropdown and Switch to Desktop hangs on the
+# switching screen. Restarting the user daemon rebuilds the relay.
+# See https://github.com/armada-os/armada/issues/905
+set -uo pipefail
+
+uid=1000
+bus="/run/user/${uid}/bus"
+
+# Early boot, before the user session exists: nothing to recover yet.
+[[ -S "${bus}" ]] || exit 0
+
+for _ in $(seq 1 20); do
+    if runuser -u armada -- env \
+        XDG_RUNTIME_DIR="/run/user/${uid}" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=${bus}" \
+        systemctl --user try-restart steamos-manager.service >/dev/null 2>&1; then
+        exit 0
+    fi
+    sleep 0.5
+done
+
+exit 0
