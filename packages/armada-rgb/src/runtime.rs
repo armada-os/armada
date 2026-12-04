@@ -166,6 +166,7 @@ mod tests {
             "AYANEO Pocket S2",
             "AYN Odin 2",
             "AYN Odin 2 Portal",
+            "AYN Odin 2 Portal V2 Display",
             "AYN Thor",
             "AYN Thor Lite",
             "AYN Odin 3",
