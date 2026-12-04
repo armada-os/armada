@@ -10,6 +10,7 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Stellar Blade** and other games with the PlayStation PC SDK: crashed about 30 seconds in.
 - **Halo: The Master Chief Collection, Age of Empires: Definitive Edition**: exited at launch after their first-run install.
 - **Ori and the Will of the Wisps**: crashed about 50 seconds after start when the audio period is longer than 10 ms, as with PipeWire's default.
+- **Immortals Fenyx Rising**: froze at the image calibration screen on first start.
 - **Batman: Arkham City GOTY**: hung during install, then crashed at start.
 - **Hades II, Final Fantasy Tactics - The Ivalice Chronicles, The Witcher 3 (DirectX 12)**: refused to start on Adreno 740 and older.
 - **Final Fantasy VII Rebirth**: refused to start.

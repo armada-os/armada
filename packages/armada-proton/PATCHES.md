@@ -16,6 +16,9 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0002-DiskCache-Only-copy-decoded-guest-code-when-storing-a-block.patch`
   source: ours; the same code is in FEX main
   notes: Diablo II: Resurrected hangs on a black screen with a cold code cache without it
+- `patches/FEX/0003-ARM64EC-Pass-stack-arguments-correctly-when-the-caller-leaves-RSP-misaligned.patch`
+  source: ours
+  notes: x64 calls into ARM64EC code with more than four arguments made with RSP misaligned by 8, such as direct syscalls from protected games (Immortals Fenyx Rising)
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
