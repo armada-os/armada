@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sat, 5 Dec 2026 10:27:40 -0300
+Subject: [PATCH 6/6] Count the whole run while Steam's pipelines are replayed
+ first
+
+The replay of Steam's pipelines reported only its own items as the total,
+so a progress display reached 100% after a handful of pipelines and then
+dropped when the DirectX warm started. The finished run already counts
+both, so the replay's progress does too.
+---
+ src/SCSKiller.Core/Warming/Warmer.cs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/SCSKiller.Core/Warming/Warmer.cs b/src/SCSKiller.Core/Warming/Warmer.cs
+index 13601f8..86f5137 100644
+--- a/src/SCSKiller.Core/Warming/Warmer.cs
++++ b/src/SCSKiller.Core/Warming/Warmer.cs
+@@ -386,7 +386,8 @@ sealed class SteamFirstRun : IWarmRun
+             if (options.StartAt < steam)
+             {
+                 if (Directory.Exists(Path.Combine(workDir, FailedDir))) Directory.Delete(Path.Combine(workDir, FailedDir), true);   // an earlier compile's: this one replays them again
+-                try { first = await Phase(start(options with { Vulkan = true, StartAt = 0 }, progress == null ? null : new Relay(p => progress.Report(p with { Note = p.Note ?? Note })))); }
++                var warm = progress == null ? 0 : WarmItems();
++                try { first = await Phase(start(options with { Vulkan = true, StartAt = 0 }, progress == null ? null : new Relay(p => progress.Report(p with { Total = p.Total + warm, Note = p.Note ?? Note })))); }
+                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or Win32Exception)
+                 {
+                     first = new WarmResult(WarmOutcome.Failed, 0, steam, 0, TimeSpan.Zero, 0, Path.Combine(workDir, "stage", "scskiller.log"), e.Message);

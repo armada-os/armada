@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sat, 5 Dec 2026 10:12:39 -0300
+Subject: [PATCH 5/6] Linux: plan from Steam's archives when a game's files
+ can't be read
+
+A game whose shader files SCSKiller can't open, such as a FromSoftware
+title it has no key for, was left out even with Steam's pipeline archives
+for it on disk. Those hold the pipelines DXVK or vkd3d-proton made for
+this GPU, which is enough for a compile, so its files are not indexed.
+The graphics API of such a game isn't known, so DXVK's bucket is taken
+when its files give D3D11 as a possibility.
+
+Steam's ARM64 client keeps the archives of a game installed in another
+library under its own folder, so look there when the library has none.
+---
+ src/SCSKiller.Core/App/ScsKiller.Linux.cs  | 10 +++++++---
+ src/SCSKiller.Core/App/ScsKiller.Vulkan.cs |  6 +++++-
+ src/SCSKiller.Core/App/ScsKiller.cs        |  3 ++-
+ src/SCSKiller.Core/Planning/Planner.cs     |  2 ++
+ 4 files changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Linux.cs b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
+index 2a68a4c..9570304 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Linux.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
+@@ -551,9 +551,13 @@ public sealed partial class ScsKiller
+     {
+         string? name = null;
+         SteamDxEngine(engine, ref name);
+-        if (name == null || SteamCache(g) is not var (dir, root)
+-            || SteamPipelineCache.Choose(SteamPipelineCache.Buckets(dir, Log).Where(b => b.Hash != null), (uint)Vendor.Gpu.Vendor, FossilizeFilter.Read(root), name) is not { } bucket)
+-            return;
++        if (name == null || SteamCache(g) is not var (dir, root)) return;
++        var buckets = SteamPipelineCache.Buckets(dir, Log).Where(b => b.Hash != null).ToList();
++        var filter = FossilizeFilter.Read(root);
++        SteamBucket? Pick(string made) => SteamPipelineCache.Choose(buckets, (uint)Vendor.Gpu.Vendor, filter, made);
++        // game files that can't be read leave the API open: DirectX 11 when Steam has nothing of vkd3d-proton's
++        var either = engine.Unsupported != null && engine.GraphicsApi.StartsWith("D3D11", StringComparison.Ordinal);
++        if ((Pick(name) ?? (either ? Pick("DXVK") : null)) is not { } bucket) return;
+         var list = SteamPipelineCache.Sources(File.Exists(RecordingPath(g.Id)) ? bucket with { Recorded = [] } : bucket, null);
+         if (list.Count > 0) sources = list;
+     }
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
+index a672596..989a25a 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
+@@ -894,6 +894,10 @@ public sealed partial class ScsKiller
+     {
+         var install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(g.InstallDir)) + Path.DirectorySeparatorChar;
+         var at = install.IndexOf(SteamSource.CommonPart, StringComparison.OrdinalIgnoreCase);
+-        return SteamRoot is { } root && SteamSource.AppId(g.Id) is { } app && at >= 0 ? (SteamPipelineCache.Dir(install[..at], app), root) : null;
++        if (SteamRoot is not { } root || SteamSource.AppId(g.Id) is not { } app || at < 0) return null;
++        var dir = SteamPipelineCache.Dir(install[..at], app);
++        // the ARM64 client keeps the archives of a game in another library under its own folder
++        if (!Directory.Exists(dir) && SteamPipelineCache.Dir(root, app) is var own && Directory.Exists(own)) dir = own;
++        return (dir, root);
+     }
+ }
+diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
+index 9c9159f..7b70d88 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.cs
+@@ -6469,7 +6469,8 @@ public sealed partial class ScsKiller : IScsKiller
+     {
+         var stamp = ExeStamp(g);   // before the read: an update while it runs shows as another build
+         ShaderIndex index;
+-        if (VulkanPlan.IsVulkan(engine))   // planned from its recording alone
++        // planned from its recording alone, or from Steam's archives where the game's files can't be read
++        if (VulkanPlan.IsVulkan(engine) || (engine.Unsupported != null || engine.Encrypted) && SteamDx(g, engine) != null)
+         {
+             index = new ShaderIndex(ShaderIndex.EmptyContentHash, [], new Dictionary<string, ShaderInfo>(), []);
+             (rec.IndexContentHash, rec.IndexLegacyHashes, rec.ShaderCount, rec.IndexGameVersion, rec.IndexExeStamp) = (index.ContentHash, null, 0, g.Version, stamp);
+diff --git a/src/SCSKiller.Core/Planning/Planner.cs b/src/SCSKiller.Core/Planning/Planner.cs
+index 60b7d49..907659e 100644
+--- a/src/SCSKiller.Core/Planning/Planner.cs
++++ b/src/SCSKiller.Core/Planning/Planner.cs
+@@ -212,6 +212,8 @@ public sealed class Planner(string? packDir = null, string? sharedPackDir = null
+         if (CarvedReader.RecordedOnly(engine) && !CarvedReader.Recorded11(engine))
+             return !caps.CacheKeyedByExeName ? new(Readiness.Unsupported, "not supported on this GPU yet") : OwnRecording(recording, engine);
+         if (Recorded11(engine, caps)) return OwnRecording(recording, engine);
++        // game files that can't be read still leave Steam's archives to plan from
++        if ((engine.Unsupported != null || engine.Encrypted) && SteamOnly(recording, null) is { } archived) return archived;
+         if (engine.Unsupported != null) return new(Readiness.Unsupported, Dx9For(engine.Unsupported, caps));
+         if (engine.Encrypted) return new(Readiness.Unsupported, "encrypted game files");
+         // GraphicsApi: "D3D12[ (why)]", "D3D11[ (why)]", "Vulkan…", or "D3D11 or D3D12" when the game offers both (UnrealRhi)

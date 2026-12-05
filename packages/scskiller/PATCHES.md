@@ -17,3 +17,9 @@ Patches applied on top of BASE.env's SCSKiller commit, in name order.
 - `patches/0004-Linux-add-steam-step-a-compile-run-as-Steam-s-shader.patch`
   source: armada
   upstream: local
+- `patches/0005-Linux-plan-from-Steam-s-archives-when-a-game-s-files.patch`
+  source: armada
+  upstream: local
+- `patches/0006-Count-the-whole-run-while-Steam-s-pipelines-are-repl.patch`
+  source: armada
+  upstream: local
