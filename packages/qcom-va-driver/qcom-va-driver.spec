@@ -9,6 +9,7 @@ Summary:        VA-API driver for the Qualcomm iris video decoder
 License:        MIT
 URL:            https://github.com/radxa-pkg/qcom-va-driver
 Source0:        %{url}/archive/%{commit}/%{name}-%{commit}.tar.gz
+Patch1:         0001-encoder-stamp-input-buffers-at-the-configured-frame-rate.patch
 
 BuildRequires:  binutils
 BuildRequires:  gcc-c++
@@ -21,7 +22,7 @@ VA-API decode and encode over the iris V4L2 stateful video driver, for the
 host and, through Armada's GL.host extension, for Flatpak apps.
 
 %prep
-%autosetup -n %{name}-%{commit}
+%autosetup -p1 -n %{name}-%{commit}
 
 %build
 # Flatpak runtimes load this binary too: link only libdrm and the C/C++ runtime.
