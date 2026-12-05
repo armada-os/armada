@@ -34,6 +34,14 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
 - `patches/proton/0004-proton-Apply-launcher-game-fixes-first.patch`
   source: armada
+- `patches/proton/0005-Makefile.in-Ship-FFmpeg-with-every-native-decoder.patch`
+  source: armada
+  notes: configure options from Proton-CachyOS
+- `patches/proton/0006-proton-Load-the-bundled-FFmpeg-instead-of-the-Steam-client-s.patch`
+  source: armada
+- `patches/proton/0007-Makefile.in-Build-the-GStreamer-plugins-that-games-media-can-need.patch`
+  source: armada
+  notes: plugin set from Proton-CachyOS, without adaptivedemux2
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`
@@ -70,3 +78,21 @@ Patches apply in path order: directories by name, then files by name.
   now use Wine's UCRT instead
 - `patches/wine/0011-mmdevapi-Retrieve-the-period-from-the-device.patch`
   source: https://gitlab.winehq.org/wine/wine/-/commit/8891603b59c12a61b156e7b36499123dc1ad49ed
+- `patches/wine/0012-winedmo-Keep-the-media-converter-for-streams-without-a-Media-Foundation-decoder.patch`
+  source: armada
+- `patches/wine/0013-winedmo-Reverse-big-endian-PCM-without-a-custom-bitstream-filter.patch`
+  source: armada
+- `patches/wine/0014-winegstreamer-Register-the-audio-converter-only-when-PROTON_AUDIO_CONVERT-is-1.patch`
+  source: armada
+- `patches/wine/0015-mfreadwrite-Derive-decoded-audio-block-alignment-and-byte-rate-from-the-output-format.patch`
+  source: https://github.com/CachyOS/wine-cachyos/commit/bc609553f21e5a0be066da4d653190bac286361b.patch
+- `patches/wine/0016-winegstreamer-wma_decoder-Implement-GetInputCurrentType.patch`
+  source: https://gitlab.winehq.org/wine/wine/-/commit/855d0d0d540cc5ac53b0a4b5d9ab6e05686c8f6f.patch
+- `patches/wine/0017-winegstreamer-wma_decoder-Implement-GetOutputCurrentType.patch`
+  source: https://gitlab.winehq.org/wine/wine/-/commit/809b858575f0f1e68502f13d49ae08f73238f75d.patch
+- `patches/wine/0018-HACK-winegstreamer-Do-not-use-an-opengl-context-in-new-wow64-mode.patch`
+  source: https://github.com/CachyOS/wine-cachyos/commit/0f1a1f69dfcc1cf718238dac672a62f200d0abf6.patch
+  notes: debug FIXME traces dropped
+- `patches/wine/0019-winegstreamer-Prefer-buffer-PTS-for-reordered-video-output.patch`
+  source: https://github.com/CachyOS/wine-cachyos/commit/11712fc1ed65c7a35f81e84a50804f602d186bc7.patch
+  notes: hunk context rebased onto Valve's tree
