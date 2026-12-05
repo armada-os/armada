@@ -49,7 +49,8 @@ copies, so each tracks its own Mesa.
 - `patches/0020-tu-emulate-mesh-shaders.patch`
   source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch
   affects: A7xx and A8xx
-  notes: rebased onto the Mesa main pin
+  notes: rebased onto the Mesa main pin; the mesh and task dispatches write `SP_CS_WGE_CNTL`
+  themselves, as `tu_dispatch()` does since it left the compute program state
 - `patches/0021-ir3-support-half-wave-subgroups.patch`
   source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0002-tu-ir3-Support-a-required-subgroup-size-of-half-a-wa.patch
   affects: A722, A740, A750, A830 (not A650)
