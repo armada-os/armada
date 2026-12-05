@@ -66,3 +66,18 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: https://github.com/Droid-Deck/Drivers/blob/b3b8cd7880b7bfa7ac79b8e2a92bca6999088491/patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch
   affects: A8xx
   notes: header and description added
+- `patches/0021-tu-enable-ssbo-emulation-for-memories-in-orbit-and-uncharted-4.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/a58e5881f5c5320da2f6efe32f2e139c1fa41e88.patch
+  affects: A7xx (Turnip, MIO: Memories in Orbit and Uncharted 4 only)
+- `patches/0022-driconf-allow-ranges-to-match-a-single-value.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/9bcbe5975033a663e05a019f4b827e683b884b42.patch
+  affects: all GPUs (driconf version ranges)
+- `patches/0023-driconf-support-application-versions-attribute-on-engine.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/d964945505d692d98b9508590cc2c04c6066829a.patch
+  affects: all GPUs (driconf engine rules); 0024 needs it
+- `patches/0024-tu-apply-tu-enable-ssbo-emulation-workaround-to-all-ue5-games.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/a799b0baca93870e722b12391a0c273d77023bf3.patch
+  affects: A7xx (Turnip, D3D12 games vkd3d-proton reports as Unreal Engine 5 or Unreal Engine of unknown version)
+- `patches/0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/39ab13b6159fea9831c1b7521f3ac72c3ce4e5e0.patch
+  affects: all GPUs (Turnip, D3D12 games through vkd3d-proton)
