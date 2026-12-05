@@ -1,7 +1,7 @@
 import { clone } from "./util";
 import type { Tweaks } from "../types";
 
-const keys = ["nice", "gamescopeCores", "gamescopeNice", "scheduler", "thunks", "cores", "wineTopology"];
+const keys = ["nice", "gamescopeCores", "gamescopeNice", "scheduler", "thunks", "cores", "wineTopology", "precompileShaders"];
 
 export function advancedSettings(settings: Record<string, any>, defaults: boolean): Record<string, any> {
   const names = defaults ? [...keys, "gamescopeVulkanRealtime"] : keys;
@@ -12,6 +12,13 @@ export function advancedChanges(initial: Record<string, any>, draft: Record<stri
   return Object.fromEntries([...new Set([...Object.keys(initial), ...Object.keys(draft)])]
     .filter((key) => JSON.stringify(initial[key]) !== JSON.stringify(draft[key]))
     .map((key) => [key, draft[key]]));
+}
+
+// Games are queued for the compile only while Steam starts.
+export function enablesPrecompile(current: Tweaks, next: Tweaks, game: { appid: string } | null): boolean {
+  const enabled = (tweaks: Tweaks) =>
+    !!{ ...tweaks.global, ...(game ? tweaks.games[game.appid] : {}) }.precompileShaders;
+  return !enabled(current) && enabled(next);
 }
 
 export function patchGameSettings(tweaks: Tweaks, game: { appid: string; name: string } | null, patch: Record<string, any>): Tweaks {

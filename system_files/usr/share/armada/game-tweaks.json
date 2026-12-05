@@ -7,6 +7,7 @@
     "gamescopeVulkanRealtime": true,
     "hdr": "game",
     "nice": 0,
+    "precompileShaders": false,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,

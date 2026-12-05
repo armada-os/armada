@@ -29,7 +29,7 @@ import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
 import { markConfigFieldChange } from "../lib/configMutation";
-import { advancedChanges, advancedSettings, patchGameSettings } from "../lib/advancedSettings";
+import { advancedChanges, advancedSettings, enablesPrecompile, patchGameSettings } from "../lib/advancedSettings";
 import {
   FOLLOW_STEAM_COMPAT,
   USE_DEFAULT_COMPAT,
@@ -1353,6 +1353,16 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
         />
       ) : null}
+      <ToggleRow
+        label={t("compatibility.precompileShaders")}
+        description={t("compatibility.precompileShadersDescription")}
+        value={!!advancedValues.precompileShaders}
+        disabled={advancedSaving}
+        onChange={(enabled) => patchAdvanced({ precompileShaders: enabled })}
+      />
+      {advancedValues.precompileShaders && config.shaderPrecachingDisabled ? (
+        <SupportingText className="armada-note-error">{t("compatibility.shaderPrecachingOff")}</SupportingText>
+      ) : null}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");
@@ -1411,7 +1421,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         }
         const next = patchGameSettings(current, game, patch);
         restartRequired = editingDefault
-          && !!current.global.gamescopeVulkanRealtime !== !!next.global.gamescopeVulkanRealtime;
+          && !!current.global.gamescopeVulkanRealtime !== !!next.global.gamescopeVulkanRealtime
+          || enablesPrecompile(current, next, game);
         return next;
       });
       markConfigFieldChange(setConfig, "tweaks", Object.keys(advancedPatch).map((key) => game ? ["games", game.appid, key] : ["global", key]));

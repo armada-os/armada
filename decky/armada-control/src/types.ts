@@ -58,6 +58,7 @@ export interface GameTweak {
   steamResolution?: string;
   hdr?: "game" | "auto" | "off";
   turnipDriver?: string;
+  precompileShaders?: boolean;
   thunks?: Record<string, boolean>;
   [key: string]: any;
 }
@@ -173,6 +174,7 @@ export interface InitialConfig {
   installedGames: InstalledGame[];
   fexProfiles: Record<string, FexProfile>;
   turnipDrivers?: TurnipDriver[];
+  shaderPrecachingDisabled?: boolean;
   envPresets: EnvPreset[];
   perf?: PerfInfo;
   cpuDeviceClass: string;

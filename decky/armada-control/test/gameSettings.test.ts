@@ -474,6 +474,38 @@ test("Advanced Restore clears only its own overrides after Save and preserves in
   assert.equal(app.modalOpen(), false);
 });
 
+test("shader precompile inherits the global toggle, and turning it on offers a Game Mode restart", async () => {
+  const app = setup({ shaderPrecachingDisabled: true });
+  const open = () => {
+    app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+    app.render();
+  };
+  const toggle = () => app.modalControl("ToggleRow", "compatibility.precompileShaders");
+  const confirms = () => app.modals.filter((modal) => modal.type === "ArmadaConfirmModal").length;
+  open();
+  assert.equal(toggle().props.value, false);
+  toggle().props.onChange(true);
+  app.render();
+  assert.ok(app.modalElements().some((node) => node.props.children === "compatibility.shaderPrecachingOff"));
+  app.modalControl("DialogButton", "common.saveChanges").props.onClick();
+  await app.settle();
+  assert.equal(app.config.tweaks.games["1"].precompileShaders, true);
+  assert.equal(confirms(), 1);
+  app.unmount();
+
+  const inherited = setup({ tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, precompileShaders: true }, games: { "1": { enabled: true } } } });
+  inherited.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  inherited.render();
+  assert.equal(inherited.modalControl("ToggleRow", "compatibility.precompileShaders").props.value, true);
+  inherited.modalControl("ToggleRow", "compatibility.precompileShaders").props.onChange(false);
+  inherited.render();
+  inherited.modalControl("DialogButton", "common.saveChanges").props.onClick();
+  await inherited.settle();
+  assert.equal(inherited.config.tweaks.games["1"].precompileShaders, false);
+  assert.equal(inherited.modals.filter((modal) => modal.type === "ArmadaConfirmModal").length, 0);
+  inherited.unmount();
+});
+
 test("failed Advanced saves retain the draft and retries merge current state without duplicate saves", async () => {
   const app = setup();
   app.respondAdvanced(async () => { throw new Error("write failed"); });

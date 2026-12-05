@@ -86,6 +86,14 @@ def compat_mapped_appids(tool_name):
     return appids
 
 
+def shader_precaching_disabled():
+    try:
+        text = CONFIG_VDF.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(line.split('"')[1::2] == ["DisableShaderCache", "1"] for line in text.splitlines())
+
+
 def installed_games():
     steamapps_dirs = {STEAM_APPS_DIR}
     for library_file in (STEAM_APPS_DIR / "libraryfolders.vdf", STEAM_ROOT / "config/libraryfolders.vdf"):
