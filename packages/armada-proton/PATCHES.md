@@ -22,6 +22,9 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0004-Windows-Raise-the-divide-error-on-DIV-and-IDIV-with-a-zero-divisor.patch`
   source: based on the reference patch in https://github.com/FEX-Emu/FEX/issues/6097, reworked (register allocation and flag handling, config option, guest address built only on the fault path)
   notes: programs that catch the divide-by-zero exception, such as Enigma Protector (Breath of Fire IV); FEX_RAISEDIVIDEERRORS=0 turns it off
+- `patches/FEX/0005-Windows-Keep-Wine-s-processor-count.patch`
+  source: armada; partly reverts FEX eb7a9f23, keeping its CPUID HTT bit
+  notes: Divinity: Original Sin Enhanced Edition crashed at start when games are limited to some of the CPUs, as Armada Control's Cores setting does
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
@@ -99,3 +102,6 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0019-winegstreamer-Prefer-buffer-PTS-for-reordered-video-output.patch`
   source: https://github.com/CachyOS/wine-cachyos/commit/11712fc1ed65c7a35f81e84a50804f602d186bc7.patch
   notes: hunk context rebased onto Valve's tree
+- `patches/wine/0020-Revert-ntdll-HACK-Allocate-64-bit-thread-stack-at-a-bit-higher-addresses.patch`
+  source: armada; reverts Valve's wine commit afecae015a1835953502309b3800ec9e23e04e2f, which Valve marks "to be reconsidered on the next rebase"
+  notes: Immortals Fenyx Rising stopped at start with it; the game Valve made it for (CW bug 21305) is not known
