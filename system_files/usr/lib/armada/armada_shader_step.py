@@ -1,7 +1,6 @@
 import hashlib
 import json
 import pathlib
-import time
 
 import armada_game_tweaks
 
@@ -11,7 +10,6 @@ OS_RELEASE = pathlib.Path("/usr/lib/os-release")
 SYSTEM_TURNIP = pathlib.Path("/usr/lib64/libvulkan_freedreno.so")
 USER_TURNIP_PREFIX = "user:"
 DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
-SHARED_RECHECK_SECONDS = 7 * 86400
 
 
 def enabled_settings(tweaks, appid):
@@ -58,10 +56,8 @@ def signature(settings, appid, libraries, home):
         name = driver[len(USER_TURNIP_PREFIX):]
         library = pathlib.Path(home) / ".local/share/armada/turnip" / name / SYSTEM_TURNIP.name
     env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
-    # Newly shared recordings cannot be seen from here, so every game is rechecked periodically.
-    period = int(time.time() // SHARED_RECHECK_SECONDS)
     parts = [_text(OS_RELEASE), driver, _identity(library), [env.get(key) for key in DRIVER_ENV],
-             buildid(libraries, appid), _steam_inputs(libraries, appid), period]
+             buildid(libraries, appid), _steam_inputs(libraries, appid)]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

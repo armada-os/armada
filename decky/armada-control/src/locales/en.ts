@@ -166,7 +166,7 @@ export const en = {
   "compatibility.customCores": "Custom cores",
   "compatibility.vulkanRealtimeQueue": "Vulkan Realtime Queue",
   "compatibility.precompileShaders": "Precompile shaders before launch",
-  "compatibility.precompileShadersDescription": "Compiles the game's shaders during Steam's shader processing step, when first needed and again after updates. May download shared shader lists from SCSKiller. Needs Shader Pre-Caching enabled in Steam.",
+  "compatibility.precompileShadersDescription": "Compiles the game's shaders during Steam's shader processing step, when first needed and again after updates. Needs Shader Pre-Caching enabled in Steam.",
   "compatibility.shaderPrecachingOff": "Shader Pre-Caching is turned off in Steam, so nothing will be precompiled.",
   "compatibility.cpuScheduler": "CPU Scheduler",
   "compatibility.reapplyRunningGame": "Re-apply to Running Game",
