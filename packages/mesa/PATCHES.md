@@ -81,3 +81,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch`
   source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/39ab13b6159fea9831c1b7521f3ac72c3ce4e5e0.patch
   affects: all GPUs (Turnip, D3D12 games through vkd3d-proton)
+- `patches/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
+  source: armada
+  affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
