@@ -23,3 +23,9 @@ Patches applied on top of BASE.env's SCSKiller commit, in name order.
 - `patches/0006-Count-the-whole-run-while-Steam-s-pipelines-are-repl.patch`
   source: armada
   upstream: local
+- `patches/0007-steam-step-use-the-shared-downloads-and-rebuild-outd.patch`
+  source: armada
+  upstream: local
+- `patches/0008-FromSoft-read-Sekiro-s-shaders.patch`
+  source: armada
+  upstream: local

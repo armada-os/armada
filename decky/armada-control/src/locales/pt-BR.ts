@@ -168,7 +168,7 @@ export const ptBR = {
   "compatibility.customCores": "Núcleos personalizados",
   "compatibility.vulkanRealtimeQueue": "Fila em tempo real do Vulkan",
   "compatibility.precompileShaders": "Pré-compilar shaders antes de iniciar",
-  "compatibility.precompileShadersDescription": "Compila os shaders do jogo na etapa de processamento de shaders da Steam, quando necessário pela primeira vez e novamente após atualizações. Requer o pré-armazenamento de shaders ativado na Steam.",
+  "compatibility.precompileShadersDescription": "Compila os shaders do jogo na etapa de processamento de shaders da Steam, quando necessário pela primeira vez e novamente após atualizações. Pode baixar listas de shaders compartilhadas do SCSKiller. Requer o pré-armazenamento de shaders ativado na Steam.",
   "compatibility.shaderPrecachingOff": "O pré-armazenamento de shaders está desativado na Steam, portanto nada será pré-compilado.",
   "compatibility.cpuScheduler": "Escalonador de CPU",
   "compatibility.reapplyRunningGame": "Reaplicar ao jogo em execução",

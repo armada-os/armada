@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sat, 5 Dec 2026 12:04:02 -0300
+Subject: [PATCH] steam-step: use the shared downloads and rebuild outdated
+ plans
+
+The Steam step ran without any download, so recordings and middleware
+packs that every install may fetch never reached the compile. It now
+syncs them first, within 30 seconds. Nothing is uploaded, and the
+community database still needs a signed-in supporter account.
+
+A compiled game also stayed current when newer downloads, shared packs
+or Steam archives arrived, and the step now compiles what they add. A
+game whose prefix moved to another Proton is replayed, since another
+DXVK or vkd3d-proton translates the same shaders differently.
+---
+ src/SCSKiller.Cli/Program.cs             | 11 ++++++++---
+ src/SCSKiller.Core/App/AppStore.cs       |  1 +
+ src/SCSKiller.Core/App/ScsKiller.Apis.cs |  2 +-
+ src/SCSKiller.Core/App/ScsKiller.cs      | 23 ++++++++++++++++++++++-
+ 4 files changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
+index 194e75b..a168d15 100644
+--- a/src/SCSKiller.Cli/Program.cs
++++ b/src/SCSKiller.Cli/Program.cs
+@@ -52,7 +52,7 @@ const string Usage = """
+       shader-cleanup keep|allow                   keep Windows' automatic disk cleanup from clearing compiled shaders, or allow it again (admin)
+       steam-place <game> [--remove]               Linux: put the game's compiled cache in Steam's cache folder for it
+                                                   once, or take it out, and show what each file holds
+-      steam-step <game id>                        Linux: compile as Steam's shader processing step, with no network use.
++      steam-step <game id>                        Linux: compile as Steam's shader processing step, with the shared downloads.
+                                                   Exit code 0 compiled, 1 failed, 2 already compiled, 3 can't compile
+       fetch-codecs <dir>                          packaging: the pinned Oodle/zlib DLLs in <dir>, downloaded if missing
+       --version                                   the CLI's version
+@@ -157,6 +157,8 @@ static async Task<ScsKiller> Open(bool rescan = false, string? game = null, bool
+     k.AwaitWelcome();
+     var account = new Account(AppStore.DefaultDir);
+     k.DbEntitled = () => account.SignedIn;   // entitlements are never read here: signed in counts as entitled
++    if (SteamStep.Active)
++        k.Community = new Community(AppStore.DefaultDir, account.GetDbTokenAsync) { TokenWith = account.GetTokenAsync };
+     await (rescan ? k.RescanAsync(CancellationToken.None) : k.ScanAsync(CancellationToken.None));
+     return k;
+ }
+@@ -778,17 +780,20 @@ async Task<int> RunSteamStep()
+     if (args.Length < 2) return Fail("steam-step <game id>");
+     SteamStep.Begin();
+     var k = await Open(game: args[1]);
++    k.StartCommunitySync();
++    await Task.WhenAny(k.CommunitySync, Task.Delay(TimeSpan.FromSeconds(30)));
+     if (k.Games.FirstOrDefault(s => s.Game.Id.Equals(args[1], StringComparison.OrdinalIgnoreCase)) is not { } g)
+     {
+         Console.WriteLine("steam-step cannot: not a listed game");
+         return Cannot;
+     }
+-    if (g.Status == GameStatus.Warmed)
++    var outdated = g.Status == GameStatus.Warmed && k.PlanOutdated(g.Game.Id);
++    if (g.Status == GameStatus.Warmed && !outdated)
+     {
+         Console.WriteLine("steam-step current");
+         return Current;
+     }
+-    if (g.Status is not (GameStatus.Ready or GameStatus.Stale) || g.CompileUnreached)
++    if (!outdated && g.Status is not (GameStatus.Ready or GameStatus.Stale) || g.CompileUnreached)
+     {
+         Console.WriteLine($"steam-step cannot: {g.StatusReason}");
+         return Cannot;
+diff --git a/src/SCSKiller.Core/App/AppStore.cs b/src/SCSKiller.Core/App/AppStore.cs
+index 3e23018..a0edf63 100644
+--- a/src/SCSKiller.Core/App/AppStore.cs
++++ b/src/SCSKiller.Core/App/AppStore.cs
+@@ -118,6 +118,7 @@ public sealed class GameRecord
+     public string? KnownKeysDriver { get; set; }             // ScsKiller.DriverId: another driver's are dropped at its first compile, which tries them again
+     public string? WarmedIndexHash { get; set; }
+     public string? WarmedExeStamp { get; set; }             // exe size + write time at the warm: a game patch changes it
++    public string? WarmedProton { get; set; }               // the Proton build that last ran the prefix at the warm (Linux); null = unknown
+     public string? WarmedGameVersion { get; set; }          // Game.Version (store build id) at the warm; preferred over the exe stamp
+     public string? WarmedLayer { get; set; }                // the ReShade layer the warm ran through (ReShadeInstall.Fingerprint); null = none
+     public string? WarmedIndexStamp { get; set; }           // IEngineReader.IndexStamp when the warm's index was taken; null = ""
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Apis.cs b/src/SCSKiller.Core/App/ScsKiller.Apis.cs
+index e54f9fc..0e47e6e 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Apis.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Apis.cs
+@@ -21,7 +21,7 @@ public sealed partial class ScsKiller
+         nameof(GameRecord.D3DSCacheStamp), nameof(GameRecord.D3DSCacheStampAt), nameof(GameRecord.D3DSCacheStampFolder), nameof(GameRecord.D3DSCacheLaunch),
+         nameof(GameRecord.D3DSCacheLaunchAt), nameof(GameRecord.D3DSCacheFoldKeys), nameof(GameRecord.HitCheck), nameof(GameRecord.HitCheckAt),
+         nameof(GameRecord.HitCheckRun),
+-        nameof(GameRecord.WarmedDriverVersion), nameof(GameRecord.WarmedDriverId), nameof(GameRecord.WarmedAt), nameof(GameRecord.LastWarmTime),
++        nameof(GameRecord.WarmedDriverVersion), nameof(GameRecord.WarmedDriverId), nameof(GameRecord.WarmedProton), nameof(GameRecord.WarmedAt), nameof(GameRecord.LastWarmTime),
+         nameof(GameRecord.LastCacheGrowthBytes), nameof(GameRecord.OldPlansKept), nameof(GameRecord.LastWarmFailed), nameof(GameRecord.LastWarmSkipped), nameof(GameRecord.LastWarmNeedsRecording),
+         nameof(GameRecord.LastWarmCrashed), nameof(GameRecord.LastWarmCrashedBefore), nameof(GameRecord.LastWarmDriverSkipped), nameof(GameRecord.LastWarmKnown), nameof(GameRecord.LastWarmUnbuilt), nameof(GameRecord.LastWarmInvalid),
+         nameof(GameRecord.LastWarmUnsupported), nameof(GameRecord.LastWarmTried), nameof(GameRecord.LastWarmFailedBy), nameof(GameRecord.WarmedRoomLeft), nameof(GameRecord.WarmedIndexHash), nameof(GameRecord.WarmedExeStamp),
+diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
+index 7b70d88..1ac57f3 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.cs
+@@ -3233,6 +3233,7 @@ public sealed partial class ScsKiller : IScsKiller
+             ? $"the game runs as {runs}, the warm filled the cache of {warmed} (the driver keys it on the exe name's exact case)"
+         : !Reread(r, e) && IndexStamp(g, e) is var stamp && stamp != (r.WarmedIndexStamp ?? "")
+             ? (stamp + r.WarmedIndexStamp).Contains(CarvedReader.LumaTag, StringComparison.Ordinal) ? LumaChangedReason : IndexChangedReason
++        : ProtonChanged(g, r) is { } proton ? proton
+         : g.Version != null && r.WarmedGameVersion != null ? (g.Version != r.WarmedGameVersion ? $"game updated since the warm (build {r.WarmedGameVersion} -> {g.Version})" : IndexChanged(r, e))
+         : r.WarmedExeStamp != ExeStamp(g) ? "game updated since the warm"   // no store version (older state, other stores): the exe
+         : IndexChanged(r, e);
+@@ -5512,7 +5513,7 @@ public sealed partial class ScsKiller : IScsKiller
+     /// included) and every use of one asks this first.</summary>
+     /// <param name="free">the downloads any install gets without "db" (the official recordings for everyone, the packs): the
+     /// setting isn't the user's to turn off while not entitled, and a game's On adds nothing to it then</param>
+-    bool SharedHashesOn(string gameId, bool free = false) => !SteamStep.Active && SharedChoice(gameId) switch
++    bool SharedHashesOn(string gameId, bool free = false) => SharedChoice(gameId) switch
+     {
+         false => false,
+         true when DbEntitled() => true,
+@@ -12801,6 +12802,7 @@ public sealed partial class ScsKiller : IScsKiller
+                             warmKeys = warmKeys.Concat(WarmInputs.Of(WarmInputs.Recorded.Read(notRecordings, elsewhere, OwnDriver == GpuVendor.Nvidia), null, [], elsewhere).Select(WarmInputs.Token));
+                         rec.WarmKeysFile = KeyFiles.Write(Store.GameDir(id), "warm", warmKeys.Distinct());
+                         (rec.WarmedIndexHash, rec.WarmedExeStamp, rec.WarmedGameVersion, rec.WarmedIndexStamp) = (indexed!, ExeStamp(game), game.Version, indexStamp);
++                        rec.WarmedProton = ProtonOf(game);
+                         (rec.CompileFailedBuild, rec.CompileFailedWhy, rec.WarmedD3DSCache, rec.WarmedD3DSCacheBytes, rec.D3DSCacheDamaged, completed) = (null, null, WindowsKeepsD3DSCache, null, false, true);   // the bytes once the dbs are folded
+                         (rec.ResumeAt, rec.ResumeItems, rec.ResumeSeconds, rec.ResumeFailed, rec.ResumeSkipEnd, rec.ResumeSkipWidth, rec.ResumeUnnamed) = (0, 0, 0, 0, 0, 0, false);
+                         (rec.WarmedCareful, rec.FirstLaunch) = (carefulPasses > 0, null);   // judged again by the next launch
+@@ -14272,6 +14274,14 @@ public sealed partial class ScsKiller : IScsKiller
+     internal const long GiveUpSkip = 1000;
+ 
+     /// <param name="maxOnce">the compile is a <see cref="CompileMax"/>: the plan must be a Maximum one</param>
++    /// <summary>A compiled game's next compile would plan something newer: downloads, shared packs or Steam's archives.</summary>
++    public bool PlanOutdated(string gameId)
++    {
++        var s = Find(gameId);
++        var r = Store.LoadGame(gameId);
++        return PlanIsStale(s.Game, r, s.Engine) || ((_planner as Planner)?.PackFingerprint(s.Game) ?? "") != (r.PlanMiddleware ?? "");
++    }
++
+     bool PlanIsStale(Game g, GameRecord r, EngineInfo? e, bool maxOnce = false) => PlanIsStale(g.Id, r, e, maxOnce) || r.PlanSteam != SteamDownloads(g, e) || r.PlanPsoCache != PsoCacheInUse(g, e);
+ 
+     /// <summary>The plan has none of the game's items (middleware pipelines and their variants alone don't warm the game) and
+@@ -14511,6 +14521,17 @@ public sealed partial class ScsKiller : IScsKiller
+     /// <summary>Sets <paramref name="linux"/> to the system a report about <paramref name="game"/> names on Linux.</summary>
+     partial void LinuxOf(Game game, ref LinuxSystem? linux);
+ 
++    string? ProtonOf(Game game)
++    {
++        LinuxSystem? linux = null;
++        LinuxOf(game, ref linux);
++        return linux?.Proton;
++    }
++
++    // another Proton can bring another DXVK or vkd3d-proton, which translates the same shaders differently
++    string? ProtonChanged(Game g, GameRecord r) => r.WarmedProton is { } was && ProtonOf(g) is { } now && now != was
++        ? $"the game's Proton changed since the warm ({was} -> {now})" : null;
++
+     public bool LinuxReportsRefused => Sharing?.RefusesLinux == true;
+ 
+     readonly Lock problemsGate = new();
+-- 
+2.52.0.windows.1
+

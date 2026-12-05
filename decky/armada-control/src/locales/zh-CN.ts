@@ -168,7 +168,7 @@ export const zhCN = {
   "compatibility.customCores": "自定义核心",
   "compatibility.vulkanRealtimeQueue": "Vulkan 实时队列",
   "compatibility.precompileShaders": "启动前预编译着色器",
-  "compatibility.precompileShadersDescription": "在 Steam 的着色器处理步骤中编译游戏着色器：首次需要时以及更新之后。需要在 Steam 中启用着色器预缓存。",
+  "compatibility.precompileShadersDescription": "在 Steam 的着色器处理步骤中编译游戏着色器：首次需要时以及更新之后。可能会从 SCSKiller 下载共享的着色器列表。需要在 Steam 中启用着色器预缓存。",
   "compatibility.shaderPrecachingOff": "Steam 中的着色器预缓存已关闭，因此不会进行预编译。",
   "compatibility.cpuScheduler": "CPU 调度器",
   "compatibility.reapplyRunningGame": "重新应用到正在运行的游戏",
