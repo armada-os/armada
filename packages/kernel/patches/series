@@ -185,6 +185,11 @@ v9_20260801_sachin_garg_media_iris_cache_work_mode_in_iris_set_stage.patch
 1087-media-iris-release-gen1-input-internal-buffers-when-stopping-before-decode.patch
 1088-media-iris-defer-gen1-capture-setup-until-the-sequence-is-known.patch
 1089-media-iris-never-return-a-gen1-decoded-frame-stamped-zero.patch
+1037a-media-qcom-iris-Add-request-key-frame-support-for-encoder.patch
+1038-media-iris-allow-larger-capture-buffer-pools-on-HFI-gen2.patch
+1039-media-iris-add-deblocking-filter-controls-for-HFI-gen2.patch
+1040-media-iris-preserve-timestamps-on-error-buffers.patch
+1041-media-iris-recycle-decoder-buffers-for-non-display-pictures.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
