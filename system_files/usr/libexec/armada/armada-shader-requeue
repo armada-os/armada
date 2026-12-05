@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+# Steam runs its shader step only for apps in its processing queue, so a game
+# that needs compiling is put back there. Must run before Steam starts: Steam
+# rewrites config.vdf from memory.
+import os
+import pathlib
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
+import armada_game_tweaks
+import armada_shader_step
+
+
+PROC = pathlib.Path(os.environ.get("ARMADA_PROC", "/proc"))
+QUEUE = re.compile(rb'("ProcessingQueue"[ \t]+")([^"\n]*)"')
+DISABLED = re.compile(rb'"DisableShaderCache"[ \t]+"1"')
+
+
+def steam_running():
+    for entry in PROC.glob("[0-9]*/comm"):
+        try:
+            if entry.read_bytes().strip() == b"steam":
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def stale_apps(steam_root, home):
+    tweaks = armada_game_tweaks.load()
+    libraries = armada_shader_step.libraries(steam_root)
+    installed = {
+        manifest.stem.split("_", 1)[1]
+        for library in libraries
+        for manifest in (library / "steamapps").glob("appmanifest_*.acf")
+    }
+    stale = []
+    for appid in sorted(installed):
+        settings = armada_shader_step.enabled_settings(tweaks, appid)
+        if settings is None or not appid.isdigit():
+            continue
+        wanted = armada_shader_step.signature(
+            settings, armada_shader_step.buildid(libraries, appid), home)
+        if armada_shader_step.read_stamp(home, appid) != wanted:
+            stale.append(appid)
+    return stale
+
+
+def requeue(config, appids):
+    text = config.read_bytes()
+    if DISABLED.search(text):
+        return []
+    match = QUEUE.search(text)
+    if not match:
+        return []
+    queue = [app for app in match.group(2).decode("ascii").split(";") if app]
+    added = [app for app in appids if app not in queue]
+    if not added:
+        return []
+    value = "".join(f"{app};" for app in added + queue).encode("ascii")
+    temporary = config.with_name(config.name + ".armada-new")
+    temporary.write_bytes(text[:match.start(2)] + value + text[match.end(2):])
+    shutil.copystat(config, temporary)
+    os.utime(temporary)
+    os.replace(temporary, config)
+    return added
+
+
+def main():
+    home = os.path.expanduser("~")
+    steam_root = pathlib.Path(
+        sys.argv[1] if len(sys.argv) > 1 else os.path.join(home, ".local/share/Steam"))
+    if steam_running():
+        return
+    apps = stale_apps(steam_root, home)
+    if apps and (added := requeue(steam_root / "config/config.vdf", apps)):
+        print(f"armada-shader-requeue: queued {' '.join(added)}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

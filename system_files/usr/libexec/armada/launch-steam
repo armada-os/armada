@@ -21,6 +21,13 @@ if [[ ! -x "${steam_arm}" ]]; then
     exit 127
 fi
 
+shader_wrapper="${ARMADA_FOSSILIZE_WRAPPER:-/usr/libexec/armada/armada-fossilize-wrapper}"
+shader_requeue="${ARMADA_SHADER_REQUEUE:-/usr/libexec/armada/armada-shader-requeue}"
+if [[ -x "${shader_wrapper}" ]]; then
+    export FOSSILIZE_REPLAY_WRAPPER="${shader_wrapper}"
+    "${shader_requeue}" "${steam_root}" || true
+fi
+
 steam_ld_path="${steam_arm_dir}"
 if [[ -d "${steam_shim_dir}" ]]; then
     steam_ld_path="${steam_ld_path}:${steam_shim_dir}"
