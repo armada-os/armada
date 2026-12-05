@@ -33,6 +33,7 @@
 0518-ROCKNIX-odin3-panel-frame-length-calibration.patch
 0518a-drm-panel-icna35xx-serialise-live-frame-length-writes.patch
 0518b-drm-panel-icna35xx-calibrate-the-ICNA3512-frame-length.patch
+0518c-drm-panel-icna35xx-add-ayaneo-pocket-evo-and-ds-rates.patch
 0062-gpu-drm-panel-add-wt0630-panel.patch
 0063-gpu-drm-panel-add-wt0600-1k-panel.patch
 0104-drm-panel-Add-Retroid-Pocket-6-panel.patch
