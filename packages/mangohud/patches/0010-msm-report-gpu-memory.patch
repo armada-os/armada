@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Armada <armada@thucommix.dev>
+Date: Tue, 17 Nov 2026 00:00:00 +0100
+Subject: [PATCH] msm: report GPU memory usage
+
+msm shares the system RAM with the CPU, so drm-memory-vram never exists
+and the VRAM row always read 0.0. Since Linux 6.5 the DRM fdinfo
+interface exposes drm-resident-memory, so use that for the VRAM row on
+msm_dpu. The value is per-client (the focused game), which is the only
+GPU-memory counter the driver exposes.
+---
+ src/gpu_fdinfo.cpp | 6 ++++++
+ src/gpu_fdinfo.h   | 4 +++-
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/gpu_fdinfo.cpp b/src/gpu_fdinfo.cpp
+index 53cab4f..786f288 100644
+--- a/src/gpu_fdinfo.cpp
++++ b/src/gpu_fdinfo.cpp
+@@ -772,6 +772,12 @@ void GPU_fdinfo::main_thread()
+         metrics.load = get_gpu_load();
+         metrics.proc_vram_used = get_memory_used();
+ 
++        // msm does not expose a system-wide VRAM counter because the GPU
++        // shares the system RAM. Report the client's allocated GPU memory
++        // instead of always showing 0.
++        if (module == "msm_dpu")
++            metrics.sys_vram_used = metrics.proc_vram_used;
++
+         metrics.powerUsage = get_power_usage();
+         metrics.powerLimit = static_cast<float>(hwmon_sensors["power_limit"].val) / 1'000'000;
+ 
+diff --git a/src/gpu_fdinfo.h b/src/gpu_fdinfo.h
+index a5b1d9e..16bcb03 100644
+--- a/src/gpu_fdinfo.h
++++ b/src/gpu_fdinfo.h
+@@ -145,8 +145,10 @@ public:
+             drm_engine_type = "drm-engine-gfx";
+             drm_memory_type = "drm-memory-vram";
+         } else if (module == "msm_dpu") {
+-            // msm driver does not report vram usage
+             drm_engine_type = "drm-engine-gpu";
++            // msm is unified memory: there is no system-wide VRAM counter,
++            // but newer kernels report the client's resident GPU memory.
++            drm_memory_type = "drm-resident-memory";
+             init_kgsl();
+         } else if (module == "msm_drm") {
+             init_kgsl();

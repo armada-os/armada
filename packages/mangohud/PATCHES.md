@@ -22,3 +22,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0009-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch`
   source: https://github.com/flightlessmango/MangoHud/commit/2c1dc5283c045e9a7e424dc913fbafcdcc7e3be1
+- `patches/0010-msm-report-gpu-memory.patch`
+  source: armada
+  notes: The msm memory-type part is adapted from
+  https://github.com/flightlessmango/MangoHud/pull/2073. Armada uses the
+  process GPU memory for the VRAM row, since msm has no system-wide VRAM
+  counter.
