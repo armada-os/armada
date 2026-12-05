@@ -41,8 +41,7 @@ def stale_apps(steam_root, home):
         settings = armada_shader_step.enabled_settings(tweaks, appid)
         if settings is None or not appid.isdigit():
             continue
-        wanted = armada_shader_step.signature(
-            settings, armada_shader_step.buildid(libraries, appid), home)
+        wanted = armada_shader_step.signature(settings, appid, libraries, home)
         if armada_shader_step.read_stamp(home, appid) != wanted:
             stale.append(appid)
     return stale

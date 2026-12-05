@@ -1,6 +1,7 @@
 import hashlib
 import json
 import pathlib
+import time
 
 import armada_game_tweaks
 
@@ -10,6 +11,7 @@ OS_RELEASE = pathlib.Path("/usr/lib/os-release")
 SYSTEM_TURNIP = pathlib.Path("/usr/lib64/libvulkan_freedreno.so")
 USER_TURNIP_PREFIX = "user:"
 DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+SHARED_RECHECK_SECONDS = 7 * 86400
 
 
 def enabled_settings(tweaks, appid):
@@ -29,19 +31,37 @@ def _identity(path):
     return [status.st_size, int(status.st_mtime)]
 
 
-def signature(settings, buildid, home):
-    """Changes when a compile for the game would no longer match what it runs on."""
+def _text(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _steam_inputs(libraries, appid):
+    """Valve's pipeline downloads, and the Proton that last ran the prefix."""
+    found = []
+    for library in libraries:
+        apps = library / "steamapps"
+        archives = apps / "shadercache" / str(appid) / "fozpipelinesv6"
+        for path in sorted(archives.rglob("steam_pipeline_cache.foz")):
+            found.append([str(path), _identity(path)])
+        found.append(_text(apps / "compatdata" / str(appid) / "config_info"))
+    return found
+
+
+def signature(settings, appid, libraries, home):
+    """Changes when a game is due for another look by the compiler."""
     driver = settings.get("turnipDriver")
     library = SYSTEM_TURNIP
     if isinstance(driver, str) and driver.startswith(USER_TURNIP_PREFIX):
         name = driver[len(USER_TURNIP_PREFIX):]
         library = pathlib.Path(home) / ".local/share/armada/turnip" / name / SYSTEM_TURNIP.name
     env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
-    try:
-        release = OS_RELEASE.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        release = ""
-    parts = [release, driver, _identity(library), [env.get(key) for key in DRIVER_ENV], buildid]
+    # Newly shared recordings cannot be seen from here, so every game is rechecked periodically.
+    period = int(time.time() // SHARED_RECHECK_SECONDS)
+    parts = [_text(OS_RELEASE), driver, _identity(library), [env.get(key) for key in DRIVER_ENV],
+             buildid(libraries, appid), _steam_inputs(libraries, appid), period]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

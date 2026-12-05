@@ -219,8 +219,7 @@ def precompile():
 
     steam_root = os.environ.get("STEAM_ROOT") or os.path.join(home, ".local/share/Steam")
     signature = armada_shader_step.signature(
-        settings,
-        armada_shader_step.buildid(armada_shader_step.libraries(steam_root), appid), home)
+        settings, appid, armada_shader_step.libraries(steam_root), home)
 
     stopping = []
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

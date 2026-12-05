@@ -200,16 +200,24 @@ class RequeueTest(Fixture):
         self.enable(False)
         self.assertIn('"ProcessingQueue"\t\t"1;"', self.requeue())
 
-    def test_a_current_stamp_is_not_queued_until_the_game_updates(self):
+    def test_a_current_stamp_is_not_queued_until_its_inputs_change(self):
         sys.path.insert(0, str(LIB))
         import armada_shader_step
         settings = {"precompileShaders": True}
-        armada_shader_step.write_stamp(
-            self.home, APPID, armada_shader_step.signature(settings, "7", str(self.home)))
-        self.configure()
-        self.assertIn('"ProcessingQueue"\t\t"1;"', self.requeue())
-        (self.steam / "steamapps" / f"appmanifest_{APPID}.acf").write_text('\t"buildid"\t\t"8"\n')
-        self.assertIn(f'"{APPID};1;"', self.requeue())
+        apps = self.steam / "steamapps"
+        download = apps / "shadercache" / APPID / "fozpipelinesv6/steam_pipeline_cache.foz"
+        prefix = apps / "compatdata" / APPID / "config_info"
+        manifest = apps / f"appmanifest_{APPID}.acf"
+        for path, content in ((download, "pipelines"), (prefix, "proton-11"),
+                              (manifest, '\t"buildid"\t\t"8"\n')):
+            armada_shader_step.write_stamp(
+                self.home, APPID, armada_shader_step.signature(
+                    settings, APPID, [self.steam], str(self.home)))
+            self.configure()
+            self.assertIn('"ProcessingQueue"\t\t"1;"', self.requeue(), path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            self.assertIn(f'"{APPID};1;"', self.requeue(), path)
 
     def test_never_edits_while_steam_runs(self):
         self.configure()
