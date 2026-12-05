@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sat, 5 Dec 2026 09:54:37 -0300
+Subject: [PATCH 4/4] Linux: add steam-step, a compile run as Steam's shader
+ processing step
+
+Armada runs a compile from FOSSILIZE_REPLAY_WRAPPER, inside Steam's
+"Processing Vulkan shaders" step. The command compiles one game only when
+it is new or stale, prints done/total lines for the wrapper to report,
+and tells compiled, current and cannot-compile apart by exit code.
+
+In that step the Mesa cache is the one Steam passes in, which for a game
+on another library is not in that library's shadercache, and the replay
+being waited for is the step itself. No community database is used, so
+nothing is downloaded during a launch.
+---
+ src/SCSKiller.Cli/Program.cs               | 59 ++++++++++++++++++++++
+ src/SCSKiller.Core/App/LaunchArgs.cs       |  5 +-
+ src/SCSKiller.Core/App/ScsKiller.Vulkan.cs |  2 +-
+ src/SCSKiller.Core/App/ScsKiller.cs        |  2 +-
+ src/SCSKiller.Core/App/SteamStep.cs        | 21 ++++++++
+ src/SCSKiller.Core/Vendors/MesaLinux.cs    | 10 ++--
+ 6 files changed, 92 insertions(+), 7 deletions(-)
+ create mode 100644 src/SCSKiller.Core/App/SteamStep.cs
+
+diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
+index e8ea3a0..194e75b 100644
+--- a/src/SCSKiller.Cli/Program.cs
++++ b/src/SCSKiller.Cli/Program.cs
+@@ -52,6 +52,8 @@ const string Usage = """
+       shader-cleanup keep|allow                   keep Windows' automatic disk cleanup from clearing compiled shaders, or allow it again (admin)
+       steam-place <game> [--remove]               Linux: put the game's compiled cache in Steam's cache folder for it
+                                                   once, or take it out, and show what each file holds
++      steam-step <game id>                        Linux: compile as Steam's shader processing step, with no network use.
++                                                  Exit code 0 compiled, 1 failed, 2 already compiled, 3 can't compile
+       fetch-codecs <dir>                          packaging: the pinned Oodle/zlib DLLs in <dir>, downloaded if missing
+       --version                                   the CLI's version
+     <game> is an id (steam:2909400) or a case-insensitive part of the name.
+@@ -107,6 +109,7 @@ try
+         CliCommands.ShaderCleanup => Stray(2, "shader-cleanup keep|allow") ?? ShaderCleanup(),
+         CliCommands.ProtonEnv => await ProtonEnv(),
+         CliCommands.SteamPlace => await SteamPlace(),
++        CliCommands.SteamStepRun => Stray(2, "steam-step <game id>") ?? await RunSteamStep(),
+         CliCommands.NvidiaSnapshot => Stray(1, "nvidia-snapshot") ?? NvidiaSnapshot(),
+         CliCommands.NvidiaAutoShader => Stray(2, "nvidia-auto-shader off|low|medium|high") ?? NvidiaAutoShader(),
+         CliCommands.FetchCodecs => FetchCodecs(args.ElementAtOrDefault(1) ?? throw new ArgumentException("usage: scskiller fetch-codecs <dir>")),
+@@ -769,6 +772,62 @@ async Task<int> ProtonEnv()
+     return 0;
+ }
+ 
++async Task<int> RunSteamStep()
++{
++    const int Compiled = 0, Failed = 1, Current = 2, Cannot = 3;
++    if (args.Length < 2) return Fail("steam-step <game id>");
++    SteamStep.Begin();
++    var k = await Open(game: args[1]);
++    if (k.Games.FirstOrDefault(s => s.Game.Id.Equals(args[1], StringComparison.OrdinalIgnoreCase)) is not { } g)
++    {
++        Console.WriteLine("steam-step cannot: not a listed game");
++        return Cannot;
++    }
++    if (g.Status == GameStatus.Warmed)
++    {
++        Console.WriteLine("steam-step current");
++        return Current;
++    }
++    if (g.Status is not (GameStatus.Ready or GameStatus.Stale) || g.CompileUnreached)
++    {
++        Console.WriteLine($"steam-step cannot: {g.StatusReason}");
++        return Cannot;
++    }
++    var id = g.Game.Id;
++    string? error = null;
++    QueueStage? stage = null;
++    var gate = new object();
++    k.QueueChanged += q =>
++    {
++        lock (gate)
++        {
++            if (q.GameId != id) return;
++            error = q.Error ?? error;
++            if (stage != q.Stage) Console.WriteLine($"steam-step stage {stage = q.Stage}");
++            if (q is { Stage: QueueStage.Warming, Progress: { Total: > 0 } p }) Console.WriteLine($"steam-step progress {p.Done} {p.Total}");
++        }
++    };
++    var run = new QueueRun(k);
++    Console.CancelKeyPress += (_, e) =>
++    {
++        e.Cancel = true;
++        run.Stop();
++    };
++    if (OperatingSystem.IsLinux()) StopOnSignals(run.Stop);
++    Console.WriteLine("steam-step compile");
++    run.Start([id], false);
++    await k.WhenQueueIdle();
++    if (!run.Done)
++    {
++        Console.WriteLine($"steam-step failed: {error ?? "stopped"}");
++        return Failed;
++    }
++    if (OperatingSystem.IsLinux())
++        try { Console.WriteLine($"steam-step placed: {k.SteamPlaceNow(id, false).Status}"); }
++        catch (InvalidOperationException e) { Console.WriteLine($"steam-step not placed: {e.Message}"); }
++    return Compiled;
++}
++
+ async Task<int> SteamPlace()
+ {
+     if (args.Length < 2) return Fail("steam-place <game> [--remove]");
+diff --git a/src/SCSKiller.Core/App/LaunchArgs.cs b/src/SCSKiller.Core/App/LaunchArgs.cs
+index 11fc775..bce3ab0 100644
+--- a/src/SCSKiller.Core/App/LaunchArgs.cs
++++ b/src/SCSKiller.Core/App/LaunchArgs.cs
+@@ -9,10 +9,11 @@ public static class CliCommands
+         Queue = "queue", BeforeAfter = "before-after", RewarmStale = "rewarm-stale", Cache = "cache", Record = "record", Shared = "shared",
+         Index = "index", Rehydrate = "rehydrate", Reference = "reference", Key = "key", Task = "task", ShaderCleanup = "shader-cleanup",
+         ProtonEnv = "proton-env", SteamPlace = "steam-place", NvidiaSnapshot = "nvidia-snapshot", NvidiaAutoShader = "nvidia-auto-shader",
+-        FetchCodecs = "fetch-codecs";
++        FetchCodecs = "fetch-codecs",
++        SteamStepRun = "steam-step";
+ 
+     public static readonly string[] All = [Help, Version, Scan, Status, Add, Exe, Compile, Queue, BeforeAfter, RewarmStale, Cache, Record, Shared,
+-        Index, Rehydrate, Reference, Key, Task, ShaderCleanup, ProtonEnv, SteamPlace, NvidiaSnapshot, NvidiaAutoShader, FetchCodecs];
++        Index, Rehydrate, Reference, Key, Task, ShaderCleanup, ProtonEnv, SteamPlace, NvidiaSnapshot, NvidiaAutoShader, FetchCodecs, SteamStepRun];
+ }
+ 
+ /// <summary>A launch of the app (SCSKiller.exe, the AppImage) whose first argument asks for the version or the usage, names a CLI
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
+index 08fe4ee..a672596 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
+@@ -291,7 +291,7 @@ public sealed partial class ScsKiller
+     /// Steam's Linux replayer is fossilize_replay. Our own replayer runs under the game's exe name, or natively on Linux as
+     /// fossilize-replay.
+     /// ponytail: any game's replay holds every Vulkan warm; the replayer's command line names the app id if that's too broad.</summary>
+-    bool SteamReplaying() => Processes(true).Any(p => Path.GetFileName(p.Exe) is var n
++    bool SteamReplaying() => !SteamStep.Active && Processes(true).Any(p => Path.GetFileName(p.Exe) is var n
+         && (n.Equals("fossilize-replay64.exe", StringComparison.OrdinalIgnoreCase) || n.Equals("fossilize-replay.exe", StringComparison.OrdinalIgnoreCase)
+             || n == "fossilize_replay"));
+ 
+diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
+index a096270..9c9159f 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.cs
+@@ -5512,7 +5512,7 @@ public sealed partial class ScsKiller : IScsKiller
+     /// included) and every use of one asks this first.</summary>
+     /// <param name="free">the downloads any install gets without "db" (the official recordings for everyone, the packs): the
+     /// setting isn't the user's to turn off while not entitled, and a game's On adds nothing to it then</param>
+-    bool SharedHashesOn(string gameId, bool free = false) => SharedChoice(gameId) switch
++    bool SharedHashesOn(string gameId, bool free = false) => !SteamStep.Active && SharedChoice(gameId) switch
+     {
+         false => false,
+         true when DbEntitled() => true,
+diff --git a/src/SCSKiller.Core/App/SteamStep.cs b/src/SCSKiller.Core/App/SteamStep.cs
+new file mode 100644
+index 0000000..0b53a31
+--- /dev/null
++++ b/src/SCSKiller.Core/App/SteamStep.cs
+@@ -0,0 +1,21 @@
++namespace SCSKiller.Core.App;
++
++/// <summary>A compile run as Steam's own shader processing step, through FOSSILIZE_REPLAY_WRAPPER.</summary>
++public static class SteamStep
++{
++    public static bool Active { get; private set; }
++
++    /// <summary>The Mesa cache Steam gave the step. The game gets the same one, which for a game of another library can be
++    /// outside that library's shadercache.</summary>
++    public static string? MesaDir { get; private set; }
++
++    public static string? ReadOnlyDbs { get; private set; }
++
++    public static void Begin()
++    {
++        Active = true;
++        MesaDir = Environment.GetEnvironmentVariable("MESA_SHADER_CACHE_DIR") is { Length: > 0 } d && Path.IsPathFullyQualified(d)
++            ? Path.TrimEndingDirectorySeparator(d) : null;
++        ReadOnlyDbs = Environment.GetEnvironmentVariable("MESA_DISK_CACHE_READ_ONLY_FOZ_DBS") is { Length: > 0 } r ? r : null;
++    }
++}
+diff --git a/src/SCSKiller.Core/Vendors/MesaLinux.cs b/src/SCSKiller.Core/Vendors/MesaLinux.cs
+index ceba9cb..73439a8 100644
+--- a/src/SCSKiller.Core/Vendors/MesaLinux.cs
++++ b/src/SCSKiller.Core/Vendors/MesaLinux.cs
+@@ -53,9 +53,13 @@ public static class MesaLinux
+     /// shadercache of its library's steamapps folder <paramref name="steamApps"/>, in Mesa's single-file (Fossilize) form.
+     /// Steam's own pre-cache writes there with them, and a game Steam launches under Proton gets the same (measured). Steam's
+     /// read-only caches are read, not compiled again: Mesa skips one whose files aren't there.</summary>
+-    public static List<(string Name, string Value)> SteamCache(string steamApps, uint appId) =>
+-        [("MESA_SHADER_CACHE_DIR", Path.Combine(steamApps, "shadercache", appId.ToString(CultureInfo.InvariantCulture))), ("MESA_DISK_CACHE_SINGLE_FILE", "1"),
+-            ("MESA_DISK_CACHE_READ_ONLY_FOZ_DBS", "steam_cache,steam_precompiled")];
++    public static List<(string Name, string Value)> SteamCache(string steamApps, uint appId)
++    {
++        var id = appId.ToString(CultureInfo.InvariantCulture);
++        var given = App.SteamStep.MesaDir is { } d && Path.GetFileName(d) == id ? d : null;
++        return [("MESA_SHADER_CACHE_DIR", given ?? Path.Combine(steamApps, "shadercache", id)), ("MESA_DISK_CACHE_SINGLE_FILE", "1"),
++            ("MESA_DISK_CACHE_READ_ONLY_FOZ_DBS", given != null && App.SteamStep.ReadOnlyDbs is { } dbs ? dbs : "steam_cache,steam_precompiled")];
++    }
+ 
+     /// <summary>A file of Steam's own in a game's Mesa folder: its pre-cache's read-only databases, steam_cache, steam_precompiled
+     /// and steam_precompiled_&lt;hash&gt; (measured), which Steam replaces and rotates.</summary>

@@ -125,8 +125,10 @@ jobs:
           set -euo pipefail
           source packages/toolchain.env
           source packages/mesa-x86/BASE.env
+          source packages/scskiller/BASE.env
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
+          echo "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" >> "${GITHUB_ENV}"
 
       - name: Locate buildah cache mounts
         id: cachedir
@@ -156,6 +158,7 @@ jobs:
             --cache-from "${UPSTREAM_CACHE}/${PACKAGE}" \
             --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
             --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
+            --build-arg "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" \
             -t "localhost/armada/pkg/${PACKAGE}:${HASH}" \
             packages/
 

@@ -62,6 +62,7 @@ package name:
     set -euo pipefail
     source packages/toolchain.env
     source packages/mesa-x86/BASE.env
+    source packages/scskiller/BASE.env
     [ -d "packages/{{ name }}" ] || { echo "unknown package: {{ name }}" >&2; exit 1; }
     [ ! -f "packages/{{ name }}/RELEASE.env" ] || { echo "{{ name }} is a Store release, not an image package: run packages/build-local.sh {{ name }}" >&2; exit 1; }
     hash="$(packages/package-hash.sh {{ name }})"
@@ -84,6 +85,7 @@ package name:
         "${limits[@]}" \
         --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
         --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
+        --build-arg "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" \
         -t "localhost/armada/pkg/{{ name }}:${hash}" \
         packages/
     echo "==> localhost/armada/pkg/{{ name }}:${hash}"

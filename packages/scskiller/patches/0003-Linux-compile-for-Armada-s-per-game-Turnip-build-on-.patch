@@ -1,0 +1,393 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 10:44:06 -0800
+Subject: [PATCH 3/4] Linux: compile for Armada's per-game Turnip build on
+ arm64
+
+Armada's launch wrapper picks a Turnip build per game from its game
+tweaks. Mesa keys its cache on the driver build, so a compile on the
+system's Turnip fills entries such a game never reads.
+
+- ArmadaLaunch reads the wrapper's tweaks as Armada does and adds the
+  game's VK_DRIVER_FILES to its own variables.
+- The loader skips manifests that aren't there (Armada lists the FEX
+  guest's x86 ones on the host): on arm64 they no longer leave the
+  game's driver unknown.
+- A game whose own driver files load a Turnip build of their own is
+  compiled and recorded for that build (path, size, time and a hash of
+  the library), so a new build of it makes the game's compile stale.
+
+arm64 only; x86-64 and Windows are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+---
+ src/SCSKiller.Core/App/ScsKiller.Linux.cs     |  48 ++++++
+ src/SCSKiller.Core/App/ScsKiller.cs           |  23 ++-
+ .../Games/ArmadaLaunch.Linux.cs               | 147 ++++++++++++++++++
+ src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs |  47 +++++-
+ 4 files changed, 257 insertions(+), 8 deletions(-)
+ create mode 100644 src/SCSKiller.Core/Games/ArmadaLaunch.Linux.cs
+
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Linux.cs b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
+index a974156..2a68a4c 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Linux.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
+@@ -33,6 +33,54 @@ public sealed partial class ScsKiller
+         return k;
+     }
+ 
++    /// <summary>On arm64 under Mesa's Turnip, a game whose own driver files pick a Turnip build of their own (Armada's
++    /// per-game pick, or VK_DRIVER_FILES in its launch options; <see cref="LaunchGpu.TurnipLibrary"/>) is compiled for that
++    /// build, not the one SCSKiller's Vulkan lists: its DriverId gains the build's file (path, size, time and a hash of its
++    /// content: Mesa keys its cache on the library's build id, else on that file's time, none of Armada's builds has an
++    /// id, and an image-based system such as Armada gives every file under /usr the same time, 1970), and its version
++    /// reads "Turnip &lt;build&gt;". So a new build of the game's own driver makes its compile stale, and one of the system's
++    /// alone doesn't. Read again at most every 10 s; a file's hash once per path, size and time.</summary>
++    partial void GameDriver(Game g, ref GpuSnapshot s)
++    {
++        if (s.Id == null || s.Id.Contains(TurnipTag, StringComparison.Ordinal)
++            || System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.Arm64
++            || Vendor is not MesaLinuxBackend { Driver: MesaLinux.Turnip } || TurnipBuild(g) is not { } build) return;
++        s = s with { Id = s.Id + TurnipTag + build.Identity, Gpu = s.Gpu with { DriverVersion = $"Turnip {build.Name}" } };
++    }
++
++    const string TurnipTag = "|turnip:";
++    readonly Dictionary<string, (long At, (string Identity, string Name)? Build)> _turnipBuilds = [];
++    readonly Dictionary<string, string> _turnipHashes = [];   // "path|size|time" -> its content's SHA-256, the first 16 hex digits
++
++    (string Identity, string Name)? TurnipBuild(Game g)
++    {
++        var now = Environment.TickCount64;
++        lock (_turnipBuilds)
++            if (_turnipBuilds.TryGetValue(g.Id, out var c) && now - c.At < 10_000) return c.Build;
++        (string, string)? build = null;
++        try
++        {
++            if (LaunchGpu.TurnipLibrary(LaunchGpu.Of(g, (_warmer as Warmer)?.SteamRoot ?? SteamSource.Root())) is { } library && new FileInfo(library) is { Exists: true } f)
++            {
++                var dir = Path.GetDirectoryName(library)!;
++                // Armada's system builds sit in <name>/aarch64/, its users' in <name>/
++                var name = Path.GetFileName(dir) is "aarch64" or "lib" or "lib64" ? Path.GetFileName(Path.GetDirectoryName(dir)!) : Path.GetFileName(dir);
++                var file = $"{library}|{f.Length}|{f.LastWriteTimeUtc.Ticks}";
++                string? hash;
++                lock (_turnipHashes) _turnipHashes.TryGetValue(file, out hash);
++                if (hash == null)
++                {
++                    using (var stream = File.OpenRead(library)) hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream))[..16];
++                    lock (_turnipHashes) _turnipHashes[file] = hash;
++                }
++                build = ($"{file}|{hash}", name);
++            }
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
++        lock (_turnipBuilds) _turnipBuilds[g.Id] = (now, build);
++        return build;
++    }
++
+     partial void WineBuiltinFirst(Game g, ref IReadOnlySet<string>? dlls) =>
+         dlls = SteamLaunchOptions.BuiltinFirst(SCSKiller.Core.Unreal.UnrealRhi.LaunchOptions(g, (_warmer as Warmer)?.SteamRoot ?? SteamSource.Root()));
+ 
+diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
+index 569ca9b..a096270 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.cs
+@@ -892,7 +892,7 @@ public sealed partial class ScsKiller : IScsKiller
+             {
+                 var rec = Store.LoadGame(g.Id);
+                 states.Add(listed with { Playing = IsPlaying(g.Id), NewShadersOverride = rec.NewShaders, RtSkipped = !RayTracing(rec), RayTracingOverride = rec.RayTracing, TraversalOverride = rec.Traversal, LeftOutOfAddAll = rec.LeftOutOfAddAll, SharedHashes = SharedHashesOn(g.Id, free: true), SharedChoice = SharedChoice(rec), CacheCapGB = rec.CacheCapGB, PlanCacheCapGB = rec.PlanCacheCapGB, ExeChosen = rec.ChosenExe != null });
+-                driverStale.Add(rec.WarmedAt != null && !CurrentDriver(gpu, rec.WarmedDriverId, rec.WarmedDriverVersion));
++                driverStale.Add(rec.WarmedAt != null && !CurrentDriver(Of(g, gpu), rec.WarmedDriverId, rec.WarmedDriverVersion));
+             }
+             else
+             {
+@@ -1548,7 +1548,7 @@ public sealed partial class ScsKiller : IScsKiller
+     {
+         var rec = Store.LoadGame(g.Id);
+         HoldTakenFolder(g, rec);
+-        var gpuNow = Snapshot();
++        var gpuNow = Of(g, Snapshot());
+         var exeDir = Path.GetDirectoryName(g.ExePath)!;
+         // an earlier build's mark with no recorder folder named (MigrateInis): the game's exe folder's
+         if (rec.IniIsUsers && (rec.RecorderExe ?? rec.RecorderMoveFrom ?? rec.OfflineSession?.Exe) == null && Directory.Exists(exeDir))
+@@ -3220,7 +3220,7 @@ public sealed partial class ScsKiller : IScsKiller
+     /// Shaders that read otherwise only because the engine reader changed since the warm (<see cref="Reread"/>) are the
+     /// planner's change, not the game's.</summary>
+     string? WarmChanged(Game g, GameRecord r, EngineInfo? e, GpuSnapshot? snapshot = null) =>
+-        (snapshot ?? Snapshot()) is var gpu && !CurrentDriver(gpu, r.WarmedDriverId, r.WarmedDriverVersion) ? $"driver changed: {r.WarmedDriverVersion} -> {gpu.Gpu.DriverVersion}"
++        Of(g, snapshot ?? Snapshot()) is var gpu && !CurrentDriver(gpu, r.WarmedDriverId, r.WarmedDriverVersion) ? $"driver changed: {r.WarmedDriverVersion} -> {gpu.Gpu.DriverVersion}"
+         : TrimmedReason(g.Id, r) is { } trimmed ? trimmed
+         : Misses(r, snapshot ?? Snapshot()) ? MissesGameReason
+         : r.AgsMissed && r.WarmedAgsApp != null ? AgsMissedReason(r)
+@@ -3672,7 +3672,7 @@ public sealed partial class ScsKiller : IScsKiller
+         // a key miss only from a launch after this warm (NVIDIA's D3D12 one is a launch's already): the keys held before judged the warm before
+         r.MissedTwice && (KeysMissed(r, gpu) && (r.KeysMissedAt >= r.WarmedAt || D3D12Kept(r) != null) || PartsMissed(r, gpu)) && !(engine is { } v && VulkanPlan.IsVulkan(v) && AmdVkFile(r) != null)   // the next AMD Vulkan warm names the game's file
+         && !(Vendor.Caps.PackageKeyed && g.Store == Core.Store.Xbox && !(engine is { } e && VulkanPlan.IsVulkan(e)))
+-        && (r.WarmedDriverId != null || r.WarmedDriverVersion != null) && CurrentDriver(gpu, r.WarmedDriverId, r.WarmedDriverVersion) && AgsFor(g, r, recover: true)?.App == r.WarmedAgsApp
++        && (r.WarmedDriverId != null || r.WarmedDriverVersion != null) && CurrentDriver(Of(g, gpu), r.WarmedDriverId, r.WarmedDriverVersion) && AgsFor(g, r, recover: true)?.App == r.WarmedAgsApp
+         && WarmExeName(g, r) == (r.WarmedExeName ?? Path.GetFileName(g.ExePath)) && !AgsProbePending(g, r);
+ 
+     /// <summary>A warm under an AGS app name whose game's own keys aren't known, and the game's first launch after it still
+@@ -7344,6 +7344,17 @@ public sealed partial class ScsKiller : IScsKiller
+     /// where the game's GPU takes another backend or is a software renderer.</summary>
+     partial void GameGpu(Game g, ref GpuInfo? gpu, ref IReadOnlyList<(string Name, string Value)>? env);
+ 
++    /// <summary>The GPU snapshot as <paramref name="g"/>'s compiles are judged and recorded on it: the driver the game itself
++    /// runs on where that isn't the one SCSKiller's own Vulkan lists (Linux on arm64: a game's own Turnip build, Armada's
++    /// per-game pick). Unchanged everywhere else, and when it already is the game's.</summary>
++    partial void GameDriver(Game g, ref GpuSnapshot s);
++
++    GpuSnapshot Of(Game g, GpuSnapshot s)
++    {
++        GameDriver(g, ref s);
++        return s;
++    }
++
+     /// <summary><see cref="PreloadHeldSkip"/> as the status says it, after "needs a recording, ".</summary>
+     public static string PreloadHeldNoRecording(string held, bool byOptions = false) => byOptions ? "which WINEDLLOVERRIDES in its launch options blocks"
+         : held.Contains(" and ")
+@@ -12228,7 +12239,7 @@ public sealed partial class ScsKiller : IScsKiller
+                 RedetectGpu();   // the warm targets the adapter by LUID, which a driver update replaces
+                 // what this warm launches on and is recorded for, even if a check during it sees a newer one; an unknown
+                 // driver (DXGI gave no version yet) resets nothing and records none
+-                var snap = Snapshot();
++                var snap = Of(game, Snapshot());
+                 var (gpu, driverId) = (snap.Gpu, snap.Id);
+                 if (AdoptDriverId(rec, snap)) Store.SaveGame(id, rec);   // an earlier build's keys for this driver are kept
+                 if (OperatingSystem.IsWindows() && AgsProbePending(game, rec) && !await ProbeAgs(game, rec, engine, snap, work, ct)) continue;
+@@ -14172,7 +14183,7 @@ public sealed partial class ScsKiller : IScsKiller
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log?.Report($"{StoppedFile} not removed: {e.Message}"); }
+     }
+ 
+-    string? FullReplayReason(Game g, GameRecord r, EngineInfo? e, GpuSnapshot snap, bool compiling = false) => ColdWarm(r, snap.Id) ? (r is { WarmedDriverId: LostD3DSCache, D3DSCacheDamaged: false } ? "once, because SCSKiller 1.3.0 removed this driver's cache after its compiles" : NothingOnRecord)
++    string? FullReplayReason(Game g, GameRecord r, EngineInfo? e, GpuSnapshot snap, bool compiling = false) => ColdWarm(r, Of(g, snap).Id) ? (r is { WarmedDriverId: LostD3DSCache, D3DSCacheDamaged: false } ? "once, because SCSKiller 1.3.0 removed this driver's cache after its compiles" : NothingOnRecord)
+         : WarmChanged(g, r, e, snap) ?? ReplayAgain(r) ?? DeliveryChanged(g, r) ?? CacheFilesChanged(g.Id, r, compiling: compiling);
+ 
+     /// <summary>The last complete warm left out what the game's Advanced Shader Delivery served, and that delivery is gone or another.</summary>
+diff --git a/src/SCSKiller.Core/Games/ArmadaLaunch.Linux.cs b/src/SCSKiller.Core/Games/ArmadaLaunch.Linux.cs
+new file mode 100644
+index 0000000..c5960f1
+--- /dev/null
++++ b/src/SCSKiller.Core/Games/ArmadaLaunch.Linux.cs
+@@ -0,0 +1,147 @@
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using System.Text.RegularExpressions;
++
++namespace SCSKiller.Core.Games;
++
++/// <summary>Armada (an arm64 handheld distribution) launches its Steam games through its own wrapper, named in each game's
++/// launch options (<c>/usr/libexec/armada/armada-game-launch %command%</c>), which picks the game's Turnip build from
++/// Armada's game tweaks: the variables it adds, as its main() adds them, for the warm to run on the same driver build.
++/// Mesa keys its cache on the driver library (its build id, else the file's time: none of Armada's builds has an id), so a
++/// warm on another Turnip build fills entries the game never reads.
++/// Read from Armada's own files, as armada_game_tweaks.py and armada_turnip.py read them: the tweaks are
++/// /usr/share/armada/game-tweaks.json with /etc/armada/game-tweaks.json over it, a game's settings over the global ones
++/// (its env merged with the global env); its env applies first, then its turnipDriver unless VK_DRIVER_FILES or
++/// VK_ICD_FILENAMES is set by then: "stable" or none is the system's Turnip (nothing set), a system variant
++/// /usr/share/armada/turnip/&lt;name&gt;/icd.&lt;arch&gt;.json, a user one (user:&lt;name&gt;) the arm64 glibc build in
++/// ~/.local/share/armada/turnip/&lt;name&gt;/, through a manifest Armada writes in ~/.cache/armada-turnip at launch (written
++/// here the same way when it isn't there yet). A pick that resolves to nothing is the system's Turnip, as Armada falls back.</summary>
++public static partial class ArmadaLaunch
++{
++    public const string Wrapper = "/usr/libexec/armada/armada-game-launch";
++    const string DefaultDriver = "stable", UserPrefix = "user:", Library = "libvulkan_freedreno.so";
++    // the guest rootfs's Turnip, for x86 games under FEX: the native loader skips them (armada-game-launch's GUEST_TURNIP_MANIFESTS)
++    static readonly string[] GuestManifests = ["/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json", "/usr/share/vulkan/icd.d/freedreno_icd.i686.json"];
++
++    [GeneratedRegex("^[^/:.][^/:]{0,99}$")]
++    private static partial Regex SafeFolderName();
++
++    /// <summary>The launch options run the game through Armada's wrapper.</summary>
++    public static bool Wraps(string? options) => options?.Contains(Wrapper, StringComparison.Ordinal) == true;
++
++    /// <summary>What the wrapper adds to a game's environment that SCSKiller reads: the env of its tweaks, then the Turnip
++    /// driver (VK_DRIVER_FILES and VK_ICD_FILENAMES) unless the game's own variables <paramref name="own"/> or that env set
++    /// one. <paramref name="root"/> stands for / and <paramref name="home"/> for the home folder (tests).</summary>
++    public static List<(string Name, string Value)> Variables(uint appId, IReadOnlyList<(string Name, string Value)> own, string root = "/",
++        string? home = null, string? cacheHome = null)
++    {
++        home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
++        cacheHome ??= Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { } c && Path.IsPathFullyQualified(c) ? c : Path.Combine(home, ".cache");
++        var settings = Settings(root, appId);
++        var vars = new List<(string Name, string Value)>();
++        if (settings["env"] is JsonObject env)
++            foreach (var (name, value) in env)
++                if (value is JsonValue v && v.GetValueKind() is not JsonValueKind.Null && Scalar(v) is { } s) vars.Add((name, s));
++        bool Set(string name) => own.Any(v => v.Name == name) || vars.Any(v => v.Name == name);
++        if (Set("VK_DRIVER_FILES") || Set("VK_ICD_FILENAMES")) return vars;
++        if ((settings["turnipDriver"] as JsonValue)?.GetValueKind() is not JsonValueKind.String) return vars;
++        var driver = settings["turnipDriver"]!.GetValue<string>();
++        if (driver is "" or DefaultDriver || Manifests(driver, root, home, cacheHome) is not { } manifests) return vars;
++        var files = string.Join(':', manifests);
++        vars.Add(("VK_DRIVER_FILES", files));
++        vars.Add(("VK_ICD_FILENAMES", files));
++        return vars;
++    }
++
++    /// <summary>The game's merged tweaks: the global ones with the game's over them, unless its entry is off.</summary>
++    static JsonObject Settings(string root, uint appId)
++    {
++        var defaults = Read(Path.Combine(root, "usr/share/armada/game-tweaks.json"));
++        var overrides = Read(Path.Combine(root, "etc/armada/game-tweaks.json"));
++        var global = defaults["global"] as JsonObject is { } g ? (JsonObject)g.DeepClone() : [];
++        if (overrides["global"] is JsonObject og)
++            foreach (var (k, v) in og) global[k] = v?.DeepClone();
++        var games = overrides["games"] is JsonObject ? overrides["games"] : defaults["games"];
++        if ((games as JsonObject)?[appId.ToString(System.Globalization.CultureInfo.InvariantCulture)] is not JsonObject game
++            || game["enabled"] is JsonValue e && e.GetValueKind() == JsonValueKind.False) return global;
++        var globalEnv = global["env"] as JsonObject;
++        foreach (var (k, v) in game) global[k] = v?.DeepClone();
++        if (globalEnv != null && game["env"] is JsonObject gameEnv)
++        {
++            var env = new JsonObject();
++            foreach (var (k, v) in globalEnv) env[k] = v?.DeepClone();
++            foreach (var (k, v) in gameEnv) env[k] = v?.DeepClone();
++            foreach (var k in env.Where(p => p.Value is null || p.Value.GetValueKind() == JsonValueKind.Null).Select(p => p.Key).ToList()) env.Remove(k);
++            global["env"] = env;
++        }
++        return global;
++    }
++
++    static JsonObject Read(string path)
++    {
++        try { return JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? []; }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return []; }
++    }
++
++    // Python's str() of a JSON scalar, as os.environ[str(key)] = str(value) sets it
++    static string? Scalar(JsonValue v) => v.GetValueKind() switch
++    {
++        JsonValueKind.String => v.GetValue<string>(),
++        JsonValueKind.True => "True",
++        JsonValueKind.False => "False",
++        JsonValueKind.Number => v.ToJsonString(),
++        _ => null,
++    };
++
++    /// <summary>The manifests the wrapper sets for <paramref name="driver"/>; null when it resolves to none.</summary>
++    static List<string>? Manifests(string driver, string root, string home, string cacheHome)
++    {
++        if (!driver.StartsWith(UserPrefix, StringComparison.Ordinal))
++        {
++            var dir = Path.Combine(root, "usr/share/armada/turnip", driver);
++            if (!SafeFolderName().IsMatch(driver) || !File.Exists(Path.Combine(dir, "icd.aarch64.json")) || !File.Exists(Path.Combine(dir, "aarch64", Library)))
++                return null;
++            return [.. new[] { "aarch64", "x86_64", "i686" }.Select(a => Path.Combine("/usr/share/armada/turnip", driver, $"icd.{a}.json"))];
++        }
++        var name = driver[UserPrefix.Length..];
++        var library = Path.Combine(home, ".local/share/armada/turnip", name, Library);
++        if (!SafeFolderName().IsMatch(name) || !Arm64Glibc(library)) return null;
++        var manifest = Path.Combine(cacheHome, "armada-turnip", name + ".json");
++        var body = JsonSerializer.Serialize(new { file_format_version = "1.0.1", ICD = new { library_path = library, api_version = "1.4.0" } },
++            new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
++        try
++        {
++            if (!File.Exists(manifest) || !SameDriver(manifest, library))
++            {
++                Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
++                var tmp = $"{manifest}.{Environment.ProcessId}.{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.tmp";
++                File.WriteAllText(tmp, body, new UTF8Encoding(false));
++                File.Move(tmp, manifest, overwrite: true);
++            }
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
++        return [manifest, .. GuestManifests];
++    }
++
++    static bool SameDriver(string manifest, string library)
++    {
++        try { return (JsonNode.Parse(File.ReadAllText(manifest))?["ICD"]?["library_path"] as JsonValue)?.GetValue<string>() == library; }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return false; }
++    }
++
++    // armada_turnip.is_arm64_glibc: an ELF64 aarch64 file naming libc.so.6 (an Android build has the same file name)
++    static bool Arm64Glibc(string path)
++    {
++        try
++        {
++            var info = new FileInfo(path);
++            if (!info.Exists || info.Length < 64 || info.Length > 256L << 20) return false;
++            var d = File.ReadAllBytes(path);
++            return d[0] == 0x7F && d[1] == (byte)'E' && d[2] == (byte)'L' && d[3] == (byte)'F' && d[4] == 2 && d[18] == 0xB7 && d[19] == 0
++                && d.AsSpan().IndexOf("libc.so.6\0"u8) >= 0;
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
++    }
++}
+diff --git a/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs b/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
+index 92a5a3d..2c5e4c1 100644
+--- a/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
++++ b/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
+@@ -37,10 +37,13 @@ public static class LaunchGpu
+ 
+     static IEnumerable<(string Name, string Value)> Own(Game g, string steamRoot)
+     {
++        var id = SteamSource.AppId(g.Id) ?? SteamShortcuts.AppId(g.Id);
+         var options = SteamSource.AppId(g.Id) is { } app ? SteamSource.LaunchOptions(steamRoot, app)
+             : SteamShortcuts.AppId(g.Id) is { } shortcut ? SteamShortcuts.Find(steamRoot, shortcut)?.LaunchOptions : null;
+-        return options != null ? SteamLaunchOptions.Variables(options, out _)
+-            : LauncherPrefix.Is(g) && LauncherPrefix.Of(g, out _) is { Env: { } env } ? env : [];
++        if (options == null) return LauncherPrefix.Is(g) && LauncherPrefix.Of(g, out _) is { Env: { } env } ? env : [];
++        var own = SteamLaunchOptions.Variables(options, out _);
++        // Armada's wrapper sets the game's Turnip build itself (its tweaks' env applies over the options' variables)
++        return ArmadaLaunch.Wraps(options) && id is { } appId ? [.. own, .. ArmadaLaunch.Variables(appId, own)] : own;
+     }
+ 
+     /// <summary>The adapter of <paramref name="all"/> the variables run the game on; null when they pick none (the game takes
+@@ -116,6 +119,43 @@ public static class LaunchGpu
+             ? a => a.Gpu.AdapterLuid != 0 && a.Gpu.AdapterLuid == pci : null;
+     }
+ 
++    /// <summary>The Turnip library the game's own driver files (<paramref name="vars"/>: VK_DRIVER_FILES, else
++    /// VK_ICD_FILENAMES) load on arm64: the first manifest that is there naming an aarch64 libvulkan_freedreno.so by path
++    /// (relative to the manifest's folder, as the loader takes it), its full path. Null: none (the system's driver: a bare
++    /// name is the loader's search path), or not arm64. Armada names a game's picked build so (<see cref="ArmadaLaunch"/>).</summary>
++    internal static string? TurnipLibrary(IReadOnlyList<(string Name, string Value)> vars)
++    {
++        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.Arm64) return null;
++        string? Var(string name) => vars.LastOrDefault(v => v.Name == name).Value is { Length: > 0 } v ? v : null;
++        if ((Var("VK_DRIVER_FILES") ?? Var("VK_ICD_FILENAMES")) is not { } files) return null;
++        foreach (var m in files.Split(':', StringSplitOptions.RemoveEmptyEntries))
++        {
++            if (!File.Exists(m)) continue;
++            string? library = null;
++            try
++            {
++                using var doc = JsonDocument.Parse(File.ReadAllText(m));
++                library = doc.RootElement.GetProperty("ICD").GetProperty("library_path").GetString();
++            }
++            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
++            if (library == null || !Path.GetFileName(library).StartsWith("libvulkan_freedreno", StringComparison.Ordinal) || !library.Contains('/')) continue;
++            var path = Path.GetFullPath(library, Path.GetDirectoryName(Path.GetFullPath(m))!);
++            if (Aarch64(path)) return path;
++        }
++        return null;
++    }
++
++    static bool Aarch64(string path)
++    {
++        try
++        {
++            using var f = File.OpenRead(path);
++            Span<byte> h = stackalloc byte[20];
++            return f.Read(h) == 20 && h[0] == 0x7F && h[1] == (byte)'E' && h[2] == (byte)'L' && h[3] == (byte)'F' && h[4] == 2 && h[18] == 0xB7 && h[19] == 0;
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
++    }
++
+     /// <summary>The VkDriverIds of the drivers a VK_DRIVER_FILES entry loads, a driver manifest or a folder of them, by the
+     /// library each names; 0 for one SCSKiller can't tell.</summary>
+     static IEnumerable<uint> DriversIn(string path)
+@@ -125,6 +165,9 @@ public static class LaunchGpu
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { manifests = [path]; }
+         foreach (var m in manifests)
+         {
++            // the loader skips a manifest that isn't there: on arm64 Armada lists the FEX guest's x86 Turnip manifests on the
++            // host too (elsewhere one still leaves the driver unknown, as before)
++            if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 && !File.Exists(m)) continue;
+             string? library = null;
+             try
+             {
