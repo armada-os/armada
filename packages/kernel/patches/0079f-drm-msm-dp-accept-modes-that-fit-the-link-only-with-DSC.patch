@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:46:59 +0100
+Subject: [PATCH] drm/msm/dp: accept modes that fit the link only with DSC
+
+Let mode_valid accept a mode that is over the link bandwidth even at
+18 bpp when the sink takes it with DSC at 8 bpp and FEC.
+
+A sink that advertises DSC can still fail to show a stream. Three
+seconds after a DSC stream starts, also when the controller reported
+video ready late, check that the sink detected FEC and is in sync. If
+not, stop offering DSC modes until the sink is unplugged, mark the link
+bad and send a hotplug event, so a compositor that handles link-status
+can pick a mode that works. Replugging gives DSC another try. A pending
+check is dropped when the stream is disabled or the sink unplugged.
+
+Over a 2-lane HBR3 USB-C link (12.96 Gbps) this adds e.g.
+3440x1440@140 and @180 (1017 MHz, 8.3 Gbps compressed with FEC) next to
+the modes that worked before, which do not change.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 62 ++++++++++++++++++++++++++++-
+ drivers/gpu/drm/msm/dp/dp_panel.h   |  2 +
+ 2 files changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index dd919a315..86ffa3981 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -11,6 +11,7 @@
+ #include <linux/of_irq.h>
+ #include <linux/phy/phy.h>
+ #include <linux/delay.h>
++#include <linux/workqueue.h>
+ #include <linux/string_choices.h>
+ #include <drm/display/drm_dp_aux_bus.h>
+ #include <drm/display/drm_hdmi_audio_helper.h>
+@@ -69,6 +70,8 @@ struct msm_dp_display_private {
+ 	/* wait for audio signaling */
+ 	struct completion audio_comp;
+ 
++	struct delayed_work dsc_check_work;
++
+ 	/* HPD IRQ handling */
+ 	spinlock_t irq_thread_lock;
+ 	u32 hpd_isr_status;
+@@ -233,6 +236,8 @@ static void msm_dp_display_unbind(struct device *dev, struct device *master,
+ 	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+ 	struct msm_drm_private *priv = dev_get_drvdata(master);
+ 
++	cancel_delayed_work_sync(&dp->dsc_check_work);
++
+ 	of_dp_aux_depopulate_bus(dp->aux);
+ 
+ 	msm_dp_aux_unregister(dp->aux);
+@@ -441,6 +446,9 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
+ 
+ 	dp->panel->video_test = false;
+ 
++	/* the pending check is about the old link; not _sync, see atomic_disable */
++	cancel_delayed_work(&dp->dsc_check_work);
++
+ 	msm_dp_aux_enable_xfers(dp->aux, false);
+ 
+ 	drm_dbg_dp(dp->drm_dev, "Before, type=%d sink_count=%d\n",
+@@ -448,6 +456,10 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
+ 			dp->link->sink_count);
+ 
+ 	guard(mutex)(&dp->plugged_lock);
++
++	/* a new sink gets a new chance at DSC; under the lock the check sets it */
++	WRITE_ONCE(dp->panel->dsc_failed, false);
++
+ 	if (!dp->plugged)
+ 		return 0;
+ 
+@@ -719,6 +731,7 @@ enum drm_mode_status msm_dp_bridge_mode_valid(struct drm_bridge *bridge,
+ 	struct msm_dp_display_private *msm_dp_display;
+ 	struct msm_dp_link_info *link_info;
+ 	u32 mode_rate_khz = 0, supported_rate_khz = 0, mode_bpp = 0;
++	struct drm_dsc_config dsc;
+ 	struct msm_dp *dp;
+ 	int mode_pclk_khz = mode->clock;
+ 	int link_pclk_khz;
+@@ -761,7 +774,9 @@ enum drm_mode_status msm_dp_bridge_mode_valid(struct drm_bridge *bridge,
+ 	mode_rate_khz = link_pclk_khz * mode_bpp;
+ 	supported_rate_khz = link_info->num_lanes * link_info->rate * 8;
+ 
+-	if (mode_rate_khz > supported_rate_khz)
++	if (mode_rate_khz > supported_rate_khz &&
++	    (READ_ONCE(msm_dp_display->panel->dsc_failed) ||
++	     !msm_dp_display_dsc_mode(msm_dp_display, mode, &dsc)))
+ 		return MODE_BAD;
+ 
+ 	return MODE_OK;
+@@ -1159,6 +1174,44 @@ static int msm_dp_display_get_io(struct msm_dp_display_private *display)
+ 	return 0;
+ }
+ 
++/* Time a sink gets to lock to a new DSC stream before DSC is given up */
++#define MSM_DP_DSC_CHECK_MS	3000
++
++static void msm_dp_display_dsc_check_work(struct work_struct *work)
++{
++	struct msm_dp_display_private *dp = container_of(to_delayed_work(work),
++			struct msm_dp_display_private, dsc_check_work);
++	struct drm_connector *connector = dp->msm_dp_display.connector;
++	u8 fec = 0, sink = 0;
++
++	/* not power_on: it stays false when the stream start timed out */
++	if (!dp->panel->msm_dp_mode.dsc_en || !dp->link->sink_count || !connector)
++		return;
++
++	/* if the sink cannot be read, there is nothing to conclude */
++	if (drm_dp_dpcd_read_byte(dp->aux, DP_FEC_STATUS, &fec) ||
++	    drm_dp_dpcd_read_byte(dp->aux, DP_SINK_STATUS, &sink))
++		return;
++
++	if ((fec & DP_FEC_DECODE_EN_DETECTED) && (sink & DP_RECEIVE_PORT_0_STATUS))
++		return;
++
++	/* not if the sink was unplugged meanwhile; detect takes these locks reversed */
++	scoped_guard(mutex, &dp->plugged_lock) {
++		if (!dp->plugged)
++			return;
++		WRITE_ONCE(dp->panel->dsc_failed, true);
++	}
++
++	DRM_ERROR("sink did not lock to DSC (fec 0x%x, sink 0x%x), DSC off until replug\n",
++		  fec, sink);
++
++	mutex_lock(&connector->dev->mode_config.mutex);
++	drm_connector_set_link_status_property(connector, DRM_MODE_LINK_STATUS_BAD);
++	mutex_unlock(&connector->dev->mode_config.mutex);
++	drm_kms_helper_connector_hotplug_event(connector);
++}
++
+ static int msm_dp_display_probe(struct platform_device *pdev)
+ {
+ 	int rc = 0;
+@@ -1204,6 +1257,7 @@ static int msm_dp_display_probe(struct platform_device *pdev)
+ 	dp->msm_dp_display.msm_dp_audio = dp->audio;
+ 
+ 	init_completion(&dp->audio_comp);
++	INIT_DELAYED_WORK(&dp->dsc_check_work, msm_dp_display_dsc_check_work);
+ 
+ 	platform_set_drvdata(pdev, &dp->msm_dp_display);
+ 
+@@ -1446,6 +1500,9 @@ void msm_dp_bridge_atomic_enable(struct drm_bridge *drm_bridge,
+ 	if (rc) {
+ 		DRM_ERROR("DP display post enable failed, rc=%d\n", rc);
+ 		msm_dp_display_disable(msm_dp_display);
++	} else if (msm_dp_display->panel->msm_dp_mode.dsc_en) {
++		schedule_delayed_work(&msm_dp_display->dsc_check_work,
++				      msecs_to_jiffies(MSM_DP_DSC_CHECK_MS));
+ 	}
+ 
+ 	drm_dbg_dp(dp->drm_dev, "type=%d Done\n", dp->connector_type);
+@@ -1460,6 +1517,9 @@ void msm_dp_bridge_atomic_disable(struct drm_bridge *drm_bridge,
+ 
+ 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+ 
++	/* not _sync: the check work takes modeset locks */
++	cancel_delayed_work(&msm_dp_display->dsc_check_work);
++
+ 	msm_dp_ctrl_push_idle(msm_dp_display->ctrl);
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.h b/drivers/gpu/drm/msm/dp/dp_panel.h
+index 1a0e2c9f9..07638024e 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.h
++++ b/drivers/gpu/drm/msm/dp/dp_panel.h
+@@ -48,6 +48,8 @@ struct msm_dp_panel {
+ 	u8 fec_cap;
+ 	/* DSC config of the mode set last, used when msm_dp_mode.dsc_en */
+ 	struct drm_dsc_config dsc;
++	/* the sink did not lock to a DSC stream: no DSC until it is replugged */
++	bool dsc_failed;
+ 	bool video_test;
+ 	bool vsc_sdp_supported;
+ 	u32 hw_revision;

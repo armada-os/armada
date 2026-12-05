@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:46:59 +0100
+Subject: [PATCH] drm/msm/dp: read the sink DSC and FEC capabilities
+
+Read the DSC receiver capabilities (DPCD 0x60-0x6f) and the FEC
+capability (DPCD 0x90) of DP 1.4+ sinks along with the other DPCD
+caps, plus the DSC limits of a branch device (DPCD 0xa0-0xa2) when the
+sink is behind a dock or hub, and show the sink caps in the dp_debug
+debugfs file.
+
+This is done only on SM8750 ("qcom,sm8750-dp"), the SoC DP DSC was
+validated on (DP v1.5, DPU 12). Other SoCs do not read these registers.
+The caps are read into locals and stored at the end, so the re-read on
+each detect does not show zero caps for a sink in use meanwhile.
+
+Nothing uses them yet. They are needed to drive modes that only fit
+the link when compressed.
+---
+ drivers/gpu/drm/msm/dp/dp_debug.c   |  7 +++++
+ drivers/gpu/drm/msm/dp/dp_display.c |  2 ++
+ drivers/gpu/drm/msm/dp/dp_panel.c   | 41 +++++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/dp/dp_panel.h   |  5 ++++
+ 4 files changed, 55 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_debug.c b/drivers/gpu/drm/msm/dp/dp_debug.c
+index cf3838fcd..5b35b5b7e 100644
+--- a/drivers/gpu/drm/msm/dp/dp_debug.c
++++ b/drivers/gpu/drm/msm/dp/dp_debug.c
+@@ -82,6 +82,13 @@ static int msm_dp_debug_show(struct seq_file *seq, void *p)
+ 	seq_printf(seq, "\t\tp_level = %d\n",
+ 			debug->link->phy_params.p_level);
+ 
++	if (debug->panel->dsc_supported) {
++		seq_printf(seq, "\tdsc_caps = %*ph\n",
++			   (int)sizeof(debug->panel->dsc_dpcd),
++			   debug->panel->dsc_dpcd);
++		seq_printf(seq, "\tfec_cap = 0x%x\n", debug->panel->fec_cap);
++	}
++
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(msm_dp_debug);
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 9ed46dbe9..93753635a 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1175,6 +1175,8 @@ static int msm_dp_display_probe(struct platform_device *pdev)
+ 		return -EPROBE_DEFER;
+ 	}
+ 
++	dp->panel->dsc_supported = of_device_is_compatible(pdev->dev.of_node, "qcom,sm8750-dp");
++
+ 	/* Store DP audio handle inside DP display */
+ 	dp->msm_dp_display.msm_dp_audio = dp->audio;
+ 
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+index 5b4954e7c..6a2667bde 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -85,6 +85,46 @@ static void msm_dp_panel_read_psr_cap(struct msm_dp_panel_private *panel)
+ 	}
+ }
+ 
++static void msm_dp_panel_read_dsc_cap(struct msm_dp_panel_private *panel)
++{
++	struct msm_dp_panel *msm_dp_panel = &panel->msm_dp_panel;
++	u8 dsc_dpcd[DP_DSC_RECEIVER_CAP_SIZE] = {};
++	u8 branch_dpcd[DP_DSC_BRANCH_CAP_SIZE] = {};
++	u8 fec_cap = 0;
++
++	if (!msm_dp_panel->dsc_supported)
++		return;
++
++	/* DSC over eDP is not handled */
++	if (msm_dp_panel->dpcd[DP_DPCD_REV] < DP_DPCD_REV_14 ||
++	    msm_dp_panel->dpcd[DP_EDP_CONFIGURATION_CAP])
++		goto out;
++
++	if (drm_dp_dpcd_read_data(panel->aux, DP_DSC_SUPPORT, dsc_dpcd, sizeof(dsc_dpcd)) ||
++	    drm_dp_dpcd_read_byte(panel->aux, DP_FEC_CAPABILITY, &fec_cap)) {
++		drm_dbg_dp(panel->drm_dev, "failed to read DSC/FEC caps\n");
++		memset(dsc_dpcd, 0, sizeof(dsc_dpcd));
++		fec_cap = 0;
++		goto out;
++	}
++
++	/* optional: zeroed branch caps mean no limits */
++	if (drm_dp_is_branch(msm_dp_panel->dpcd) &&
++	    drm_dp_dpcd_read_data(panel->aux, DP_DSC_BRANCH_OVERALL_THROUGHPUT_0,
++				  branch_dpcd, sizeof(branch_dpcd)))
++		memset(branch_dpcd, 0, sizeof(branch_dpcd));
++
++	drm_dbg_dp(panel->drm_dev, "dsc caps %*ph branch %*ph fec cap 0x%x\n",
++		   (int)sizeof(dsc_dpcd), dsc_dpcd, (int)sizeof(branch_dpcd),
++		   branch_dpcd, fec_cap);
++
++out:
++	/* no zeroing first: the caps of a sink in use stay readable meanwhile */
++	memcpy(msm_dp_panel->dsc_dpcd, dsc_dpcd, sizeof(dsc_dpcd));
++	memcpy(msm_dp_panel->dsc_branch_dpcd, branch_dpcd, sizeof(branch_dpcd));
++	msm_dp_panel->fec_cap = fec_cap;
++}
++
+ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
+ {
+ 	int rc, max_lttpr_lanes, max_lttpr_rate;
+@@ -207,6 +247,7 @@ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
+ 		link_info->capabilities |= DP_LINK_CAP_ENHANCED_FRAMING;
+ 
+ 	msm_dp_panel_read_psr_cap(panel);
++	msm_dp_panel_read_dsc_cap(panel);
+ 
+ 	return rc;
+ }
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.h b/drivers/gpu/drm/msm/dp/dp_panel.h
+index 9173e90a5..df33a285f 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.h
++++ b/drivers/gpu/drm/msm/dp/dp_panel.h
+@@ -36,10 +36,15 @@ struct msm_dp_panel {
+ 	const struct drm_edid *drm_edid;
+ 	struct drm_connector *connector;
+ 	struct msm_dp_display_mode msm_dp_mode;
++	u8 dsc_branch_dpcd[DP_DSC_BRANCH_CAP_SIZE];
+ 	struct msm_dp_panel_psr psr_cap;
++	u8 dsc_dpcd[DP_DSC_RECEIVER_CAP_SIZE];
++	u8 fec_cap;
+ 	bool video_test;
+ 	bool vsc_sdp_supported;
+ 	u32 hw_revision;
++	/* DP DSC is only enabled on SoCs it was validated on */
++	bool dsc_supported;
+ 
+ 	u32 max_bw_code;
+ };

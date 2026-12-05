@@ -66,6 +66,32 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/RetroidPocket/linux/commit/b547718c91dbaf8fe27745afced8de00d1f7415b
   upstream: unknown
   notes: Unmodified Retroid fix that programs and flushes MERGE_3D for command-mode displays using two layer mixers. Required by the uncompressed 1280x960 Nova/Duo panel; otherwise DSI receives half a line and reports FIFO underflow.
+- `patches/0079-drm-msm-dp-fix-link-bandwidth-check-when-wide-bus-is-enabled.patch`
+  source: https://git.kernel.org/torvalds/c/58995b11dfb7dda095d23f22fa4dc79b923b5adf
+  upstream: https://lore.kernel.org/r/20260812-msm-dp-link-bw-v1-1-b0e3ce1190be@imd-tec.com
+  notes: Context refreshed for 7.2, where the function is still `msm_dp_bridge_mode_valid()`. Over a 2-lane USB-C alt mode link the old check accepted modes needing up to twice the link bandwidth, so the desktop could pick e.g. 3440x1440@180 and the monitor got no signal.
+- `patches/0079a-drm-msm-dp-re-arm-video_comp-before-link-maintenance-sends-video.patch`
+  source: armada
+  upstream: local
+- `patches/0079b-drm-msm-dp-compute-the-SDP-parity-over-all-nibbles-of-a-32-bit-value.patch`
+  source: armada
+  upstream: local
+- `patches/0079c-drm-msm-dp-read-the-sink-DSC-and-FEC-capabilities.patch`
+  source: armada
+  upstream: local
+  notes: Reads the caps only on SM8750 (`qcom,sm8750-dp`): the AYN Odin 3, Odin 3 Portal and KONKR Pocket FIT Elite, tested on the Odin 3.
+- `patches/0079d-drm-msm-dp-send-compressed-streams-with-DSC-and-FEC.patch`
+  source: armada
+  upstream: local
+  notes: DP side of DSC after the Qualcomm downstream display driver, as mainline msm has no DP DSC.
+- `patches/0079e-drm-msm-dpu-drive-DSC-on-the-DisplayPort-interface.patch`
+  source: armada
+  upstream: local
+  notes: DPU side of DP DSC after the Qualcomm downstream SDE driver; DSI is unchanged.
+- `patches/0079f-drm-msm-dp-accept-modes-that-fit-the-link-only-with-DSC.patch`
+  source: armada
+  upstream: local
+  notes: Builds on the mode_valid bandwidth check from 0079.
 - `patches/0016-rp5-smooth-brightness-adjustment.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0016-rp5-smooth-brightness-adjustment.patch
   upstream: unknown
