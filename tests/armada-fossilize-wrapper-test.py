@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""armada-fossilize-wrapper and armada-shader-requeue against fakes of Steam and SCSKiller."""
+"""The shader step, the requeue and the launch-time compile against fakes of Steam and SCSKiller."""
 import json
 import os
 import pathlib
@@ -176,6 +176,95 @@ class WrapperTest(Fixture):
         self.assertFalse(self.stamp().exists())
 
 
+LAUNCH = """
+import os, sys
+import armada_game_tweaks, armada_shader_launch
+armada_shader_launch.precompile(
+    armada_game_tweaks.merged_settings(armada_game_tweaks.load(), sys.argv[1]),
+    sys.argv[1], os.environ, os.environ["HOME"])
+print("launched", os.environ.get("MESA_SHADER_CACHE_DIR", ""))
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux", "needs Linux")
+class LaunchTest(Fixture):
+    def command_line(self, scskiller):
+        runner = RUNNER.format(lib=str(LIB), script=str(script(self.work / "launch", LAUNCH)),
+                               defaults=str(self.defaults), overrides=str(self.overrides))
+        environment = self.environment(
+            ARMADA_SCSKILLER=str(scskiller),
+            STEAM_COMPAT_SHADER_PATH="/games/shadercache/" + APPID)
+        for key in ("MESA_SHADER_CACHE_DIR", "STEAM_ROOT"):
+            environment.pop(key, None)
+        return [sys.executable, "-c", runner, APPID], environment
+
+    def launch(self, body):
+        scskiller = script(self.work / "scskiller", "import os, signal, sys, time\n" + body)
+        command, environment = self.command_line(scskiller)
+        result = subprocess.run(command, env=environment, capture_output=True, text=True,
+                                timeout=30, check=True)
+        return result.stdout.split()
+
+    def attempt(self):
+        return self.stamp().with_name(APPID + ".attempt")
+
+    def cache(self):
+        return str(self.steam / "steamapps/shadercache" / APPID)
+
+    def test_compiles_without_pre_caching_into_the_games_cache(self):
+        marker = self.work / "ran"
+        output = self.launch(
+            "assert os.environ['MESA_SHADER_CACHE_DIR'] == %r\n"
+            "assert os.environ['MESA_DISK_CACHE_SINGLE_FILE'] == '1'\n"
+            "assert not any(k.startswith('STEAM_COMPAT_') for k in os.environ)\n"
+            "open(%r, 'a').write('x')\n"
+            "print('steam-step compile', flush=True); time.sleep(0.5)\n"
+            % (self.cache(), str(marker)))
+        self.assertEqual(output, ["launched", self.cache()])
+        self.assertTrue(self.stamp().exists())
+        self.assertFalse(self.attempt().exists())
+        self.launch("open(%r, 'a').write('x')\n" % str(marker))
+        self.assertEqual(marker.read_text(), "x")
+
+    def test_toggle_off_leaves_the_launch_alone(self):
+        self.enable(False)
+        self.assertEqual(self.launch("sys.exit(9)"), ["launched"])
+        self.assertFalse(self.stamp().exists())
+
+    def test_an_unfinished_compile_is_not_retried_by_the_next_launch_only(self):
+        marker = self.work / "ran"
+        failing = ("open(%r, 'a').write('x')\n"
+                   "print('steam-step compile', flush=True); time.sleep(0.5); sys.exit(1)\n"
+                   % str(marker))
+        for runs in ("x", "x", "xx"):
+            self.launch(failing)
+            self.assertEqual(marker.read_text(), runs)
+
+    def test_stopping_the_launch_stops_the_compile(self):
+        started, stopped = self.work / "started", self.work / "stopped"
+        scskiller = script(self.work / "scskiller", (
+            "import signal, sys, time\n"
+            "def stop(*_):\n"
+            f"    open({str(stopped)!r}, 'w').close(); sys.exit(1)\n"
+            "signal.signal(signal.SIGTERM, stop)\n"
+            "print('steam-step compile', flush=True)\n"
+            f"open({str(started)!r}, 'w').close()\n"
+            "time.sleep(60)\n"))
+        command, environment = self.command_line(scskiller)
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 15
+        while not (started.exists() and self.attempt().exists()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.terminate()
+        output, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0)
+        self.assertNotIn("launched", output)
+        self.assertTrue(stopped.exists())
+        self.assertFalse(self.stamp().exists())
+        self.assertTrue(self.attempt().exists())
+
+
 class RequeueTest(Fixture):
     def requeue(self):
         config = self.steam / "config/config.vdf"
@@ -208,6 +297,9 @@ class RequeueTest(Fixture):
         download = apps / "shadercache" / APPID / "fozpipelinesv6/steam_pipeline_cache.foz"
         prefix = apps / "compatdata" / APPID / "config_info"
         manifest = apps / f"appmanifest_{APPID}.acf"
+        other = download.with_name("other.foz")
+        other.parent.mkdir(parents=True)
+        other.write_text("keeps the requeue from adding an archive")
         for path, content in ((download, "pipelines"), (prefix, "proton-11"),
                               (manifest, '\t"buildid"\t\t"8"\n')):
             armada_shader_step.write_stamp(
@@ -218,6 +310,25 @@ class RequeueTest(Fixture):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
             self.assertIn(f'"{APPID};1;"', self.requeue(), path)
+
+    def archive(self):
+        return self.steam / "steamapps/shadercache" / APPID / "fozpipelinesv6/steam_pipeline_cache.foz"
+
+    def test_gives_a_game_without_pipeline_data_an_empty_archive(self):
+        self.configure()
+        self.requeue()
+        self.assertEqual(self.archive().read_bytes(), b"\x81FOSSILIZEDB\x00\x00\x00\x06")
+
+    def test_keeps_steams_own_archive(self):
+        self.archive().parent.mkdir(parents=True)
+        self.archive().write_bytes(b"valve")
+        self.configure()
+        self.requeue()
+        self.assertEqual(self.archive().read_bytes(), b"valve")
+        self.configure(disabled="1")
+        self.archive().unlink()
+        self.requeue()
+        self.assertFalse(self.archive().exists())
 
     def test_never_edits_while_steam_runs(self):
         self.configure()

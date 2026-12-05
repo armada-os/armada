@@ -2,8 +2,6 @@
 # FOSSILIZE_REPLAY_WRAPPER: Steam runs this in place of fossilize_replay. For a
 # game with precompileShaders on, SCSKiller compiles instead and its progress
 # drives Steam's own dialog. Everything else goes to the real replayer.
-import ctypes
-import fcntl
 import mmap
 import os
 import pathlib
@@ -12,21 +10,14 @@ import select
 import signal
 import socket
 import struct
-import subprocess
 import sys
 import syslog
-import threading
 import time
 
 sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
 import armada_game_tweaks
 import armada_shader_step
 
-
-SCSKILLER = os.environ.get("ARMADA_SCSKILLER", "/usr/lib/armada/scskiller/scskiller")
-MIN_FREE_BYTES = int(os.environ.get("ARMADA_SHADER_MIN_FREE", str(2 << 30)))
-STOP_TIMEOUT = 20
-PR_SET_PDEATHSIG = 1
 
 # Fossilize's SharedControlBlock (fossilize_external_replayer_control_block.hpp).
 BLOCK_MAGIC = 0x19BCDE1D
@@ -36,10 +27,6 @@ PROGRESS_STARTED = 108
 PROGRESS_COMPLETE = 112
 STATIC_TOTAL_GRAPHICS = 116
 BLOCK_MINIMUM = 128
-
-# steam-step exit codes
-COMPILED, CURRENT, CANNOT = 0, 2, 3
-
 
 def log(message):
     syslog.syslog(message)
@@ -129,62 +116,6 @@ class Control:
         return False
 
 
-def stop_with_parent():
-    ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
-
-
-class Compiler:
-    def __init__(self, appid, logfile):
-        environment = {
-            key: value for key, value in os.environ.items()
-            if not key.startswith(("LD_", "FOSSILIZE_"))
-        }
-        self.verdict = None
-        self.counts = None
-        self.process = subprocess.Popen(
-            [SCSKILLER, "steam-step", f"steam:{appid}"],
-            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace",
-            start_new_session=True, preexec_fn=stop_with_parent)
-        self.reader = threading.Thread(target=self.read, args=(logfile,), daemon=True)
-        self.reader.start()
-
-    def read(self, logfile):
-        for line in self.process.stdout:
-            words = line.split()
-            if words[:2] == ["steam-step", "compile"]:
-                self.verdict = "compile"
-            elif words[:2] == ["steam-step", "progress"] and len(words) == 4:
-                if words[2].isdigit() and words[3].isdigit():
-                    self.counts = (int(words[2]), int(words[3]))
-                continue
-            logfile.write(line)
-            logfile.flush()
-
-    def exited(self):
-        code = self.process.poll()
-        if code is not None:
-            self.reader.join(timeout=2)
-        return code
-
-    def stop(self):
-        # Never killed: SIGTERM lets in-flight compiles finish writing the cache.
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                log("compile is still finishing")
-
-
-def free_bytes(path):
-    path = pathlib.Path(path)
-    while not path.exists() and path != path.parent:
-        path = path.parent
-    status = os.statvfs(path)
-    return status.f_bavail * status.f_frsize
-
-
 def precompile():
     """Returns only if Steam's replayer should run instead."""
     args = sys.argv[1:]
@@ -194,7 +125,7 @@ def precompile():
     settings = armada_shader_step.enabled_settings(armada_game_tweaks.load(), appid)
     if settings is None:
         return
-    if not os.access(SCSKILLER, os.X_OK):
+    if not os.access(armada_shader_step.SCSKILLER, os.X_OK):
         log(f"app {appid}: SCSKiller is not installed")
         return
     shmem = fd_option(args, "--shmem-fd")
@@ -203,36 +134,38 @@ def precompile():
     progress = Progress(shmem)
     control = Control(fd_option(args, "--control-fd"))
     home = os.path.expanduser("~")
-    for path in (os.environ.get("MESA_SHADER_CACHE_DIR") or home, home):
-        if free_bytes(path) < MIN_FREE_BYTES:
-            log(f"app {appid}: not enough free space on {path}")
-            return
+    full = armada_shader_step.full_path((os.environ.get("MESA_SHADER_CACHE_DIR") or home, home))
+    if full:
+        log(f"app {appid}: not enough free space on {full}")
+        return
 
-    state = pathlib.Path(home) / ".cache/armada-shader-step"
-    state.mkdir(parents=True, exist_ok=True)
-    lock = open(state / f"{appid}.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lock = armada_shader_step.lock(home, appid)
+    if lock is None:
         log(f"app {appid}: already compiling")
         return
 
-    steam_root = os.environ.get("STEAM_ROOT") or os.path.join(home, ".local/share/Steam")
+    steam_root = armada_shader_step.steam_root(home)
     signature = armada_shader_step.signature(
         settings, appid, armada_shader_step.libraries(steam_root), home)
+    state = armada_shader_step.state_dir(home)
 
     stopping = []
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda *_: stopping.append(True))
 
     with open(state / f"{appid}.log", "w", encoding="utf-8") as logfile:
-        compiler = Compiler(appid, logfile)
+        environment = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("LD_", "FOSSILIZE_"))
+        }
+        compiler = armada_shader_step.Compiler(appid, logfile, environment)
         taken = False
         while True:
             code = compiler.exited()
             if compiler.verdict == "compile" and not taken:
                 taken = True
                 log(f"app {appid}: compiling")
+                armada_shader_step.begin_attempt(home, appid, signature)
                 progress.report(0, 1)
             if taken and compiler.counts:
                 progress.report(*compiler.counts)
@@ -240,21 +173,22 @@ def precompile():
                 break
             if stopping or control.closed(consume=taken):
                 log(f"app {appid}: skipped")
-                compiler.stop()
+                if not compiler.stop():
+                    log(f"app {appid}: compile is still finishing")
                 sys.exit(0)
             time.sleep(0.2)
 
-    if code in (COMPILED, CURRENT, CANNOT):
+    if code in (armada_shader_step.COMPILED, armada_shader_step.CURRENT, armada_shader_step.CANNOT):
         armada_shader_step.write_stamp(home, appid, signature)
-    if code == CANNOT and not taken:
+    if code == armada_shader_step.CANNOT and not taken:
         log(f"app {appid}: cannot compile, see {state / f'{appid}.log'}")
         return
-    if code not in (COMPILED, CURRENT):
+    if code not in (armada_shader_step.COMPILED, armada_shader_step.CURRENT):
         log(f"app {appid}: compile failed ({code}), see {state / f'{appid}.log'}")
         if not taken:
             return
     else:
-        log(f"app {appid}: {'compiled' if code == COMPILED else 'already compiled'}")
+        log(f"app {appid}: {'compiled' if code == armada_shader_step.COMPILED else 'already compiled'}")
     progress.complete()
     sys.exit(0)
 

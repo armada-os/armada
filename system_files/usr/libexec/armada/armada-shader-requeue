@@ -16,6 +16,7 @@ import armada_shader_step
 PROC = pathlib.Path(os.environ.get("ARMADA_PROC", "/proc"))
 QUEUE = re.compile(rb'("ProcessingQueue"[ \t]+")([^"\n]*)"')
 DISABLED = re.compile(rb'"DisableShaderCache"[ \t]+"1"')
+EMPTY_ARCHIVE = b"\x81FOSSILIZEDB\x00\x00\x00\x06"
 
 
 def steam_running():
@@ -26,6 +27,16 @@ def steam_running():
         except OSError:
             pass
     return False
+
+
+def seed_archive(steam_root, libraries, appid):
+    """Steam skips its shader step, and so the wrapper, for a game with no pipeline archive."""
+    archives = pathlib.Path("steamapps/shadercache") / appid / "fozpipelinesv6"
+    if any(next((library / archives).rglob("*.foz"), None) for library in libraries):
+        return
+    directory = steam_root / archives
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "steam_pipeline_cache.foz").write_bytes(EMPTY_ARCHIVE)
 
 
 def stale_apps(steam_root, home):
@@ -41,6 +52,7 @@ def stale_apps(steam_root, home):
         settings = armada_shader_step.enabled_settings(tweaks, appid)
         if settings is None or not appid.isdigit():
             continue
+        seed_archive(steam_root, libraries, appid)
         wanted = armada_shader_step.signature(settings, appid, libraries, home)
         if armada_shader_step.read_stamp(home, appid) != wanted:
             stale.append(appid)
@@ -49,8 +61,6 @@ def stale_apps(steam_root, home):
 
 def requeue(config, appids):
     text = config.read_bytes()
-    if DISABLED.search(text):
-        return []
     match = QUEUE.search(text)
     if not match:
         return []
@@ -73,8 +83,12 @@ def main():
         sys.argv[1] if len(sys.argv) > 1 else os.path.join(home, ".local/share/Steam"))
     if steam_running():
         return
+    config = steam_root / "config/config.vdf"
+    # With Shader Pre-Caching off Steam has no step; the game launch compiles instead.
+    if DISABLED.search(config.read_bytes()):
+        return
     apps = stale_apps(steam_root, home)
-    if apps and (added := requeue(steam_root / "config/config.vdf", apps)):
+    if apps and (added := requeue(config, apps)):
         print(f"armada-shader-requeue: queued {' '.join(added)}", file=sys.stderr)
 
 
