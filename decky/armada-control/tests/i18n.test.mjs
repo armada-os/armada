@@ -15,7 +15,7 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
+  ["en", "zh-CN", "pt-BR", "pt-PT", "pl"].map(async (locale) => [
     `./locales/${locale}`,
     await compileModule(`../src/locales/${locale}.ts`),
   ]),
@@ -34,8 +34,12 @@ const {
   translateLabelForLocale,
 } = await import(moduleUrl);
 
-for (const locale of ["zh-CN", "pt-BR", "pt-PT"]) {
+const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+for (const locale of ["zh-CN", "pt-BR", "pt-PT", "pl"]) {
   assert.deepEqual(Object.keys(localeStrings[locale]), Object.keys(localeStrings.en));
+  for (const key of Object.keys(localeStrings.en)) {
+    assert.deepEqual(placeholders(localeStrings[locale][key]), placeholders(localeStrings.en[key]), `${locale} placeholder mismatch for ${key}`);
+  }
 }
 
 assert.equal(localeFromLanguage("english"), "en");
@@ -46,6 +50,9 @@ assert.equal(localeFromLanguage("pt_BR"), "pt-BR");
 assert.equal(localeFromLanguage("brazilian"), "pt-BR");
 assert.equal(localeFromLanguage("pt"), "pt-PT");
 assert.equal(localeFromLanguage("portuguese"), "pt-PT");
+assert.equal(localeFromLanguage("polish"), "pl");
+assert.equal(localeFromLanguage("pl_PL"), "pl");
+assert.equal(localeFromLanguage("pl"), "pl");
 assert.equal(localeFromLanguage("tchinese"), "en");
 assert.equal(localeFromLanguage(""), null);
 
@@ -55,6 +62,8 @@ assert.equal(resolveLocale({ deckyLocales: ["zh-cn"], browserLanguages: ["en-US"
 assert.equal(resolveLocale({ browserLanguages: ["zh-CN", "en-US"] }), "zh-CN");
 assert.equal(resolveLocale({ steamLanguage: "brazilian", deckyLocales: ["pt-PT"] }), "pt-BR");
 assert.equal(resolveLocale({ browserLanguages: ["pt-PT", "en-US"] }), "pt-PT");
+assert.equal(resolveLocale({ steamLanguage: "polish", deckyLocales: ["en-US"] }), "pl");
+assert.equal(resolveLocale({ browserLanguages: ["pl-PL", "en-US"] }), "pl");
 assert.equal(resolveLocale({}), "en");
 
 assert.equal(translate("en", "power.cpuGovernor"), "CPU Governor");
@@ -66,6 +75,11 @@ assert.equal(translate("en", "power.clockValue", { mhz: 1804, percent: "75%" }),
 assert.equal(translate("zh-CN", "cpu.bigN", { n: 2 }), "大核 2");
 assert.equal(translate("pt-BR", "common.loading"), "Carregando");
 assert.equal(translate("pt-PT", "common.loading"), "A carregar");
+assert.equal(translate("pl", "common.loading"), "Ładowanie");
+assert.equal(translate("pl", "games.appFallback", { id: 123 }), "Aplikacja 123");
+assert.equal(translate("pl", "power.clockValue", { mhz: 1804, percent: "75%" }), "1804 MHz (75%)");
+assert.equal(translateLabelForLocale("pl", "Balanced"), "Zrównoważony");
+assert.equal(translateLabelForLocale("pl", "Big Cores (4-7)"), "Duże rdzenie (4-7)");
 assert.equal(translateLabelForLocale("en", "Balanced"), "Balanced");
 assert.equal(translateLabelForLocale("zh-CN", "Balanced"), "均衡");
 assert.equal(translateLabelForLocale("zh-CN", "Big Cores (4-7)"), "大核心 (4-7)");
