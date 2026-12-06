@@ -84,3 +84,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
   source: armada
   affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0027-tu-autotune-exempt-high-bw-mrt-from-small-rp.patch`
+  source: armada
+  affects: all GPUs (Turnip)
