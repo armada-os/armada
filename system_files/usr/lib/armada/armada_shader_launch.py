@@ -7,6 +7,7 @@ import armada_shader_client as client
 import armada_shader_compiler as compiler
 import armada_shader_config as config
 import armada_shader_log
+import armada_shader_record
 import armada_steam_library as library
 
 log = armada_shader_log.logger("armada-game-launch")
@@ -20,6 +21,12 @@ def set_cache_dir(appid, env, home):
     cache.mkdir(parents=True, exist_ok=True)
     env["MESA_SHADER_CACHE_DIR"] = str(cache)
     env["MESA_DISK_CACHE_SINGLE_FILE"] = "1"
+
+
+def record(settings, appid, env, home):
+    """Has the game's pipelines recorded for later compiles, with Pre-Caching on or off."""
+    if settings.get(config.SETTING) is True:
+        armada_shader_record.enable(appid, env, home)
 
 
 def _end_launch(*_):

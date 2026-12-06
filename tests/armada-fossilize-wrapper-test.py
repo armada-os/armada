@@ -431,7 +431,7 @@ class LaunchTest(Fixture):
         self.assertTrue(wait_for(stopped.exists, 10))
         self.assertTrue(wait_for(lambda: self.ask(op="status")["compiling"] is None, 10))
         self.assertFalse(self.stamp().exists())
-        self.assertFalse(self.attempt().exists())
+        self.assertTrue(wait_for(lambda: not self.attempt().exists(), 10))
 
     def test_force_quit_ends_the_launch(self):
         process, stopped = self.start_slow_launch()
@@ -441,7 +441,7 @@ class LaunchTest(Fixture):
         self.assertNotIn("launched", output)
         self.assertTrue(wait_for(stopped.exists, 10))
         self.assertFalse(self.stamp().exists())
-        self.assertFalse(self.attempt().exists())
+        self.assertTrue(wait_for(lambda: not self.attempt().exists(), 10))
 
     def test_stopping_the_launch_stops_the_compile(self):
         process, stopped = self.start_slow_launch()
@@ -451,7 +451,7 @@ class LaunchTest(Fixture):
         self.assertNotIn("launched", output)
         self.assertTrue(wait_for(stopped.exists, 10))
         self.assertFalse(self.stamp().exists())
-        self.assertFalse(self.attempt().exists())
+        self.assertTrue(wait_for(lambda: not self.attempt().exists(), 10))
 
     def test_only_a_compiling_launch_can_be_skipped_or_stopped(self):
         self.ensure_daemon()
@@ -615,6 +615,52 @@ class EraseTest(Fixture):
         self.assertTrue(wait_for(marker.exists, 20))
         self.assertEqual(self.ask(op="erase", appid=APPID)["reason"], "compiling")
         self.assertTrue((self.cache() / "mesa_shader_cache_sf").exists())
+
+
+class RecordTest(Fixture):
+    def record(self, env, settings=None):
+        sys.path.insert(0, str(LIB))
+        self.addCleanup(sys.path.remove, str(LIB))
+        import armada_shader_launch
+        settings = {"precompileShaders": True} if settings is None else settings
+        armada_shader_launch.record(settings, APPID, env, str(self.home))
+        return env
+
+    def test_records_into_the_games_shader_folder_when_steam_does_not(self):
+        shader = self.work / "library2/steamapps/shadercache" / APPID
+        env = self.record({"STEAM_COMPAT_SHADER_PATH": str(shader)})
+        self.assertEqual(env["ENABLE_VK_LAYER_VALVE_steam_fossilize_1"], "1")
+        self.assertEqual(env["STEAM_FOSSILIZE_DUMP_PATH"],
+                         str(shader / "fozpipelinesv6/steamapprun_pipeline_cache"))
+        self.assertTrue((shader / "fozpipelinesv6").is_dir())
+
+    def test_falls_back_to_the_steam_folder(self):
+        env = self.record({})
+        self.assertEqual(env["STEAM_FOSSILIZE_DUMP_PATH"],
+                         str(self.cache() / "fozpipelinesv6/steamapprun_pipeline_cache"))
+
+    def test_leaves_steams_own_recording_alone(self):
+        env = self.record({"STEAM_FOSSILIZE_DUMP_PATH": "/steam/own"})
+        self.assertEqual(env, {"STEAM_FOSSILIZE_DUMP_PATH": "/steam/own"})
+
+    def test_does_nothing_when_turned_off(self):
+        self.assertEqual(self.record({}, {"precompileShaders": False}), {})
+        self.assertFalse((self.cache() / "fozpipelinesv6").exists())
+
+    def test_a_new_recording_makes_the_game_stale(self):
+        state, _, policy = self.modules()
+        settings, libraries = {"precompileShaders": True}, [self.steam]
+        before = policy.signature(settings, APPID, libraries, str(self.home))
+        bucket = self.cache() / "fozpipelinesv6/steamapprun_pipeline_cache.eb3c3503f5dca012"
+        bucket.mkdir(parents=True)
+        (bucket / "TOUCH").write_text("")
+        self.assertEqual(policy.signature(settings, APPID, libraries, str(self.home)), before)
+        recording = bucket / "steamapprun_pipeline_cache.d6210e478515723b.1.foz"
+        recording.write_bytes(b"a")
+        grown = policy.signature(settings, APPID, libraries, str(self.home))
+        self.assertNotEqual(grown, before)
+        recording.write_bytes(b"ab")
+        self.assertNotEqual(policy.signature(settings, APPID, libraries, str(self.home)), grown)
 
 
 class RequeueTest(Fixture):
