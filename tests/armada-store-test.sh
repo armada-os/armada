@@ -1308,4 +1308,114 @@ assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 
+# Device targeting: device-env tags, "devices" matching and the checker.
+python3 - "$ROOT" "$WORK" <<'PY'
+import json, os, pathlib, shlex, subprocess, sys
+root, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / "target"
+store = root / "decky/armada-store"
+devices = root / "system_files/usr/lib/armada/devices"
+device_env = root / "system_files/usr/libexec/armada/device-env"
+state = work / "state"
+state.mkdir(parents=True)
+
+# Image data each feature is read from, standing in for the installed files.
+ssc_dir, dsp_conf, rgb_profiles = work / "ssc", work / "armada.yaml", work / "profiles.json"
+(ssc_dir / "ayn-odin-3").mkdir(parents=True)
+(ssc_dir / "ayn-thor").mkdir()
+dsp_conf.write_text("machines:\n  AYN Odin 3:\n    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp\n")
+rgb_profiles.write_text(json.dumps({"version": 1, "profiles": [{"models": ["AYN Thor", "AYN Odin 3 Portal"]}]}))
+
+def tags(model="none"):
+    env = {"PATH": os.environ["PATH"], "ARMADA_DEVICE_DIR": str(devices), "ARMADA_MODEL": model,
+           "ARMADA_SSC_DIR": str(ssc_dir), "ARMADA_DSP_CONF": str(dsp_conf),
+           "ARMADA_LIGHTING_PROFILES": str(rgb_profiles), "ARMADA_SLEEP_CONFIG": "/dev/null",
+           "ARMADA_MEM_SLEEP_PATH": "/dev/null"}
+    out = subprocess.run(["bash", str(device_env)], env=env, capture_output=True, text=True, check=True).stdout
+    value = next(v for k, _, v in (l.partition("=") for l in out.splitlines()) if k == "ARMADA_DEVICE_TAGS")
+    return [t for t in (shlex.split(value) or [""])[0].split(",") if t]
+
+assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu"]
+assert tags("AYN Odin 3 Portal") == ["ayn", "ayn-odin-3-portal", "SM8750", "hdr", "rgb"]
+assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
+assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen"]
+# A model only partly matching a listed one is not that board.
+assert tags("AYN Odin") == []
+# An unknown device has no tags at all, never a literal "unknown".
+assert tags() == []
+
+os.environ.update({"DECKY_PLUGIN_DIR": str(store), "ARMADA_STORE_STATE_DIR": str(state),
+                   "ARMADA_STORE_CATALOG_BASE": str(store)})
+sys.path.insert(0, str(store / "py_modules"))
+import armada_store
+from armada_apps import catalog, target
+
+# Shape: anything malformed hides the entry.
+for bad in ([], "gyro", [[]], [["a", ["b"]]], [1], ["a b"], ["!"], {"devices": ["gyro"]}):
+    assert target.shape_problem(bad), bad
+assert target.shape_problem([["SM8550", "!ayn-thor"], "gyro"]) is None
+
+# Matching: outer list AND, inner list OR, "!" negates.
+odin3 = frozenset(tags("AYN Odin 3"))
+assert target.mismatch(["gyro"], odin3) is None
+assert target.mismatch([["SM8550", "SM8650"]], odin3) == "needs SM8550 or SM8650"
+assert target.mismatch([["SM8550", "ayn-odin-3"], "hdr"], odin3) is None
+assert target.mismatch(["!ayn-odin-3"], odin3) == "needs !ayn-odin-3"
+assert target.mismatch([["!rgb", "SM8550"]], odin3) is None
+assert target.mismatch(["gyro"], frozenset()) and target.mismatch(["!gyro"], frozenset()) is None
+
+# The engine runs device-env once and hides what doesn't match.
+fake = work / "device-env"
+calls = work / "calls"
+fake.write_text("#!/bin/sh\necho x >> {}\nprintf 'ARMADA_DEVICE_TAGS=ayn\\\\,ayn-odin-3\\\\,SM8750\\\\,gyro\\n'\n".format(calls))
+fake.chmod(0o755)
+os.environ["ARMADA_STORE_DEVICE_ENV"] = str(fake)
+def entry(app_id, rules=None):
+    app = {"id": app_id, "name": app_id, "category": "applications", "icon": "",
+           "install": {"type": "flatpak", "ref": "org.example.A"}}
+    if rules is not None:
+        app["devices"] = rules
+    return app
+current = {"revision": "t", "categories": [{"id": "applications", "name": "Applications"}], "apps": [
+    entry("gyro-app", ["gyro"]), entry("duo-app", ["retroid-pocket-duo"]),
+    entry("broken", "gyro"), entry("plain")]}
+shown = lambda: [a["id"] for a in catalog.catalog_apps(current)]
+assert shown() == ["gyro-app", "plain"], shown()
+assert shown() == ["gyro-app", "plain"]
+assert calls.read_text().count("x") == 1, "device-env ran more than once"
+assert json.loads((state / target.FALLBACK_FILE).read_text()) == ["SM8750", "ayn", "ayn-odin-3", "gyro"]
+
+# A failing device-env falls back to the saved device rather than hiding
+# (and so retiring) installed apps; with nothing saved, those entries hide.
+target._device.clear()
+fake.write_text("#!/bin/sh\necho x >> {}\nexit 1\n".format(calls))
+assert shown() == ["gyro-app", "plain"], shown()
+target._device.clear()
+(state / target.FALLBACK_FILE).unlink()
+current["apps"].append(entry("not-duo", ["!retroid-pocket-duo"]))
+assert shown() == ["plain"], shown()
+assert shown() == ["plain"]
+assert calls.read_text().count("x") == 3, "a failed device-env read was retried"
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("check_store_catalog", root / "tools/check-store-catalog.py")
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+profiles, vocabulary_problems, vocabulary = checker.profiles()
+assert not vocabulary_problems, vocabulary_problems
+assert profiles["retroid-pocket-duo"] >= {"retroid", "SM7750", "dual-screen"}
+def check(app):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": "Applications"}], "apps": [app]}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path, profiles, vocabulary)
+assert check(entry("ok", [["SM8550", "SM8650"], "gyro"])) == []
+assert check(entry("plain")) == []
+assert check(entry("case", ["sm8750"])) == ["app case: unknown tag sm8750, did you mean SM8750"]
+assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"]
+assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
+assert check(entry("none", ["SM7750", "gyro"])) == ["app none: devices matches no device profile"]
+assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+print("device targeting: device-env tags, matching, fallback and catalog checks OK")
+PY
+
 printf 'Armada Store test passed\n'
