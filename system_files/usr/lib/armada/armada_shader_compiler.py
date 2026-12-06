@@ -100,7 +100,7 @@ class Compiler:
         self.warming = False
         self.process = subprocess.Popen(
             [config.scskiller(), "steam-step", f"steam:{appid}"],
-            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            env={**environment, "SCSKILLER_THREADS": str(config.compile_threads(idle))}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace",
             start_new_session=True,
             preexec_fn=_idle_priority if idle else die_with_parent)
