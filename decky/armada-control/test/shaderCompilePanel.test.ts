@@ -12,7 +12,8 @@ function setup(options: { store?: boolean } = {}) {
   const apps: any = { GetGameActionDetails: nativeDetails, ContinueGameAction: nativeContinue };
   const exports = loadModule("lib/shaderCompilePanel.ts", {
     "@decky/ui": { findModuleExport: () => undefined },
-    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true },
+    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
+      stopShaderCompile: async () => true },
   }, {});
   const panel = exports.createShaderCompilePanel({
     store: () => (options.store === false ? undefined : store),
@@ -68,4 +69,20 @@ test("nothing changes when Steam's launch store cannot be found", () => {
   assert.deepEqual(calls, []);
   assert.equal(apps.GetGameActionDetails, nativeDetails);
   assert.equal(panel.active(), false);
+});
+
+test("Force quit tells the launch to end before Steam terminates the app", () => {
+  const { exports } = { exports: loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: () => undefined },
+    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
+      stopShaderCompile: async () => true },
+  }, {}) };
+  const order: string[] = [];
+  const native = (gameid: string, force: boolean) => { order.push(`terminate ${gameid} ${force}`); return "ok"; };
+  const apps: any = { TerminateApp: native };
+  const restore = exports.guardForceQuit(apps, (appid: string) => order.push(`stop ${appid}`));
+  assert.equal(apps.TerminateApp("10", false), "ok");
+  assert.deepEqual(order, ["stop 10", "terminate 10 false"]);
+  restore();
+  assert.equal(apps.TerminateApp, native);
 });

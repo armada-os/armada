@@ -42,13 +42,8 @@ def seed_archive(steam_root, libraries, appid):
 def stale_apps(steam_root, home):
     tweaks = armada_game_tweaks.load()
     libraries = armada_shader_step.libraries(steam_root)
-    installed = {
-        manifest.stem.split("_", 1)[1]
-        for library in libraries
-        for manifest in (library / "steamapps").glob("appmanifest_*.acf")
-    }
     stale = []
-    for appid in sorted(installed):
+    for appid in armada_shader_step.installed(libraries):
         settings = armada_shader_step.enabled_settings(tweaks, appid)
         if settings is None or not appid.isdigit():
             continue

@@ -1360,6 +1360,15 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         disabled={advancedSaving}
         onChange={(enabled) => patchAdvanced({ precompileShaders: enabled })}
       />
+      {editingDefault ? (
+        <ToggleRow
+          label={t("compatibility.backgroundShaders")}
+          description={t("compatibility.backgroundShadersDescription")}
+          value={!!advancedValues.backgroundShaders}
+          disabled={advancedSaving}
+          onChange={(enabled) => patchAdvanced({ backgroundShaders: enabled })}
+        />
+      ) : null}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");

@@ -4,7 +4,7 @@ import type { Tweaks } from "../types";
 const keys = ["nice", "gamescopeCores", "gamescopeNice", "scheduler", "thunks", "cores", "wineTopology", "precompileShaders"];
 
 export function advancedSettings(settings: Record<string, any>, defaults: boolean): Record<string, any> {
-  const names = defaults ? [...keys, "gamescopeVulkanRealtime"] : keys;
+  const names = defaults ? [...keys, "gamescopeVulkanRealtime", "backgroundShaders"] : keys;
   return clone(Object.fromEntries(names.filter((key) => settings[key] !== undefined).map((key) => [key, settings[key]])));
 }
 

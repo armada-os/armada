@@ -169,6 +169,8 @@ export const ptPT = {
   "compatibility.vulkanRealtimeQueue": "Fila em tempo real do Vulkan",
   "compatibility.precompileShaders": "Pré-compilar shaders antes de iniciar",
   "compatibility.precompileShadersDescription": "Compila os shaders do jogo antes de iniciar, na primeira vez e novamente após atualizações. Mostra o ecrã de progresso da própria Steam, com um botão Saltar.",
+  "compatibility.backgroundShaders": "Processar shaders em segundo plano",
+  "compatibility.backgroundShadersDescription": "Compila os shaders dos jogos com a pré-compilação ativada enquanto nenhum jogo está em execução, para que os arranques esperem menos. Pára assim que um jogo arranca.",
   "compatibility.cpuScheduler": "Escalonador de CPU",
   "compatibility.reapplyRunningGame": "Reaplicar ao jogo em execução",
   "common.status": "Estado",

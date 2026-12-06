@@ -1,5 +1,5 @@
 import { findModuleExport } from "@decky/ui";
-import { getShaderCompileProgress, skipShaderCompile } from "../backend";
+import { getShaderCompileProgress, skipShaderCompile, stopShaderCompile } from "../backend";
 
 export type ShaderCompileProgress = { appid: string; done: number; total: number } | null;
 
@@ -71,8 +71,22 @@ export function createShaderCompilePanel(deps: PanelDeps) {
   };
 }
 
+// Force quit and Stop call TerminateApp. Steam only kills the compiler's Wine
+// processes; the launch has to be told to end or it starts the game afterwards.
+export function guardForceQuit(apps: any, stop: (appid: string) => void): () => void {
+  const terminate = apps?.TerminateApp;
+  if (typeof terminate !== "function") return () => {};
+  const guarded = (gameid: string, force: boolean) => {
+    try { stop(String(gameid)); } catch {}
+    return terminate.call(apps, gameid, force);
+  };
+  apps.TerminateApp = guarded;
+  return () => { if (apps.TerminateApp === guarded) apps.TerminateApp = terminate; };
+}
+
 export function registerShaderCompilePanel(): () => void {
   let store: LaunchStore | undefined;
+  const unguard = guardForceQuit(window.SteamClient?.Apps, (appid) => { stopShaderCompile(appid).catch(() => {}); });
   const panel = createShaderCompilePanel({
     store: () => store ??= findModuleExport(
       (value: any) => typeof value?.AddActiveLaunch === "function" && typeof value?.GetActiveLaunches === "function",
@@ -97,6 +111,7 @@ export function registerShaderCompilePanel(): () => void {
   const timer = window.setInterval(tick, POLL_MS);
   return () => {
     stopped = true;
+    unguard();
     window.clearInterval(timer);
     panel.dispose();
   };

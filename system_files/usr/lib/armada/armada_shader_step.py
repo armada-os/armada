@@ -14,11 +14,13 @@ import armada_turnip
 
 
 SETTING = "precompileShaders"
-OS_RELEASE = pathlib.Path("/usr/lib/os-release")
 SYSTEM_TURNIP = pathlib.Path("/usr/lib64/libvulkan_freedreno.so")
 DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 SCSKILLER = os.environ.get("ARMADA_SCSKILLER", "/usr/lib/armada/scskiller/scskiller")
 MIN_FREE_BYTES = int(os.environ.get("ARMADA_SHADER_MIN_FREE", str(2 << 30)))
+# A running compile only stops when the space left is this low.
+ABORT_FREE_BYTES = int(os.environ.get("ARMADA_SHADER_ABORT_FREE", str(MIN_FREE_BYTES // 4)))
+SPACE_CHECK_SECONDS = 2
 STOP_TIMEOUT = 20
 PR_SET_PDEATHSIG = 1
 
@@ -85,10 +87,12 @@ def _steam_inputs(libraries, appid):
 
 
 def signature(settings, appid, libraries, home):
-    """Changes when a game is due for another look by the compiler."""
+    """Changes when a game is due for another look by the compiler. The OS version is
+    left out on purpose: the driver's content is what Mesa keys its cache on, so an
+    update that leaves the driver alone needs no recompile."""
     driver = settings.get("turnipDriver")
     env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
-    parts = [_text(OS_RELEASE), driver, _digest(_driver_library(driver, home)), [env.get(key) for key in DRIVER_ENV],
+    parts = [driver, _digest(_driver_library(driver, home)), [env.get(key) for key in DRIVER_ENV],
              buildid(libraries, appid), _steam_inputs(libraries, appid)]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
@@ -126,6 +130,14 @@ def libraries(steam_root):
             if library not in found:
                 found.append(library)
     return found
+
+
+def installed(libraries):
+    return sorted({
+        manifest.stem.split("_", 1)[1]
+        for library in libraries
+        for manifest in (library / "steamapps").glob("appmanifest_*.acf")
+    })
 
 
 def read_stamp(home, appid):
@@ -230,6 +242,39 @@ def request_skip(home, appid):
     return True
 
 
+def request_stop(home, appid):
+    """Asks the launch of this game to end, as a Force quit does. Steam kills the
+    compiler's Wine processes but not the launcher, which would go on to start the game."""
+    try:
+        found = json.loads(_status_path(home, appid).read_text(encoding="ascii"))
+        pid = found["pid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(pid, int) or not _live_gate(home, pid):
+        return False
+    os.kill(pid, signal.SIGTERM)
+    return True
+
+
+def background_path(home, appid):
+    return state_dir(home) / f"{appid}.background"
+
+
+def stop_background(home, appid):
+    """Asks the idle-time compile of this game to give way to a launch."""
+    try:
+        pid = int(background_path(home, appid).read_text(encoding="ascii"))
+        owner = state_dir(home).stat().st_uid
+        info = pathlib.Path("/proc", str(pid)).stat()
+        argv = pathlib.Path("/proc", str(pid), "cmdline").read_bytes().split(b"\0")
+    except (OSError, ValueError):
+        return False
+    if info.st_uid != owner or not any(arg.endswith(b"/armada-shader-background") for arg in argv[:3]):
+        return False
+    os.kill(pid, signal.SIGUSR2)
+    return True
+
+
 def lock(home, appid):
     """The open lock file, or None while another compile of the game holds it."""
     state_dir(home).mkdir(parents=True, exist_ok=True)
@@ -242,14 +287,15 @@ def lock(home, appid):
     return handle
 
 
-def full_path(paths):
+def full_path(paths, minimum=None):
     """The first of the paths whose filesystem is too full to compile into."""
+    minimum = MIN_FREE_BYTES if minimum is None else minimum
     for original in paths:
         path = pathlib.Path(original)
         while not path.exists() and path != path.parent:
             path = path.parent
         status = os.statvfs(path)
-        if status.f_bavail * status.f_frsize < MIN_FREE_BYTES:
+        if status.f_bavail * status.f_frsize < minimum:
             return original
     return None
 

@@ -167,6 +167,8 @@ export const en = {
   "compatibility.vulkanRealtimeQueue": "Vulkan Realtime Queue",
   "compatibility.precompileShaders": "Precompile shaders before launch",
   "compatibility.precompileShadersDescription": "Compiles the game's shaders before it starts, on first launch and again after updates. Shows Steam's own progress screen with a Skip button.",
+  "compatibility.backgroundShaders": "Process shaders in the background",
+  "compatibility.backgroundShadersDescription": "Compiles shaders for games that precompile shaders while no game is running, so launches have less to wait for. Stops as soon as a game starts.",
   "compatibility.cpuScheduler": "CPU Scheduler",
   "compatibility.reapplyRunningGame": "Re-apply to Running Game",
   "common.status": "Status",

@@ -101,6 +101,10 @@ def skip_shader_compile(appid):
     return armada_shader_step.request_skip(USER_HOME, appid)
 
 
+def stop_shader_compile(appid):
+    return armada_shader_step.request_stop(USER_HOME, appid)
+
+
 def installed_games():
     steamapps_dirs = {STEAM_APPS_DIR}
     for library_file in (STEAM_APPS_DIR / "libraryfolders.vdf", STEAM_ROOT / "config/libraryfolders.vdf"):

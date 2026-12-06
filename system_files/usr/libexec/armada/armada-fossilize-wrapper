@@ -159,7 +159,8 @@ def precompile():
             if not key.startswith(("LD_", "FOSSILIZE_"))
         }
         compiler = armada_shader_step.Compiler(appid, logfile, environment)
-        taken = False
+        taken, checked = False, time.monotonic()
+        paths = (os.environ.get("MESA_SHADER_CACHE_DIR") or home, home)
         while True:
             code = compiler.exited()
             if compiler.verdict == "compile" and not taken:
@@ -171,6 +172,13 @@ def precompile():
                 progress.report(*compiler.counts)
             if code is not None:
                 break
+            if time.monotonic() - checked >= armada_shader_step.SPACE_CHECK_SECONDS:
+                checked = time.monotonic()
+                if full := armada_shader_step.full_path(paths, armada_shader_step.ABORT_FREE_BYTES):
+                    log(f"app {appid}: out of space on {full}, compile stopped")
+                    compiler.stop()
+                    armada_shader_step.take_attempt(home, appid, signature)
+                    sys.exit(0)
             if stopping or control.closed(consume=taken):
                 log(f"app {appid}: skipped")
                 if not compiler.stop():

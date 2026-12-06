@@ -1,0 +1,14 @@
+[Unit]
+Description=Compile game shaders while no game is running
+PartOf=gamescope-session-plus@steam.service graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/armada/armada-shader-background
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=graphical-session.target

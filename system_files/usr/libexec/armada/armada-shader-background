@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+# Compiles shaders for games that precompile them while no game is running.
+import os
+import sys
+
+sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
+import armada_shader_background
+
+sys.exit(armada_shader_background.main(sys.argv[1:]))

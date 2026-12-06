@@ -25,6 +25,7 @@ from armada_control.steam import (
     installed_games,
     shader_compile_progress,
     skip_shader_compile,
+    stop_shader_compile,
 )
 from armada_control.system import (
     bottom_screen_active,
@@ -86,6 +87,9 @@ class Plugin:
 
     async def skip_shader_compile(self, appid):
         return await asyncio.to_thread(skip_shader_compile, str(appid))
+
+    async def stop_shader_compile(self, appid):
+        return await asyncio.to_thread(stop_shader_compile, str(appid))
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)

@@ -169,6 +169,8 @@ export const zhCN = {
   "compatibility.vulkanRealtimeQueue": "Vulkan 实时队列",
   "compatibility.precompileShaders": "启动前预编译着色器",
   "compatibility.precompileShadersDescription": "在游戏启动前编译其着色器：首次启动以及更新之后。显示 Steam 自带的进度界面，并提供跳过按钮。",
+  "compatibility.backgroundShaders": "在后台处理着色器",
+  "compatibility.backgroundShadersDescription": "在没有游戏运行时，为已启用预编译着色器的游戏编译着色器，从而缩短启动等待。游戏一启动即停止。",
   "compatibility.cpuScheduler": "CPU 调度器",
   "compatibility.reapplyRunningGame": "重新应用到正在运行的游戏",
   "common.status": "状态",

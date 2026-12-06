@@ -61,6 +61,12 @@ def precompile(settings, appid, env, home):
         log(f"app {appid}: not enough free space on {full}")
         return
     lock = armada_shader_step.lock(home, appid)
+    if lock is None and armada_shader_step.stop_background(home, appid):
+        log(f"app {appid}: waiting for the background compile to give way")
+        deadline = time.monotonic() + armada_shader_step.STOP_TIMEOUT + 5
+        while lock is None and time.monotonic() < deadline:
+            time.sleep(0.5)
+            lock = armada_shader_step.lock(home, appid)
     if lock is None:
         log(f"app {appid}: already compiling")
         return
@@ -70,10 +76,10 @@ def precompile(settings, appid, env, home):
     except OSError:
         pass
     with lock:
-        _compile(appid, signature, env, home)
+        _compile(appid, signature, env, home, (cache, home))
 
 
-def _compile(appid, signature, env, home):
+def _compile(appid, signature, env, home, paths):
     stopping, skipping = [], []
     handlers = {number: signal.signal(number, lambda *_: stopping.append(True))
                 for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
@@ -83,7 +89,7 @@ def _compile(appid, signature, env, home):
         armada_shader_step.write_status(home, appid, "checking")
         with open(state / f"{appid}.log", "w", encoding="utf-8") as logfile:
             compiler = armada_shader_step.Compiler(appid, logfile, compile_environment(env))
-            compiling, shown = False, False
+            compiling, shown, checked = False, False, time.monotonic()
             while (code := compiler.exited()) is None and not stopping and not skipping:
                 if compiler.verdict == "compile" and not compiling:
                     compiling = True
@@ -92,6 +98,13 @@ def _compile(appid, signature, env, home):
                 if compiling and compiler.counts != shown:
                     shown = compiler.counts
                     armada_shader_step.write_status(home, appid, "compiling", *(shown or (0, 0)))
+                if time.monotonic() - checked >= armada_shader_step.SPACE_CHECK_SECONDS:
+                    checked = time.monotonic()
+                    if full := armada_shader_step.full_path(paths, armada_shader_step.ABORT_FREE_BYTES):
+                        log(f"app {appid}: out of space on {full}, compile stopped")
+                        compiler.stop()
+                        armada_shader_step.take_attempt(home, appid, signature)
+                        return
                 time.sleep(0.2)
             if stopping or skipping:
                 # Stopped, a launch goes no further; skipped, it starts and compiles next time.
