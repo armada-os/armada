@@ -14,23 +14,12 @@ import armada_shader_config
 
 COMPILED, CANNOT, FAILED = "compiled", "cannot", "failed"
 
-# launch: the inputs without what only an idle compile picks up; None for an older stamp
+# launch: the inputs without what only an idle compile picks up
 Stamp = collections.namedtuple("Stamp", "inputs outcome launch")
 
 
 def root(home):
     return pathlib.Path(home) / ".local/share/armada/shaders"
-
-
-def migrate(home):
-    """Keeps what was remembered under the folder's old name."""
-    old = pathlib.Path(home) / ".local/share/armada/shader-step"
-    new = root(home)
-    if old.is_dir() and not new.exists():
-        old.rename(new)
-    # an earlier version locked each compile with these
-    for lock in state_dir(home).glob("*.lock"):
-        lock.unlink(missing_ok=True)
 
 
 def state_dir(home):
@@ -47,9 +36,7 @@ def read_stamp(home, appid):
         lines = stamp_path(home, appid).read_text(encoding="ascii").split()
     except (OSError, ValueError):
         return None
-    if not lines:
-        return None
-    return Stamp(lines[0], lines[1] if len(lines) > 1 else COMPILED, lines[2] if len(lines) > 2 else None)
+    return Stamp(*lines) if len(lines) == 3 else None
 
 
 def _write(path, text):

@@ -5,7 +5,6 @@ import pathlib
 
 import armada_game_tweaks
 import armada_shader_config
-import armada_shader_record
 import armada_shader_state
 import armada_steam_library
 import armada_turnip
@@ -99,7 +98,7 @@ def _steam_inputs(libraries, appid, downloads=True):
         if downloads:
             for path in sorted(archives.rglob("steam_pipeline_cache.foz")):
                 found.append([str(path), _identity(path)])
-        found.append(any(archives.glob(armada_shader_record.RECORDED_GLOB)))
+        found.append(any(archives.glob(f"{armada_steam_library.RECORDED_NAME}.*/*.foz")))
         found.append(_translators(apps / "compatdata" / str(appid)))
     return found
 
@@ -122,8 +121,9 @@ def inputs(tweaks, settings, appid, libraries, home):
     for. A newer Valve download only adds pipelines the game also builds while it plays,
     so with idle compiles on it is left to them."""
     full = signature(settings, appid, libraries, home)
-    background = (tweaks.get("global") or {}).get(armada_shader_config.BACKGROUND_SETTING) is True
-    return full, signature(settings, appid, libraries, home, downloads=False) if background else full
+    if not armada_shader_config.background(tweaks):
+        return full, full
+    return full, signature(settings, appid, libraries, home, downloads=False)
 
 
 def cache_dirs(home, libraries, appid):
@@ -152,19 +152,14 @@ def is_current(home, appid, inputs, cache, launch=None):
     return True
 
 
-def games(tweaks, home):
-    """(appid, settings, libraries) of every installed game that precompiles shaders."""
+def stale(tweaks, home, skip=None):
+    """(appid, inputs, launch) of the installed games that precompile shaders and need a
+    compile; skip maps appid to inputs not to retry."""
     libraries = armada_steam_library.libraries(armada_steam_library.steam_root(home))
     for appid in armada_steam_library.installed(libraries):
         settings = enabled_settings(tweaks, appid)
-        if settings is not None:
-            yield appid, settings, libraries
-
-
-def stale(tweaks, home, skip=None):
-    """(appid, inputs, launch) of the games that need a compile; skip maps appid to inputs
-    not to retry."""
-    for appid, settings, libraries in games(tweaks, home):
+        if settings is None:
+            continue
         full, launch = inputs(tweaks, settings, appid, libraries, home)
         if not is_current(home, appid, full, game_cache(home, appid)) and (skip or {}).get(appid) != full:
             yield appid, full, launch

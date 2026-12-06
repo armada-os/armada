@@ -123,7 +123,6 @@ class IdleTest(Fixture):
             "if len(open(%r).read()) == 1:\n"
             f"    open({str(started)!r}, 'w').close(); time.sleep(60)\n" % (str(marker), str(marker)))
         self.assertTrue(wait_for(started.exists, 20))
-        self.assertEqual(self.ask(op="status")["idle"], APPID)
         command, environment = self.launch_command()
         result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
         self.assertIn("launched", result.stdout)

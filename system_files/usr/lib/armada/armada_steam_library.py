@@ -6,6 +6,8 @@ import pathlib
 TOOL_INSTALL_DIRS = ("SteamLinuxRuntime", "Proton", "Steamworks Shared")
 CACHE_PREFIX = "mesa_shader_cache"
 STEAMWORKS_REDIST = "228980"
+# where Steam's Fossilize layer records a game's pipelines, under fozpipelinesv6
+RECORDED_NAME = "steamapprun_pipeline_cache"
 
 
 def steam_root(home):

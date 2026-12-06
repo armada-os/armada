@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./helpers/loadModule.ts";
 
+const load = () => loadModule("lib/shaderCompilePanel.ts", {
+  "@decky/ui": { findModuleExport: () => undefined },
+  "@decky/api": { toaster: { toast: () => {} } },
+  "../i18n": { t: (key: string) => key },
+  "../backend": {},
+}, {});
+
 function setup(options: { store?: boolean; expect?: (appid: string) => Promise<boolean>; onPage?: boolean } = {}) {
   const calls: string[] = [];
   const skipped: string[] = [];
@@ -11,13 +18,7 @@ function setup(options: { store?: boolean; expect?: (appid: string) => Promise<b
   const nativeDetails = (action: number, callback: (value: any) => void) => callback({ native: action });
   const nativeContinue = (action: number, what: string) => calls.push(`native ${action} ${what}`);
   const apps: any = { GetGameActionDetails: nativeDetails, ContinueGameAction: nativeContinue };
-  const exports = loadModule("lib/shaderCompilePanel.ts", {
-    "@decky/ui": { findModuleExport: () => undefined },
-    "@decky/api": { toaster: { toast: () => {} } },
-    "../i18n": { t: (key: string) => key },
-    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
-      stopShaderCompile: async () => true },
-  }, {});
+  const exports = load();
   const panel = exports.createShaderCompilePanel({
     store: () => (options.store === false ? undefined : store),
     apps: () => apps,
@@ -25,7 +26,7 @@ function setup(options: { store?: boolean; expect?: (appid: string) => Promise<b
     showRunning: (toGame: boolean) => { if (toGame) calls.push("running"); },
     skip: (appid: string) => skipped.push(appid),
     unavailable: (appid: string) => calls.push(`unavailable ${appid}`),
-    expect: options.expect,
+    expect: options.expect ?? (() => new Promise<boolean>(() => {})),
     onGamePage: () => options.onPage === true,
     later: (run: () => void) => { timers.push(run); return () => { if (timers.includes(run)) timers.splice(timers.indexOf(run), 1); }; },
   });
@@ -99,13 +100,7 @@ test("nothing changes when Steam's launch store cannot be found", () => {
 });
 
 test("Force quit tells the launch to end before Steam terminates the app", () => {
-  const { exports } = { exports: loadModule("lib/shaderCompilePanel.ts", {
-    "@decky/ui": { findModuleExport: () => undefined },
-    "@decky/api": { toaster: { toast: () => {} } },
-    "../i18n": { t: (key: string) => key },
-    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
-      stopShaderCompile: async () => true },
-  }, {}) };
+  const exports = load();
   const order: string[] = [];
   const native = (gameid: string, force: boolean) => { order.push(`terminate ${gameid} ${force}`); return "ok"; };
   const apps: any = { TerminateApp: native };
@@ -167,9 +162,8 @@ test("a held launch that will not compile is let go without leaving the page", a
   assert.equal(panel.hold("11"), true);
 });
 
-test("nothing is held without a way to ask, or while a compile shows", () => {
-  assert.equal(setup().panel.hold("10"), false);
-  const { panel } = setup({ expect: () => new Promise(() => {}) });
+test("nothing is held while a compile shows", () => {
+  const { panel } = setup();
   panel.update({ appid: "10", done: 0, total: 1 });
   assert.equal(panel.hold("11"), false);
 });
@@ -184,12 +178,7 @@ test("Steam's end of its launch is held only when asked, and put back on unload"
   const removed: string[] = [];
   class Store { RemoveActiveLaunch(id: string) { removed.push(id); } }
   const store: any = new Store();
-  const exports = loadModule("lib/shaderCompilePanel.ts", {
-    "@decky/ui": { findModuleExport: () => undefined },
-    "@decky/api": { toaster: { toast: () => {} } },
-    "../i18n": { t: (key: string) => key },
-    "../backend": {},
-  }, {});
+  const exports = load();
   const launches = exports.interceptLaunchEnd(store, (id: string) => id === "10");
   store.RemoveActiveLaunch("10");
   store.RemoveActiveLaunch("11");
@@ -200,12 +189,7 @@ test("Steam's end of its launch is held only when asked, and put back on unload"
 });
 
 test("Steam's move to the running game waits for the launch screen to go", () => {
-  const exports = loadModule("lib/shaderCompilePanel.ts", {
-    "@decky/ui": { findModuleExport: () => undefined },
-    "@decky/api": { toaster: { toast: () => {} } },
-    "../i18n": { t: (key: string) => key },
-    "../backend": {},
-  }, {});
+  const exports = load();
   const moves: unknown[] = [];
   class Ui { NavigateToRunningApp(resume?: boolean) { moves.push(resume); } }
   const ui: any = new Ui();
@@ -226,12 +210,7 @@ test("Steam's move to the running game waits for the launch screen to go", () =>
 });
 
 test("only the game page's sound is dropped, and only while quiet", () => {
-  const exports = loadModule("lib/shaderCompilePanel.ts", {
-    "@decky/ui": { findModuleExport: () => undefined },
-    "@decky/api": { toaster: { toast: () => {} } },
-    "../i18n": { t: (key: string) => key },
-    "../backend": {},
-  }, {});
+  const exports = load();
   const played: number[] = [];
   const native = (sound: number) => { played.push(sound); };
   const audio: any = { PlayNavSound: native };

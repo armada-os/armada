@@ -29,6 +29,10 @@ EXPECT_SECONDS = 5
 SD_LISTEN_FDS_START = 3
 
 
+def _done(outcome):
+    return {"event": "done", "outcome": outcome}
+
+
 class Job:
     def __init__(self, appid, mode, inputs=None, launch=None):
         self.appid, self.mode, self.inputs, self.launch = appid, mode, inputs, launch
@@ -87,54 +91,46 @@ class Daemon:
         def start():
             job.state = "compiling"
             state.begin_attempt(self.home, job.appid, job.inputs)
-            emit({"event": "started"})
 
         def progress(done, total):
             job.done, job.total = done, total
-            emit({"event": "progress", "done": done, "total": total})
 
         state.state_dir(self.home).mkdir(parents=True, exist_ok=True)
         logfile_path = state.state_dir(self.home) / f"{job.appid}.log"
         log(f"app {job.appid}: compiling ({job.mode})")
         with open(logfile_path, "w", encoding="utf-8") as logfile:
             result = compiler.run(job.appid, logfile, environment, paths, should_stop,
-                                  on_start=start, on_progress=progress, idle=job.mode == "idle",
-                                  on_stop=lambda reason, started: emit(
-                                      {"event": "done", "outcome": reason, "code": None,
-                                       "started": started, "gave_up": False}))
-        outcome = compiler.outcome(result)
+                                  start, progress, lambda reason: emit(_done(reason)),
+                                  idle=job.mode == "idle")
+        outcome = result.outcome
         # an idle compile starved by other work looks hung; only a launch counts that
         failures = ("failed", "stalled") if job.mode == "launch" else ("failed",)
         recorded = state.settle(self.home, job.appid, job.inputs, outcome,
                                 library.has_driver_cache([paths[0]]),
                                 job.launch, failures)
-        if result.kind != "exit":
+        if result.reason:
             log(f"app {job.appid}: stopped, {result.reason}")
         elif outcome == "failed":
             log(f"app {job.appid}: not compiled ({result.code}), see {logfile_path}")
         if recorded == state.FAILED:
             log(f"app {job.appid}: failed {config.MAX_FAILURES} times, not trying again until it changes")
-        return {"event": "done", "outcome": outcome, "code": result.code,
-                "started": result.started, "gave_up": recorded == state.FAILED}
+        return _done(outcome)
 
     def run_job(self, appid, mode, inputs, launch, cache, environment, stop_check, emit):
         """Compiles one game into cache, the same way for a launch and at idle. stop_check(job)
         returns a reason to stop, or None. Returns the final "done" event."""
-        def done(outcome):
-            return {"event": "done", "outcome": outcome, "code": None, "started": False, "gave_up": False}
-
         cache = pathlib.Path(cache)
         if full := compiler.full_path((cache, self.home)):
             log(f"app {appid}: not enough free space on {full}")
-            return done("space")
+            return _done("space")
         job = self.claim(appid, mode, inputs, launch)
         if job is None:
-            return done("busy")
+            return _done("busy")
         try:
             # checked once the game is ours: a running compile of it has its own marker
             if state.crashed(self.home, appid, inputs, launch):
                 log(f"app {appid}: the last compile never ended, not compiling now")
-                return done("unfinished")
+                return _done("unfinished")
             cache.mkdir(parents=True, exist_ok=True)
             environment = {**environment, "MESA_SHADER_CACHE_DIR": str(cache),
                            "MESA_DISK_CACHE_SINGLE_FILE": "1"}
@@ -150,23 +146,29 @@ class Daemon:
 
     # requests
 
+    def due(self, appid):
+        """(inputs, launch) of the game's compile, or why there is none: disabled or unavailable."""
+        tweaks = armada_game_tweaks.load()
+        settings = policy.enabled_settings(tweaks, appid)
+        if settings is None:
+            return "disabled"
+        if not os.access(config.scskiller(), os.X_OK):
+            return "unavailable"
+        libraries = library.libraries(library.steam_root(self.home))
+        return policy.inputs(tweaks, settings, appid, libraries, self.home)
+
     def compile(self, channel, message):
         appid, mode = str(message.get("appid", "")), message.get("mode")
 
         def done(outcome):
-            channel.send({"event": "done", "outcome": outcome, "code": None, "started": False,
-                          "gave_up": False})
+            channel.send(_done(outcome))
 
         if not appid.isdigit() or mode not in protocol.MODES:
             return done("error")
-        tweaks = armada_game_tweaks.load()
-        settings = policy.enabled_settings(tweaks, appid)
-        if settings is None:
-            return done("disabled")
-        if not os.access(config.scskiller(), os.X_OK):
-            return done("unavailable")
-        libraries = library.libraries(library.steam_root(self.home))
-        inputs, launch = policy.inputs(tweaks, settings, appid, libraries, self.home)
+        due = self.due(appid)
+        if isinstance(due, str):
+            return done(due)
+        inputs, launch = due
         cache = message.get("cache")
         if isinstance(cache, str) and os.path.isabs(cache):
             # SCSKiller compiles only into a folder named for the game, else into Steam's
@@ -203,29 +205,20 @@ class Daemon:
             pass
 
     def status(self):
-        """The launch compile in progress, if any, and the game compiling at idle."""
+        """The launch compile in progress, if any."""
         with self.mutex:
-            jobs = list(self.jobs.values())
-        launching = next((job for job in jobs if job.mode == "launch" and job.state == "compiling"), None)
-        idle = next((job for job in jobs if job.mode == "idle"), None)
-        return {
-            "compiling": {"appid": launching.appid, "done": launching.done, "total": launching.total}
-            if launching else None,
-            "idle": idle.appid if idle else None,
-        }
+            launching = next((job for job in self.jobs.values()
+                              if job.mode == "launch" and job.state == "compiling"), None)
+        return {"compiling": {"appid": launching.appid, "done": launching.done, "total": launching.total}
+                if launching else None}
 
     def expect(self, appid):
         """Whether the game's launch is about to compile: "compiling" once it does, "none" when
         it will not. Steam ends its own launch step before the launch asks for a compile."""
         none = {"compile": "none"}
-        tweaks = armada_game_tweaks.load()
-        settings = policy.enabled_settings(tweaks, appid)
-        libraries = library.libraries(library.steam_root(self.home))
-        if (settings is None or not os.access(config.scskiller(), os.X_OK)
-                or not library.is_installed(libraries, appid)):
-            return none
-        full, launch = policy.inputs(tweaks, settings, appid, libraries, self.home)
-        if policy.is_current(self.home, appid, full, policy.game_cache(self.home, appid), launch):
+        due = self.due(appid)
+        if (isinstance(due, str) or not library.is_installed(library.libraries(library.steam_root(self.home)), appid)
+                or policy.is_current(self.home, appid, due[0], policy.game_cache(self.home, appid), due[1])):
             return none
         start = time.monotonic()
         seen = False
@@ -275,9 +268,6 @@ class Daemon:
         return {"ok": freed is not None, "reason": None if freed is not None else "running",
                 "freed": freed or 0}
 
-    def size(self, appid):
-        return {"bytes": armada_shader_cache.size(self.home, appid)}
-
     def watch(self, channel):
         """Sends the status each time it changes until the client hangs up."""
         last = None
@@ -307,7 +297,7 @@ class Daemon:
                 channel.send(self.ask(message.get("appid"), "skipped" if op == "skip" else "stopped"))
             elif op == "size":
                 appid = message.get("appid")
-                channel.send(self.size(None if appid is None else str(appid)))
+                channel.send({"bytes": armada_shader_cache.size(self.home, None if appid is None else str(appid))})
             elif op == "erase":
                 appid = message.get("appid")
                 channel.send(self.erase(None if appid is None else str(appid)))
@@ -362,7 +352,6 @@ def stop(*_):
 
 
 def run(home, path):
-    state.migrate(home)
     daemon = Daemon(home)
     current.append(daemon)
     server = listener(path)

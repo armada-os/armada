@@ -7,6 +7,10 @@ BACKGROUND_SETTING = "backgroundShaders"
 MAX_FAILURES = 3
 
 
+def background(tweaks):
+    return (tweaks.get("global") or {}).get(BACKGROUND_SETTING) is True
+
+
 def scskiller():
     return os.environ.get("ARMADA_SCSKILLER", "/usr/lib/armada/scskiller/scskiller")
 

@@ -8,7 +8,8 @@ import threading
 import time
 import unittest
 
-from shader_fixture import APPID, LIB, Fixture, wait_for
+from shader_fixture import APPID, Fixture, protocol, wait_for
+import armada_steam_library as library
 
 
 @unittest.skipUnless(sys.platform == "linux", "needs Linux")
@@ -197,7 +198,6 @@ class LaunchTest(Fixture):
 
     def test_expect_answers_once_the_launch_compiles(self):
         self.ensure_daemon()
-        protocol = self.protocol()
         answer = []
         asking = threading.Thread(target=lambda: answer.append(
             protocol.request({"op": "expect", "appid": APPID}, str(self.socket), timeout=30)))
@@ -223,7 +223,6 @@ class LaunchTest(Fixture):
         self.assertEqual(self.ask(op="nonsense"), {"error": "unknown op"})
 
     def test_tools_are_not_games(self):
-        _, library, _ = self.modules()
         apps = self.steam / "steamapps"
         for appid, folder in (("4628740", "Proton 11.0 (ARM64)"), ("1628350", "SteamLinuxRuntime_sniper"),
                               ("228980", "Steamworks Shared")):
@@ -252,13 +251,10 @@ class LaunchTest(Fixture):
 
     def test_watch_sends_the_status_each_time_it_changes(self):
         self.ensure_daemon()
-        sys.path.insert(0, str(LIB))
-        self.addCleanup(sys.path.remove, str(LIB))
-        import armada_shaderd_protocol as protocol
         channel = protocol.connect(str(self.socket))
         self.addCleanup(channel.close)
         channel.send({"op": "watch"})
-        self.assertEqual(channel.receive(5), {"compiling": None, "idle": None})
+        self.assertEqual(channel.receive(5), {"compiling": None})
         self.start_slow_launch()
         seen = []
         while not (seen and seen[-1]["compiling"] and seen[-1]["compiling"]["total"] == 100):

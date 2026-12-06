@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from shader_fixture import APPID, Fixture, wait_for
+import armada_shader_state as state
 
 
 @unittest.skipUnless(sys.platform == "linux", "needs Linux")
@@ -61,7 +62,6 @@ class EraseTest(Fixture):
         self.assertTrue(other.exists())
 
     def test_a_cache_folder_the_user_chose_loses_only_mesas_caches(self):
-        state, _, _ = self.modules()
         chosen = self.work / "user-cache"
         (chosen / "mesa_shader_cache_sf/x").mkdir(parents=True)
         (chosen / "mesa_shader_cache_sf/x/entry").write_bytes(b"x")

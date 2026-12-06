@@ -50,7 +50,7 @@ class ReplayTest(Fixture):
     def test_a_game_scskiller_cannot_compile_or_gave_up_on_gets_steams_replay(self):
         for outcome in ("cannot", "failed"):
             self.stamp().parent.mkdir(parents=True, exist_ok=True)
-            self.stamp().write_text(f"inputs\n{outcome}\n")
+            self.stamp().write_text(f"inputs\n{outcome}\ninputs\n")
             output, words, args = self.replay()
             self.assertEqual(output, ["original", *args], outcome)
 

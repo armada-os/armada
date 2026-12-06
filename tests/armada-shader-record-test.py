@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Recording pipelines with Steam's Fossilize layer, and what makes a game stale."""
 import os
-import sys
 import unittest
 
-from shader_fixture import APPID, LIB, Fixture
+from shader_fixture import APPID, Fixture
+import armada_shader_launch as launch
+import armada_shader_policy as policy
+import armada_shader_state as state
+import armada_steam_library as library
 
 
 class RecordTest(Fixture):
@@ -15,11 +18,9 @@ class RecordTest(Fixture):
         self.filters.write_text("{}")
 
     def record(self, env, settings=None):
-        sys.path.insert(0, str(LIB))
-        self.addCleanup(sys.path.remove, str(LIB))
-        import armada_shader_launch
         settings = {"precompileShaders": True} if settings is None else settings
-        armada_shader_launch.record(settings, APPID, env, str(self.home))
+        if launch.steam_game(settings, APPID, str(self.home)):
+            launch.record(APPID, env, str(self.home))
         return env
 
     def test_records_into_the_games_shader_folder_when_steam_does_not(self):
@@ -51,7 +52,6 @@ class RecordTest(Fixture):
         self.assertFalse((self.cache() / "fozpipelinesv6").exists())
 
     def test_the_first_recording_makes_the_game_stale_but_more_do_not(self):
-        state, _, policy = self.modules()
         settings, libraries = {"precompileShaders": True}, [self.steam]
         before = policy.signature(settings, APPID, libraries, str(self.home))
         bucket = self.cache() / "fozpipelinesv6/steamapprun_pipeline_cache.eb3c3503f5dca012"
@@ -72,7 +72,6 @@ class RecordTest(Fixture):
         self.assertEqual(self.record({}), {})
 
     def test_a_new_download_proton_build_or_compiler_makes_the_game_stale(self):
-        state, _, policy = self.modules()
         settings = {"precompileShaders": True}
         apps = self.steam / "steamapps"
         os.environ["ARMADA_SCSKILLER"] = str(self.scskiller)
@@ -90,7 +89,6 @@ class RecordTest(Fixture):
             self.assertNotEqual(policy.signature(settings, APPID, [self.steam], str(self.home)), before, path)
 
     def test_a_game_on_another_library_uses_and_needs_that_librarys_cache(self):
-        state, library, policy = self.modules()
         other = self.work / "sdcard"
         (other / "steamapps").mkdir(parents=True)
         (self.steam / "steamapps" / f"appmanifest_{APPID}.acf").rename(
@@ -121,7 +119,6 @@ class RecordTest(Fixture):
         return lib
 
     def test_only_a_new_dxvk_or_vkd3d_proton_counts_from_a_proton_update(self):
-        _, _, policy = self.modules()
         settings = {"precompileShaders": True}
         lib = self.proton()
         for name in ("dxvk/x86_64-windows/d3d11.dll", "vkd3d-proton/x86_64-windows/d3d12.dll"):
@@ -135,7 +132,6 @@ class RecordTest(Fixture):
         self.assertNotEqual(policy.signature(settings, APPID, [self.steam], str(self.home)), before)
 
     def test_a_new_valve_download_waits_for_idle_when_idle_compiles_are_on(self):
-        _, _, policy = self.modules()
         settings = {"precompileShaders": True}
         download = self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz"
         download.parent.mkdir(parents=True)

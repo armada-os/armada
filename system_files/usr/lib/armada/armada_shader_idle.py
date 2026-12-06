@@ -15,10 +15,6 @@ WATCH_SECONDS = 2
 SETTINGS_SECONDS = 10
 
 
-def enabled(tweaks):
-    return (tweaks.get("global") or {}).get(config.BACKGROUND_SETTING) is True
-
-
 def low_battery():
     """True while running on a battery that is not charging and is below the limit."""
     try:
@@ -55,7 +51,7 @@ class Idle:
             return reason
         if not os.access(config.scskiller(), os.X_OK):
             reason = "SCSKiller is not installed"
-        elif not enabled(armada_game_tweaks.load()):
+        elif not config.background(armada_game_tweaks.load()):
             reason = "turned off"
         elif low_battery():
             reason = "the battery is low"

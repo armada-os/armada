@@ -15,7 +15,8 @@ import armada_shader_config as config
 COMPILED, CURRENT, CANNOT = 0, 2, 3
 SPACE_CHECK_SECONDS = 2
 
-# the share of the progress bar that the compile's planning steps take
+# The steps before the pipelines compile take about a minute and report no counts;
+# they fill the first percents of the progress bar so it does not sit at 0.
 WARM_START = 5
 PLANNING_STAGES = {"Indexing": 1, "Materializing": 3}
 
@@ -24,8 +25,8 @@ GAME_ONLY_PREFIXES = ("LD_", "FOSSILIZE_", "STEAM_COMPAT_", "ENABLE_VK_LAYER_VAL
                       "DXVK_", "VKD3D_", "PROTON_", "WINE")
 GAME_ONLY = ("SteamAppId", "SteamGameId", "SteamOverlayGameId", "FEX_APP_CONFIG")
 
-# kind: "exit" (code is set), "requested" (the caller's reason), "space" or "stall"
-Result = collections.namedtuple("Result", "kind reason code started")
+# outcome: the protocol's name for how it ended; reason: why it was stopped, if it was
+Result = collections.namedtuple("Result", "outcome reason code")
 
 
 def compile_environment(env):
@@ -78,7 +79,8 @@ class Compiler:
             if words[:2] == ["steam-step", "compile"]:
                 self.verdict = "compile"
             elif words[:2] == ["steam-step", "stage"] and len(words) == 3:
-                self.counts = self._stage(words[2]) or self.counts
+                if words[2] in PLANNING_STAGES:
+                    self.counts = (PLANNING_STAGES[words[2]], 100)
             elif words[:2] == ["steam-step", "progress"] and len(words) == 4:
                 if words[2].isdigit() and words[3].isdigit() and int(words[3]) > 0:
                     self.counts = (WARM_START + int(words[2]) * (100 - WARM_START) // int(words[3]), 100)
@@ -88,13 +90,6 @@ class Compiler:
                 logfile.flush()
             except (OSError, ValueError):
                 pass
-
-    @staticmethod
-    def _stage(name):
-        """The steps before the pipelines compile take about a minute and report no
-        counts; they fill the first percents so the progress does not sit at 0."""
-        found = PLANNING_STAGES.get(name)
-        return None if found is None else (found, 100)
 
     def exited(self):
         code = self.process.poll()
@@ -118,14 +113,13 @@ class Compiler:
         self.reader.join(timeout=2)
 
 
-def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None, idle=False,
-        on_stop=None):
+def run(appid, logfile, environment, paths, should_stop, on_start, on_progress, on_stop, idle=False):
     """Compiles until it ends or something asks it to stop.
 
     should_stop() returns a reason to stop, or None. on_start() is called once the
     compiler has decided there is something to compile; on_progress(done, total)
-    whenever the counts change; on_stop(reason, started) when a request ends it, before
-    the slow wait for the compiler to exit."""
+    whenever the counts change; on_stop(reason) when a request ends it, before the
+    slow wait for the compiler to exit."""
     compiler = Compiler(appid, logfile, environment, idle)
     started, shown, checked = False, None, time.monotonic()
 
@@ -133,45 +127,40 @@ def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progr
         nonlocal started, shown
         if compiler.verdict == "compile" and not started:
             started = True
-            if on_start:
-                on_start()
+            on_start()
         if started and compiler.counts != shown:
             shown = compiler.counts
-            if on_progress:
-                on_progress(*(shown or (0, 0)))
+            on_progress(*(shown or (0, 0)))
+
+    def out_of_space():
+        nonlocal checked
+        if time.monotonic() - checked < SPACE_CHECK_SECONDS:
+            return None
+        checked = time.monotonic()
+        return full_path(paths, config.abort_free_bytes())
 
     try:
         while (code := compiler.exited()) is None:
             report()
-            reason = should_stop()
-            kind = "requested"
-            if reason is None and time.monotonic() - checked >= SPACE_CHECK_SECONDS:
-                checked = time.monotonic()
-                if full := full_path(paths, config.abort_free_bytes()):
-                    reason, kind = f"out of space on {full}", "space"
-            if reason is None and time.monotonic() - compiler.last_output > config.stall_seconds():
-                reason, kind = f"no output for {config.stall_seconds():.0f} s", "stall"
+            reason = outcome = should_stop()
             if reason is not None:
-                if kind == "requested" and on_stop:
-                    on_stop(reason, started)
+                on_stop(reason)
+            elif full := out_of_space():
+                reason, outcome = f"out of space on {full}", "space"
+            elif time.monotonic() - compiler.last_output > config.stall_seconds():
+                reason, outcome = f"no output for {config.stall_seconds():.0f} s", "stalled"
+            if reason is not None:
                 compiler.stop()
-                return Result(kind, reason, None, started)
+                return Result(outcome, reason, None)
             time.sleep(0.2)
         report()
-        return Result("exit", None, code, started)
+        return Result(exit_outcome(code), None, code)
     finally:
         # an error in a callback must not leave SCSKiller running once the game is released
         compiler.stop()
 
 
-def outcome(result):
-    """The protocol's name for how a compile ended (armada_shaderd_protocol.OUTCOMES)."""
-    if result.kind == "space":
-        return "space"
-    if result.kind == "stall":
-        return "stalled"
-    if result.kind == "requested":
-        return result.reason
-    if result.code in (COMPILED, CURRENT):
+def exit_outcome(code):
+    if code in (COMPILED, CURRENT):
         return "compiled"
-    return "cannot" if result.code == CANNOT else "failed"
+    return "cannot" if code == CANNOT else "failed"

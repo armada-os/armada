@@ -426,11 +426,9 @@ def main():
     # before anything below changes the environment the compiler inherits
     try:
         if flatpak_run_at(args) is None:
-            shader_settings = armada_game_tweaks.merged_settings(armada_game_tweaks.load(), game_id)
-            armada_shader_launch.precompile(
-                shader_settings, game_id, os.environ, os.path.expanduser("~"))
-            armada_shader_launch.record(
-                shader_settings, game_id, os.environ, os.path.expanduser("~"))
+            armada_shader_launch.prepare(
+                armada_game_tweaks.merged_settings(armada_game_tweaks.load(), game_id),
+                game_id, os.environ, os.path.expanduser("~"))
     except Exception as exc:
         print(f"armada-game-launch: shader precompile skipped: {exc}", file=sys.stderr)
 

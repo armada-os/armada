@@ -15,16 +15,16 @@ type PanelDeps = {
   apps: () => any;
   // Opens the game's page, where Steam draws the launch; not needed when it is already open.
   showGame: (appid: string) => void;
-  onGamePage?: (appid: string) => boolean;
+  onGamePage: (appid: string) => boolean;
   // Leaves the launch screen: always to the running game when toGame, else only if
   // Steam's own move there was held back.
   showRunning: (toGame: boolean) => void;
   skip: (appid: string) => void;
   // Steam's own screen cannot be shown, so say that a compile is running.
-  unavailable?: (appid: string) => void;
-  later?: (run: () => void, ms: number) => () => void;
+  unavailable: (appid: string) => void;
+  later: (run: () => void, ms: number) => () => void;
   // Whether the game's launch is about to compile; resolves once that is known.
-  expect?: (appid: string) => Promise<boolean>;
+  expect: (appid: string) => Promise<boolean>;
 };
 
 // Steam draws its launch screen for the app that has an active launch, reading the
@@ -49,7 +49,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
   let read = false;
 
   const warn = (appid: string) => {
-    if (warned !== appid) deps.unavailable?.(appid);
+    if (warned !== appid) deps.unavailable(appid);
     warned = appid;
   };
 
@@ -85,7 +85,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
     restore = () => { apps.GetGameActionDetails = details; apps.ContinueGameAction = proceed; };
     store.AddActiveLaunch(appid, ACTION_ID);
     shown = appid;
-    cancelCheck = deps.later?.(() => { if (shown === appid && !read) warn(appid); }, READ_MS);
+    cancelCheck = deps.later(() => { if (shown === appid && !read) warn(appid); }, READ_MS);
     return true;
   };
 
@@ -96,7 +96,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
       warn(appid);
       return;
     }
-    if (!deps.onGamePage?.(appid)) deps.showGame(appid);
+    if (!deps.onGamePage(appid)) deps.showGame(appid);
   };
 
   return {
@@ -111,7 +111,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
     // Steam ends its own launch step before the launch asks for a compile; keeping its
     // "Starting" screen until the compile shows avoids a flash between the two.
     hold(appid: string) {
-      if (shown || !deps.expect) return false;
+      if (shown) return false;
       compiling = false;
       if (!take(appid)) return false;
       const release = () => { if (shown === appid && !compiling) hide(false); };

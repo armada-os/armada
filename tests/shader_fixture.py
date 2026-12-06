@@ -14,6 +14,8 @@ LIB = ROOT / "system_files/usr/lib/armada"
 LIBEXEC = ROOT / "system_files/usr/libexec/armada"
 DAEMON = LIBEXEC / "armada-shaderd"
 APPID = "814380"
+sys.path.insert(0, str(LIB))
+import armada_shaderd_protocol as protocol  # noqa: E402
 
 RUNNER = """
 import runpy, sys, pathlib
@@ -28,7 +30,7 @@ runpy.run_path({script!r}, run_name="__main__")
 LAUNCH = """
 import os, sys
 import armada_game_tweaks, armada_shader_launch
-armada_shader_launch.precompile(
+armada_shader_launch.prepare(
     armada_game_tweaks.merged_settings(armada_game_tweaks.load(), sys.argv[1]),
     sys.argv[1], os.environ, os.environ["HOME"])
 print("launched", os.environ.get("MESA_SHADER_CACHE_DIR", ""))
@@ -138,19 +140,8 @@ class Fixture(unittest.TestCase):
         if self.daemon is None or self.daemon.poll() is not None:
             self.start_daemon()
 
-    def protocol(self):
-        sys.path.insert(0, str(LIB))
-        self.addCleanup(sys.path.remove, str(LIB))
-        import armada_shaderd_protocol
-        return armada_shaderd_protocol
-
     def ask(self, **message):
-        sys.path.insert(0, str(LIB))
-        try:
-            import armada_shaderd_protocol as protocol
-            return protocol.request(message, str(self.socket))
-        finally:
-            sys.path.remove(str(LIB))
+        return protocol.request(message, str(self.socket))
 
     def launch_command(self, **extra):
         runner = script(self.work / "launch", LAUNCH)
@@ -158,15 +149,4 @@ class Fixture(unittest.TestCase):
         for key in ("MESA_SHADER_CACHE_DIR", "STEAM_ROOT"):
             environment.pop(key, None)
         return [str(self.runner(runner)), APPID], environment
-
-    def modules(self):
-        sys.path.insert(0, str(LIB))
-        self.addCleanup(sys.path.remove, str(LIB))
-        import armada_shader_state, armada_steam_library, armada_shader_policy
-        return armada_shader_state, armada_steam_library, armada_shader_policy
-
-    def module(self, name):
-        sys.path.insert(0, str(LIB))
-        self.addCleanup(sys.path.remove, str(LIB))
-        return __import__(name)
 

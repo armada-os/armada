@@ -94,25 +94,24 @@ def compat_mapped_appids(tool_name):
     return appids
 
 
-def _shaderd(message):
+def _socket():
+    return armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid)
+
+
+def _shaderd(op, appid=None, timeout=10):
     """The reply of the user's armada-shaderd, or None if it cannot be reached."""
-    return armada_shaderd_protocol.request(
-        message, armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid))
-
-
-def _progress(status):
-    found = (status or {}).get("compiling")
-    return {"appid": found["appid"], "done": found["done"], "total": found["total"]} if found else None
+    message = {"op": op} if appid is None else {"op": op, "appid": str(appid)}
+    return armada_shaderd_protocol.request(message, _socket(), timeout)
 
 
 def shader_compile_progress():
-    return _progress(_shaderd({"op": "status"}))
+    return (_shaderd("status") or {}).get("compiling")
 
 
 def watch_shader_compile(emit, stopped, retry_seconds=5):
     """Calls emit with the launch compile in progress, or None, each time it changes,
     until stopped() returns True."""
-    path = armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid)
+    path = _socket()
     while not stopped():
         try:
             channel = armada_shaderd_protocol.connect(path)
@@ -128,7 +127,7 @@ def watch_shader_compile(emit, stopped, retry_seconds=5):
                         continue
                     if message is None:
                         break
-                    emit(_progress(message))
+                    emit(message.get("compiling"))
             except (OSError, ValueError):
                 pass
             finally:
@@ -140,37 +139,27 @@ def watch_shader_compile(emit, stopped, retry_seconds=5):
 
 
 def skip_shader_compile(appid):
-    return bool((_shaderd({"op": "skip", "appid": str(appid)}) or {}).get("ok"))
+    return bool((_shaderd("skip", appid) or {}).get("ok"))
 
 
 def expect_shader_compile(appid):
     """True when the game's launch is about to compile; waits until that is known."""
-    reply = armada_shaderd_protocol.request(
-        {"op": "expect", "appid": str(appid)},
-        armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid), timeout=60)
-    return (reply or {}).get("compile") == "compiling"
+    return (_shaderd("expect", appid, timeout=60) or {}).get("compile") == "compiling"
 
 
 def stop_shader_compile(appid):
-    return bool((_shaderd({"op": "stop", "appid": str(appid)}) or {}).get("ok"))
+    return bool((_shaderd("stop", appid) or {}).get("ok"))
 
 
 def shader_caches_size(appid=None):
     """Bytes erasing would free, or None if the shader service cannot be reached."""
-    message = {"op": "size"}
-    if appid is not None:
-        message["appid"] = str(appid)
-    reply = _shaderd(message)
-    return None if reply is None else reply.get("bytes")
+    return (_shaderd("size", appid) or {}).get("bytes")
 
 
 def erase_shader_caches(appid=None):
     """{"freed": bytes, "reason": None}, or the reason nothing was erased: "running" while
     a game runs, "compiling" while a compile runs."""
-    message = {"op": "erase"}
-    if appid is not None:
-        message["appid"] = str(appid)
-    reply = _shaderd(message)
+    reply = _shaderd("erase", appid)
     if reply is None:
         raise RuntimeError("the shader service is not running")
     if reply.get("ok"):

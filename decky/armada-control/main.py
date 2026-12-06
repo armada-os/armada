@@ -109,19 +109,19 @@ class Plugin:
         return await asyncio.to_thread(shader_compile_progress)
 
     async def skip_shader_compile(self, appid):
-        return await asyncio.to_thread(skip_shader_compile, str(appid))
+        return await asyncio.to_thread(skip_shader_compile, appid)
 
     async def erase_shader_caches(self, appid=None):
-        return await asyncio.to_thread(erase_shader_caches, None if appid is None else str(appid))
+        return await asyncio.to_thread(erase_shader_caches, appid)
 
     async def get_shader_caches_size(self, appid=None):
-        return await asyncio.to_thread(shader_caches_size, None if appid is None else str(appid))
+        return await asyncio.to_thread(shader_caches_size, appid)
 
     async def expect_shader_compile(self, appid):
-        return await asyncio.to_thread(expect_shader_compile, str(appid))
+        return await asyncio.to_thread(expect_shader_compile, appid)
 
     async def stop_shader_compile(self, appid):
-        return await asyncio.to_thread(stop_shader_compile, str(appid))
+        return await asyncio.to_thread(stop_shader_compile, appid)
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)

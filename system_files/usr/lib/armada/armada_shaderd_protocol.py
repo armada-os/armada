@@ -2,15 +2,17 @@
 
 Requests:  {"op": "compile", "appid": "123", "mode": "launch", "env": {...}, "cache": "/dir"}
            {"op": "status"} {"op": "skip", "appid": "123"} {"op": "stop", "appid": "123"}
-           {"op": "watch"}  the status, again each time it changes, until the client hangs up
+           {"op": "watch"}  the status {"compiling": {"appid", "done", "total"} or null}, again
+                            each time it changes, until the client hangs up
            {"op": "expect", "appid": "123"}  waits, then {"compile": "compiling" or "none"}:
                             whether the game's launch compiles
            {"op": "erase", "appid": "123" or absent for every game}
            {"op": "size", "appid": "123" or absent for every game}  the bytes erase would free
-Replies:   one object per request, except compile, which streams
-           {"event": "started"}, {"event": "progress", "done": n, "total": n}, {"event": "tick"}
-           and ends with {"event": "done", "outcome": one of OUTCOMES, "code": n, "started": bool,
-           "gave_up": bool}.
+Replies:   one object per request, except compile, which sends {"event": "tick"} while it runs
+           and ends with {"event": "done", "outcome": ...}. The outcome is how the compile
+           ended: compiled, current, cannot, failed, stalled or space; why it was asked to
+           stop: skipped, stopped, client gone, shutting down or leave; or why it never
+           started: disabled, unavailable, unfinished, busy or error.
 Closing the connection during a compile stops it.
 """
 import json
@@ -19,11 +21,6 @@ import socket
 
 MAX_MESSAGE = 1 << 20
 MODES = ("launch",)
-OUTCOMES = (
-    "compiled", "current", "cannot", "failed", "stalled", "space",  # the compile ran or was not needed
-    "skipped", "stopped", "client gone", "shutting down", "leave",  # it was asked to stop
-    "disabled", "unavailable", "unfinished", "busy", "error",      # it never started
-)
 SILENCE_SECONDS = 30
 
 
