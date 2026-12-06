@@ -67,7 +67,8 @@ class Daemon:
                 del self.jobs[job.appid]
 
     def execute(self, job, environment, paths, libraries, should_stop, emit):
-        """Runs the job's compile; returns the final "done" event."""
+        """Runs the job's compile; returns the final "done" event. A requested stop is
+        answered at once, because the compiler takes a while to wind down."""
         def start():
             job.state = "compiling"
             state.begin_attempt(self.home, job.appid, job.inputs)
@@ -82,7 +83,10 @@ class Daemon:
         log(f"app {job.appid}: compiling ({job.mode})")
         with open(logfile_path, "w", encoding="utf-8") as logfile:
             result = compiler.run(job.appid, logfile, environment, paths, should_stop,
-                                  on_start=start, on_progress=progress, idle=job.mode == "idle")
+                                  on_start=start, on_progress=progress, idle=job.mode == "idle",
+                                  on_stop=lambda reason, started: emit(
+                                      {"event": "done", "outcome": reason, "code": None,
+                                       "started": started, "gave_up": False}))
         recorded = compiler.record(self.home, job.appid, job.inputs, result, libraries)
         if result.kind == "space":
             outcome = "space"

@@ -133,12 +133,14 @@ class Compiler:
         return True
 
 
-def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None, idle=False):
+def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None, idle=False,
+        on_stop=None):
     """Compiles until it ends or something asks it to stop.
 
     should_stop() returns a reason to stop, or None. on_start() is called once the
     compiler has decided there is something to compile; on_progress(done, total)
-    whenever the counts change."""
+    whenever the counts change; on_stop(reason, started) when a request ends it, before
+    the slow wait for the compiler to exit."""
     compiler = Compiler(appid, logfile, environment, idle)
     started, shown, checked = False, None, time.monotonic()
 
@@ -164,6 +166,8 @@ def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progr
         if reason is None and time.monotonic() - compiler.last_output > config.stall_seconds():
             reason, kind = f"no output for {config.stall_seconds():.0f} s", "stall"
         if reason is not None:
+            if kind == "requested" and on_stop:
+                on_stop(reason, started)
             compiler.stop()
             return Result(kind, reason, None, started)
         time.sleep(0.2)
