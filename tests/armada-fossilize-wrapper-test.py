@@ -263,7 +263,7 @@ class LaunchTest(Fixture):
         self.assertNotIn("launched", output)
         self.assertTrue(stopped.exists())
         self.assertFalse(self.stamp().exists())
-        self.assertTrue(self.attempt().exists())
+        self.assertFalse(self.attempt().exists())
 
 
     def test_progress_is_published_and_skipping_launches_without_the_compile(self):

@@ -107,13 +107,14 @@ def _compile(appid, signature, env, home, paths):
                         return
                 time.sleep(0.2)
             if stopping or skipping:
-                # Stopped, a launch goes no further; skipped, it starts and compiles next time.
+                # Stopped, a launch goes no further; skipped, it starts. Either way the
+                # next launch compiles again.
                 log(f"app {appid}: {'launch stopped' if stopping else 'skipped'} during the compile")
                 if not compiler.stop():
                     log(f"app {appid}: compile is still finishing")
+                armada_shader_step.take_attempt(home, appid, signature)
                 if stopping:
                     raise SystemExit(0)
-                armada_shader_step.take_attempt(home, appid, signature)
                 return
         if code in (armada_shader_step.COMPILED, armada_shader_step.CURRENT,
                     armada_shader_step.CANNOT):
