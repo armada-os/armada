@@ -111,10 +111,9 @@ def shader_compile_progress():
 def watch_shader_compile(emit, stopped, retry_seconds=5):
     """Calls emit with the launch compile in progress, or None, each time it changes,
     until stopped() returns True."""
-    path = _socket()
     while not stopped():
         try:
-            channel = armada_shaderd_protocol.connect(path)
+            channel = armada_shaderd_protocol.connect(_socket())
         except OSError:
             channel = None
         if channel:

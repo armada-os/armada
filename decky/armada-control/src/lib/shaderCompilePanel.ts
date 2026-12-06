@@ -25,6 +25,7 @@ type PanelDeps = {
   later: (run: () => void, ms: number) => () => void;
   // Whether the game's launch is about to compile; resolves once that is known.
   expect: (appid: string) => Promise<boolean>;
+  progress: () => Promise<ShaderCompileProgress>;
 };
 
 // Steam draws its launch screen for the app that has an active launch, reading the
@@ -47,6 +48,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
   let warned: string | undefined;
   let cancelCheck: (() => void) | undefined;
   let read = false;
+  let holds = 0;
 
   const warn = (appid: string) => {
     if (warned !== appid) deps.unavailable(appid);
@@ -114,8 +116,11 @@ export function createShaderCompilePanel(deps: PanelDeps) {
       if (shown) return false;
       compiling = false;
       if (!take(appid)) return false;
-      const release = () => { if (shown === appid && !compiling) hide(false); };
-      deps.expect(appid).then((coming) => { if (!coming) release(); }, release);
+      const mine = ++holds;
+      const release = () => { if (holds === mine &&shown === appid && !compiling) hide(false); };
+      // A compile that starts and ends between two status reads never sends progress.
+      const check = () => deps.progress().then((now) => { if (!now) release(); }, release);
+      deps.expect(appid).then((coming) => (coming ? deps.later(check, READ_MS) : release()), release);
       return true;
     },
     active: () => !!shown,
@@ -230,6 +235,7 @@ export function registerShaderCompilePanel(): () => void {
     unavailable: () => toaster.toast({ title: t("compatibility.shaderCompileTitle"), body: t("compatibility.shaderCompileBody") }),
     later: (run, ms) => { const timer = window.setTimeout(run, ms); return () => window.clearTimeout(timer); },
     expect: (appid) => expectShaderCompile(appid),
+    progress: () => getShaderCompileProgress(),
   });
   let stopped = false;
   let heard = false;

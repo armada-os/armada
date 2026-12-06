@@ -9,7 +9,8 @@ const load = () => loadModule("lib/shaderCompilePanel.ts", {
   "../backend": {},
 }, {});
 
-function setup(options: { store?: boolean; expect?: (appid: string) => Promise<boolean>; onPage?: boolean } = {}) {
+function setup(options: { store?: boolean; expect?: (appid: string) => Promise<boolean>; onPage?: boolean;
+  progress?: () => Promise<any> } = {}) {
   const calls: string[] = [];
   const skipped: string[] = [];
   const timers: (() => void)[] = [];
@@ -27,6 +28,7 @@ function setup(options: { store?: boolean; expect?: (appid: string) => Promise<b
     skip: (appid: string) => skipped.push(appid),
     unavailable: (appid: string) => calls.push(`unavailable ${appid}`),
     expect: options.expect ?? (() => new Promise<boolean>(() => {})),
+    progress: options.progress ?? (async () => null),
     onGamePage: () => options.onPage === true,
     later: (run: () => void) => { timers.push(run); return () => { if (timers.includes(run)) timers.splice(timers.indexOf(run), 1); }; },
   });
@@ -160,6 +162,34 @@ test("a held launch that will not compile is let go without leaving the page", a
   assert.deepEqual(calls, ["add 10 2000000001", "remove 10"]);
   assert.equal(apps.GetGameActionDetails, nativeDetails);
   assert.equal(panel.hold("11"), true);
+});
+
+test("a held launch whose compile ended before any progress is let go", async () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  for (const [now, held] of [[{ appid: "10", done: 0, total: 1 }, true], [null, false]] as const) {
+    const { panel, calls, elapse } = setup({ expect: async () => true, progress: async () => now });
+    assert.equal(panel.hold("10"), true);
+    await settle();
+    elapse();
+    await settle();
+    assert.equal(panel.active(), held);
+    assert.equal(calls.includes("remove 10"), !held);
+  }
+});
+
+test("a check left from an earlier hold does not let a later one go", async () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const answers: ((coming: boolean) => void)[] = [];
+  const { panel, elapse } = setup({ expect: () => new Promise((resolve) => { answers.push(resolve); }) });
+  panel.hold("10");
+  answers[0](true);
+  await settle();
+  panel.update({ appid: "10", done: 0, total: 1 });
+  panel.update(null);
+  assert.equal(panel.hold("10"), true);
+  elapse();
+  await settle();
+  assert.equal(panel.active(), true);
 });
 
 test("nothing is held while a compile shows", () => {

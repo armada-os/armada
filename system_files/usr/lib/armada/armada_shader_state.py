@@ -123,7 +123,7 @@ def settle(home, appid, inputs, outcome, has_cache, launch=None, failures=("fail
     """Remembers how a compile ended. Returns the stamp written (COMPILED, CANNOT or
     FAILED), or None when nothing was decided: stopped early, or not yet failed often
     enough to give up. failures: the outcomes that count towards giving up."""
-    if outcome in ("compiled", "current"):
+    if outcome == "compiled":
         # a compile that left no driver cache has nothing to look for later
         decided = COMPILED if has_cache else CANNOT
         write_stamp(home, appid, inputs, decided, launch)

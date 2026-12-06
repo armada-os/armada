@@ -99,17 +99,24 @@ class Compiler:
 
     def stop(self):
         """SIGTERM first, so in-flight compiles finish writing the cache; past the wait
-        the whole process group is killed, so the game is never compiled twice at once."""
+        the whole process group is killed, so the game is never compiled twice at once.
+        What SCSKiller leaves running in its group when it exits is ended the same way."""
+        deadline = time.monotonic() + config.stop_seconds()
         if self.process.poll() is None:
             self.process.terminate()
             try:
                 self.process.wait(timeout=config.stop_seconds())
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                self.process.wait()
+                pass
+        try:
+            os.killpg(self.process.pid, signal.SIGTERM)
+            while time.monotonic() < deadline:
+                os.killpg(self.process.pid, 0)
+                time.sleep(0.1)
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        self.process.wait()
         self.reader.join(timeout=2)
 
 

@@ -196,6 +196,23 @@ class LaunchTest(Fixture):
         self.assertTrue(wait_for(gone, 10))
         self.assertTrue(wait_for(lambda: self.ask(op="status")["compiling"] is None, 10))
 
+    def test_what_the_compiler_leaves_running_is_ended(self):
+        pid = self.work / "pid"
+        self.fake("import subprocess\n"
+                  "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                  f"open({str(pid)!r}, 'w').write(str(child.pid))\n"
+                  "signal.signal(signal.SIGTERM, lambda *_: os._exit(1))\n"
+                  "print('steam-step compile', flush=True)\ntime.sleep(60)\n")
+        self.start_daemon(ARMADA_SHADER_STOP_WAIT="1")
+        command, environment = self.launch_command()
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        self.assertTrue(wait_for(pid.exists, 20))
+        self.assertTrue(wait_for(lambda: self.ask(op="skip", appid=APPID) == {"ok": True}, 10))
+        process.communicate(timeout=30)
+        gone = lambda: not os.path.exists(f"/proc/{pid.read_text()}")  # noqa: E731
+        self.assertTrue(wait_for(gone, 10))
+
     def test_expect_answers_once_the_launch_compiles(self):
         self.ensure_daemon()
         answer = []
