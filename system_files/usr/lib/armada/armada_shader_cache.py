@@ -8,8 +8,9 @@ import armada_shader_session
 import armada_shader_state
 import armada_steam_library
 
-# Steam's downloaded and recorded pipelines are inputs, not caches the driver built.
-KEEP_IN_SHADERCACHE = ("fozpipelinesv6", "fozmediav1")
+# Steam's downloaded and recorded pipelines are inputs, not caches the driver built;
+# fex-emu holds FEX's translated game code, not shaders.
+KEEP_IN_SHADERCACHE = ("fozpipelinesv6", "fozmediav1", "fex-emu")
 
 
 def _size(path):

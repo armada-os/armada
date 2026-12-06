@@ -20,6 +20,8 @@ class EraseTest(Fixture):
             (base / "DXVK_state_cache/a.dxvk-cache").write_bytes(b"x" * 10)
             (base / "fozpipelinesv6").mkdir()
             (base / "fozpipelinesv6/steam_pipeline_cache.foz").write_bytes(b"keep")
+            (base / "fex-emu/DiskCache").mkdir(parents=True)
+            (base / "fex-emu/DiskCache/RWCacheDB.foz").write_bytes(b"x" * 100)
             record = self.home / ".local/share/SCSKiller/games" / f"steam_{appid}"
             record.mkdir(parents=True)
             (record / "state.json").write_text("{}")
@@ -33,6 +35,7 @@ class EraseTest(Fixture):
         self.assertFalse((self.cache() / "mesa_shader_cache_sf").exists())
         self.assertFalse((self.cache() / "DXVK_state_cache").exists())
         self.assertTrue((self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz").exists())
+        self.assertTrue((self.cache() / "fex-emu/DiskCache/RWCacheDB.foz").exists())
         self.assertFalse(self.stamp().exists())
         self.assertFalse((self.home / ".local/share/SCSKiller/games" / f"steam_{APPID}").exists())
         self.assertTrue((self.cache("99") / "mesa_shader_cache_sf").exists())
