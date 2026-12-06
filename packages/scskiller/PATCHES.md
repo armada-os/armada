@@ -29,3 +29,6 @@ Patches applied on top of BASE.env's SCSKiller commit, in name order.
 - `patches/0008-FromSoft-read-Sekiro-s-shaders.patch`
   source: armada
   upstream: local
+- `patches/0009-Linux-read-a-DirectX-game-s-recordings-from-the-top-.patch`
+  source: armada
+  upstream: local

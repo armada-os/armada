@@ -4,9 +4,10 @@ import pathlib
 
 import armada_steam_library as library
 
-# the layer adds ".<bucket hash>" to the dump path; SCSKiller reads buckets named this way
+# the layer adds ".<hash>" to the dump path: files for most engines, a bucket folder of
+# files for the engines Steam has filters for; SCSKiller reads both
 DUMP_NAME = "steamapprun_pipeline_cache"
-RECORDED_GLOB = f"{DUMP_NAME}.*/*.foz"
+RECORDED_GLOBS = (f"{DUMP_NAME}.*.foz", f"{DUMP_NAME}.*/*.foz")
 LAYER_ENABLE = "ENABLE_VK_LAYER_VALVE_steam_fossilize_1"
 DUMP_PATH = "STEAM_FOSSILIZE_DUMP_PATH"
 

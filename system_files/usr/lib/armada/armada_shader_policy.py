@@ -64,8 +64,9 @@ def _steam_inputs(libraries, appid):
         archives = apps / "shadercache" / str(appid) / "fozpipelinesv6"
         for path in sorted(archives.rglob("steam_pipeline_cache.foz")):
             found.append([str(path), _identity(path)])
-        for path in sorted(archives.glob(armada_shader_record.RECORDED_GLOB)):
-            found.append([str(path), _identity(path)])
+        for pattern in armada_shader_record.RECORDED_GLOBS:
+            for path in sorted(archives.glob(pattern)):
+                found.append([str(path), _identity(path)])
         found.append(_text(apps / "compatdata" / str(appid) / "config_info"))
     return found
 
