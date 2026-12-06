@@ -618,6 +618,12 @@ class EraseTest(Fixture):
 
 
 class RecordTest(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.filters = self.home / ".local/share/Steam/fossilize_engine_filters.json"
+        self.filters.parent.mkdir(parents=True, exist_ok=True)
+        self.filters.write_text("{}")
+
     def record(self, env, settings=None):
         sys.path.insert(0, str(LIB))
         self.addCleanup(sys.path.remove, str(LIB))
@@ -638,6 +644,13 @@ class RecordTest(Fixture):
         env = self.record({})
         self.assertEqual(env["STEAM_FOSSILIZE_DUMP_PATH"],
                          str(self.cache() / "fozpipelinesv6/steamapprun_pipeline_cache"))
+
+    def test_hands_the_layer_steams_engine_filter(self):
+        self.assertEqual(self.record({})["FOSSILIZE_APPLICATION_INFO_FILTER_PATH"], str(self.filters))
+
+    def test_does_not_record_without_the_filter(self):
+        self.filters.unlink()
+        self.assertEqual(self.record({}), {})
 
     def test_leaves_steams_own_recording_alone(self):
         env = self.record({"STEAM_FOSSILIZE_DUMP_PATH": "/steam/own"})
