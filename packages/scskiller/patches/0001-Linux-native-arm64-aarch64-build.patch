@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8fc39c8294eb45d9c8e361f04f92a4a93d94b393 Mon Sep 17 00:00:00 2001
 From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
 Date: Tue, 10 Nov 2026 23:52:17 -0800
-Subject: [PATCH 1/4] Linux: native arm64 (aarch64) build
+Subject: [PATCH 1/9] Linux: native arm64 (aarch64) build
 
 The Linux build scripts build for the machine's CPU (SCSK_ARCH overrides
 it), and x86-64 is built as before:

@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 1043773b52e4b7947d0a6d0f8fe7eb250de49570 Mon Sep 17 00:00:00 2001
 From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
 Date: Wed, 11 Nov 2026 10:44:06 -0800
-Subject: [PATCH 3/4] Linux: compile for Armada's per-game Turnip build on
+Subject: [PATCH 3/9] Linux: compile for Armada's per-game Turnip build on
  arm64
 
 Armada's launch wrapper picks a Turnip build per game from its game

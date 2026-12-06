@@ -1,17 +1,18 @@
-From 859ed6976c4a31b3af4361242ed71600167379c3 Mon Sep 17 00:00:00 2001
+From ee8bcad5f0a08b10df339612e471211663ed42fc Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sun, 6 Dec 2026 13:24:49 -0300
-Subject: [PATCH] Linux: let steam-step take its thread count from
+Subject: [PATCH 9/9] Linux: let steam-step take its thread count from
  SCSKILLER_THREADS
 
-The Steam step runs without options, so the compile took every core but two. A
-handheld's launch compile needs to leave cores for Steam's own screen.
+steam-step runs without options, so the compile took every core but two.
+A compile before a launch on a handheld needs to leave cores for the rest
+of the system, and one at idle fewer still, so the caller sets the count.
 ---
  src/SCSKiller.Cli/Program.cs | 1 +
  1 file changed, 1 insertion(+)
 
 diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
-index 63407a3..d82609d 100644
+index 35eb7d6..255c4e6 100644
 --- a/src/SCSKiller.Cli/Program.cs
 +++ b/src/SCSKiller.Cli/Program.cs
 @@ -778,6 +778,7 @@ async Task<int> RunSteamStep()
@@ -22,6 +23,3 @@ index 63407a3..d82609d 100644
      if (k.Games.FirstOrDefault(s => s.Game.Id.Equals(args[1], StringComparison.OrdinalIgnoreCase)) is not { } g)
      {
          Console.WriteLine("steam-step cannot: not a listed game");
--- 
-2.52.0.windows.1
-

@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 81bc39a6260814c3e5621666680af772ce7cbfef Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sat, 5 Dec 2026 11:52:37 -0300
-Subject: [PATCH] FromSoft: read Sekiro's shaders
+Subject: [PATCH 8/9] FromSoft: read Sekiro's shaders
 
 Sekiro was left to Steam's pipeline archives, which hold only what the
 game has already created on this device. Its Data1-5 archives open with
@@ -23,6 +23,3 @@ index 5b2d706..412adde 100644
          new("DarkSoulsRemastered.exe", "Dark Souls: Remastered", "D3D11", false, []),
          new("eldenring.exe", "Elden Ring", "D3D12", true, ["Data0", "Data1", "Data2", "Data3", "DLC"], "EldenRingKeys"),
          new("nightreign.exe", "Elden Ring Nightreign", "D3D12", true, ["Data0", "Data1", "Data2", "Data3"]),
--- 
-2.52.0.windows.1
-

@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From cd17aeabc13efd8c69a5a83a3b1f6835e8f9a921 Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sat, 5 Dec 2026 12:04:02 -0300
-Subject: [PATCH] steam-step: rebuild outdated plans and replay after a Proton
- change
+Subject: [PATCH 7/9] steam-step: rebuild outdated plans and replay after a
+ Proton change
 
 A compiled game stayed current when newer Steam archives arrived, and
 the step now compiles what they add. A game whose prefix moved to
@@ -16,7 +16,7 @@ translates the same shaders differently.
  4 files changed, 25 insertions(+), 3 deletions(-)
 
 diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
-index 194e75b..63407a3 100644
+index ae3f03b..35eb7d6 100644
 --- a/src/SCSKiller.Cli/Program.cs
 +++ b/src/SCSKiller.Cli/Program.cs
 @@ -783,12 +783,13 @@ async Task<int> RunSteamStep()
@@ -112,6 +112,3 @@ index 7b70d88..247280f 100644
      public bool LinuxReportsRefused => Sharing?.RefusesLinux == true;
  
      readonly Lock problemsGate = new();
--- 
-2.52.0.windows.1
-

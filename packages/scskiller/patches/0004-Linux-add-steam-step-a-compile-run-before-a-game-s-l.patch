@@ -1,18 +1,18 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 57de5fa8b59e496bfd13d423811190dd98737fa3 Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sat, 5 Dec 2026 09:54:37 -0300
-Subject: [PATCH 4/4] Linux: add steam-step, a compile run as Steam's shader
- processing step
+Subject: [PATCH 4/9] Linux: add steam-step, a compile run before a game's
+ launch
 
-Armada runs a compile from FOSSILIZE_REPLAY_WRAPPER, inside Steam's
-"Processing Vulkan shaders" step. The command compiles one game only when
-it is new or stale, prints done/total lines for the wrapper to report,
-and tells compiled, current and cannot-compile apart by exit code.
+Armada's shader service runs a compile before a game starts and while the
+device is idle. The command compiles one game only when it is new or
+stale, prints stage and done/total lines for the caller to report, and
+tells compiled, current and cannot-compile apart by exit code.
 
-In that step the Mesa cache is the one Steam passes in, which for a game
-on another library is not in that library's shadercache, and the replay
-being waited for is the step itself. No community database is used, so
-nothing is downloaded during a launch.
+The Mesa cache is the one the caller passes in, which for a game on
+another library is not in that library's shadercache, and a replay Steam
+is running is not waited for. No community database is used, so nothing
+is downloaded during a launch.
 ---
  src/SCSKiller.Cli/Program.cs               | 59 ++++++++++++++++++++++
  src/SCSKiller.Core/App/LaunchArgs.cs       |  5 +-
@@ -24,14 +24,14 @@ nothing is downloaded during a launch.
  create mode 100644 src/SCSKiller.Core/App/SteamStep.cs
 
 diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
-index e8ea3a0..194e75b 100644
+index e8ea3a0..ae3f03b 100644
 --- a/src/SCSKiller.Cli/Program.cs
 +++ b/src/SCSKiller.Cli/Program.cs
 @@ -52,6 +52,8 @@ const string Usage = """
        shader-cleanup keep|allow                   keep Windows' automatic disk cleanup from clearing compiled shaders, or allow it again (admin)
        steam-place <game> [--remove]               Linux: put the game's compiled cache in Steam's cache folder for it
                                                    once, or take it out, and show what each file holds
-+      steam-step <game id>                        Linux: compile as Steam's shader processing step, with no network use.
++      steam-step <game id>                        Linux: compile one game before its launch, with no network use.
 +                                                  Exit code 0 compiled, 1 failed, 2 already compiled, 3 can't compile
        fetch-codecs <dir>                          packaging: the pinned Oodle/zlib DLLs in <dir>, downloaded if missing
        --version                                   the CLI's version
@@ -153,18 +153,18 @@ index a096270..9c9159f 100644
          true when DbEntitled() => true,
 diff --git a/src/SCSKiller.Core/App/SteamStep.cs b/src/SCSKiller.Core/App/SteamStep.cs
 new file mode 100644
-index 0000000..0b53a31
+index 0000000..3b83ef6
 --- /dev/null
 +++ b/src/SCSKiller.Core/App/SteamStep.cs
 @@ -0,0 +1,21 @@
 +namespace SCSKiller.Core.App;
 +
-+/// <summary>A compile run as Steam's own shader processing step, through FOSSILIZE_REPLAY_WRAPPER.</summary>
++/// <summary>A compile of one game that another program runs before its launch, into the Mesa cache it passes in.</summary>
 +public static class SteamStep
 +{
 +    public static bool Active { get; private set; }
 +
-+    /// <summary>The Mesa cache Steam gave the step. The game gets the same one, which for a game of another library can be
++    /// <summary>The Mesa cache the caller gave the step. The game gets the same one, which for a game of another library can be
 +    /// outside that library's shadercache.</summary>
 +    public static string? MesaDir { get; private set; }
 +
