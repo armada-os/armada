@@ -20,7 +20,12 @@ from armada_control.config import (
 from armada_control.controller import set_controller_type
 from armada_control.power import save_power_config, save_power_profile
 from armada_control.rgb import get_rgb, set_rgb
-from armada_control.steam import compat_mapped_appids, installed_games
+from armada_control.steam import (
+    compat_mapped_appids,
+    installed_games,
+    shader_compile_progress,
+    skip_shader_compile,
+)
 from armada_control.system import (
     bottom_screen_active,
     reapply_perf,
@@ -75,6 +80,12 @@ class Plugin:
 
     async def get_installed_games(self):
         return await asyncio.to_thread(installed_games)
+
+    async def get_shader_compile_progress(self):
+        return await asyncio.to_thread(shader_compile_progress)
+
+    async def skip_shader_compile(self, appid):
+        return await asyncio.to_thread(skip_shader_compile, str(appid))
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)

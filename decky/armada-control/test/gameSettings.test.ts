@@ -475,7 +475,7 @@ test("Advanced Restore clears only its own overrides after Save and preserves in
 });
 
 test("shader precompile inherits the global toggle, and turning it on offers a Game Mode restart", async () => {
-  const app = setup({ shaderPrecachingDisabled: true });
+  const app = setup();
   const open = () => {
     app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
     app.render();
@@ -486,7 +486,6 @@ test("shader precompile inherits the global toggle, and turning it on offers a G
   assert.equal(toggle().props.value, false);
   toggle().props.onChange(true);
   app.render();
-  assert.ok(app.modalElements().some((node) => node.props.children === "compatibility.shaderPrecachingOff"));
   app.modalControl("DialogButton", "common.saveChanges").props.onClick();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].precompileShaders, true);

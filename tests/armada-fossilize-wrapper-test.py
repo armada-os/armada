@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import signal
 import socket
 import struct
 import subprocess
@@ -263,6 +264,34 @@ class LaunchTest(Fixture):
         self.assertTrue(stopped.exists())
         self.assertFalse(self.stamp().exists())
         self.assertTrue(self.attempt().exists())
+
+
+    def test_progress_is_published_and_skipping_launches_without_the_compile(self):
+        started = self.work / "started"
+        scskiller = script(self.work / "scskiller", (
+            "import sys, time\n"
+            "print('steam-step compile', flush=True)\n"
+            "print('steam-step progress 3 10', flush=True)\n"
+            f"open({str(started)!r}, 'w').close()\n"
+            "time.sleep(60)\n"))
+        command, environment = self.command_line(scskiller)
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        status = self.home / ".cache/armada-shader-step" / (APPID + ".status")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if started.exists() and status.exists() and json.loads(status.read_text())["total"] == 10:
+                break
+            time.sleep(0.05)
+        found = json.loads(status.read_text())
+        self.assertEqual((found["state"], found["done"], found["total"]), ("compiling", 3, 10))
+        os.kill(found["pid"], signal.SIGUSR1)
+        output, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0)
+        self.assertIn("launched", output)
+        self.assertFalse(status.exists())
+        self.assertFalse(self.stamp().exists())
+        self.assertFalse(self.attempt().exists())
 
 
 class RequeueTest(Fixture):

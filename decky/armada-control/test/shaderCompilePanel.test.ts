@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadModule } from "./helpers/loadModule.ts";
+
+function setup(options: { store?: boolean } = {}) {
+  const calls: string[] = [];
+  const skipped: string[] = [];
+  const store = { AddActiveLaunch: (id: string, action: number) => calls.push(`add ${id} ${action}`),
+    RemoveActiveLaunch: (id: string) => calls.push(`remove ${id}`) };
+  const nativeDetails = (action: number, callback: (value: any) => void) => callback({ native: action });
+  const nativeContinue = (action: number, what: string) => calls.push(`native ${action} ${what}`);
+  const apps: any = { GetGameActionDetails: nativeDetails, ContinueGameAction: nativeContinue };
+  const exports = loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: () => undefined },
+    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true },
+  }, {});
+  const panel = exports.createShaderCompilePanel({
+    store: () => (options.store === false ? undefined : store),
+    apps: () => apps,
+    showGame: (appid: string) => calls.push(`game ${appid}`),
+    showRunning: () => calls.push("running"),
+    skip: (appid: string) => skipped.push(appid),
+  });
+  const details = () => { let value: any; apps.GetGameActionDetails(2000000001, (v: any) => { value = v; }); return value; };
+  return { panel, calls, skipped, apps, details, nativeDetails, nativeContinue };
+}
+
+test("a compile shows as Steam's shader processing step with its progress", () => {
+  const { panel, calls, details } = setup();
+  panel.update({ appid: "10", done: 3, total: 12 });
+  assert.deepEqual(calls, ["add 10 2000000001", "game 10"]);
+  const value = details();
+  assert.equal(value.strActionName, "LaunchApp");
+  assert.equal(value.strTaskName, "ProcessingShaderCache");
+  assert.deepEqual([value.strNumDone, value.strNumTotal, value.gameid], ["3", "12", "10"]);
+  panel.update({ appid: "10", done: 6, total: 12 });
+  assert.equal(details().strNumDone, "6");
+  assert.equal(calls.length, 2);
+});
+
+test("other launches keep Steam's own handling, and Skip goes to the compile", () => {
+  const { panel, calls, skipped, apps, nativeContinue } = setup();
+  panel.update({ appid: "10", done: 0, total: 1 });
+  let seen: any;
+  apps.GetGameActionDetails(7, (v: any) => { seen = v; });
+  assert.deepEqual(seen, { native: 7 });
+  apps.ContinueGameAction(7, "SkipShaders");
+  assert.equal(calls.at(-1), "native 7 SkipShaders");
+  apps.ContinueGameAction(2000000001, "SkipShaders");
+  assert.deepEqual(skipped, ["10"]);
+  assert.notEqual(apps.ContinueGameAction, nativeContinue);
+});
+
+test("when the compile ends Steam's functions come back and the running game is shown", () => {
+  const { panel, calls, apps, nativeDetails, nativeContinue } = setup();
+  panel.update({ appid: "10", done: 1, total: 2 });
+  panel.update(null);
+  assert.deepEqual(calls.slice(2), ["remove 10", "running"]);
+  assert.equal(apps.GetGameActionDetails, nativeDetails);
+  assert.equal(apps.ContinueGameAction, nativeContinue);
+  panel.update(null);
+  assert.equal(calls.length, 4);
+});
+
+test("nothing changes when Steam's launch store cannot be found", () => {
+  const { panel, calls, apps, nativeDetails } = setup({ store: false });
+  panel.update({ appid: "10", done: 1, total: 2 });
+  assert.deepEqual(calls, []);
+  assert.equal(apps.GetGameActionDetails, nativeDetails);
+  assert.equal(panel.active(), false);
+});

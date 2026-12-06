@@ -1360,9 +1360,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         disabled={advancedSaving}
         onChange={(enabled) => patchAdvanced({ precompileShaders: enabled })}
       />
-      {advancedValues.precompileShaders && config.shaderPrecachingDisabled ? (
-        <SupportingText className="armada-note-error">{t("compatibility.shaderPrecachingOff")}</SupportingText>
-      ) : null}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");

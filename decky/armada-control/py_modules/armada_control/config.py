@@ -3,7 +3,7 @@ from .controller import CONTROLLER_TYPES, controller_type, inputplumber_targets
 from .fan_curves import charging_fan_supported
 from .power import factory_power_defaults, parse_power, resolve_limits
 from .rgb import rgb_supported
-from .steam import installed_games, shader_precaching_disabled
+from .steam import installed_games
 from .system import (
     abl_version,
     bottom_screen_status,
@@ -41,7 +41,6 @@ def build_initial_config(env=None, include_games=False):
         "installedGames": installed_games() if include_games else [],
         "fexProfiles": fex_profile_labels(load_fex_contract()),
         "turnipDrivers": turnip_drivers(),
-        "shaderPrecachingDisabled": shader_precaching_disabled(),
         "envPresets": load_env_presets(),
         "perf": perf_info(env),
         "cpuDeviceClass": env.get("ARMADA_SOC_CLASS", ""),

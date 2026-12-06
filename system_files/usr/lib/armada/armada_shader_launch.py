@@ -74,30 +74,40 @@ def precompile(settings, appid, env, home):
 
 
 def _compile(appid, signature, env, home):
-    stopping = []
+    stopping, skipping = [], []
     handlers = {number: signal.signal(number, lambda *_: stopping.append(True))
                 for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    handlers[signal.SIGUSR1] = signal.signal(signal.SIGUSR1, lambda *_: skipping.append(True))
     state = armada_shader_step.state_dir(home)
     try:
+        armada_shader_step.write_status(home, appid, "checking")
         with open(state / f"{appid}.log", "w", encoding="utf-8") as logfile:
             compiler = armada_shader_step.Compiler(appid, logfile, compile_environment(env))
-            compiling = False
-            while (code := compiler.exited()) is None and not stopping:
+            compiling, shown = False, False
+            while (code := compiler.exited()) is None and not stopping and not skipping:
                 if compiler.verdict == "compile" and not compiling:
                     compiling = True
                     log(f"app {appid}: compiling before launch")
                     armada_shader_step.begin_attempt(home, appid, signature)
+                if compiling and compiler.counts != shown:
+                    shown = compiler.counts
+                    armada_shader_step.write_status(home, appid, "compiling", *(shown or (0, 0)))
                 time.sleep(0.2)
-            if stopping:
-                log(f"app {appid}: launch stopped during the compile")
+            if stopping or skipping:
+                # Stopped, a launch goes no further; skipped, it starts and compiles next time.
+                log(f"app {appid}: {'launch stopped' if stopping else 'skipped'} during the compile")
                 if not compiler.stop():
                     log(f"app {appid}: compile is still finishing")
-                raise SystemExit(0)
+                if stopping:
+                    raise SystemExit(0)
+                armada_shader_step.take_attempt(home, appid, signature)
+                return
         if code in (armada_shader_step.COMPILED, armada_shader_step.CURRENT,
                     armada_shader_step.CANNOT):
             armada_shader_step.write_stamp(home, appid, signature)
         if code not in (armada_shader_step.COMPILED, armada_shader_step.CURRENT):
             log(f"app {appid}: not compiled ({code}), see {state / f'{appid}.log'}")
     finally:
+        armada_shader_step.clear_status(home, appid)
         for number, handler in handlers.items():
             signal.signal(number, handler)

@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import signal
+import stat
 import subprocess
 import threading
 
@@ -164,6 +165,69 @@ def take_attempt(home, appid, value):
 
 def state_dir(home):
     return pathlib.Path(home) / ".cache/armada-shader-step"
+
+
+def _status_path(home, appid):
+    return state_dir(home) / f"{appid}.status"
+
+
+def write_status(home, appid, state, done=0, total=0):
+    """The gate's progress, for the screen that shows it."""
+    path = _status_path(home, appid)
+    temporary = path.with_suffix(".new")
+    temporary.write_text(json.dumps(
+        {"pid": os.getpid(), "state": state, "done": done, "total": total}), encoding="ascii")
+    os.replace(temporary, path)
+
+
+def clear_status(home, appid):
+    _status_path(home, appid).unlink(missing_ok=True)
+
+
+def _live_gate(home, pid):
+    # The file is user-writable and may be read by root: only a launcher of this user counts.
+    try:
+        owner = state_dir(home).stat().st_uid
+        info = pathlib.Path("/proc", str(pid)).stat()
+        argv = pathlib.Path("/proc", str(pid), "cmdline").read_bytes().split(b"\0")
+    except (OSError, ValueError):
+        return False
+    return info.st_uid == owner and any(arg.endswith(b"/armada-game-launch") for arg in argv[:3])
+
+
+def compiling(home):
+    """(appid, done, total) of a game being compiled before its launch, or None."""
+    try:
+        paths = sorted(state_dir(home).glob("*.status"))
+    except OSError:
+        return None
+    for path in paths:
+        appid = path.stem
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                found = json.loads(os.read(fd, 4096))
+            finally:
+                os.close(fd)
+            pid, done, total = found["pid"], found["done"], found["total"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if (appid.isdigit() and found.get("state") == "compiling" and isinstance(pid, int)
+                and isinstance(done, int) and isinstance(total, int) and _live_gate(home, pid)):
+            return appid, done, total
+    return None
+
+
+def request_skip(home, appid):
+    """Asks the launch of this game to start without finishing its compile."""
+    found = compiling(home)
+    if not found or found[0] != str(appid):
+        return False
+    pid = json.loads(_status_path(home, appid).read_text(encoding="ascii"))["pid"]
+    os.kill(pid, signal.SIGUSR1)
+    return True
 
 
 def lock(home, appid):

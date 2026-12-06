@@ -174,7 +174,6 @@ export interface InitialConfig {
   installedGames: InstalledGame[];
   fexProfiles: Record<string, FexProfile>;
   turnipDrivers?: TurnipDriver[];
-  shaderPrecachingDisabled?: boolean;
   envPresets: EnvPreset[];
   perf?: PerfInfo;
   cpuDeviceClass: string;

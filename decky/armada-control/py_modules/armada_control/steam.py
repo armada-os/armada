@@ -1,6 +1,12 @@
+import os
+import sys
 from pathlib import Path
 
-STEAM_ROOT = Path("/var/home/armada/.local/share/Steam")
+sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
+import armada_shader_step
+
+USER_HOME = Path("/var/home/armada")
+STEAM_ROOT = USER_HOME / ".local/share/Steam"
 STEAM_APPS_DIR = STEAM_ROOT / "steamapps"
 CONFIG_VDF = STEAM_ROOT / "config/config.vdf"
 
@@ -86,12 +92,13 @@ def compat_mapped_appids(tool_name):
     return appids
 
 
-def shader_precaching_disabled():
-    try:
-        text = CONFIG_VDF.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return any(line.split('"')[1::2] == ["DisableShaderCache", "1"] for line in text.splitlines())
+def shader_compile_progress():
+    found = armada_shader_step.compiling(USER_HOME)
+    return {"appid": found[0], "done": found[1], "total": found[2]} if found else None
+
+
+def skip_shader_compile(appid):
+    return armada_shader_step.request_skip(USER_HOME, appid)
 
 
 def installed_games():
