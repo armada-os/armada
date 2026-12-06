@@ -104,4 +104,13 @@ Patches apply in path order: directories by name, then files by name.
   notes: hunk context rebased onto Valve's tree
 - `patches/wine/0020-Revert-ntdll-HACK-Allocate-64-bit-thread-stack-at-a-bit-higher-addresses.patch`
   source: armada; reverts Valve's wine commit afecae015a1835953502309b3800ec9e23e04e2f, which Valve marks "to be reconsidered on the next rebase"
-  notes: Immortals Fenyx Rising stopped at start with it; the game Valve made it for (CW bug 21305) is not known
+  notes: Immortals Fenyx Rising stopped at start with it, through Ubisoft Connect's overlay; the game Valve made it for (CW bug 21305) is not known
+- `patches/wine/0021-winevulkan-Make-the-loader-functions-hotpatchable-on-ARM64EC.patch`
+  source: armada
+  notes: Immortals Fenyx Rising: Ubisoft Connect's overlay wrote an x86-64 jump over the ARM64EC vkEnumeratePhysicalDevices
+- `patches/wine/0022-ntdll-Leave-room-above-the-initial-stack-pointer-of-an-ARM64EC-thread.patch`
+  source: armada
+  notes: Immortals Fenyx Rising: Ubisoft Connect's overlay loader stored above StackBase from the redirected first thread; x86-64 starts 0x28 below it; needs 0021
+- `patches/wine/0023-ntdll-Use-a-fixed-address-for-the-syscall-dispatcher-pointer-on-aarch64.patch`
+  source: https://github.com/jareqpl/steam-frame-fixes/blob/e6e9bd2be71d6cbef7f0ca9808967b71dbf06be9/patches/wine/0001-ntdll-arm64-fixed-address-syscall-dispatcher.patch
+  notes: World of Warcraft: Forever's native ARM64 client; needs 4K host pages, as Armada kernels use
