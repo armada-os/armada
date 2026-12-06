@@ -1,4 +1,7 @@
 import asyncio
+import threading
+
+import decky
 
 from armada_control.calibration import (
     begin_session,
@@ -28,6 +31,7 @@ from armada_control.steam import (
     shader_caches_size,
     skip_shader_compile,
     stop_shader_compile,
+    watch_shader_compile,
 )
 from armada_control.system import (
     bottom_screen_active,
@@ -59,6 +63,19 @@ from armada_control.fan_sensors import get_current_temp
 
 
 class Plugin:
+    async def _main(self):
+        loop = asyncio.get_running_loop()
+        self._watching = threading.Event()
+
+        def emit(progress):
+            asyncio.run_coroutine_threadsafe(decky.emit("shader_compile_progress", progress), loop)
+
+        threading.Thread(target=watch_shader_compile, args=(emit, self._watching.is_set),
+                         daemon=True).start()
+
+    async def _unload(self):
+        self._watching.set()
+
     # Offload blocking work to a thread so a slow call can't stall Decky's asyncio loop.
     async def get_config(self):
         return await asyncio.to_thread(build_config, False)

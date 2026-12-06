@@ -45,5 +45,8 @@ bash "$src/build/publish-linux.sh" --version "$VERSION" --no-codecs \
     --windows "$dl/SCSKiller.zip" --sums "$dl/SHA256SUMS-unsigned.txt" --linux-native "$layer"
 
 cp -a "$src/dist/SCSKiller-linux" out/scskiller
+# Armada runs only the CLI; the app's Avalonia and Skia files are unused weight.
+(cd out/scskiller && rm -rf SCSKiller.Ui SCSKiller.Ui.* Avalonia*.dll     SkiaSharp.dll libSkiaSharp.so HarfBuzzSharp.dll libHarfBuzzSharp.so MicroCom.Runtime.dll Assets share)
+out/scskiller/scskiller --version
 # A distro package: no self-update.
 touch out/scskiller/.scskiller-package

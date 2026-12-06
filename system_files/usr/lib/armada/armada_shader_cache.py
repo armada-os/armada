@@ -2,7 +2,9 @@
 import pathlib
 import shutil
 
-import armada_shader_compiler
+import armada_game_tweaks
+import armada_shader_policy
+import armada_shader_session
 import armada_shader_state
 import armada_steam_library
 
@@ -33,9 +35,12 @@ def _targets(home, appid):
     libraries = armada_steam_library.libraries(armada_steam_library.steam_root(home))
     scskiller = home / ".local/share/SCSKiller/games"
     if appid is None:
-        names = {child.name for library in libraries
-                 if (library / "steamapps/shadercache").is_dir()
-                 for child in (library / "steamapps/shadercache").iterdir()}
+        # Only the games Armada compiles for; other games' caches are left to Steam.
+        tweaks = armada_game_tweaks.load()
+        names = {name for name in armada_steam_library.installed(libraries)
+                 if armada_shader_policy.enabled_settings(tweaks, name) is not None}
+        names |= {child.name for child in armada_shader_state.root(home).glob("[0-9]*")
+                  if child.name.isdigit()}
         names |= {child.name.removeprefix("steam_") for child in scskiller.glob("steam_*")}
         appids = sorted(name for name in names if name.isdigit())
     else:
@@ -59,7 +64,7 @@ def size(home, appid=None):
 def erase(home, appid=None):
     """Deletes the shader caches of one game, or of all games, so the next launch
     builds them again. Returns the bytes freed, or None while a game runs."""
-    if armada_shader_compiler.processes()[1]:
+    if armada_shader_session.game_running():
         return None
     home = pathlib.Path(home)
     appids, found = _targets(home, appid)

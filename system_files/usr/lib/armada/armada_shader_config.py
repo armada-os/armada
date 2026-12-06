@@ -31,6 +31,11 @@ def compile_threads(idle):
     return max(1, int(os.environ.get("ARMADA_SHADER_THREADS", cores // (4 if idle else 2))))
 
 
+# The longest a launch waits for its compile; past it the game starts without it.
+def launch_wait_seconds():
+    return float(os.environ.get("ARMADA_SHADER_LAUNCH_WAIT", "1800"))
+
+
 # A game that just closed is still saving and suspending.
 def idle_seconds():
     return float(os.environ.get("ARMADA_SHADER_IDLE", "60"))

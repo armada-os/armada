@@ -18,16 +18,33 @@ def enabled_settings(tweaks, appid):
     return settings if settings.get(armada_shader_config.SETTING) is True else None
 
 
+_digests = {}
+
+
 def _digest(path):
     # Deployed files all carry the same mtime, so only the content tells drivers apart.
-    digest = hashlib.sha256()
     try:
-        with path.open("rb") as f:
-            while block := f.read(1 << 20):
-                digest.update(block)
+        status = path.stat()
     except OSError:
         return None
-    return digest.hexdigest()
+    key = (str(path), status.st_size, status.st_mtime_ns, status.st_ino)
+    if key not in _digests:
+        digest = hashlib.sha256()
+        try:
+            with path.open("rb") as f:
+                while block := f.read(1 << 20):
+                    digest.update(block)
+        except OSError:
+            return None
+        _digests[key] = digest.hexdigest()
+    return _digests[key]
+
+
+def _compiler_identity():
+    """SCSKiller's planning code: a new build may plan pipelines the last one did not."""
+    executable = pathlib.Path(armada_shader_config.scskiller())
+    core = executable.parent / "SCSKiller.Core.dll"
+    return _digest(core if core.exists() else executable)
 
 
 def _driver_library(driver, home):
@@ -72,12 +89,12 @@ def _steam_inputs(libraries, appid):
 
 
 def signature(settings, appid, libraries, home):
-    """Changes when the shaders a game builds, or what they are built with, change.
+    """Changes when the shaders a game builds, or what plans and builds them, change.
     The OS version is left out on purpose: the driver's content is what Mesa keys its
     cache on, so an update that leaves the driver alone needs no recompile."""
     driver = settings.get("turnipDriver")
     env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
-    parts = [driver, _digest(_driver_library(driver, home)), sorted(env.items()),
+    parts = [driver, _digest(_driver_library(driver, home)), _compiler_identity(), sorted(env.items()),
              settings.get("thunks"), armada_steam_library.buildid(libraries, appid),
              _steam_inputs(libraries, appid)]
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()

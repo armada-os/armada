@@ -1,5 +1,7 @@
 import os
+import socket
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
@@ -98,9 +100,43 @@ def _shaderd(message):
         message, armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid))
 
 
-def shader_compile_progress():
-    found = (_shaderd({"op": "status"}) or {}).get("compiling")
+def _progress(status):
+    found = (status or {}).get("compiling")
     return {"appid": found["appid"], "done": found["done"], "total": found["total"]} if found else None
+
+
+def shader_compile_progress():
+    return _progress(_shaderd({"op": "status"}))
+
+
+def watch_shader_compile(emit, stopped, retry_seconds=5):
+    """Calls emit with the launch compile in progress, or None, each time it changes,
+    until stopped() returns True."""
+    path = armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid)
+    while not stopped():
+        try:
+            channel = armada_shaderd_protocol.connect(path)
+        except OSError:
+            channel = None
+        if channel:
+            try:
+                channel.send({"op": "watch"})
+                while not stopped():
+                    try:
+                        message = channel.receive(1)
+                    except socket.timeout:
+                        continue
+                    if message is None:
+                        break
+                    emit(_progress(message))
+            except (OSError, ValueError):
+                pass
+            finally:
+                channel.close()
+            emit(None)
+        deadline = time.monotonic() + retry_seconds
+        while not stopped() and time.monotonic() < deadline:
+            time.sleep(0.5)
 
 
 def skip_shader_compile(appid):

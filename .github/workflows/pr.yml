@@ -26,6 +26,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  shader-tests:
+    name: Shader service tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Run the tests
+        run: |
+          set -euo pipefail
+          for test_file in tests/armada-shader*-test.py; do
+            echo "Running test: ${test_file}"
+            python3 -B "${test_file}"
+          done
+
   resolve:
     name: Resolve packages
     runs-on: ubuntu-24.04

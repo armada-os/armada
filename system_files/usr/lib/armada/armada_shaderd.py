@@ -1,7 +1,6 @@
 """armada-shaderd: the one place that compiles game shaders.
 
-Clients (the game launch gate, Steam's shader step wrapper, Armada Control) ask it over
-a unix socket. It also compiles at idle when the user turned that on. See
+Clients (the game launch gate, Armada Control) ask it over a unix socket. It also compiles at idle when the user turned that on. See
 armada_shaderd_protocol for the wire format."""
 import os
 import select
@@ -23,6 +22,7 @@ import armada_steam_library as library
 
 log = armada_shader_log.logger("armada-shaderd")
 TICK_SECONDS = 5
+WATCH_SECONDS = 0.5
 CLAIM_SECONDS = compiler.STOP_TIMEOUT + 5
 SD_LISTEN_FDS_START = 3
 
@@ -87,17 +87,9 @@ class Daemon:
                                   on_stop=lambda reason, started: emit(
                                       {"event": "done", "outcome": reason, "code": None,
                                        "started": started, "gave_up": False}))
-        recorded = compiler.record(self.home, job.appid, job.inputs, result, libraries)
-        if result.kind == "space":
-            outcome = "space"
-        elif result.kind == "stall":
-            outcome = "stalled"
-        elif result.kind == "requested":
-            outcome = result.reason
-        elif result.code in (compiler.COMPILED, compiler.CURRENT):
-            outcome = "compiled"
-        else:
-            outcome = "cannot" if result.code == compiler.CANNOT else "failed"
+        outcome = compiler.outcome(result)
+        recorded = state.settle(self.home, job.appid, job.inputs, outcome,
+                                library.has_driver_cache(libraries, job.appid))
         if result.kind != "exit":
             log(f"app {job.appid}: stopped, {result.reason}")
         elif outcome == "failed":
@@ -166,6 +158,7 @@ class Daemon:
             pass
 
     def status(self):
+        """The launch compile in progress, if any, and the game compiling at idle."""
         with self.mutex:
             jobs = list(self.jobs.values())
         launching = next((job for job in jobs if job.mode == "launch" and job.state == "compiling"), None)
@@ -196,6 +189,16 @@ class Daemon:
     def size(self, appid):
         return {"bytes": armada_shader_cache.size(self.home, appid)}
 
+    def watch(self, channel):
+        """Sends the status each time it changes until the client hangs up."""
+        last = None
+        while not self.stopping and not _hung_up(channel.sock):
+            current = self.status()
+            if current != last:
+                channel.send(current)
+                last = current
+            time.sleep(WATCH_SECONDS)
+
     def serve(self, channel):
         try:
             message = channel.receive(10)
@@ -206,6 +209,8 @@ class Daemon:
                 self.compile(channel, message)
             elif op == "status":
                 channel.send(self.status())
+            elif op == "watch":
+                self.watch(channel)
             elif op in ("skip", "stop"):
                 channel.send(self.ask(message.get("appid"), "skipped" if op == "skip" else "stopped"))
             elif op == "size":
@@ -265,6 +270,7 @@ def stop(*_):
 
 
 def run(home, path):
+    state.migrate(home)
     daemon = Daemon(home)
     current.append(daemon)
     server = listener(path)

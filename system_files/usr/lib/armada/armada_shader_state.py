@@ -13,7 +13,15 @@ COMPILED, CANNOT, FAILED = "compiled", "cannot", "failed"
 
 
 def root(home):
-    return pathlib.Path(home) / ".local/share/armada/shader-step"
+    return pathlib.Path(home) / ".local/share/armada/shaders"
+
+
+def migrate(home):
+    """Keeps what was remembered under the folder's old name."""
+    old = pathlib.Path(home) / ".local/share/armada/shader-step"
+    new = root(home)
+    if old.is_dir() and not new.exists():
+        old.rename(new)
 
 
 def state_dir(home):
@@ -90,3 +98,23 @@ def record_failure(home, appid, inputs):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{inputs} {count}\n", encoding="ascii")
     return count
+
+
+def settle(home, appid, inputs, outcome, has_cache):
+    """Remembers how a compile ended. Returns the stamp written (COMPILED, CANNOT or
+    FAILED), or None when nothing was decided: stopped early, or not yet failed often
+    enough to give up."""
+    if outcome in ("compiled", "current"):
+        # a compile that left no driver cache has nothing to look for later
+        decided = COMPILED if has_cache else CANNOT
+        write_stamp(home, appid, inputs, decided)
+        return decided
+    if outcome == "cannot":
+        write_stamp(home, appid, inputs, CANNOT)
+        return CANNOT
+    take_attempt(home, appid, inputs)
+    if outcome in ("failed", "stalled"):
+        record_failure(home, appid, inputs)
+        stamp = read_stamp(home, appid)
+        return FAILED if stamp and stamp[0] == inputs and stamp[1] == FAILED else None
+    return None

@@ -1,4 +1,4 @@
-import { toaster } from "@decky/api";
+import { addEventListener, removeEventListener, toaster } from "@decky/api";
 import { findModuleExport } from "@decky/ui";
 import { t } from "../i18n";
 import { getShaderCompileProgress, skipShaderCompile, stopShaderCompile } from "../backend";
@@ -25,7 +25,7 @@ type PanelDeps = {
 // names "ProcessingShaderCache" makes it show its own "Processing Vulkan shaders"
 // screen and Skip button for a compile that Steam does not run.
 const ACTION_ID = 2000000001;
-const POLL_MS = 1000;
+const EVENT = "shader_compile_progress";
 
 export function createShaderCompilePanel(deps: PanelDeps) {
   let shown: string | undefined;
@@ -105,23 +105,20 @@ export function registerShaderCompilePanel(): () => void {
     skip: (appid) => { skipShaderCompile(appid).catch(() => {}); },
     unavailable: () => toaster.toast({ title: t("compatibility.shaderCompileTitle"), body: t("compatibility.shaderCompileBody") }),
   });
-  let busy = false;
   let stopped = false;
-  const tick = () => {
-    const running = (window as any).SteamUIStore?.RunningApps;
-    // Only a launch has a compile to show; unknown internals keep it polling.
-    if (busy || (Array.isArray(running) && !running.length && !panel.active())) return;
-    busy = true;
-    getShaderCompileProgress()
-      .then((progress) => { if (!stopped) panel.update(progress); })
-      .catch(() => {})
-      .finally(() => { busy = false; });
-  };
-  const timer = window.setInterval(tick, POLL_MS);
+  let heard = false;
+  const listener = addEventListener<[ShaderCompileProgress]>(EVENT, (progress) => {
+    heard = true;
+    if (!stopped) panel.update(progress);
+  });
+  // A compile already running when the plugin loads.
+  getShaderCompileProgress()
+    .then((progress) => { if (!stopped && !heard) panel.update(progress); })
+    .catch(() => {});
   return () => {
     stopped = true;
+    removeEventListener(EVENT, listener);
     unguard();
-    window.clearInterval(timer);
     panel.dispose();
   };
 }

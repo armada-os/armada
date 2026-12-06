@@ -177,7 +177,7 @@ export const zhCN = {
   "compatibility.eraseShaderCaches": "清除着色器缓存",
   "compatibility.eraseShaderCachesSized": "清除着色器缓存（{size}）",
   "compatibility.eraseShaderCachesDescription": "删除此游戏已编译的着色器缓存，下次启动时会重新生成。Steam 下载的着色器数据将保留。",
-  "compatibility.eraseShaderCachesAllDescription": "删除所有游戏已编译的着色器缓存，每个游戏下次启动时会重新生成。Steam 下载的着色器数据将保留。",
+  "compatibility.eraseShaderCachesAllDescription": "删除所有预编译着色器的游戏已编译的着色器缓存，每个游戏下次启动时会重新生成。Steam 下载的着色器数据将保留。",
   "compatibility.erasingShaderCaches": "正在清除着色器缓存...",
   "compatibility.shaderCachesErased": "已清除 {size} 的着色器缓存。",
   "compatibility.eraseShaderCachesRunning": "请先关闭正在运行的游戏。",

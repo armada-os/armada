@@ -175,7 +175,7 @@ export const en = {
   "compatibility.eraseShaderCaches": "Erase shader caches",
   "compatibility.eraseShaderCachesSized": "Erase shader caches ({size})",
   "compatibility.eraseShaderCachesDescription": "Deletes this game's compiled shader caches. They are built again on the next launch. Steam's downloaded shader data is kept.",
-  "compatibility.eraseShaderCachesAllDescription": "Deletes the compiled shader caches of every game. They are built again on each game's next launch. Steam's downloaded shader data is kept.",
+  "compatibility.eraseShaderCachesAllDescription": "Deletes the compiled shader caches of every game that precompiles shaders. They are built again on each game's next launch. Steam's downloaded shader data is kept.",
   "compatibility.erasingShaderCaches": "Erasing shader caches...",
   "compatibility.shaderCachesErased": "Erased {size} of shader caches.",
   "compatibility.eraseShaderCachesRunning": "Close the running game first.",

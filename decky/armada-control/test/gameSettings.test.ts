@@ -474,7 +474,7 @@ test("Advanced Restore clears only its own overrides after Save and preserves in
   assert.equal(app.modalOpen(), false);
 });
 
-test("shader precompile inherits the global toggle, and turning it on offers a Game Mode restart", async () => {
+test("shader precompile inherits the global toggle and needs no Game Mode restart", async () => {
   const app = setup();
   const open = () => {
     app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
@@ -489,7 +489,7 @@ test("shader precompile inherits the global toggle, and turning it on offers a G
   app.modalControl("DialogButton", "common.saveChanges").props.onClick();
   await app.settle();
   assert.equal(app.config.tweaks.games["1"].precompileShaders, true);
-  assert.equal(confirms(), 1);
+  assert.equal(confirms(), 0);
   app.unmount();
 
   const inherited = setup({ tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, precompileShaders: true }, games: { "1": { enabled: true } } } });

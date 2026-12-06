@@ -29,7 +29,7 @@ import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
 import { markConfigFieldChange } from "../lib/configMutation";
-import { advancedChanges, advancedSettings, enablesPrecompile, patchGameSettings } from "../lib/advancedSettings";
+import { advancedChanges, advancedSettings, patchGameSettings } from "../lib/advancedSettings";
 import {
   FOLLOW_STEAM_COMPAT,
   USE_DEFAULT_COMPAT,
@@ -1459,8 +1459,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         }
         const next = patchGameSettings(current, game, patch);
         restartRequired = editingDefault
-          && !!current.global.gamescopeVulkanRealtime !== !!next.global.gamescopeVulkanRealtime
-          || enablesPrecompile(current, next, game);
+          && !!current.global.gamescopeVulkanRealtime !== !!next.global.gamescopeVulkanRealtime;
         return next;
       });
       markConfigFieldChange(setConfig, "tweaks", Object.keys(advancedPatch).map((key) => game ? ["games", game.appid, key] : ["global", key]));

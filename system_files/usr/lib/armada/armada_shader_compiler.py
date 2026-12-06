@@ -1,31 +1,25 @@
-"""Runs SCSKiller for one game, and records how it went. The Steam shader step, the
-game launch and the idle-time job all compile through here and differ only in when
-they ask it to stop."""
+"""Runs SCSKiller for one game. The launch and the idle-time job compile through here
+and differ only in when they ask it to stop and how much of the machine they take."""
 import collections
-import ctypes
 import os
 import pathlib
-import platform
-import signal
+import shutil
 import subprocess
 import threading
 import time
 
 import armada_shader_config as config
-import armada_shader_state as state
-import armada_steam_library
 
 # scskiller steam-step exit codes
 COMPILED, CURRENT, CANNOT = 0, 2, 3
 STOP_TIMEOUT = 20
 SPACE_CHECK_SECONDS = 2
-PR_SET_PDEATHSIG = 1
 
 # the share of the progress bar that the compile's planning steps take
 WARM_START = 5
 PLANNING_STAGES = {"Indexing": 1, "Materializing": 3}
 
-# Steam gives its own shader step none of these.
+# The compile runs outside the game and its Proton, so it takes none of these.
 GAME_ONLY_PREFIXES = ("LD_", "FOSSILIZE_", "STEAM_COMPAT_", "ENABLE_VK_LAYER_VALVE_",
                       "DXVK_", "VKD3D_", "PROTON_", "WINE")
 GAME_ONLY = ("SteamAppId", "SteamGameId", "SteamOverlayGameId", "FEX_APP_CONFIG")
@@ -37,24 +31,6 @@ Result = collections.namedtuple("Result", "kind reason code started")
 def compile_environment(env):
     return {key: value for key, value in env.items()
             if key not in GAME_ONLY and not key.startswith(GAME_ONLY_PREFIXES)}
-
-
-def processes():
-    """(steam is running, a game is running or starting)."""
-    steam = game = False
-    for entry in config.proc().glob("[0-9]*"):
-        try:
-            name = (entry / "comm").read_bytes().strip()
-        except OSError:
-            continue
-        try:
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            argv = []
-        steam = steam or name == b"steam"
-        game = game or (name == b"reaper" and argv[1:2] == [b"SteamLaunch"]) or any(
-            arg.endswith(b"/armada-game-launch") for arg in argv[:3])
-    return steam, game
 
 
 def full_path(paths, minimum=None):
@@ -70,26 +46,16 @@ def full_path(paths, minimum=None):
     return None
 
 
-def die_with_parent():
-    ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
-
-
-# ioprio_set(2) by architecture; the idle class is 3 shifted into the class bits
-IOPRIO_SET = {"aarch64": 30, "x86_64": 251}
-IOPRIO_IDLE = 3 << 13
-
-
-def _idle_priority():
-    """For a compile that must never get in the way: the idle CPU and IO classes, which
-    the compile's own processes inherit."""
-    die_with_parent()
-    try:
-        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
-        number = IOPRIO_SET.get(platform.machine())
-        if number:
-            ctypes.CDLL(None, use_errno=True).syscall(number, 1, 0, IOPRIO_IDLE)
-    except OSError:
-        pass
+def _command(appid, idle):
+    """SCSKiller's command line, under setpriv so it ends with the caller, and for an idle
+    compile under the idle CPU and IO classes, which its processes inherit. Run as
+    commands, since a preexec_fn can deadlock a child of a threaded process."""
+    command = [config.scskiller(), "steam-step", f"steam:{appid}"]
+    if idle and shutil.which("chrt") and shutil.which("ionice"):
+        command = ["chrt", "--idle", "0", "ionice", "-c", "3", *command]
+    if shutil.which("setpriv"):
+        command = ["setpriv", "--pdeathsig", "TERM", *command]
+    return command
 
 
 class Compiler:
@@ -97,13 +63,11 @@ class Compiler:
         self.verdict = None
         self.counts = None
         self.last_output = time.monotonic()
-        self.warming = False
+        environment = {**environment, "SCSKILLER_THREADS": str(config.compile_threads(idle))}
         self.process = subprocess.Popen(
-            [config.scskiller(), "steam-step", f"steam:{appid}"],
-            env={**environment, "SCSKILLER_THREADS": str(config.compile_threads(idle))}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace",
-            start_new_session=True,
-            preexec_fn=_idle_priority if idle else die_with_parent)
+            _command(appid, idle), env=environment, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+            start_new_session=True)
         self.reader = threading.Thread(target=self._read, args=(logfile,), daemon=True)
         self.reader.start()
 
@@ -189,24 +153,14 @@ def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progr
     return Result("exit", None, code, started)
 
 
-def record(home, appid, inputs, result, libraries):
-    """Remembers how a compile went. Returns "compiled", "cannot", "failed" or None
-    when nothing was decided (stopped early, or not yet failed often enough to give up)."""
-    if result.kind != "exit":
-        state.take_attempt(home, appid, inputs)
-        if result.kind == "stall":
-            state.record_failure(home, appid, inputs)
-        return None
+def outcome(result):
+    """The protocol's name for how a compile ended (armada_shaderd_protocol.OUTCOMES)."""
+    if result.kind == "space":
+        return "space"
+    if result.kind == "stall":
+        return "stalled"
+    if result.kind == "requested":
+        return result.reason
     if result.code in (COMPILED, CURRENT):
-        # a compile that left no driver cache has nothing to look for later
-        outcome = (state.COMPILED if armada_steam_library.has_driver_cache(libraries, appid)
-                   else state.CANNOT)
-        state.write_stamp(home, appid, inputs, outcome)
-        return outcome
-    if result.code == CANNOT:
-        state.write_stamp(home, appid, inputs, state.CANNOT)
-        return state.CANNOT
-    state.take_attempt(home, appid, inputs)
-    state.record_failure(home, appid, inputs)
-    stamp = state.read_stamp(home, appid)
-    return state.FAILED if stamp and stamp[0] == inputs and stamp[1] == state.FAILED else None
+        return "compiled"
+    return "cannot" if result.code == CANNOT else "failed"

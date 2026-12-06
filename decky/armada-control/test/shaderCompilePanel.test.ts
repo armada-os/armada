@@ -92,3 +92,28 @@ test("Force quit tells the launch to end before Steam terminates the app", () =>
   restore();
   assert.equal(apps.TerminateApp, native);
 });
+
+test("the panel follows the backend's progress events and stops listening on unload", async () => {
+  const listeners = new Map<string, (value: any) => void>();
+  const added: string[] = [];
+  const store = { AddActiveLaunch: (id: string) => added.push(id), RemoveActiveLaunch: () => {},
+    GetActiveLaunches: () => [] };
+  const apps: any = { GetGameActionDetails: () => {}, ContinueGameAction: () => {}, TerminateApp: () => {} };
+  const exports = loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: (match: (value: any) => boolean) => (match(store) ? store : undefined) },
+    "@decky/api": {
+      toaster: { toast: () => {} },
+      addEventListener: (name: string, listener: (value: any) => void) => { listeners.set(name, listener); return listener; },
+      removeEventListener: (name: string) => { listeners.delete(name); },
+    },
+    "../i18n": { t: (key: string) => key },
+    "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
+      stopShaderCompile: async () => true },
+  }, { window: { SteamClient: { Apps: apps, URL: { ExecuteSteamURL: () => {} } } } });
+  const unregister = exports.registerShaderCompilePanel();
+  await Promise.resolve();
+  listeners.get("shader_compile_progress")?.({ appid: "10", done: 1, total: 4 });
+  assert.deepEqual(added, ["10"]);
+  unregister();
+  assert.equal(listeners.size, 0);
+});

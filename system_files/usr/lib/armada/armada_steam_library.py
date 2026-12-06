@@ -5,6 +5,7 @@ import pathlib
 # Steam lists these as apps, but they are tools, not games.
 TOOL_INSTALL_DIRS = ("SteamLinuxRuntime", "Proton", "Steamworks Shared")
 CACHE_PREFIX = "mesa_shader_cache"
+STEAMWORKS_REDIST = "228980"
 
 
 def steam_root(home):
@@ -56,9 +57,14 @@ def installed(libraries):
         for manifest in (library / "steamapps").glob("appmanifest_*.acf"):
             appid = manifest.stem.split("_", 1)[1]
             folder = _manifest_value(library, appid, "installdir") or ""
-            if appid.isdigit() and not folder.startswith(TOOL_INSTALL_DIRS) and appid != "228980":
+            if appid.isdigit() and not folder.startswith(TOOL_INSTALL_DIRS) and appid != STEAMWORKS_REDIST:
                 found.add(appid)
     return sorted(found)
+
+
+def is_installed(libraries, appid):
+    """False for a non-Steam shortcut, which has no manifest."""
+    return buildid(libraries, appid) is not None
 
 
 def cache_dirs(libraries, appid):

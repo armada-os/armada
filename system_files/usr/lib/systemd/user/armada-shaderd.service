@@ -8,6 +8,8 @@ PartOf=gamescope-session-plus@steam.service graphical-session.target
 ExecStart=/usr/libexec/armada/armada-shaderd
 Restart=on-failure
 RestartSec=10
+# Reading pipeline archives fills the page cache; reclaim it before the game is squeezed.
+MemoryHigh=2G
 
 [Install]
 WantedBy=graphical-session.target

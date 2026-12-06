@@ -7,11 +7,13 @@ import armada_shader_compiler as compiler
 import armada_shader_config as config
 import armada_shader_log
 import armada_shader_policy as policy
+import armada_shader_session as session
 import armada_steam_library as library
 
 log = armada_shader_log.logger("armada-shaderd")
 SCAN_SECONDS = 600
 WATCH_SECONDS = 1
+SETTINGS_SECONDS = 10
 
 
 def enabled(tweaks):
@@ -44,20 +46,37 @@ class Idle:
         self.queue = []
         self.next_scan = 0
         self.idle_since = None
+        self.slow = (None, 0.0)
+
+    def _slow_checks(self):
+        """The checks that read files, at most every SETTINGS_SECONDS."""
+        reason, at = self.slow
+        now = time.monotonic()
+        if at and now - at < SETTINGS_SECONDS:
+            return reason
+        if not os.access(config.scskiller(), os.X_OK):
+            reason = "SCSKiller is not installed"
+        elif not enabled(armada_game_tweaks.load()):
+            reason = "turned off"
+        elif low_battery():
+            reason = "the battery is low"
+        else:
+            reason = None
+        self.slow = (reason, now)
+        return reason
 
     def blocked(self):
         """Why nothing should compile now, or None."""
-        if not os.access(config.scskiller(), os.X_OK):
-            return "SCSKiller is not installed"
-        if not enabled(armada_game_tweaks.load()):
-            return "turned off"
-        steam, game = compiler.processes()
+        reason = self._slow_checks()
+        if reason:
+            return reason
+        steam, game, game_mode = session.state()
         if not steam:
             return "Steam is not running"
         if game:
             return "a game is running"
-        if low_battery():
-            return "the battery is low"
+        if not game_mode:
+            return "the desktop is in use"
         return None
 
     def compile(self, appid, inputs):
