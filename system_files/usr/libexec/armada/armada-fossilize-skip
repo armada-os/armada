@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+# FOSSILIZE_REPLAY_WRAPPER: Steam runs this in place of fossilize_replay. For a game
+# that precompiles shaders Armada compiles, so Steam's replay is reported done at once;
+# any other game, or any error, runs Steam's replayer.
+import mmap
+import os
+import re
+import struct
+import sys
+
+sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
+
+# Fossilize's SharedControlBlock (fossilize_external_replayer_control_block.hpp).
+BLOCK_MAGIC = 0x19BCDE1D
+SUCCESSFUL_GRAPHICS = 12
+TOTAL_GRAPHICS = 84
+PROGRESS_STARTED = 108
+PROGRESS_COMPLETE = 112
+STATIC_TOTAL_GRAPHICS = 116
+BLOCK_MINIMUM = 128
+
+
+def option(args, name):
+    if name in args[:-1] and args[args.index(name) + 1].isdigit():
+        return int(args[args.index(name) + 1])
+    return None
+
+
+def precompiled(args):
+    import armada_game_tweaks
+    import armada_shader_config as config
+    appid = next((m.group(1) for arg in args if (m := re.search(r"/shadercache/(\d+)/", arg))), None)
+    if appid is None:
+        return False
+    return armada_game_tweaks.merged_settings(armada_game_tweaks.load(), appid).get(config.SETTING) is True
+
+
+def complete(fd):
+    with mmap.mmap(fd, os.fstat(fd).st_size) as block:
+        if len(block) < BLOCK_MINIMUM or struct.unpack_from("<I", block, 0)[0] != BLOCK_MAGIC:
+            raise ValueError("unknown control block")
+        for offset in (STATIC_TOTAL_GRAPHICS, TOTAL_GRAPHICS, SUCCESSFUL_GRAPHICS,
+                       PROGRESS_STARTED, PROGRESS_COMPLETE):
+            struct.pack_into("<I", block, offset, 1)
+
+
+def main():
+    args = sys.argv[1:]
+    try:
+        shmem = option(args, "--shmem-fd")
+        if shmem is not None and precompiled(args):
+            complete(shmem)
+            return
+    except Exception as error:
+        print(f"armada-fossilize-skip: {error}", file=sys.stderr)
+    original = os.environ.pop("FOSSILIZE_REPLAY_WRAPPER_ORIGINAL_APP", "")
+    os.environ.pop("FOSSILIZE_REPLAY_WRAPPER", None)
+    os.execv(original, [original, *args])
+
+
+if __name__ == "__main__":
+    main()
