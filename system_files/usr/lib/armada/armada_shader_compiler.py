@@ -21,6 +21,10 @@ STOP_TIMEOUT = 20
 SPACE_CHECK_SECONDS = 2
 PR_SET_PDEATHSIG = 1
 
+# the share of the progress bar that the compile's planning steps take
+WARM_START = 5
+PLANNING_STAGES = {"Indexing": 1, "Materializing": 3}
+
 # Steam gives its own shader step none of these.
 GAME_ONLY_PREFIXES = ("LD_", "FOSSILIZE_", "STEAM_COMPAT_", "ENABLE_VK_LAYER_VALVE_",
                       "DXVK_", "VKD3D_", "PROTON_", "WINE")
@@ -93,9 +97,10 @@ class Compiler:
         self.verdict = None
         self.counts = None
         self.last_output = time.monotonic()
+        self.warming = False
         self.process = subprocess.Popen(
             [config.scskiller(), "steam-step", f"steam:{appid}"],
-            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            env={**environment, "SCSKILLER_THREADS": str(config.compile_threads(idle))}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace",
             start_new_session=True,
             preexec_fn=_idle_priority if idle else die_with_parent)
@@ -108,12 +113,21 @@ class Compiler:
             words = line.split()
             if words[:2] == ["steam-step", "compile"]:
                 self.verdict = "compile"
+            elif words[:2] == ["steam-step", "stage"] and len(words) == 3:
+                self.counts = self._stage(words[2]) or self.counts
             elif words[:2] == ["steam-step", "progress"] and len(words) == 4:
-                if words[2].isdigit() and words[3].isdigit():
-                    self.counts = (int(words[2]), int(words[3]))
+                if words[2].isdigit() and words[3].isdigit() and int(words[3]) > 0:
+                    self.counts = (WARM_START + int(words[2]) * (100 - WARM_START) // int(words[3]), 100)
                 continue
             logfile.write(line)
             logfile.flush()
+
+    @staticmethod
+    def _stage(name):
+        """The steps before the pipelines compile take about a minute and report no
+        counts; they fill the first percents so the progress does not sit at 0."""
+        found = PLANNING_STAGES.get(name)
+        return None if found is None else (found, 100)
 
     def exited(self):
         code = self.process.poll()

@@ -239,8 +239,25 @@ class WrapperTest(Fixture):
         self.assertEqual(code, 0, errors)
         self.assertEqual(output, "")
         self.assertEqual([self.word(shmem, offset) for offset in (12, 84, 108, 112, 116)],
-                         [80, 80, 1, 1, 80])
+                         [100, 100, 1, 1, 100])
         self.assertTrue(self.stamp().exists())
+
+    def test_planning_steps_move_the_progress_and_the_threads_are_limited(self):
+        self.fake(
+            "print('steam-step compile', flush=True)\n"
+            "print('steam-step stage Indexing', flush=True)\n"
+            "print('steam-step stage Materializing', flush=True)\n"
+            "print(os.environ['SCSKILLER_THREADS'], file=sys.stderr, flush=True)\n"
+            "print('steam-step stage Warming', flush=True)\n"
+            "print('steam-step progress 0 80', flush=True)\n"
+            "time.sleep(60)\n")
+        process, shmem, ours, _ = self.start()
+        self.assertTrue(wait_for(lambda: self.word(shmem, 12) == 5, 15))
+        ours.send(b"RUNNING_TARGET 4")
+        ours.close()
+        process.communicate(timeout=30)
+        log = (self.home / ".local/share/armada/shader-step/run" / f"{APPID}.log").read_text()
+        self.assertIn(str(max(1, (os.cpu_count() or 4) // 2)), log)
 
     def test_current_completes_without_replaying(self):
         self.fake("print('steam-step current'); sys.exit(2)")
@@ -267,7 +284,7 @@ class WrapperTest(Fixture):
             "print('steam-step progress 1 10', flush=True)\n"
             "time.sleep(60)\n")
         process, shmem, ours, _ = self.start()
-        self.assertTrue(wait_for(lambda: self.word(shmem, 116) == 10, 15))
+        self.assertTrue(wait_for(lambda: self.word(shmem, 116) == 100, 15))
         ours.send(b"RUNNING_TARGET 4")
         ours.close()
         process.communicate(timeout=30)
@@ -416,14 +433,14 @@ class LaunchTest(Fixture):
 
         def progressing():
             compiling = (self.ask(op="status") or {}).get("compiling")
-            return bool(compiling) and compiling["total"] == 10
+            return bool(compiling) and compiling["total"] == 100
         self.assertTrue(wait_for(progressing, 20))
         return process, stopped
 
     def test_progress_is_published_and_skipping_launches_without_the_compile(self):
         process, stopped = self.start_slow_launch()
         found = self.ask(op="status")["compiling"]
-        self.assertEqual((found["appid"], found["done"], found["total"]), (APPID, 3, 10))
+        self.assertEqual((found["appid"], found["done"], found["total"]), (APPID, 33, 100))
         self.assertEqual(self.ask(op="skip", appid=APPID), {"ok": True})
         output, _ = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0)
