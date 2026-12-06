@@ -168,7 +168,7 @@ export const ptBR = {
   "compatibility.customCores": "Núcleos personalizados",
   "compatibility.vulkanRealtimeQueue": "Fila em tempo real do Vulkan",
   "compatibility.precompileShaders": "Pré-compilar shaders antes de iniciar",
-  "compatibility.precompileShadersDescription": "Compila os shaders do jogo antes de iniciar, na primeira vez e novamente após atualizações. Mostra a tela de progresso da própria Steam, com um botão Pular.",
+  "compatibility.precompileShadersDescription": "Compila os shaders do jogo antes de iniciar, na primeira vez e novamente após atualizações. Mostra a tela de progresso da própria Steam, com um botão Pular. Também registra os pipelines do jogo enquanto você joga, com ou sem o Pré-armazenamento em cache de shaders da Steam.",
   "compatibility.backgroundShaders": "Processar shaders em segundo plano",
   "compatibility.backgroundShadersDescription": "Compila os shaders dos jogos com a pré-compilação ativada enquanto nenhum jogo está em execução, para que as inicializações esperem menos. Para assim que um jogo inicia e pausa com a bateria fraca.",
   "compatibility.shaderCompileTitle": "Compilando shaders",
