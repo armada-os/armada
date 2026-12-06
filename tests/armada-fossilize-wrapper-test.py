@@ -606,6 +606,11 @@ class EraseTest(Fixture):
         self.assertTrue((self.cache("99") / "mesa_shader_cache_sf").exists())
         self.assertTrue(self.stamp().with_name("99").exists())
 
+    def test_reports_what_erasing_would_free(self):
+        self.assertEqual(self.ask(op="size", appid=APPID), {"bytes": 1012})
+        self.assertEqual(self.ask(op="size"), {"bytes": 2024})
+        self.assertTrue((self.cache() / "mesa_shader_cache_sf").exists())
+
     def test_erases_every_game(self):
         self.assertEqual(self.ask(op="erase")["freed"], 2024)
         for appid in (APPID, "99"):

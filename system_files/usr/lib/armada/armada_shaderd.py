@@ -193,6 +193,9 @@ class Daemon:
         return {"ok": freed is not None, "reason": None if freed is not None else "running",
                 "freed": freed or 0}
 
+    def size(self, appid):
+        return {"bytes": armada_shader_cache.size(self.home, appid)}
+
     def serve(self, channel):
         try:
             message = channel.receive(10)
@@ -205,6 +208,9 @@ class Daemon:
                 channel.send(self.status())
             elif op in ("skip", "stop"):
                 channel.send(self.ask(message.get("appid"), "skipped" if op == "skip" else "stopped"))
+            elif op == "size":
+                appid = message.get("appid")
+                channel.send(self.size(None if appid is None else str(appid)))
             elif op == "erase":
                 appid = message.get("appid")
                 channel.send(self.erase(None if appid is None else str(appid)))

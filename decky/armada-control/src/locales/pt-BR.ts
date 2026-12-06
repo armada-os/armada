@@ -175,6 +175,7 @@ export const ptBR = {
   "compatibility.shaderCompileBody": "Compilando os shaders deste jogo antes de iniciar. Isso pode levar alguns minutos.",
   "compatibility.shaderCaches": "Caches de shaders",
   "compatibility.eraseShaderCaches": "Apagar caches de shaders",
+  "compatibility.eraseShaderCachesSized": "Apagar caches de shaders ({size})",
   "compatibility.eraseShaderCachesDescription": "Apaga os caches de shaders compilados deste jogo. Eles são criados novamente na próxima inicialização. Os dados de shaders baixados pela Steam são mantidos.",
   "compatibility.eraseShaderCachesAllDescription": "Apaga os caches de shaders compilados de todos os jogos. Eles são criados novamente na próxima inicialização de cada jogo. Os dados de shaders baixados pela Steam são mantidos.",
   "compatibility.erasingShaderCaches": "Apagando caches de shaders...",

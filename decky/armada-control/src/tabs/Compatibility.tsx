@@ -11,7 +11,7 @@ import {
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { eraseShaderCaches, getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
+import { eraseShaderCaches, getCompatMappedAppids, getShaderCachesSize, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { useModalView } from "../components/useModalView";
@@ -49,6 +49,10 @@ import {
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
 import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
+
+function formatSize(bytes: number): string {
+  return bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
 
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
@@ -646,6 +650,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const [coresDraft, setCoresDraft] = useState<string | null>(null);
   const [gsCoresDraft, setGsCoresDraft] = useState<string | null>(null);
   const [reapplyStatus, setReapplyStatus] = useState("");
+  const [cacheSize, setCacheSize] = useState<number | null>(null);
   const [switchingDefault, setSwitchingDefault] = useState(false);
   const [retryDefault, setRetryDefault] = useState<string | null>(null);
   const [perGameTools, setPerGameTools] = useState<CompatTool[]>(initialPolicy?.tools || []);
@@ -1266,16 +1271,20 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       />,
     );
   };
+  const refreshCacheSize = () => {
+    getShaderCachesSize(editingDefault ? undefined : game!.appid).then(setCacheSize, () => setCacheSize(null));
+  };
   const eraseCaches = async () => {
     setReapplyStatus(t("compatibility.erasingShaderCaches"));
     try {
       const freed = await eraseShaderCaches(editingDefault ? undefined : game!.appid);
       setReapplyStatus(freed === null
         ? t("compatibility.eraseShaderCachesRunning")
-        : t("compatibility.shaderCachesErased", { size: `${(freed / 1048576).toFixed(1)} MB` }));
+        : t("compatibility.shaderCachesErased", { size: formatSize(freed) }));
     } catch (error) {
       setReapplyStatus(t("compatibility.eraseShaderCachesError", { error: String(error) }));
     }
+    refreshCacheSize();
   };
   const confirmEraseCaches = () => {
     showArmadaModal(
@@ -1484,7 +1493,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         <DialogControlsSection>
           <DialogControlsSectionHeader>{t("compatibility.shaderCaches")}</DialogControlsSectionHeader>
           <ButtonRow layout="below" bottomSeparator="none" disabled={advancedSaving} onClick={confirmEraseCaches}>
-            {t("compatibility.eraseShaderCaches")}
+            {cacheSize === null
+              ? t("compatibility.eraseShaderCaches")
+              : t("compatibility.eraseShaderCachesSized", { size: formatSize(cacheSize) })}
           </ButtonRow>
         </DialogControlsSection>
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
@@ -1519,6 +1530,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setGsCoresDraft(null);
     setAdvancedError("");
     setReapplyStatus("");
+    setCacheSize(null);
+    refreshCacheSize();
     advancedModal.current = showArmadaModal(advancedView, undefined, {
       fnOnClose: () => {
         advancedModal.current = null;

@@ -111,6 +111,15 @@ def stop_shader_compile(appid):
     return bool((_shaderd({"op": "stop", "appid": str(appid)}) or {}).get("ok"))
 
 
+def shader_caches_size(appid=None):
+    """Bytes erasing would free, or None if the shader service cannot be reached."""
+    message = {"op": "size"}
+    if appid is not None:
+        message["appid"] = str(appid)
+    reply = _shaderd(message)
+    return None if reply is None else reply.get("bytes")
+
+
 def erase_shader_caches(appid=None):
     """Bytes freed, or None while a game runs or compiles."""
     message = {"op": "erase"}

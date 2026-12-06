@@ -214,7 +214,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/advancedSettings") return advanced;
     if (id === "../lib/steamSettings") return steamSettings;
     if (id === "../backend") return {
-      getCompatMappedAppids: async () => [], getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
+      getCompatMappedAppids: async () => [], getShaderCachesSize: async () => 0, getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
       reapplyPerf: async () => {}, restartGameMode: async () => {},
     };
   }, { window: { SteamClient: { Apps: apps }, setTimeout, clearTimeout }, setTimeout, clearTimeout });

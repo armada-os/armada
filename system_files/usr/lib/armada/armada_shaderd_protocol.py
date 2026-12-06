@@ -3,6 +3,7 @@
 Requests:  {"op": "compile", "appid": "123", "mode": "launch" | "steam", "env": {...}, "cache": "/dir"}
            {"op": "status"} {"op": "skip", "appid": "123"} {"op": "stop", "appid": "123"}
            {"op": "erase", "appid": "123" or absent for every game}
+           {"op": "size", "appid": "123" or absent for every game}  the bytes erase would free
 Replies:   one object per request, except compile, which streams
            {"event": "started"}, {"event": "progress", "done": n, "total": n}, {"event": "tick"}
            and ends with {"event": "done", "outcome": "...", "code": n, "started": bool}.

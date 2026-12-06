@@ -173,6 +173,7 @@ export const en = {
   "compatibility.shaderCompileBody": "Compiling this game's shaders before it starts. This can take a few minutes.",
   "compatibility.shaderCaches": "Shader caches",
   "compatibility.eraseShaderCaches": "Erase shader caches",
+  "compatibility.eraseShaderCachesSized": "Erase shader caches ({size})",
   "compatibility.eraseShaderCachesDescription": "Deletes this game's compiled shader caches. They are built again on the next launch. Steam's downloaded shader data is kept.",
   "compatibility.eraseShaderCachesAllDescription": "Deletes the compiled shader caches of every game. They are built again on each game's next launch. Steam's downloaded shader data is kept.",
   "compatibility.erasingShaderCaches": "Erasing shader caches...",

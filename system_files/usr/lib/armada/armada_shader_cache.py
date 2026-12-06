@@ -28,12 +28,8 @@ def _remove(path):
     return freed
 
 
-def erase(home, appid=None):
-    """Deletes the shader caches of one game, or of all games, so the next launch
-    builds them again. Returns the bytes freed, or None while a game runs."""
-    if armada_shader_compiler.processes()[1]:
-        return None
-    home = pathlib.Path(home)
+def _targets(home, appid):
+    """What erasing the caches of one game, or of all games, removes."""
     libraries = armada_steam_library.libraries(armada_steam_library.steam_root(home))
     scskiller = home / ".local/share/SCSKiller/games"
     if appid is None:
@@ -44,15 +40,30 @@ def erase(home, appid=None):
         appids = sorted(name for name in names if name.isdigit())
     else:
         appids = [str(appid)] if str(appid).isdigit() else []
-    freed = 0
+    found = []
     for appid in appids:
         for directory in armada_steam_library.cache_dirs(libraries, appid):
             if directory.is_dir() and not directory.is_symlink():
-                for child in directory.iterdir():
-                    if child.name not in KEEP_IN_SHADERCACHE:
-                        freed += _remove(child)
+                found += [child for child in directory.iterdir() if child.name not in KEEP_IN_SHADERCACHE]
         record = scskiller / f"steam_{appid}"
         if record.exists() or record.is_symlink():
-            freed += _remove(record)
+            found.append(record)
+    return appids, found
+
+
+def size(home, appid=None):
+    """The bytes erase would free."""
+    return sum(_size(path) for path in _targets(pathlib.Path(home), appid)[1])
+
+
+def erase(home, appid=None):
+    """Deletes the shader caches of one game, or of all games, so the next launch
+    builds them again. Returns the bytes freed, or None while a game runs."""
+    if armada_shader_compiler.processes()[1]:
+        return None
+    home = pathlib.Path(home)
+    appids, found = _targets(home, appid)
+    freed = sum(_remove(path) for path in found)
+    for appid in appids:
         armada_shader_state.forget(home, appid)
     return freed
