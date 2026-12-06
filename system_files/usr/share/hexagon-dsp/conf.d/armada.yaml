@@ -1,0 +1,26 @@
+# Each path must match the build of the cdsp.mbn that board's devicetree loads.
+machines:
+  AYN Odin 2:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  AYN Odin 2 Mini:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  AYN Odin 2 Portal:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  AYN Odin 2 Portal V2 Display:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  AYN Thor:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  Retroid Pocket 6:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  Retroid Pocket 6 TOP-DPAD:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  Retroid Pocket Nova:
+    DSP_LIBRARY_PATH: sm8550/ayn/dsp
+  AYN Odin 3:
+    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp
+  AYN Odin 3 Portal:
+    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp
+  AYANEO Pocket S2:
+    DSP_LIBRARY_PATH: sm8650/ayaneo/ps2/dsp
+  KONKR Pocket FIT:
+    DSP_LIBRARY_PATH: sm8650/ayaneo/ps2/dsp

@@ -122,6 +122,10 @@ systemctl mask bootloader-update.service
 # irqbalance re-spreads IRQs across all cores, overriding Armada's IRQ affinity policy.
 systemctl mask irqbalance.service
 
+# Only cdsprpcd runs; hexagonrpcd and armada-ssc own the other DSPs.
+systemctl mask adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service adsprpcd_audiopd@.service \
+    sdsprpcd.service cdsp1rpcd.service cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service
+
 systemctl mask armada-save-devcoredump@.service
 
 # Only plain suspend is supported (via the suspend-dispatch drop-in); mask the rest.

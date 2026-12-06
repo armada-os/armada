@@ -58,6 +58,7 @@ for package in \
     terra-gamescope-libs \
     gamescope-session \
     gamescope-session-steam \
+    fastrpc \
     hexagonrpc \
     inputplumber \
     libssc \

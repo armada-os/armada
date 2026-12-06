@@ -118,6 +118,15 @@ FROM scratch AS out-hexagonrpc
 COPY --from=pkg-hexagonrpc /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-fastrpc
+COPY fastrpc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-fastrpc
+COPY --from=pkg-fastrpc /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-jupiter-hw-support
 COPY jupiter-hw-support/ /work/
 WORKDIR /work

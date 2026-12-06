@@ -20,6 +20,7 @@ ARG KERNEL_REF
 ARG INPUTPLUMBER_REF
 ARG LIBSSC_REF
 ARG HEXAGONRPC_REF
+ARG FASTRPC_REF
 ARG STEAMOS_MANAGER_REF
 ARG NETWORKMANAGER_REF
 ARG WPA_SUPPLICANT_REF
@@ -71,6 +72,8 @@ FROM ${INPUTPLUMBER_REF} AS inputplumber
 FROM ${LIBSSC_REF} AS libssc
 
 FROM ${HEXAGONRPC_REF} AS hexagonrpc
+
+FROM ${FASTRPC_REF} AS fastrpc
 
 FROM ${STEAMOS_MANAGER_REF} AS steamos-manager
 
@@ -155,6 +158,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=inputplumber,source=/rpms,target=/packages/inputplumber \
     --mount=type=bind,from=libssc,source=/rpms,target=/packages/libssc \
     --mount=type=bind,from=hexagonrpc,source=/rpms,target=/packages/hexagonrpc \
+    --mount=type=bind,from=fastrpc,source=/rpms,target=/packages/fastrpc \
     --mount=type=bind,from=steamos-manager,source=/rpms,target=/packages/steamos-manager \
     --mount=type=bind,from=networkmanager,source=/rpms,target=/packages/networkmanager \
     --mount=type=bind,from=wpa_supplicant,source=/rpms,target=/packages/wpa_supplicant \
