@@ -178,6 +178,7 @@ export const en = {
   "compatibility.eraseShaderCachesAllDescription": "Deletes the compiled shader caches of every game that precompiles shaders. They are built again on each game's next launch. Steam's downloaded shader data is kept.",
   "compatibility.erasingShaderCaches": "Erasing shader caches...",
   "compatibility.shaderCachesErased": "Erased {size} of shader caches.",
+  "compatibility.eraseShaderCachesCompiling": "Shaders are compiling. Try again once that ends.",
   "compatibility.eraseShaderCachesRunning": "Close the running game first.",
   "compatibility.eraseShaderCachesError": "Could not erase shader caches: {error}",
   "compatibility.cpuScheduler": "CPU Scheduler",

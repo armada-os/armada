@@ -148,7 +148,7 @@ class Fixture(unittest.TestCase):
 
     def launch_command(self, **extra):
         runner = script(self.work / "launch", LAUNCH)
-        environment = self.environment(STEAM_COMPAT_SHADER_PATH="/games/shadercache/" + APPID, **extra)
+        environment = self.environment(STEAM_COMPAT_SHADER_PATH=str(self.cache()), **extra)
         for key in ("MESA_SHADER_CACHE_DIR", "STEAM_ROOT"):
             environment.pop(key, None)
         return [str(self.runner(runner)), APPID], environment

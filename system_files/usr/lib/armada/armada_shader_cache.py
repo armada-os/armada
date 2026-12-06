@@ -48,9 +48,15 @@ def _targets(home, appid):
         appids = [str(appid)] if str(appid).isdigit() else []
     found = []
     for appid in appids:
-        for directory in armada_steam_library.cache_dirs(libraries, appid):
+        steam_dirs = armada_steam_library.cache_dirs(libraries, appid)
+        for directory in armada_shader_policy.cache_dirs(home, libraries, appid):
             if directory.is_dir() and not directory.is_symlink():
-                found += [child for child in directory.iterdir() if child.name not in KEEP_IN_SHADERCACHE]
+                # a cache folder the user chose may hold more than shaders
+                own = directory in steam_dirs
+                for child in directory.iterdir():
+                    if (child.name not in KEEP_IN_SHADERCACHE if own
+                            else child.name.startswith(armada_steam_library.CACHE_PREFIX)):
+                        found.append(child)
         record = scskiller / f"steam_{appid}"
         if record.exists() or record.is_symlink():
             found.append(record)

@@ -14,21 +14,15 @@ Patches applied on top of BASE.env's SCSKiller commit, in name order.
   source: https://github.com/BlueHeisenberg/SCSKiller/commit/4bd5987ea9191ed07ba6c578d355d6c0f259586e
   upstream: https://github.com/BlueHeisenberg/SCSKiller/pull/333
   notes: the `CHANGELOG.md` hunk is dropped.
-- `patches/0004-Linux-add-steam-step-a-compile-run-before-a-game-s-l.patch`
+- `patches/0004-Linux-plan-from-Steam-s-archives-when-a-game-s-files.patch`
   source: armada
   upstream: local
-- `patches/0005-Linux-plan-from-Steam-s-archives-when-a-game-s-files.patch`
+- `patches/0005-Count-the-whole-run-while-Steam-s-pipelines-are-repl.patch`
   source: armada
   upstream: local
-- `patches/0006-Count-the-whole-run-while-Steam-s-pipelines-are-repl.patch`
+- `patches/0006-FromSoft-read-Sekiro-s-shaders.patch`
   source: armada
   upstream: local
-- `patches/0007-steam-step-rebuild-outdated-plans-and-replay-after-a.patch`
-  source: armada
-  upstream: local
-- `patches/0008-FromSoft-read-Sekiro-s-shaders.patch`
-  source: armada
-  upstream: local
-- `patches/0009-Linux-let-steam-step-take-its-thread-count-from-SCSK.patch`
+- `patches/0007-Linux-add-steam-step-a-compile-run-before-a-game-s-l.patch`
   source: armada
   upstream: local

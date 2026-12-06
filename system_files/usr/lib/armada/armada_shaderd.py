@@ -3,6 +3,7 @@
 Clients (the game launch gate, Armada Control) ask it over a unix socket. It also compiles at idle when the user turned that on. See
 armada_shaderd_protocol for the wire format."""
 import os
+import pathlib
 import select
 import socket
 import struct
@@ -23,13 +24,12 @@ import armada_steam_library as library
 log = armada_shader_log.logger("armada-shaderd")
 TICK_SECONDS = 5
 WATCH_SECONDS = 0.5
-CLAIM_SECONDS = compiler.STOP_TIMEOUT + 5
 SD_LISTEN_FDS_START = 3
 
 
 class Job:
-    def __init__(self, appid, mode, inputs):
-        self.appid, self.mode, self.inputs = appid, mode, inputs
+    def __init__(self, appid, mode, inputs=None, launch=None):
+        self.appid, self.mode, self.inputs, self.launch = appid, mode, inputs, launch
         self.state = "checking"
         self.done = self.total = 0
         self.request = None  # why it was asked to stop: skipped, stopped, leave
@@ -39,20 +39,23 @@ class Daemon:
     def __init__(self, home):
         self.home = home
         self.jobs = {}
+        self.erasing = False
         self.mutex = threading.Lock()
         self.stopping = False
 
     # jobs
 
-    def claim(self, appid, mode, inputs):
+    def claim(self, appid, mode, inputs, launch):
         """The job to run, or None while the game is busy. An idle-time compile of the
         same game gives way to a launch."""
-        deadline = time.monotonic() + CLAIM_SECONDS
+        deadline = time.monotonic() + config.stop_seconds() + 5
         while True:
             with self.mutex:
+                if self.erasing or self.stopping:
+                    return None
                 current = self.jobs.get(appid)
                 if current is None:
-                    job = self.jobs[appid] = Job(appid, mode, inputs)
+                    job = self.jobs[appid] = Job(appid, mode, inputs, launch)
                     return job
                 if current.mode != "idle" or mode == "idle":
                     return None
@@ -66,7 +69,17 @@ class Daemon:
             if self.jobs.get(job.appid) is job:
                 del self.jobs[job.appid]
 
-    def execute(self, job, environment, paths, libraries, should_stop, emit):
+    def drain(self, timeout):
+        """Waits for the jobs to wind down, so each one settles before the process ends."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self.mutex:
+                if not self.jobs:
+                    return True
+            time.sleep(0.2)
+        return False
+
+    def execute(self, job, environment, paths, should_stop, emit):
         """Runs the job's compile; returns the final "done" event. A requested stop is
         answered at once, because the compiler takes a while to wind down."""
         def start():
@@ -88,8 +101,11 @@ class Daemon:
                                       {"event": "done", "outcome": reason, "code": None,
                                        "started": started, "gave_up": False}))
         outcome = compiler.outcome(result)
+        # an idle compile starved by other work looks hung; only a launch counts that
+        failures = ("failed", "stalled") if job.mode == "launch" else ("failed",)
         recorded = state.settle(self.home, job.appid, job.inputs, outcome,
-                                library.has_driver_cache(libraries, job.appid))
+                                library.has_driver_cache([paths[0]]),
+                                job.launch, failures)
         if result.kind != "exit":
             log(f"app {job.appid}: stopped, {result.reason}")
         elif outcome == "failed":
@@ -99,59 +115,86 @@ class Daemon:
         return {"event": "done", "outcome": outcome, "code": result.code,
                 "started": result.started, "gave_up": recorded == state.FAILED}
 
+    def run_job(self, appid, mode, inputs, launch, cache, environment, stop_check, emit):
+        """Compiles one game into cache, the same way for a launch and at idle. stop_check(job)
+        returns a reason to stop, or None. Returns the final "done" event."""
+        def done(outcome):
+            return {"event": "done", "outcome": outcome, "code": None, "started": False, "gave_up": False}
+
+        cache = pathlib.Path(cache)
+        if full := compiler.full_path((cache, self.home)):
+            log(f"app {appid}: not enough free space on {full}")
+            return done("space")
+        job = self.claim(appid, mode, inputs, launch)
+        if job is None:
+            return done("busy")
+        try:
+            # checked once the game is ours: a running compile of it has its own marker
+            if state.crashed(self.home, appid, inputs, launch):
+                log(f"app {appid}: the last compile never ended, not compiling now")
+                return done("unfinished")
+            cache.mkdir(parents=True, exist_ok=True)
+            environment = {**environment, "MESA_SHADER_CACHE_DIR": str(cache),
+                           "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+
+            def should_stop():
+                if self.stopping:
+                    return "shutting down"
+                return job.request or stop_check(job)
+
+            return self.execute(job, environment, (cache, self.home), should_stop, emit)
+        finally:
+            self.release(job)
+
     # requests
 
     def compile(self, channel, message):
         appid, mode = str(message.get("appid", "")), message.get("mode")
+
+        def done(outcome):
+            channel.send({"event": "done", "outcome": outcome, "code": None, "started": False,
+                          "gave_up": False})
+
         if not appid.isdigit() or mode not in protocol.MODES:
-            return channel.send({"event": "done", "outcome": "error", "code": None, "started": False})
-        done = lambda outcome: channel.send(  # noqa: E731
-            {"event": "done", "outcome": outcome, "code": None, "started": False})
-        settings = policy.enabled_settings(armada_game_tweaks.load(), appid)
+            return done("error")
+        tweaks = armada_game_tweaks.load()
+        settings = policy.enabled_settings(tweaks, appid)
         if settings is None:
             return done("disabled")
         if not os.access(config.scskiller(), os.X_OK):
             return done("unavailable")
         libraries = library.libraries(library.steam_root(self.home))
-        inputs = policy.signature(settings, appid, libraries, self.home)
-        if policy.is_current(self.home, appid, inputs, libraries):
+        inputs, launch = policy.inputs(tweaks, settings, appid, libraries, self.home)
+        cache = message.get("cache")
+        if isinstance(cache, str) and os.path.isabs(cache):
+            # SCSKiller compiles only into a folder named for the game, else into Steam's
+            if pathlib.Path(cache).name != appid:
+                return done("cannot")
+            state.remember_cache(self.home, appid, cache)
+        else:
+            cache = str(policy.game_cache(self.home, appid))
+        if policy.is_current(self.home, appid, inputs, cache, launch):
             return done("current")
-        if mode == "launch" and state.take_attempt(self.home, appid, inputs):
-            return done("unfinished")
-        cache = message.get("cache") or str(library.steam_root(self.home) / "steamapps/shadercache" / appid)
-        paths = (cache, self.home)
-        if compiler.full_path(paths):
-            return done("space")
-        job = self.claim(appid, mode, inputs)
-        if job is None:
-            return done("busy")
-        try:
-            env = message.get("env")
-            environment = ({k: v for k, v in env.items() if isinstance(k, str) and isinstance(v, str)}
-                           if isinstance(env, dict) and env else compiler.compile_environment(os.environ))
-            sent = [time.monotonic()]
+        env = message.get("env")
+        environment = ({k: v for k, v in env.items() if isinstance(k, str) and isinstance(v, str)}
+                       if isinstance(env, dict) and env else compiler.compile_environment(os.environ))
+        sent = [time.monotonic()]
 
-            def emit(event):
-                try:
-                    channel.send(event)
-                    sent[0] = time.monotonic()
-                except OSError:
-                    job.request = job.request or "client gone"
+        def emit(event):
+            try:
+                channel.send(event)
+                sent[0] = time.monotonic()
+            except OSError:
+                pass
 
-            def should_stop():
-                if self.stopping:
-                    return "shutting down"
-                if job.request:
-                    return job.request
-                if _hung_up(channel.sock):
-                    return "client gone"
-                if time.monotonic() - sent[0] >= TICK_SECONDS:
-                    emit({"event": "tick"})
-                return None
+        def stop_check(job):
+            if _hung_up(channel.sock):
+                return "client gone"
+            if time.monotonic() - sent[0] >= TICK_SECONDS:
+                emit({"event": "tick"})
+            return None
 
-            reply = self.execute(job, environment, paths, libraries, should_stop, emit)
-        finally:
-            self.release(job)
+        reply = self.run_job(appid, mode, inputs, launch, cache, environment, stop_check, emit)
         try:
             channel.send(reply)
         except OSError:
@@ -178,11 +221,23 @@ class Daemon:
         return {"ok": True}
 
     def erase(self, appid):
+        """Holds every game, or the one game, while it erases, so no compile starts into
+        a cache being deleted."""
+        held = None
         with self.mutex:
-            busy = bool(self.jobs) if appid is None else str(appid) in self.jobs
-        if busy:
-            return {"ok": False, "reason": "compiling"}
-        freed = armada_shader_cache.erase(self.home, appid)
+            if self.erasing or (self.jobs if appid is None else appid in self.jobs):
+                return {"ok": False, "reason": "compiling", "freed": 0}
+            if appid is None:
+                self.erasing = True
+            else:
+                held = self.jobs[appid] = Job(appid, "erase")
+        try:
+            freed = armada_shader_cache.erase(self.home, appid)
+        finally:
+            with self.mutex:
+                self.erasing = False
+                if held is not None and self.jobs.get(appid) is held:
+                    del self.jobs[appid]
         return {"ok": freed is not None, "reason": None if freed is not None else "running",
                 "freed": freed or 0}
 
@@ -289,4 +344,6 @@ def run(home, path):
             continue
         channel = protocol.Channel(connection)
         threading.Thread(target=daemon.serve, args=(channel,), daemon=True).start()
+    if not daemon.drain(config.stop_seconds() + 10):
+        log("a compile did not wind down before exit")
     return daemon

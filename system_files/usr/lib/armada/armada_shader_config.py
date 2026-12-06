@@ -20,6 +20,11 @@ def abort_free_bytes():
     return int(os.environ.get("ARMADA_SHADER_ABORT_FREE", str(min_free_bytes() // 4)))
 
 
+# How long a compile asked to stop may take before it is killed.
+def stop_seconds():
+    return float(os.environ.get("ARMADA_SHADER_STOP_WAIT", "20"))
+
+
 # A compile that prints nothing for this long is hung.
 def stall_seconds():
     return float(os.environ.get("ARMADA_SHADER_STALL", "600"))

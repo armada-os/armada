@@ -12,7 +12,7 @@ cp -al /usr/share/armada/turnip /usr/share/armada/flatpak-mesa/turnip
 # Is this still needed? If so, can we make it an rpm. This is messy
 install -Dpm 0755 /packages/extest/libextest.so /usr/lib/extest/libextest.so
 
-# SCSKiller, run by armada-fossilize-wrapper to precompile game shaders
+# SCSKiller, run by armada-shaderd to precompile game shaders
 mkdir -p /usr/lib/armada
 cp -a /packages/scskiller /usr/lib/armada/scskiller
 ln -s ../lib/armada/scskiller/scskiller /usr/bin/scskiller

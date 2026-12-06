@@ -14,10 +14,11 @@ log = armada_shader_log.logger("armada-game-launch")
 
 
 def set_cache_dir(appid, env, home):
-    """With Shader Pre-Caching off Steam gives the game no Mesa cache of its own."""
-    if env.get("MESA_SHADER_CACHE_DIR") or not env.get("STEAM_COMPAT_SHADER_PATH"):
+    """With Shader Pre-Caching off Steam gives the game no Mesa cache of its own; it gets
+    the one Steam would give it."""
+    if env.get("MESA_SHADER_CACHE_DIR"):
         return
-    cache = library.steam_root(home) / "steamapps/shadercache" / appid
+    cache = library.game_shader_dir(appid, env, home)
     cache.mkdir(parents=True, exist_ok=True)
     env["MESA_SHADER_CACHE_DIR"] = str(cache)
     env["MESA_DISK_CACHE_SINGLE_FILE"] = "1"

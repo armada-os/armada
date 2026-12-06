@@ -8,11 +8,10 @@ import armada_shader_config as config
 import armada_shader_log
 import armada_shader_policy as policy
 import armada_shader_session as session
-import armada_steam_library as library
 
 log = armada_shader_log.logger("armada-shaderd")
 SCAN_SECONDS = 600
-WATCH_SECONDS = 1
+WATCH_SECONDS = 2
 SETTINGS_SECONDS = 10
 
 
@@ -79,36 +78,20 @@ class Idle:
             return "the desktop is in use"
         return None
 
-    def compile(self, appid, inputs):
+    def compile(self, appid, inputs, launch):
         daemon, home = self.daemon, self.daemon.home
-        libraries = library.libraries(library.steam_root(home))
-        cache = library.steam_root(home) / "steamapps/shadercache" / appid
-        if full := compiler.full_path((cache, home)):
-            log(f"app {appid}: not enough free space on {full}")
-            return None
-        job = daemon.claim(appid, "idle", inputs)
-        if job is None:
-            return None
+        cache = policy.game_cache(home, appid)
         checked = [0.0]
 
-        def should_stop():
-            if daemon.stopping:
-                return "shutting down"
-            if job.request:
-                return job.request
+        def stop_check(job):
             if time.monotonic() - checked[0] >= WATCH_SECONDS:
                 checked[0] = time.monotonic()
                 return self.blocked()
             return None
 
-        environment = compiler.compile_environment(os.environ)
-        environment.update(MESA_SHADER_CACHE_DIR=str(cache), MESA_DISK_CACHE_SINGLE_FILE="1")
-        try:
-            cache.mkdir(parents=True, exist_ok=True)
-            done = daemon.execute(job, environment, (cache, home), libraries, should_stop, lambda _: None)
-        finally:
-            daemon.release(job)
-        if done["outcome"] == "failed":
+        done = daemon.run_job(appid, "idle", inputs, launch, cache, compiler.compile_environment(os.environ),
+                              stop_check, lambda _: None)
+        if done["outcome"] in ("failed", "stalled", "unfinished"):
             self.skip[appid] = inputs
         return done["outcome"]
 

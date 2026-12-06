@@ -63,6 +63,8 @@ from armada_control.fan_sensors import get_current_temp
 
 
 class Plugin:
+    _watching = None
+
     async def _main(self):
         loop = asyncio.get_running_loop()
         self._watching = threading.Event()
@@ -74,7 +76,8 @@ class Plugin:
                          daemon=True).start()
 
     async def _unload(self):
-        self._watching.set()
+        if self._watching is not None:
+            self._watching.set()
 
     # Offload blocking work to a thread so a slow call can't stall Decky's asyncio loop.
     async def get_config(self):

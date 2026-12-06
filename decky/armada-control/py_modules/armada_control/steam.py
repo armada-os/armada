@@ -157,14 +157,17 @@ def shader_caches_size(appid=None):
 
 
 def erase_shader_caches(appid=None):
-    """Bytes freed, or None while a game runs or compiles."""
+    """{"freed": bytes, "reason": None}, or the reason nothing was erased: "running" while
+    a game runs, "compiling" while a compile runs."""
     message = {"op": "erase"}
     if appid is not None:
         message["appid"] = str(appid)
     reply = _shaderd(message)
     if reply is None:
         raise RuntimeError("the shader service is not running")
-    return reply.get("freed", 0) if reply.get("ok") else None
+    if reply.get("ok"):
+        return {"freed": reply.get("freed", 0), "reason": None}
+    return {"freed": 0, "reason": reply.get("reason") or "running"}
 
 
 def installed_games():

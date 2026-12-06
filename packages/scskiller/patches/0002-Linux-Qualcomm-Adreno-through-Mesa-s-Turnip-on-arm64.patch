@@ -1,7 +1,7 @@
 From 104f64be48af74550a94b6118071e6b9625afcc3 Mon Sep 17 00:00:00 2001
 From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
 Date: Wed, 11 Nov 2026 00:46:38 -0800
-Subject: [PATCH 2/9] Linux: Qualcomm Adreno through Mesa's Turnip on arm64
+Subject: [PATCH] Linux: Qualcomm Adreno through Mesa's Turnip on arm64
 
 Turnip shares Mesa's disk cache with RADV, so Adreno takes the Mesa path
 (experimental, its cache behaviour unmeasured): Turnip's VkDriverId (18),

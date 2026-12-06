@@ -5,6 +5,7 @@ import { loadModule } from "./helpers/loadModule.ts";
 function setup(options: { store?: boolean } = {}) {
   const calls: string[] = [];
   const skipped: string[] = [];
+  const timers: (() => void)[] = [];
   const store = { AddActiveLaunch: (id: string, action: number) => calls.push(`add ${id} ${action}`),
     RemoveActiveLaunch: (id: string) => calls.push(`remove ${id}`) };
   const nativeDetails = (action: number, callback: (value: any) => void) => callback({ native: action });
@@ -24,10 +25,30 @@ function setup(options: { store?: boolean } = {}) {
     showRunning: () => calls.push("running"),
     skip: (appid: string) => skipped.push(appid),
     unavailable: (appid: string) => calls.push(`unavailable ${appid}`),
+    later: (run: () => void) => { timers.push(run); return () => { if (timers.includes(run)) timers.splice(timers.indexOf(run), 1); }; },
   });
   const details = () => { let value: any; apps.GetGameActionDetails(2000000001, (v: any) => { value = v; }); return value; };
-  return { panel, calls, skipped, apps, details, nativeDetails, nativeContinue };
+  const elapse = () => timers.splice(0).forEach((run) => run());
+  return { panel, calls, skipped, apps, details, nativeDetails, nativeContinue, elapse, timers };
 }
+
+test("a launch Steam never reads warns once that its screen is not shown", () => {
+  const { panel, calls, elapse } = setup();
+  panel.update({ appid: "10", done: 0, total: 2 });
+  elapse();
+  assert.deepEqual(calls, ["add 10 2000000001", "game 10", "unavailable 10"]);
+});
+
+test("a launch Steam reads, or one that ends first, gives no warning", () => {
+  const { panel, calls, details, elapse, timers } = setup();
+  panel.update({ appid: "10", done: 0, total: 2 });
+  details();
+  elapse();
+  panel.update({ appid: "11", done: 0, total: 2 });
+  panel.update(null);
+  assert.equal(timers.length, 0);
+  assert.ok(!calls.some((call) => call.startsWith("unavailable")));
+});
 
 test("a compile shows as Steam's shader processing step with its progress", () => {
   const { panel, calls, details } = setup();
@@ -109,7 +130,8 @@ test("the panel follows the backend's progress events and stops listening on unl
     "../i18n": { t: (key: string) => key },
     "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
       stopShaderCompile: async () => true },
-  }, { window: { SteamClient: { Apps: apps, URL: { ExecuteSteamURL: () => {} } } } });
+  }, { window: { SteamClient: { Apps: apps, URL: { ExecuteSteamURL: () => {} } },
+    setTimeout: () => 1, clearTimeout: () => {} } });
   const unregister = exports.registerShaderCompilePanel();
   await Promise.resolve();
   listeners.get("shader_compile_progress")?.({ appid: "10", done: 1, total: 4 });

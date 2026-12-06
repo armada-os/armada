@@ -42,12 +42,14 @@ def _manifest_value(library, appid, key):
     return ""
 
 
+def _library_of(libraries, appid):
+    return next((library for library in libraries
+                 if (library / "steamapps" / f"appmanifest_{appid}.acf").is_file()), None)
+
+
 def buildid(libraries, appid):
-    for library in libraries:
-        value = _manifest_value(library, appid, "buildid")
-        if value is not None:
-            return value
-    return None
+    library = _library_of(libraries, appid)
+    return None if library is None else _manifest_value(library, appid, "buildid")
 
 
 def installed(libraries):
@@ -67,13 +69,24 @@ def is_installed(libraries, appid):
     return buildid(libraries, appid) is not None
 
 
+def game_shader_dir(appid, env, home):
+    """The game's folder for shader caches: the one Steam names in the launch, which with
+    Shader Pre-Caching on is where it points Mesa's cache, else the one in the game's library."""
+    given = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    if os.path.isabs(given):
+        return pathlib.Path(given)
+    root = steam_root(home)
+    library = _library_of(libraries(root), appid) or root
+    return library / "steamapps/shadercache" / str(appid)
+
+
 def cache_dirs(libraries, appid):
     return [library / "steamapps/shadercache" / str(appid) for library in libraries]
 
 
-def has_driver_cache(libraries, appid):
-    """True once a driver cache with something in it exists for the game."""
-    for directory in cache_dirs(libraries, appid):
+def has_driver_cache(directories):
+    """True once one of the game's cache folders holds a driver cache with something in it."""
+    for directory in directories:
         try:
             for child in directory.iterdir():
                 if child.name.startswith(CACHE_PREFIX) and child.is_dir() and any(child.iterdir()):

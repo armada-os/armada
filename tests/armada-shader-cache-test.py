@@ -60,6 +60,18 @@ class EraseTest(Fixture):
         self.ask(op="erase")
         self.assertTrue(other.exists())
 
+    def test_a_cache_folder_the_user_chose_loses_only_mesas_caches(self):
+        state, _, _ = self.modules()
+        chosen = self.work / "user-cache"
+        (chosen / "mesa_shader_cache_sf/x").mkdir(parents=True)
+        (chosen / "mesa_shader_cache_sf/x/entry").write_bytes(b"x")
+        (chosen / "notes.txt").write_text("mine")
+        state.remember_cache(str(self.home), APPID, str(chosen))
+        self.ask(op="erase", appid=APPID)
+        self.assertFalse((chosen / "mesa_shader_cache_sf").exists())
+        self.assertTrue((chosen / "notes.txt").exists())
+        self.assertFalse((self.cache() / "mesa_shader_cache_sf").exists())
+
     def test_refuses_while_a_game_runs(self):
         self.process("7", "reaper", "/s/reaper SteamLaunch AppId=1")
         self.assertEqual(self.ask(op="erase", appid=APPID),

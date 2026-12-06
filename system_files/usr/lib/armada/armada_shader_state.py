@@ -1,15 +1,21 @@
 """What armada-shaderd remembers about each game's compiles, under one directory.
 
-<root>/<appid>             stamp: the inputs last compiled for, and how that went
+<root>/<appid>             stamp: the inputs last compiled for, how that went, and the
+                           part of the inputs a launch waits for
 <root>/<appid>.attempt     a compile started and has not ended; kept if the machine died
 <root>/<appid>.failures    consecutive failed compiles of the same inputs
+<root>/<appid>.cache       the Mesa cache folder the game's launch used
 <root>/run/<appid>.log     the last compile's output
 """
+import collections
 import pathlib
 
 import armada_shader_config
 
 COMPILED, CANNOT, FAILED = "compiled", "cannot", "failed"
+
+# launch: the inputs without what only an idle compile picks up; None for an older stamp
+Stamp = collections.namedtuple("Stamp", "inputs outcome launch")
 
 
 def root(home):
@@ -22,6 +28,9 @@ def migrate(home):
     new = root(home)
     if old.is_dir() and not new.exists():
         old.rename(new)
+    # an earlier version locked each compile with these
+    for lock in state_dir(home).glob("*.lock"):
+        lock.unlink(missing_ok=True)
 
 
 def state_dir(home):
@@ -33,27 +42,53 @@ def stamp_path(home, appid):
 
 
 def read_stamp(home, appid):
-    """(inputs, outcome) of the last compile, or None."""
+    """The Stamp of the last compile, or None."""
     try:
         lines = stamp_path(home, appid).read_text(encoding="ascii").split()
     except (OSError, ValueError):
         return None
-    return (lines[0], lines[1] if len(lines) > 1 else COMPILED) if lines else None
+    if not lines:
+        return None
+    return Stamp(lines[0], lines[1] if len(lines) > 1 else COMPILED, lines[2] if len(lines) > 2 else None)
 
 
-def write_stamp(home, appid, inputs, outcome):
-    path = stamp_path(home, appid)
+def _write(path, text):
+    """Replaces the file whole, so a crash never leaves half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{inputs}\n{outcome}\n", encoding="ascii")
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="ascii")
+    temporary.replace(path)
+
+
+def write_stamp(home, appid, inputs, outcome, launch=None):
+    _write(stamp_path(home, appid), f"{inputs}\n{outcome}\n{launch or inputs}\n")
     _attempt_path(home, appid).unlink(missing_ok=True)
     _failures_path(home, appid).unlink(missing_ok=True)
 
 
 def forget(home, appid):
     """Drops everything remembered about the game's compiles."""
-    stamp_path(home, appid).unlink(missing_ok=True)
-    _attempt_path(home, appid).unlink(missing_ok=True)
-    _failures_path(home, appid).unlink(missing_ok=True)
+    for path in (stamp_path(home, appid), _attempt_path(home, appid), _failures_path(home, appid),
+                 _cache_path(home, appid)):
+        path.unlink(missing_ok=True)
+
+
+def _cache_path(home, appid):
+    return root(home) / f"{appid}.cache"
+
+
+def remember_cache(home, appid, cache):
+    if read_cache(home, appid) != str(cache):
+        _write(_cache_path(home, appid), f"{cache}\n")
+
+
+def read_cache(home, appid):
+    """The Mesa cache folder the game's last launch used, or None."""
+    try:
+        found = _cache_path(home, appid).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    return found if pathlib.Path(found).is_absolute() else None
 
 
 def _attempt_path(home, appid):
@@ -61,9 +96,7 @@ def _attempt_path(home, appid):
 
 
 def begin_attempt(home, appid, inputs):
-    path = _attempt_path(home, appid)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(inputs + "\n", encoding="ascii")
+    _write(_attempt_path(home, appid), inputs + "\n")
 
 
 def take_attempt(home, appid, inputs):
@@ -81,7 +114,7 @@ def _failures_path(home, appid):
     return root(home) / f"{appid}.failures"
 
 
-def record_failure(home, appid, inputs):
+def record_failure(home, appid, inputs, launch=None):
     """Counts a failed compile; after enough of them the game is left alone until its
     inputs change. Returns the count."""
     path = _failures_path(home, appid)
@@ -93,28 +126,35 @@ def record_failure(home, appid, inputs):
         pass
     count += 1
     if count >= armada_shader_config.MAX_FAILURES:
-        write_stamp(home, appid, inputs, FAILED)
+        write_stamp(home, appid, inputs, FAILED, launch)
     else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{inputs} {count}\n", encoding="ascii")
+        _write(path, f"{inputs} {count}\n")
     return count
 
 
-def settle(home, appid, inputs, outcome, has_cache):
+def settle(home, appid, inputs, outcome, has_cache, launch=None, failures=("failed", "stalled")):
     """Remembers how a compile ended. Returns the stamp written (COMPILED, CANNOT or
     FAILED), or None when nothing was decided: stopped early, or not yet failed often
-    enough to give up."""
+    enough to give up. failures: the outcomes that count towards giving up."""
     if outcome in ("compiled", "current"):
         # a compile that left no driver cache has nothing to look for later
         decided = COMPILED if has_cache else CANNOT
-        write_stamp(home, appid, inputs, decided)
+        write_stamp(home, appid, inputs, decided, launch)
         return decided
     if outcome == "cannot":
-        write_stamp(home, appid, inputs, CANNOT)
+        write_stamp(home, appid, inputs, CANNOT, launch)
         return CANNOT
     take_attempt(home, appid, inputs)
-    if outcome in ("failed", "stalled"):
-        record_failure(home, appid, inputs)
-        stamp = read_stamp(home, appid)
-        return FAILED if stamp and stamp[0] == inputs and stamp[1] == FAILED else None
+    if outcome in failures and record_failure(home, appid, inputs, launch) >= armada_shader_config.MAX_FAILURES:
+        return FAILED
     return None
+
+
+def crashed(home, appid, inputs, launch=None):
+    """True once after a compile of these inputs started and the machine or the service
+    died before it ended. Counted as a failure, so a compile that keeps taking the device
+    down is given up."""
+    if not take_attempt(home, appid, inputs):
+        return False
+    record_failure(home, appid, inputs, launch)
+    return True

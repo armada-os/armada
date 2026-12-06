@@ -89,6 +89,57 @@ class RecordTest(Fixture):
             path.write_text(content)
             self.assertNotEqual(policy.signature(settings, APPID, [self.steam], str(self.home)), before, path)
 
+    def test_a_game_on_another_library_uses_and_needs_that_librarys_cache(self):
+        state, library, policy = self.modules()
+        other = self.work / "sdcard"
+        (other / "steamapps").mkdir(parents=True)
+        (self.steam / "steamapps" / f"appmanifest_{APPID}.acf").rename(
+            other / "steamapps" / f"appmanifest_{APPID}.acf")
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(f'\t"path"\t\t"{other}"\n')
+        cache = policy.game_cache(str(self.home), APPID)
+        self.assertEqual(cache, other / "steamapps/shadercache" / APPID)
+        state.write_stamp(str(self.home), APPID, "inputs", state.COMPILED)
+        built = self.cache() / "mesa_shader_cache_sf/x"
+        built.mkdir(parents=True)
+        (built / "entry").write_text("x")
+        self.assertFalse(policy.is_current(str(self.home), APPID, "inputs", cache))
+        self.assertTrue(policy.is_current(str(self.home), APPID, "inputs", self.cache()))
+
+    def proton(self, timestamp="1.0"):
+        lib = self.work / "proton/files/lib"
+        (self.steam / "steamapps/compatdata" / APPID).mkdir(parents=True, exist_ok=True)
+        (self.steam / "steamapps/compatdata" / APPID / "config_info").write_text(
+            f"11.0-100\n/fonts/\n{lib}/\n{timestamp}\n")
+        return lib
+
+    def test_only_a_new_dxvk_or_vkd3d_proton_counts_from_a_proton_update(self):
+        _, _, policy = self.modules()
+        settings = {"precompileShaders": True}
+        lib = self.proton()
+        for name in ("dxvk/x86_64-windows/d3d11.dll", "vkd3d-proton/x86_64-windows/d3d12.dll"):
+            (lib / "wine" / name).parent.mkdir(parents=True)
+            (lib / "wine" / name).write_bytes(b"v1")
+        before = policy.signature(settings, APPID, [self.steam], str(self.home))
+        self.proton(timestamp="2.0")
+        (lib / "wine/other.dll").write_bytes(b"wine")
+        self.assertEqual(policy.signature(settings, APPID, [self.steam], str(self.home)), before)
+        (lib / "wine/vkd3d-proton/x86_64-windows/d3d12.dll").write_bytes(b"v2.1")
+        self.assertNotEqual(policy.signature(settings, APPID, [self.steam], str(self.home)), before)
+
+    def test_a_new_valve_download_waits_for_idle_when_idle_compiles_are_on(self):
+        _, _, policy = self.modules()
+        settings = {"precompileShaders": True}
+        download = self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz"
+        download.parent.mkdir(parents=True)
+        for background, launch_changes in ((True, False), (False, True)):
+            tweaks = {"global": {"backgroundShaders": background}}
+            download.write_bytes(b"a")
+            full, launch = policy.inputs(tweaks, settings, APPID, [self.steam], str(self.home))
+            download.write_bytes(b"ab")
+            full2, launch2 = policy.inputs(tweaks, settings, APPID, [self.steam], str(self.home))
+            self.assertNotEqual(full, full2)
+            self.assertEqual(launch != launch2, launch_changes, background)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,7 @@
-From 57de5fa8b59e496bfd13d423811190dd98737fa3 Mon Sep 17 00:00:00 2001
+From a3d14449d0af330c0177b0fd8736246ba7ea742e Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
-Date: Sat, 5 Dec 2026 09:54:37 -0300
-Subject: [PATCH 4/9] Linux: add steam-step, a compile run before a game's
- launch
+Date: Sun, 6 Dec 2026 13:24:49 -0300
+Subject: [PATCH] Linux: add steam-step, a compile run before a game's launch
 
 Armada's shader service runs a compile before a game starts and while the
 device is idle. The command compiles one game only when it is new or
@@ -13,18 +12,28 @@ The Mesa cache is the one the caller passes in, which for a game on
 another library is not in that library's shadercache, and a replay Steam
 is running is not waited for. No community database is used, so nothing
 is downloaded during a launch.
+
+A compiled game is compiled again when newer Steam archives would change
+its plan, and when its prefix moved to another Proton, since another DXVK
+or vkd3d-proton translates the same shaders differently.
+
+The caller sets the thread count with SCSKILLER_THREADS: a compile before
+a launch on a handheld needs to leave cores for the rest of the system,
+and one at idle fewer still.
 ---
- src/SCSKiller.Cli/Program.cs               | 59 ++++++++++++++++++++++
+ src/SCSKiller.Cli/Program.cs               | 61 ++++++++++++++++++++++
+ src/SCSKiller.Core/App/AppStore.cs         |  1 +
  src/SCSKiller.Core/App/LaunchArgs.cs       |  5 +-
+ src/SCSKiller.Core/App/ScsKiller.Apis.cs   |  2 +-
  src/SCSKiller.Core/App/ScsKiller.Vulkan.cs |  2 +-
- src/SCSKiller.Core/App/ScsKiller.cs        |  2 +-
+ src/SCSKiller.Core/App/ScsKiller.cs        | 22 +++++++-
  src/SCSKiller.Core/App/SteamStep.cs        | 21 ++++++++
  src/SCSKiller.Core/Vendors/MesaLinux.cs    | 10 ++--
- 6 files changed, 92 insertions(+), 7 deletions(-)
+ 8 files changed, 116 insertions(+), 8 deletions(-)
  create mode 100644 src/SCSKiller.Core/App/SteamStep.cs
 
 diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
-index e8ea3a0..ae3f03b 100644
+index e8ea3a0..255c4e6 100644
 --- a/src/SCSKiller.Cli/Program.cs
 +++ b/src/SCSKiller.Cli/Program.cs
 @@ -52,6 +52,8 @@ const string Usage = """
@@ -44,7 +53,7 @@ index e8ea3a0..ae3f03b 100644
          CliCommands.NvidiaSnapshot => Stray(1, "nvidia-snapshot") ?? NvidiaSnapshot(),
          CliCommands.NvidiaAutoShader => Stray(2, "nvidia-auto-shader off|low|medium|high") ?? NvidiaAutoShader(),
          CliCommands.FetchCodecs => FetchCodecs(args.ElementAtOrDefault(1) ?? throw new ArgumentException("usage: scskiller fetch-codecs <dir>")),
-@@ -769,6 +772,62 @@ async Task<int> ProtonEnv()
+@@ -769,6 +772,64 @@ async Task<int> ProtonEnv()
      return 0;
  }
  
@@ -54,17 +63,19 @@ index e8ea3a0..ae3f03b 100644
 +    if (args.Length < 2) return Fail("steam-step <game id>");
 +    SteamStep.Begin();
 +    var k = await Open(game: args[1]);
++    if (int.TryParse(Environment.GetEnvironmentVariable("SCSKILLER_THREADS"), out var threads) && threads > 0) k.ThreadsOverride = threads;
 +    if (k.Games.FirstOrDefault(s => s.Game.Id.Equals(args[1], StringComparison.OrdinalIgnoreCase)) is not { } g)
 +    {
 +        Console.WriteLine("steam-step cannot: not a listed game");
 +        return Cannot;
 +    }
-+    if (g.Status == GameStatus.Warmed)
++    var outdated = g.Status == GameStatus.Warmed && k.PlanOutdated(g.Game.Id);
++    if (g.Status == GameStatus.Warmed && !outdated)
 +    {
 +        Console.WriteLine("steam-step current");
 +        return Current;
 +    }
-+    if (g.Status is not (GameStatus.Ready or GameStatus.Stale) || g.CompileUnreached)
++    if (!outdated && g.Status is not (GameStatus.Ready or GameStatus.Stale) || g.CompileUnreached)
 +    {
 +        Console.WriteLine($"steam-step cannot: {g.StatusReason}");
 +        return Cannot;
@@ -107,6 +118,18 @@ index e8ea3a0..ae3f03b 100644
  async Task<int> SteamPlace()
  {
      if (args.Length < 2) return Fail("steam-place <game> [--remove]");
+diff --git a/src/SCSKiller.Core/App/AppStore.cs b/src/SCSKiller.Core/App/AppStore.cs
+index 3e23018..a0edf63 100644
+--- a/src/SCSKiller.Core/App/AppStore.cs
++++ b/src/SCSKiller.Core/App/AppStore.cs
+@@ -118,6 +118,7 @@ public sealed class GameRecord
+     public string? KnownKeysDriver { get; set; }             // ScsKiller.DriverId: another driver's are dropped at its first compile, which tries them again
+     public string? WarmedIndexHash { get; set; }
+     public string? WarmedExeStamp { get; set; }             // exe size + write time at the warm: a game patch changes it
++    public string? WarmedProton { get; set; }               // the Proton build that last ran the prefix at the warm (Linux); null = unknown
+     public string? WarmedGameVersion { get; set; }          // Game.Version (store build id) at the warm; preferred over the exe stamp
+     public string? WarmedLayer { get; set; }                // the ReShade layer the warm ran through (ReShadeInstall.Fingerprint); null = none
+     public string? WarmedIndexStamp { get; set; }           // IEngineReader.IndexStamp when the warm's index was taken; null = ""
 diff --git a/src/SCSKiller.Core/App/LaunchArgs.cs b/src/SCSKiller.Core/App/LaunchArgs.cs
 index 11fc775..bce3ab0 100644
 --- a/src/SCSKiller.Core/App/LaunchArgs.cs
@@ -125,8 +148,21 @@ index 11fc775..bce3ab0 100644
  }
  
  /// <summary>A launch of the app (SCSKiller.exe, the AppImage) whose first argument asks for the version or the usage, names a CLI
+diff --git a/src/SCSKiller.Core/App/ScsKiller.Apis.cs b/src/SCSKiller.Core/App/ScsKiller.Apis.cs
+index e54f9fc..0e47e6e 100644
+--- a/src/SCSKiller.Core/App/ScsKiller.Apis.cs
++++ b/src/SCSKiller.Core/App/ScsKiller.Apis.cs
+@@ -21,7 +21,7 @@ public sealed partial class ScsKiller
+         nameof(GameRecord.D3DSCacheStamp), nameof(GameRecord.D3DSCacheStampAt), nameof(GameRecord.D3DSCacheStampFolder), nameof(GameRecord.D3DSCacheLaunch),
+         nameof(GameRecord.D3DSCacheLaunchAt), nameof(GameRecord.D3DSCacheFoldKeys), nameof(GameRecord.HitCheck), nameof(GameRecord.HitCheckAt),
+         nameof(GameRecord.HitCheckRun),
+-        nameof(GameRecord.WarmedDriverVersion), nameof(GameRecord.WarmedDriverId), nameof(GameRecord.WarmedAt), nameof(GameRecord.LastWarmTime),
++        nameof(GameRecord.WarmedDriverVersion), nameof(GameRecord.WarmedDriverId), nameof(GameRecord.WarmedProton), nameof(GameRecord.WarmedAt), nameof(GameRecord.LastWarmTime),
+         nameof(GameRecord.LastCacheGrowthBytes), nameof(GameRecord.OldPlansKept), nameof(GameRecord.LastWarmFailed), nameof(GameRecord.LastWarmSkipped), nameof(GameRecord.LastWarmNeedsRecording),
+         nameof(GameRecord.LastWarmCrashed), nameof(GameRecord.LastWarmCrashedBefore), nameof(GameRecord.LastWarmDriverSkipped), nameof(GameRecord.LastWarmKnown), nameof(GameRecord.LastWarmUnbuilt), nameof(GameRecord.LastWarmInvalid),
+         nameof(GameRecord.LastWarmUnsupported), nameof(GameRecord.LastWarmTried), nameof(GameRecord.LastWarmFailedBy), nameof(GameRecord.WarmedRoomLeft), nameof(GameRecord.WarmedIndexHash), nameof(GameRecord.WarmedExeStamp),
 diff --git a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
-index 08fe4ee..a672596 100644
+index abc52e6..989a25a 100644
 --- a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
 +++ b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
 @@ -291,7 +291,7 @@ public sealed partial class ScsKiller
@@ -139,10 +175,18 @@ index 08fe4ee..a672596 100644
              || n == "fossilize_replay"));
  
 diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
-index a096270..9c9159f 100644
+index 6e4f316..247280f 100644
 --- a/src/SCSKiller.Core/App/ScsKiller.cs
 +++ b/src/SCSKiller.Core/App/ScsKiller.cs
-@@ -5512,7 +5512,7 @@ public sealed partial class ScsKiller : IScsKiller
+@@ -3233,6 +3233,7 @@ public sealed partial class ScsKiller : IScsKiller
+             ? $"the game runs as {runs}, the warm filled the cache of {warmed} (the driver keys it on the exe name's exact case)"
+         : !Reread(r, e) && IndexStamp(g, e) is var stamp && stamp != (r.WarmedIndexStamp ?? "")
+             ? (stamp + r.WarmedIndexStamp).Contains(CarvedReader.LumaTag, StringComparison.Ordinal) ? LumaChangedReason : IndexChangedReason
++        : ProtonChanged(g, r) is { } proton ? proton
+         : g.Version != null && r.WarmedGameVersion != null ? (g.Version != r.WarmedGameVersion ? $"game updated since the warm (build {r.WarmedGameVersion} -> {g.Version})" : IndexChanged(r, e))
+         : r.WarmedExeStamp != ExeStamp(g) ? "game updated since the warm"   // no store version (older state, other stores): the exe
+         : IndexChanged(r, e);
+@@ -5512,7 +5513,7 @@ public sealed partial class ScsKiller : IScsKiller
      /// included) and every use of one asks this first.</summary>
      /// <param name="free">the downloads any install gets without "db" (the official recordings for everyone, the packs): the
      /// setting isn't the user's to turn off while not entitled, and a game's On adds nothing to it then</param>
@@ -151,6 +195,46 @@ index a096270..9c9159f 100644
      {
          false => false,
          true when DbEntitled() => true,
+@@ -12801,6 +12802,7 @@ public sealed partial class ScsKiller : IScsKiller
+                             warmKeys = warmKeys.Concat(WarmInputs.Of(WarmInputs.Recorded.Read(notRecordings, elsewhere, OwnDriver == GpuVendor.Nvidia), null, [], elsewhere).Select(WarmInputs.Token));
+                         rec.WarmKeysFile = KeyFiles.Write(Store.GameDir(id), "warm", warmKeys.Distinct());
+                         (rec.WarmedIndexHash, rec.WarmedExeStamp, rec.WarmedGameVersion, rec.WarmedIndexStamp) = (indexed!, ExeStamp(game), game.Version, indexStamp);
++                        rec.WarmedProton = ProtonOf(game);
+                         (rec.CompileFailedBuild, rec.CompileFailedWhy, rec.WarmedD3DSCache, rec.WarmedD3DSCacheBytes, rec.D3DSCacheDamaged, completed) = (null, null, WindowsKeepsD3DSCache, null, false, true);   // the bytes once the dbs are folded
+                         (rec.ResumeAt, rec.ResumeItems, rec.ResumeSeconds, rec.ResumeFailed, rec.ResumeSkipEnd, rec.ResumeSkipWidth, rec.ResumeUnnamed) = (0, 0, 0, 0, 0, 0, false);
+                         (rec.WarmedCareful, rec.FirstLaunch) = (carefulPasses > 0, null);   // judged again by the next launch
+@@ -14272,6 +14274,13 @@ public sealed partial class ScsKiller : IScsKiller
+     internal const long GiveUpSkip = 1000;
+ 
+     /// <param name="maxOnce">the compile is a <see cref="CompileMax"/>: the plan must be a Maximum one</param>
++    /// <summary>A compiled game's next compile would plan something newer, such as another of Steam's archives.</summary>
++    public bool PlanOutdated(string gameId)
++    {
++        var s = Find(gameId);
++        return PlanIsStale(s.Game, Store.LoadGame(gameId), s.Engine);
++    }
++
+     bool PlanIsStale(Game g, GameRecord r, EngineInfo? e, bool maxOnce = false) => PlanIsStale(g.Id, r, e, maxOnce) || r.PlanSteam != SteamDownloads(g, e) || r.PlanPsoCache != PsoCacheInUse(g, e);
+ 
+     /// <summary>The plan has none of the game's items (middleware pipelines and their variants alone don't warm the game) and
+@@ -14511,6 +14520,17 @@ public sealed partial class ScsKiller : IScsKiller
+     /// <summary>Sets <paramref name="linux"/> to the system a report about <paramref name="game"/> names on Linux.</summary>
+     partial void LinuxOf(Game game, ref LinuxSystem? linux);
+ 
++    string? ProtonOf(Game game)
++    {
++        LinuxSystem? linux = null;
++        LinuxOf(game, ref linux);
++        return linux?.Proton;
++    }
++
++    // another Proton can bring another DXVK or vkd3d-proton, which translates the same shaders differently
++    string? ProtonChanged(Game g, GameRecord r) => r.WarmedProton is { } was && ProtonOf(g) is { } now && now != was
++        ? $"the game's Proton changed since the warm ({was} -> {now})" : null;
++
+     public bool LinuxReportsRefused => Sharing?.RefusesLinux == true;
+ 
+     readonly Lock problemsGate = new();
 diff --git a/src/SCSKiller.Core/App/SteamStep.cs b/src/SCSKiller.Core/App/SteamStep.cs
 new file mode 100644
 index 0000000..3b83ef6

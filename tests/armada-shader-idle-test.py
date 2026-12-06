@@ -76,6 +76,27 @@ class IdleTest(Fixture):
         self.assertFalse(self.stamp().exists())
         self.assertEqual(marker.read_text(), "x")
 
+    def test_a_starved_compile_is_not_counted_as_a_failure(self):
+        marker = self.work / "ran"
+        self.fake("open(%r, 'a').write('x')\nprint('steam-step compile', flush=True)\ntime.sleep(60)\n"
+                  % str(marker))
+        self.start_daemon(ARMADA_SHADER_IDLE="0", ARMADA_SHADER_STALL="1")
+        self.assertTrue(wait_for(marker.exists, 20))
+        self.quiet(4)
+        self.assertFalse(self.stamp().with_name(APPID + ".failures").exists())
+        self.assertEqual(marker.read_text(), "x")
+
+    def test_a_compile_that_took_the_service_down_is_not_retried(self):
+        marker = self.work / "ran"
+        self.idle("open(%r, 'a').write('x')\nprint('steam-step compile', flush=True)\n"
+                  "time.sleep(0.3)\nos.kill(os.getppid(), 9)\ntime.sleep(5)\n" % str(marker))
+        self.assertTrue(wait_for(marker.exists, 20))
+        self.assertTrue(wait_for(lambda: self.daemon.poll() is not None, 10))
+        self.start_daemon(ARMADA_SHADER_IDLE="0")
+        self.quiet(4)
+        self.assertEqual(marker.read_text(), "x")
+        self.assertTrue(self.stamp().with_name(APPID + ".failures").exists())
+
     def battery(self, status, capacity):
         supply = self.work / "power/BAT0"
         supply.mkdir(parents=True, exist_ok=True)

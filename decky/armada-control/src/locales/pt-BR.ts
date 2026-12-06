@@ -180,6 +180,7 @@ export const ptBR = {
   "compatibility.eraseShaderCachesAllDescription": "Apaga os caches de shaders compilados de todos os jogos que pré-compilam shaders. Eles são criados novamente na próxima inicialização de cada jogo. Os dados de shaders baixados pela Steam são mantidos.",
   "compatibility.erasingShaderCaches": "Apagando caches de shaders...",
   "compatibility.shaderCachesErased": "{size} de caches de shaders apagados.",
+  "compatibility.eraseShaderCachesCompiling": "Os shaders estão sendo compilados. Tente de novo quando terminar.",
   "compatibility.eraseShaderCachesRunning": "Feche o jogo em execução primeiro.",
   "compatibility.eraseShaderCachesError": "Não foi possível apagar os caches de shaders: {error}",
   "compatibility.cpuScheduler": "Escalonador de CPU",

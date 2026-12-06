@@ -18,6 +18,7 @@ type PanelDeps = {
   skip: (appid: string) => void;
   // Steam's own screen cannot be shown, so say that a compile is running.
   unavailable?: (appid: string) => void;
+  later?: (run: () => void, ms: number) => () => void;
 };
 
 // Steam draws its launch screen for the app that has an active launch, reading the
@@ -26,17 +27,28 @@ type PanelDeps = {
 // screen and Skip button for a compile that Steam does not run.
 const ACTION_ID = 2000000001;
 const EVENT = "shader_compile_progress";
+// Steam reads a launch's task within a frame or two; silence past this means it no
+// longer draws its screen from it.
+const READ_MS = 3000;
 
 export function createShaderCompilePanel(deps: PanelDeps) {
   let shown: string | undefined;
   let progress = { done: 0, total: 0 };
   let restore: (() => void) | undefined;
   let warned: string | undefined;
+  let cancelCheck: (() => void) | undefined;
+
+  const warn = (appid: string) => {
+    if (warned !== appid) deps.unavailable?.(appid);
+    warned = appid;
+  };
 
   const hide = () => {
     if (!shown) return;
     const appid = shown;
     shown = undefined;
+    cancelCheck?.();
+    cancelCheck = undefined;
     restore?.();
     restore = undefined;
     try { deps.store()?.RemoveActiveLaunch(appid); } catch {}
@@ -49,22 +61,23 @@ export function createShaderCompilePanel(deps: PanelDeps) {
     const details = apps?.GetGameActionDetails;
     const proceed = apps?.ContinueGameAction;
     if (!store || typeof details !== "function" || typeof proceed !== "function") {
-      if (warned !== appid) deps.unavailable?.(appid);
-      warned = appid;
+      warn(appid);
       return;
     }
+    let read = false;
     apps.GetGameActionDetails = (action: number, callback: (value: unknown) => void) =>
-      action !== ACTION_ID ? details.call(apps, action, callback) : callback({
+      action !== ACTION_ID ? details.call(apps, action, callback) : (read = true, callback({
         nGameActionID: ACTION_ID, gameid: appid, strActionName: "LaunchApp",
         strTaskName: "ProcessingShaderCache", strTaskDetails: "", nLaunchOption: -1,
         strNumDone: String(progress.done), strNumTotal: String(progress.total), bWaitingForUI: false,
-      });
+      }));
     apps.ContinueGameAction = (action: number, what: string) =>
       action !== ACTION_ID ? proceed.call(apps, action, what) : deps.skip(appid);
     restore = () => { apps.GetGameActionDetails = details; apps.ContinueGameAction = proceed; };
     store.AddActiveLaunch(appid, ACTION_ID);
     shown = appid;
     deps.showGame(appid);
+    cancelCheck = deps.later?.(() => { if (shown === appid && !read) warn(appid); }, READ_MS);
   };
 
   return {
@@ -104,6 +117,7 @@ export function registerShaderCompilePanel(): () => void {
     showRunning: () => (window as any).SteamUIStore?.NavigateToRunningApp?.(false),
     skip: (appid) => { skipShaderCompile(appid).catch(() => {}); },
     unavailable: () => toaster.toast({ title: t("compatibility.shaderCompileTitle"), body: t("compatibility.shaderCompileBody") }),
+    later: (run, ms) => { const timer = window.setTimeout(run, ms); return () => window.clearTimeout(timer); },
   });
   let stopped = false;
   let heard = false;

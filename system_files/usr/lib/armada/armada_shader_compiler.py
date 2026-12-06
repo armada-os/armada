@@ -4,6 +4,7 @@ import collections
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -12,7 +13,6 @@ import armada_shader_config as config
 
 # scskiller steam-step exit codes
 COMPILED, CURRENT, CANNOT = 0, 2, 3
-STOP_TIMEOUT = 20
 SPACE_CHECK_SECONDS = 2
 
 # the share of the progress bar that the compile's planning steps take
@@ -83,8 +83,11 @@ class Compiler:
                 if words[2].isdigit() and words[3].isdigit() and int(words[3]) > 0:
                     self.counts = (WARM_START + int(words[2]) * (100 - WARM_START) // int(words[3]), 100)
                 continue
-            logfile.write(line)
-            logfile.flush()
+            try:
+                logfile.write(line)
+                logfile.flush()
+            except (OSError, ValueError):
+                pass
 
     @staticmethod
     def _stage(name):
@@ -100,15 +103,19 @@ class Compiler:
         return code
 
     def stop(self):
-        """False if the compile outlives the wait. Never killed: SIGTERM lets in-flight
-        compiles finish writing the cache."""
+        """SIGTERM first, so in-flight compiles finish writing the cache; past the wait
+        the whole process group is killed, so the game is never compiled twice at once."""
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                self.process.wait(timeout=STOP_TIMEOUT)
+                self.process.wait(timeout=config.stop_seconds())
             except subprocess.TimeoutExpired:
-                return False
-        return True
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                self.process.wait()
+        self.reader.join(timeout=2)
 
 
 def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None, idle=False,
@@ -133,24 +140,28 @@ def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progr
             if on_progress:
                 on_progress(*(shown or (0, 0)))
 
-    while (code := compiler.exited()) is None:
+    try:
+        while (code := compiler.exited()) is None:
+            report()
+            reason = should_stop()
+            kind = "requested"
+            if reason is None and time.monotonic() - checked >= SPACE_CHECK_SECONDS:
+                checked = time.monotonic()
+                if full := full_path(paths, config.abort_free_bytes()):
+                    reason, kind = f"out of space on {full}", "space"
+            if reason is None and time.monotonic() - compiler.last_output > config.stall_seconds():
+                reason, kind = f"no output for {config.stall_seconds():.0f} s", "stall"
+            if reason is not None:
+                if kind == "requested" and on_stop:
+                    on_stop(reason, started)
+                compiler.stop()
+                return Result(kind, reason, None, started)
+            time.sleep(0.2)
         report()
-        reason = should_stop()
-        kind = "requested"
-        if reason is None and time.monotonic() - checked >= SPACE_CHECK_SECONDS:
-            checked = time.monotonic()
-            if full := full_path(paths, config.abort_free_bytes()):
-                reason, kind = f"out of space on {full}", "space"
-        if reason is None and time.monotonic() - compiler.last_output > config.stall_seconds():
-            reason, kind = f"no output for {config.stall_seconds():.0f} s", "stall"
-        if reason is not None:
-            if kind == "requested" and on_stop:
-                on_stop(reason, started)
-            compiler.stop()
-            return Result(kind, reason, None, started)
-        time.sleep(0.2)
-    report()
-    return Result("exit", None, code, started)
+        return Result("exit", None, code, started)
+    finally:
+        # an error in a callback must not leave SCSKiller running once the game is released
+        compiler.stop()
 
 
 def outcome(result):

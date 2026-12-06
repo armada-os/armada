@@ -35,6 +35,17 @@ class LaunchTest(Fixture):
         self.launch("open(%r, 'a').write('x')\n" % str(marker))
         self.assertEqual(marker.read_text(), "x")
 
+    def test_a_mesa_cache_the_user_set_for_every_game_is_not_compiled_into(self):
+        chosen = self.work / "user-cache"
+        self.fake("sys.exit(9)")
+        self.ensure_daemon()
+        command, environment = self.launch_command()
+        environment["MESA_SHADER_CACHE_DIR"] = str(chosen)
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.split(), ["launched", str(chosen)])
+        self.assertIn("(cannot)", result.stderr)
+        self.assertFalse(self.stamp().exists())
+
     def test_toggle_off_leaves_the_launch_alone(self):
         self.enable(False)
         self.assertEqual(self.launch("sys.exit(9)"), ["launched"])
@@ -158,6 +169,30 @@ class LaunchTest(Fixture):
         self.assertTrue(wait_for(stopped.exists, 10))
         self.assertFalse(self.stamp().exists())
         self.assertTrue(wait_for(lambda: not self.attempt().exists(), 10))
+
+    def test_stopping_the_service_settles_the_compile_before_it_exits(self):
+        process, stopped = self.start_slow_launch()
+        self.stop_daemon()
+        self.assertTrue(stopped.exists())
+        self.assertFalse(self.attempt().exists())
+        output, _ = process.communicate(timeout=30)
+        self.assertIn("launched", output)
+
+    def test_a_compile_that_ignores_the_stop_is_killed(self):
+        pid = self.work / "pid"
+        self.fake(f"open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
+                  "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                  "print('steam-step compile', flush=True)\ntime.sleep(60)\n")
+        self.start_daemon(ARMADA_SHADER_STOP_WAIT="1")
+        command, environment = self.launch_command()
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        self.assertTrue(wait_for(pid.exists, 20))
+        self.assertTrue(wait_for(lambda: self.ask(op="skip", appid=APPID) == {"ok": True}, 10))
+        process.communicate(timeout=30)
+        gone = lambda: not os.path.exists(f"/proc/{pid.read_text()}")  # noqa: E731
+        self.assertTrue(wait_for(gone, 10))
+        self.assertTrue(wait_for(lambda: self.ask(op="status")["compiling"] is None, 10))
 
     def test_only_a_compiling_launch_can_be_skipped_or_stopped(self):
         self.ensure_daemon()

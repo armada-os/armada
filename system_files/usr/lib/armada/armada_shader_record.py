@@ -1,7 +1,5 @@
 """Makes Steam's Fossilize layer record a game's pipelines when Steam does not, so the
 compile has data for games whose shaders cannot be read from their files."""
-import pathlib
-
 import armada_steam_library as library
 
 # with Steam's engine filter the layer writes a bucket folder ".<hash>" next to the dump
@@ -19,9 +17,7 @@ def enable(appid, env, home):
     filters = library.steam_root(home) / FILTER_FILE
     if not appid or env.get(DUMP_PATH) or not filters.is_file():
         return False
-    shader = env.get("STEAM_COMPAT_SHADER_PATH")
-    base = pathlib.Path(shader) if shader else library.steam_root(home) / "steamapps/shadercache" / appid
-    archives = base / "fozpipelinesv6"
+    archives = library.game_shader_dir(appid, env, home) / "fozpipelinesv6"
     archives.mkdir(parents=True, exist_ok=True)
     env[LAYER_ENABLE] = "1"
     env[DUMP_PATH] = str(archives / DUMP_NAME)

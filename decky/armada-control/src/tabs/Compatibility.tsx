@@ -1277,10 +1277,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const eraseCaches = async () => {
     setReapplyStatus(t("compatibility.erasingShaderCaches"));
     try {
-      const freed = await eraseShaderCaches(editingDefault ? undefined : game!.appid);
-      setReapplyStatus(freed === null
-        ? t("compatibility.eraseShaderCachesRunning")
-        : t("compatibility.shaderCachesErased", { size: formatSize(freed) }));
+      const result = await eraseShaderCaches(editingDefault ? undefined : game!.appid);
+      setReapplyStatus(result.reason === "compiling"
+        ? t("compatibility.eraseShaderCachesCompiling")
+        : result.reason
+          ? t("compatibility.eraseShaderCachesRunning")
+          : t("compatibility.shaderCachesErased", { size: formatSize(result.freed) }));
     } catch (error) {
       setReapplyStatus(t("compatibility.eraseShaderCachesError", { error: String(error) }));
     }

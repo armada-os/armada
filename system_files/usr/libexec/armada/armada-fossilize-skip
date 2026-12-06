@@ -1,7 +1,7 @@
 #!/usr/bin/python3
-# FOSSILIZE_REPLAY_WRAPPER: Steam runs this in place of fossilize_replay. For a game
-# that precompiles shaders Armada compiles, so Steam's replay is reported done at once;
-# any other game, or any error, runs Steam's replayer.
+# FOSSILIZE_REPLAY_WRAPPER: Steam runs this in place of fossilize_replay. A game Armada
+# compiles has Steam's replay reported done at once; any other game, one SCSKiller
+# cannot compile or gave up on, or any error, runs Steam's replayer.
 import mmap
 import os
 import re
@@ -26,13 +26,19 @@ def option(args, name):
     return None
 
 
-def precompiled(args):
+def handled(args):
+    """True when Armada compiles the game: precompile is on, SCSKiller is there, and the
+    game is not one it could not compile or gave up on."""
     import armada_game_tweaks
     import armada_shader_config as config
+    import armada_shader_state as state
     appid = next((m.group(1) for arg in args if (m := re.search(r"/shadercache/(\d+)/", arg))), None)
-    if appid is None:
+    if appid is None or not os.access(config.scskiller(), os.X_OK):
         return False
-    return armada_game_tweaks.merged_settings(armada_game_tweaks.load(), appid).get(config.SETTING) is True
+    if armada_game_tweaks.merged_settings(armada_game_tweaks.load(), appid).get(config.SETTING) is not True:
+        return False
+    stamp = state.read_stamp(os.path.expanduser("~"), appid)
+    return not (stamp and stamp.outcome in (state.CANNOT, state.FAILED))
 
 
 def complete(fd):
@@ -48,13 +54,15 @@ def main():
     args = sys.argv[1:]
     try:
         shmem = option(args, "--shmem-fd")
-        if shmem is not None and precompiled(args):
+        if shmem is not None and handled(args):
             complete(shmem)
             return
     except Exception as error:
         print(f"armada-fossilize-skip: {error}", file=sys.stderr)
     original = os.environ.pop("FOSSILIZE_REPLAY_WRAPPER_ORIGINAL_APP", "")
     os.environ.pop("FOSSILIZE_REPLAY_WRAPPER", None)
+    if not os.path.isabs(original):
+        sys.exit("armada-fossilize-skip: Steam named no replayer to run")
     os.execv(original, [original, *args])
 
 
