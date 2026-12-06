@@ -420,6 +420,63 @@ class BackgroundTest(Fixture):
         self.assertFalse(marker.exists())
 
 
+@unittest.skipUnless(sys.platform == "linux", "needs Linux")
+class EraseTest(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.proc = self.work / "proc"
+        self.proc.mkdir()
+        for appid in (APPID, "99"):
+            base = self.steam / "steamapps/shadercache" / appid
+            (base / "mesa_shader_cache_sf").mkdir(parents=True)
+            (base / "mesa_shader_cache_sf/entry").write_bytes(b"x" * 1000)
+            (base / "DXVK_state_cache").mkdir()
+            (base / "DXVK_state_cache/a.dxvk-cache").write_bytes(b"x" * 10)
+            (base / "fozpipelinesv6").mkdir()
+            (base / "fozpipelinesv6/steam_pipeline_cache.foz").write_bytes(b"keep")
+            record = self.home / ".local/share/SCSKiller/games" / f"steam_{appid}"
+            record.mkdir(parents=True)
+            (record / "state.json").write_text("{}")
+        self.stamp().parent.mkdir(parents=True, exist_ok=True)
+        self.stamp().write_text("old")
+        self.stamp().with_name("99").write_text("old")
+
+    def erase(self, *args):
+        code = ("import sys, armada_shader_step as s; print(s.erase_caches(sys.argv[1], *sys.argv[2:]))")
+        result = subprocess.run([sys.executable, "-c", code, str(self.home), *args],
+                                env=self.environment(PYTHONPATH=str(LIB), ARMADA_PROC=str(self.proc)),
+                                capture_output=True, text=True, check=True)
+        return result.stdout.strip()
+
+    def cache(self, appid):
+        return self.steam / "steamapps/shadercache" / appid
+
+    def test_erases_one_game_and_keeps_steams_data(self):
+        self.assertEqual(self.erase(APPID), "1012")
+        self.assertFalse((self.cache(APPID) / "mesa_shader_cache_sf").exists())
+        self.assertFalse((self.cache(APPID) / "DXVK_state_cache").exists())
+        self.assertTrue((self.cache(APPID) / "fozpipelinesv6/steam_pipeline_cache.foz").exists())
+        self.assertFalse(self.stamp().exists())
+        self.assertFalse((self.home / ".local/share/SCSKiller/games" / f"steam_{APPID}").exists())
+        self.assertTrue((self.cache("99") / "mesa_shader_cache_sf").exists())
+        self.assertTrue(self.stamp().with_name("99").exists())
+
+    def test_erases_every_game(self):
+        self.assertEqual(self.erase(), "2024")
+        for appid in (APPID, "99"):
+            self.assertFalse((self.cache(appid) / "mesa_shader_cache_sf").exists())
+            self.assertTrue((self.cache(appid) / "fozpipelinesv6").exists())
+        self.assertFalse(self.stamp().with_name("99").exists())
+
+    def test_refuses_while_a_game_runs(self):
+        directory = self.proc / "7"
+        directory.mkdir()
+        (directory / "comm").write_text("reaper" + chr(10))
+        (directory / "cmdline").write_bytes("/s/reaper SteamLaunch AppId=1 ".replace(" ", chr(0)).encode())
+        self.assertEqual(self.erase(APPID), "None")
+        self.assertTrue((self.cache(APPID) / "mesa_shader_cache_sf").exists())
+
+
 class RequeueTest(Fixture):
     def requeue(self):
         config = self.steam / "config/config.vdf"

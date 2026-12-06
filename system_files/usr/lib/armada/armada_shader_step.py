@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shutil
 import signal
 import stat
 import subprocess
@@ -21,6 +22,9 @@ MIN_FREE_BYTES = int(os.environ.get("ARMADA_SHADER_MIN_FREE", str(2 << 30)))
 # A running compile only stops when the space left is this low.
 ABORT_FREE_BYTES = int(os.environ.get("ARMADA_SHADER_ABORT_FREE", str(MIN_FREE_BYTES // 4)))
 SPACE_CHECK_SECONDS = 2
+PROC = pathlib.Path(os.environ.get("ARMADA_PROC", "/proc"))
+# Steam's downloaded and recorded pipelines are inputs, not caches the driver built.
+KEEP_IN_SHADERCACHE = ("fozpipelinesv6", "fozmediav1")
 STOP_TIMEOUT = 20
 PR_SET_PDEATHSIG = 1
 
@@ -254,6 +258,67 @@ def request_stop(home, appid):
         return False
     os.kill(pid, signal.SIGTERM)
     return True
+
+
+def processes():
+    """(steam is running, a game is running or starting)."""
+    steam = game = False
+    for entry in PROC.glob("[0-9]*"):
+        try:
+            name = (entry / "comm").read_bytes().strip()
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        steam = steam or name == b"steam"
+        game = game or (name == b"reaper" and argv[1:2] == [b"SteamLaunch"]) or any(
+            arg.endswith(b"/armada-game-launch") for arg in argv[:3])
+    return steam, game
+
+
+def _size(path):
+    if path.is_symlink() or not path.is_dir():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    return sum(_size(child) for child in path.iterdir())
+
+
+def _remove(path):
+    freed = _size(path)
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+    return freed
+
+
+def erase_caches(home, appid=None):
+    """Deletes the shader caches of one game, or of all games, so the next launch
+    builds them again. Returns the bytes freed, or None while a game runs."""
+    if processes()[1]:
+        return None
+    home = pathlib.Path(home)
+    roots = [library / "steamapps/shadercache" for library in libraries(steam_root(home))]
+    scskiller = home / ".local/share/SCSKiller/games"
+    if appid is None:
+        names = {child.name for root in roots if root.is_dir() for child in root.iterdir()}
+        names |= {child.name.removeprefix("steam_") for child in scskiller.glob("steam_*")}
+        appids = sorted(name for name in names if name.isdigit())
+    else:
+        appids = [str(appid)] if str(appid).isdigit() else []
+    freed = 0
+    for appid in appids:
+        for root in roots:
+            directory = root / appid
+            if directory.is_dir() and not directory.is_symlink():
+                for child in directory.iterdir():
+                    if child.name not in KEEP_IN_SHADERCACHE:
+                        freed += _remove(child)
+        freed += _remove(scskiller / f"steam_{appid}") if (scskiller / f"steam_{appid}").exists() else 0
+        for path in (stamp_path(home, appid), _attempt_path(home, appid)):
+            path.unlink(missing_ok=True)
+    return freed
 
 
 def background_path(home, appid):

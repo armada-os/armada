@@ -11,7 +11,7 @@ import {
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
+import { eraseShaderCaches, getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { useModalView } from "../components/useModalView";
@@ -1266,6 +1266,29 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       />,
     );
   };
+  const eraseCaches = async () => {
+    setReapplyStatus(t("compatibility.erasingShaderCaches"));
+    try {
+      const freed = await eraseShaderCaches(editingDefault ? undefined : game!.appid);
+      setReapplyStatus(freed === null
+        ? t("compatibility.eraseShaderCachesRunning")
+        : t("compatibility.shaderCachesErased", { size: `${(freed / 1048576).toFixed(1)} MB` }));
+    } catch (error) {
+      setReapplyStatus(t("compatibility.eraseShaderCachesError", { error: String(error) }));
+    }
+  };
+  const confirmEraseCaches = () => {
+    showArmadaModal(
+      <ArmadaConfirmModal
+        title={t("compatibility.eraseShaderCaches")}
+        description={t(editingDefault ? "compatibility.eraseShaderCachesAllDescription" : "compatibility.eraseShaderCachesDescription")}
+        confirmText={t("compatibility.eraseShaderCaches")}
+        cancelText={t("common.cancel")}
+        closeBeforeConfirm
+        onConfirm={() => { void eraseCaches(); }}
+      />,
+    );
+  };
   const cpuControls = (
     <>
       <SelectEdit label={t("compatibility.gameCpuCores")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
@@ -1457,6 +1480,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           {thunkModules.map((thunk) => (
             <ToggleRow key={thunk.module} label={translateLabel(thunk.label)} value={thunks[thunk.module] !== false} disabled={advancedSaving} onChange={(value) => setThunk(thunk.module, value)} />
           ))}
+        </DialogControlsSection>
+        <DialogControlsSection>
+          <DialogControlsSectionHeader>{t("compatibility.shaderCaches")}</DialogControlsSectionHeader>
+          <ButtonRow layout="below" bottomSeparator="none" disabled={advancedSaving} onClick={confirmEraseCaches}>
+            {t("compatibility.eraseShaderCaches")}
+          </ButtonRow>
         </DialogControlsSection>
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>

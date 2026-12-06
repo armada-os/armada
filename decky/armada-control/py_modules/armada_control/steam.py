@@ -101,6 +101,11 @@ def skip_shader_compile(appid):
     return armada_shader_step.request_skip(USER_HOME, appid)
 
 
+def erase_shader_caches(appid=None):
+    """Bytes freed, or None while a game runs."""
+    return armada_shader_step.erase_caches(USER_HOME, appid)
+
+
 def stop_shader_compile(appid):
     return armada_shader_step.request_stop(USER_HOME, appid)
 

@@ -12,7 +12,6 @@ import armada_shader_step
 
 
 SETTING = "backgroundShaders"
-PROC = pathlib.Path(os.environ.get("ARMADA_PROC", "/proc"))
 # A game that just closed is still saving and suspending.
 IDLE_SECONDS = float(os.environ.get("ARMADA_SHADER_IDLE", "60"))
 SCAN_SECONDS = 600
@@ -29,21 +28,6 @@ def log(message):
 
 def enabled(tweaks):
     return (tweaks.get("global") or {}).get(SETTING) is True
-
-
-def processes():
-    """(steam is running, a game is running or starting)."""
-    steam = game = False
-    for entry in PROC.glob("[0-9]*"):
-        try:
-            name = (entry / "comm").read_bytes().strip()
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        steam = steam or name == b"steam"
-        game = game or (name == b"reaper" and argv[1:2] == [b"SteamLaunch"]) or any(
-            arg.endswith(b"/armada-game-launch") for arg in argv[:3])
-    return steam, game
 
 
 def stale_games(tweaks, home, failed):
@@ -77,7 +61,7 @@ class Background:
             return "SCSKiller is not installed"
         if not enabled(armada_game_tweaks.load()):
             return "turned off"
-        steam, game = processes()
+        steam, game = armada_shader_step.processes()
         if not steam:
             return "Steam is not running"
         if game:
