@@ -47,6 +47,10 @@ class LaunchTest(Fixture):
         self.assertEqual(result.stdout.split(), ["launched", str(chosen)])
         self.assertIn("(cannot)", result.stderr)
         self.assertFalse(self.stamp().exists())
+        foreign = self.stamp().with_name(APPID + ".foreign")
+        self.assertTrue(foreign.exists())
+        self.launch("sys.exit(9)")
+        self.assertFalse(foreign.exists())
 
     def test_toggle_off_leaves_the_launch_alone(self):
         self.enable(False)

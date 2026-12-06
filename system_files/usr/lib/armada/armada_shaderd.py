@@ -172,7 +172,9 @@ class Daemon:
         cache = message.get("cache")
         if isinstance(cache, str) and os.path.isabs(cache):
             # SCSKiller compiles only into a folder named for the game, else into Steam's
-            if pathlib.Path(cache).name != appid:
+            foreign = pathlib.Path(cache).name != appid
+            state.mark_foreign_cache(self.home, appid, foreign)
+            if foreign:
                 return done("cannot")
             state.remember_cache(self.home, appid, cache)
         else:

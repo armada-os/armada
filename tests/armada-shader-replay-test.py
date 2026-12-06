@@ -54,6 +54,13 @@ class ReplayTest(Fixture):
             output, words, args = self.replay()
             self.assertEqual(output, ["original", *args], outcome)
 
+    def test_a_game_whose_launch_uses_a_foreign_mesa_cache_gets_steams_replay(self):
+        foreign = self.stamp().with_name(APPID + ".foreign")
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text("")
+        output, words, args = self.replay()
+        self.assertEqual(output, ["original", *args])
+
     def test_without_scskiller_steams_replay_runs(self):
         self.scskiller.unlink()
         output, words, args = self.replay()

@@ -48,10 +48,13 @@ class SettleTest(Fixture):
         self.assertEqual(state.read_stamp(self.home, APPID), ("inputs", "failed", "launch"))
 
     def test_the_launchs_cache_folder_is_remembered_and_forgotten(self):
-        state.remember_cache(self.home, APPID, "/games/shadercache/" + APPID)
-        self.assertEqual(state.read_cache(self.home, APPID), "/games/shadercache/" + APPID)
+        cache = "/run/media/Jogos Ç/steamapps/shadercache/" + APPID
+        state.remember_cache(self.home, APPID, cache)
+        state.mark_foreign_cache(self.home, APPID, True)
+        self.assertEqual(state.read_cache(self.home, APPID), cache)
         state.forget(self.home, APPID)
         self.assertIsNone(state.read_cache(self.home, APPID))
+        self.assertFalse(state.foreign_cache(self.home, APPID))
 
     def test_a_stopped_compile_decides_nothing_and_ends_its_attempt(self):
         state.begin_attempt(self.home, APPID, "inputs")

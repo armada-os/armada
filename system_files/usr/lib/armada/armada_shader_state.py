@@ -5,6 +5,7 @@
 <root>/<appid>.attempt     a compile started and has not ended; kept if the machine died
 <root>/<appid>.failures    consecutive failed compiles of the same inputs
 <root>/<appid>.cache       the Mesa cache folder the game's launch used
+<root>/<appid>.foreign     the last launch gave a Mesa cache that is not the game's own
 <root>/run/<appid>.log     the last compile's output
 """
 import collections
@@ -43,7 +44,7 @@ def _write(path, text):
     """Replaces the file whole, so a crash never leaves half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="ascii")
+    temporary.write_text(text, encoding="utf-8")
     temporary.replace(path)
 
 
@@ -56,7 +57,7 @@ def write_stamp(home, appid, inputs, outcome, launch=None):
 def forget(home, appid):
     """Drops everything remembered about the game's compiles."""
     for path in (stamp_path(home, appid), _attempt_path(home, appid), _failures_path(home, appid),
-                 _cache_path(home, appid)):
+                 _cache_path(home, appid), _foreign_path(home, appid)):
         path.unlink(missing_ok=True)
 
 
@@ -76,6 +77,24 @@ def read_cache(home, appid):
     except (OSError, ValueError):
         return None
     return found if pathlib.Path(found).is_absolute() else None
+
+
+def _foreign_path(home, appid):
+    return root(home) / f"{appid}.foreign"
+
+
+def mark_foreign_cache(home, appid, foreign):
+    """Records whether the game's last launch used a Mesa cache Armada cannot compile into,
+    such as one set for every game. Such a game keeps Steam's own shader processing."""
+    path = _foreign_path(home, appid)
+    if foreign:
+        _write(path, "")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def foreign_cache(home, appid):
+    return _foreign_path(home, appid).exists()
 
 
 def _attempt_path(home, appid):
