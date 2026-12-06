@@ -67,6 +67,12 @@ class RecordTest(Fixture):
         self.assertEqual(policy.signature(settings, APPID, libraries, str(self.home)), first)
 
 
+    def test_a_game_whose_launch_uses_a_foreign_cache_is_not_compiled_at_idle(self):
+        tweaks = {"games": {APPID: {"precompileShaders": True}}}
+        self.assertEqual([found[0] for found in policy.stale(tweaks, str(self.home))], [APPID])
+        state.mark_foreign_cache(str(self.home), APPID, True)
+        self.assertEqual(list(policy.stale(tweaks, str(self.home))), [])
+
     def test_a_non_steam_shortcut_is_not_recorded(self):
         (self.steam / "steamapps" / f"appmanifest_{APPID}.acf").unlink()
         self.assertEqual(self.record({}), {})

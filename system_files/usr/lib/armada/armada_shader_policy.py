@@ -158,7 +158,8 @@ def stale(tweaks, home, skip=None):
     libraries = armada_steam_library.libraries(armada_steam_library.steam_root(home))
     for appid in armada_steam_library.installed(libraries):
         settings = enabled_settings(tweaks, appid)
-        if settings is None:
+        # its launches read a Mesa cache an idle compile cannot fill
+        if settings is None or armada_shader_state.foreign_cache(home, appid):
             continue
         full, launch = inputs(tweaks, settings, appid, libraries, home)
         if not is_current(home, appid, full, game_cache(home, appid)) and (skip or {}).get(appid) != full:

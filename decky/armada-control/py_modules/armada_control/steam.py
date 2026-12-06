@@ -150,15 +150,19 @@ def stop_shader_compile(appid):
     return bool((_shaderd("stop", appid) or {}).get("ok"))
 
 
+# Walking or deleting the caches of every game on an SD card takes a while.
+CACHE_SECONDS = 300
+
+
 def shader_caches_size(appid=None):
     """Bytes erasing would free, or None if the shader service cannot be reached."""
-    return (_shaderd("size", appid) or {}).get("bytes")
+    return (_shaderd("size", appid, timeout=CACHE_SECONDS) or {}).get("bytes")
 
 
 def erase_shader_caches(appid=None):
     """{"freed": bytes, "reason": None}, or the reason nothing was erased: "running" while
     a game runs, "compiling" while a compile runs."""
-    reply = _shaderd("erase", appid)
+    reply = _shaderd("erase", appid, timeout=CACHE_SECONDS)
     if reply is None:
         raise RuntimeError("the shader service is not running")
     if reply.get("ok"):

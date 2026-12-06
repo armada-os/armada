@@ -55,9 +55,10 @@ def write_stamp(home, appid, inputs, outcome, launch=None):
 
 
 def forget(home, appid):
-    """Drops everything remembered about the game's compiles."""
+    """Drops what is remembered about the game's compiles. Whether its launch uses a
+    foreign Mesa cache is kept: that is the launch's setting, not a compile's."""
     for path in (stamp_path(home, appid), _attempt_path(home, appid), _failures_path(home, appid),
-                 _cache_path(home, appid), _foreign_path(home, appid)):
+                 _cache_path(home, appid)):
         path.unlink(missing_ok=True)
 
 

@@ -54,7 +54,7 @@ class SettleTest(Fixture):
         self.assertEqual(state.read_cache(self.home, APPID), cache)
         state.forget(self.home, APPID)
         self.assertIsNone(state.read_cache(self.home, APPID))
-        self.assertFalse(state.foreign_cache(self.home, APPID))
+        self.assertTrue(state.foreign_cache(self.home, APPID))
 
     def test_a_stopped_compile_decides_nothing_and_ends_its_attempt(self):
         state.begin_attempt(self.home, APPID, "inputs")

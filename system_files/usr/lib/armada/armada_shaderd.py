@@ -26,6 +26,8 @@ TICK_SECONDS = 5
 WATCH_SECONDS = 0.5
 # how long after Steam's launch step the launch's compile request may take to arrive
 EXPECT_SECONDS = 5
+# how much earlier than expect's question a launch's answer may come and still be this launch's
+ANSWER_SLACK = 1
 SD_LISTEN_FDS_START = 3
 
 
@@ -45,6 +47,8 @@ class Daemon:
     def __init__(self, home):
         self.home = home
         self.jobs = {}
+        # appid: when a launch's compile request for it was last answered
+        self.answered = {}
         self.erasing = False
         self.mutex = threading.Lock()
         self.stopping = False
@@ -158,16 +162,24 @@ class Daemon:
         return policy.inputs(tweaks, settings, appid, libraries, self.home)
 
     def compile(self, channel, message):
-        appid, mode = str(message.get("appid", "")), message.get("mode")
+        appid = str(message.get("appid", ""))
+        try:
+            reply = self.answer(channel, appid, message)
+        finally:
+            self.answered[appid] = time.monotonic()
+        try:
+            channel.send(reply)
+        except OSError:
+            pass
 
-        def done(outcome):
-            channel.send(_done(outcome))
-
+    def answer(self, channel, appid, message):
+        """Runs a compile request; returns the final "done" event."""
+        mode = message.get("mode")
         if not appid.isdigit() or mode not in protocol.MODES:
-            return done("error")
+            return _done("error")
         due = self.due(appid)
         if isinstance(due, str):
-            return done(due)
+            return _done(due)
         inputs, launch = due
         cache = message.get("cache")
         if isinstance(cache, str) and os.path.isabs(cache):
@@ -175,12 +187,12 @@ class Daemon:
             foreign = pathlib.Path(cache).name != appid
             state.mark_foreign_cache(self.home, appid, foreign)
             if foreign:
-                return done("cannot")
+                return _done("cannot")
             state.remember_cache(self.home, appid, cache)
         else:
             cache = str(policy.game_cache(self.home, appid))
         if policy.is_current(self.home, appid, inputs, cache, launch):
-            return done("current")
+            return _done("current")
         env = message.get("env")
         environment = ({k: v for k, v in env.items() if isinstance(k, str) and isinstance(v, str)}
                        if isinstance(env, dict) and env else compiler.compile_environment(os.environ))
@@ -200,11 +212,7 @@ class Daemon:
                 emit({"event": "tick"})
             return None
 
-        reply = self.run_job(appid, mode, inputs, launch, cache, environment, stop_check, emit)
-        try:
-            channel.send(reply)
-        except OSError:
-            pass
+        return self.run_job(appid, mode, inputs, launch, cache, environment, stop_check, emit)
 
     def status(self):
         """The launch compile in progress, if any."""
@@ -216,7 +224,8 @@ class Daemon:
 
     def expect(self, appid):
         """Whether the game's launch is about to compile: "compiling" once it does, "none" when
-        it will not. Steam ends its own launch step before the launch asks for a compile."""
+        it will not. Steam ends its own launch step before the launch asks for a compile, and
+        a launch answered without one, such as one that is current, never makes a job."""
         none = {"compile": "none"}
         due = self.due(appid)
         if (isinstance(due, str) or not library.is_installed(library.libraries(library.steam_root(self.home)), appid)
@@ -228,13 +237,14 @@ class Daemon:
             with self.mutex:
                 job = self.jobs.get(appid)
             waited = time.monotonic() - start
+            answered = self.answered.get(appid, start - ANSWER_SLACK) > start - ANSWER_SLACK
             if job is not None and job.mode == "launch":
                 if job.state == "compiling":
                     return {"compile": "compiling"}
                 seen = True
             elif job is not None and job.mode == "idle":
                 pass  # the launch waits for it to give way
-            elif seen or waited > EXPECT_SECONDS:
+            elif seen or answered or waited > EXPECT_SECONDS:
                 return none
             if waited > EXPECT_SECONDS + config.stop_seconds():
                 return none

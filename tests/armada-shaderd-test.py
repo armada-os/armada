@@ -237,6 +237,21 @@ class LaunchTest(Fixture):
         self.assertEqual(self.ask(op="expect", appid=APPID), {"compile": "none"})
         self.assertLess(time.monotonic() - started, 2)
 
+    def test_expect_answers_none_once_a_launch_is_answered_without_a_compile(self):
+        self.fake("sys.exit(9)")
+        self.ensure_daemon()
+        answer = []
+        asking = threading.Thread(target=lambda: answer.append(
+            protocol.request({"op": "expect", "appid": APPID}, str(self.socket), timeout=30)))
+        started = time.monotonic()
+        asking.start()
+        command, environment = self.launch_command()
+        environment["MESA_SHADER_CACHE_DIR"] = str(self.work / "user-cache")
+        subprocess.run(command, env=environment, capture_output=True, timeout=60, check=True)
+        asking.join(30)
+        self.assertEqual(answer, [{"compile": "none"}])
+        self.assertLess(time.monotonic() - started, 4)
+
     def test_only_a_compiling_launch_can_be_skipped_or_stopped(self):
         self.ensure_daemon()
         self.assertEqual(self.ask(op="skip", appid=APPID), {"ok": False})
