@@ -9,7 +9,7 @@ diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/fr
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
 @@ -1128,7 +1128,7 @@
-                                         storage_ubwc_internal_quirk = True)],
+                                         ubwc_coherency_quirk = True)],
          num_ccu = 2,
          tile_align_w = 64,
 -        tile_align_h = 16,

@@ -1,0 +1,64 @@
+From: Erik Bourget <erik@ebourget.net>
+Date: Sun, 6 Dec 2026 15:48:48 -0500
+Subject: [PATCH] freedreno: enable UBWC on A722 storage images with scoped
+ coherency flush
+
+Instead of disabling UBWC on all A722 internal storage images, set
+ubwc_coherency_quirk = True on Adreno 722 so compute/shader UAV writes
+retain UBWC compression while staying coherent with subsequent texture
+reads after fast clears and blits.
+
+Tighten the ubwc_coherency_quirk check in tu_barrier() so CACHE_CLEAN
+is only emitted when a barrier has a UCHE write or compute source stage
+and a UCHE read destination. Without that scoping, barriers with broad
+stages such as ALL_GRAPHICS, ALL_COMMANDS, or shader-read-to-color WAR
+transitions emit redundant CACHE_CLEAN events and regress vkmark on A722
+by about 30% (6545 -> 4587).
+
+With scoped coherency on Retroid Pocket Duo (A722), synthetic storage
+image tests speed up 2.5x to 3.85x with zero drift (uav_ubwc 14.7 ->
+42.6 GB/s, uav_fastclear 3.75 -> 1.51 ms, uav_rmw16f 7.71 -> 2.00 ms)
+and vkmark stays at 6544.
+---
+ src/freedreno/common/freedreno_devices.py |  3 ++-
+ src/freedreno/vulkan/tu_cmd_buffer.cc     | 13 ++++---------
+ 2 files changed, 6 insertions(+), 10 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 33e74aa..8a6280e 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1130,7 +1130,8 @@ add_gpus([
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+         [a7xx_base, a7xx_gen1, GPUProps(no_bv = True,
+-                                        has_lpac = False)],
++                                        has_lpac = False,
++                                        ubwc_coherency_quirk = True)],
+         gmem_size = 1024 * 1024,
+         num_ccu = 2,
+         tile_align_w = 64,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 8584d0d..a632aec 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -10808,15 +10808,10 @@ tu_barrier(struct tu_cmd_buffer *cmd,
+     * stage.
+     */
+    if (cmd->device->physical_device->info->props.ubwc_coherency_quirk &&
+-       (srcStage &
+-        (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+-         VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {
++       ((src_flags & TU_ACCESS_UCHE_WRITE) ||
++        (srcStage & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)) &&
++       (dst_flags & (TU_ACCESS_UCHE_READ | TU_ACCESS_UCHE_INCOHERENT_READ |
++                     TU_ACCESS_UCHE_READ_GMEM))) {
+       cache->flush_bits |= TU_CMD_FLAG_CACHE_CLEAN;
+       cache->pending_flush_bits &= ~TU_CMD_FLAG_CACHE_CLEAN;
+    }
