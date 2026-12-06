@@ -699,6 +699,16 @@ class RecordTest(Fixture):
         self.assertEqual(policy.signature(settings, APPID, libraries, str(self.home)), first)
 
 
+class ThreadsTest(Fixture):
+    def test_background_compiles_use_fewer_cores_than_a_launch(self):
+        sys.path.insert(0, str(LIB))
+        self.addCleanup(sys.path.remove, str(LIB))
+        import armada_shader_config as config
+        cores = os.cpu_count() or 4
+        self.assertEqual(config.compile_threads(False), max(1, cores // 2))
+        self.assertEqual(config.compile_threads(True), max(1, cores // 4))
+
+
 class RequeueTest(Fixture):
     def setUp(self):
         super().setUp()
