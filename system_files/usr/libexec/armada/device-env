@@ -113,10 +113,28 @@ case "${ARMADA_SOC_CLASS:-}" in
         ;;
 esac
 
+# Only profile and image data, never service state, so tags hold for the image.
+tags=()
+if [[ "$ARMADA_DEVICE_ID" != unknown ]]; then
+    tags+=(${ARMADA_VENDOR_ID:+"$ARMADA_VENDOR_ID"} "$ARMADA_DEVICE_ID" ${ARMADA_SOC_CLASS:+"$ARMADA_SOC_CLASS"})
+fi
+[[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]] && tags+=(dual-screen)
+[[ "${ARMADA_HDR_NITS:-0}" =~ ^[0-9]+$ && "${ARMADA_HDR_NITS:-0}" -gt 0 ]] && tags+=(hdr)
+# Each feature's data is keyed as its service reads it: ssc by id, the rest by model.
+[[ "$ARMADA_DEVICE_ID" != unknown && -d "${ARMADA_SSC_DIR:-/usr/share/armada/ssc}/$ARMADA_DEVICE_ID" ]] &&
+    tags+=(gyro)
+[[ -n "$model" ]] && grep -qxF "  $model:" "${ARMADA_DSP_CONF:-/usr/share/hexagon-dsp/conf.d/armada.yaml}" 2>/dev/null &&
+    tags+=(npu)
+[[ -n "$model" ]] && grep -qF "\"$model\"" "${ARMADA_LIGHTING_PROFILES:-/usr/share/armada-rgb/profiles.json}" 2>/dev/null &&
+    tags+=(rgb)
+ARMADA_DEVICE_TAGS=$(IFS=,; echo "${tags[*]}")
+
 vars=(
     ARMADA_DEVICE_ID
     ARMADA_DEVICE_NAME
     ARMADA_SOC_CLASS
+    ARMADA_VENDOR_ID
+    ARMADA_DEVICE_TAGS
     ARMADA_PROTON_DEFAULTS
     ARMADA_SUSPEND_MODE
     ARMADA_SYNC_SUSPEND
