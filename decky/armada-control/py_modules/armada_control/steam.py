@@ -3,8 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
-import armada_shader_cache
-import armada_shader_state
+import armada_shaderd_protocol
 
 USER_HOME = Path("/var/home/armada")
 STEAM_ROOT = USER_HOME / ".local/share/Steam"
@@ -93,22 +92,34 @@ def compat_mapped_appids(tool_name):
     return appids
 
 
+def _shaderd(message):
+    """The reply of the user's armada-shaderd, or None if it cannot be reached."""
+    return armada_shaderd_protocol.request(
+        message, armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid))
+
+
 def shader_compile_progress():
-    found = armada_shader_state.compiling(USER_HOME)
-    return {"appid": found[0], "done": found[1], "total": found[2]} if found else None
+    found = (_shaderd({"op": "status"}) or {}).get("compiling")
+    return {"appid": found["appid"], "done": found["done"], "total": found["total"]} if found else None
 
 
 def skip_shader_compile(appid):
-    return armada_shader_state.request_skip(USER_HOME, appid)
-
-
-def erase_shader_caches(appid=None):
-    """Bytes freed, or None while a game runs."""
-    return armada_shader_cache.erase(USER_HOME, appid)
+    return bool((_shaderd({"op": "skip", "appid": str(appid)}) or {}).get("ok"))
 
 
 def stop_shader_compile(appid):
-    return armada_shader_state.request_stop(USER_HOME, appid)
+    return bool((_shaderd({"op": "stop", "appid": str(appid)}) or {}).get("ok"))
+
+
+def erase_shader_caches(appid=None):
+    """Bytes freed, or None while a game runs or compiles."""
+    message = {"op": "erase"}
+    if appid is not None:
+        message["appid"] = str(appid)
+    reply = _shaderd(message)
+    if reply is None:
+        raise RuntimeError("the shader service is not running")
+    return reply.get("freed", 0) if reply.get("ok") else None
 
 
 def installed_games():

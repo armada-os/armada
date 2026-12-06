@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""The shader step, the requeue and the launch-time compile against fakes of Steam and SCSKiller."""
+"""armada-shaderd and its clients (the Steam step, the launch gate, Armada Control) against
+fakes of Steam and SCSKiller."""
 import json
 import os
 import pathlib
+import shutil
 import signal
 import socket
 import struct
@@ -14,9 +16,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / "system_files/usr/lib/armada"
-WRAPPER = ROOT / "system_files/usr/libexec/armada/armada-fossilize-wrapper"
-COMPILER = ROOT / "system_files/usr/libexec/armada/armada-fossilize-compile"
-REQUEUE = ROOT / "system_files/usr/libexec/armada/armada-shader-requeue"
+LIBEXEC = ROOT / "system_files/usr/libexec/armada"
+WRAPPER = LIBEXEC / "armada-fossilize-wrapper"
+COMPILER = LIBEXEC / "armada-fossilize-compile"
+DAEMON = LIBEXEC / "armada-shaderd"
+REQUEUE = LIBEXEC / "armada-shader-requeue"
 APPID = "814380"
 
 RUNNER = """
@@ -29,11 +33,29 @@ sys.argv = [{script!r}, *sys.argv[1:]]
 runpy.run_path({script!r}, run_name="__main__")
 """
 
+LAUNCH = """
+import os, sys
+import armada_game_tweaks, armada_shader_launch
+armada_shader_launch.precompile(
+    armada_game_tweaks.merged_settings(armada_game_tweaks.load(), sys.argv[1]),
+    sys.argv[1], os.environ, os.environ["HOME"])
+print("launched", os.environ.get("MESA_SHADER_CACHE_DIR", ""))
+"""
+
 
 def script(path, body):
     path.write_text("#!/usr/bin/env python3\n" + body)
     path.chmod(0o755)
     return path
+
+
+def wait_for(condition, timeout=20):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 class Fixture(unittest.TestCase):
@@ -51,25 +73,90 @@ class Fixture(unittest.TestCase):
         self.defaults.write_text(json.dumps({"global": {"precompileShaders": False}}))
         self.enable(True)
         self.original = script(self.work / "replay", "import sys\nprint('original', *sys.argv[1:])\n")
+        self.proc = self.work / "proc"
+        self.process("1", "steam", "steam")
+        self.socket = self.work / "shaderd.sock"
+        self.scskiller = self.work / "scskiller"
+        self.daemon = None
 
     def enable(self, value):
         self.overrides.write_text(json.dumps({"games": {APPID: {"precompileShaders": value}}}))
 
+    def process(self, pid, comm, cmdline):
+        directory = self.proc / pid
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "comm").write_text(comm + "\n")
+        (directory / "cmdline").write_bytes(cmdline.replace(" ", chr(0)).encode() + b"\0")
+
+    def runner(self, target):
+        return script(self.work / ("run-" + target.name), RUNNER.format(
+            lib=str(LIB), script=str(target),
+            defaults=str(self.defaults), overrides=str(self.overrides)))
+
     def command(self, target, args):
-        runner = RUNNER.format(lib=str(LIB), script=str(target),
-                               defaults=str(self.defaults), overrides=str(self.overrides))
-        return [sys.executable, "-c", runner, *args]
+        return [str(self.runner(target)), *args]
 
     def environment(self, **extra):
         return {**os.environ, "HOME": str(self.home), "ARMADA_LIB": str(LIB),
                 "ARMADA_SHADER_MIN_FREE": "0", "ARMADA_POWER_SUPPLY": str(self.work / "power"),
-                **extra}
+                "ARMADA_SHADERD_SOCKET": str(self.socket), "ARMADA_PROC": str(self.proc),
+                "ARMADA_SCSKILLER": str(self.scskiller), **extra}
 
     def stamp(self):
         return self.home / ".local/share/armada/shader-step" / APPID
 
-    def run_dir(self):
-        return self.stamp().parent / "run"
+    def attempt(self):
+        return self.stamp().with_name(APPID + ".attempt")
+
+    def cache(self, appid=APPID):
+        return self.steam / "steamapps/shadercache" / appid
+
+    def fake(self, body):
+        """SCSKiller as a script. The daemon runs whatever is there when it compiles."""
+        return script(self.scskiller, "import os, signal, sys, time\n" + body)
+
+    def start_daemon(self, **extra):
+        """Starts armada-shaderd; a running one is stopped first."""
+        self.stop_daemon()
+        try:
+            self.socket.unlink()
+        except FileNotFoundError:
+            pass
+        self.daemon = subprocess.Popen(
+            [str(self.runner(DAEMON))], env=self.environment(**extra),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_daemon)
+        self.assertTrue(wait_for(self.socket.exists, 10), "the daemon did not start")
+        time.sleep(0.1)
+
+    def stop_daemon(self):
+        if self.daemon is not None and self.daemon.poll() is None:
+            self.daemon.send_signal(signal.SIGTERM)
+            try:
+                self.daemon.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.daemon.kill()
+                self.daemon.communicate()
+        self.daemon = None
+
+    def ensure_daemon(self):
+        if self.daemon is None or self.daemon.poll() is not None:
+            self.start_daemon()
+
+    def ask(self, **message):
+        sys.path.insert(0, str(LIB))
+        try:
+            import armada_shaderd_protocol as protocol
+            return protocol.request(message, str(self.socket))
+        finally:
+            sys.path.remove(str(LIB))
+
+    def launch_command(self):
+        runner = script(self.work / "launch", LAUNCH)
+        environment = self.environment(STEAM_COMPAT_SHADER_PATH="/games/shadercache/" + APPID)
+        for key in ("MESA_SHADER_CACHE_DIR", "STEAM_ROOT"):
+            environment.pop(key, None)
+        return [str(self.runner(runner)), APPID], environment
 
     def modules(self):
         sys.path.insert(0, str(LIB))
@@ -80,34 +167,29 @@ class Fixture(unittest.TestCase):
 
 @unittest.skipUnless(hasattr(os, "memfd_create"), "needs Linux")
 class WrapperTest(Fixture):
-    def compiler(self, body):
-        return script(self.work / "scskiller", "import os, signal, sys, time\n" + body)
-
-    def start(self, scskiller, **extra):
+    def start(self, daemon=True, **extra):
+        if daemon:
+            self.ensure_daemon()
         shmem = os.memfd_create("block", 0)
         self.addCleanup(os.close, shmem)
         os.ftruncate(shmem, 4096)
         os.pwrite(shmem, struct.pack("<I", 0x19BCDE1D), 0)
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.addCleanup(ours.close)
-        args = [f"{self.steam}/steamapps/shadercache/{APPID}/fozpipelinesv6/a.foz",
+        args = [f"{self.cache()}/fozpipelinesv6/a.foz",
                 "--shmem-fd", str(shmem), "--control-fd", str(theirs.fileno())]
-        runner = script(self.work / "compile-runner", RUNNER.format(
-            lib=str(LIB), script=str(COMPILER),
-            defaults=str(self.defaults), overrides=str(self.overrides)))
         environment = self.environment(
-            ARMADA_SCSKILLER=str(scskiller),
             FOSSILIZE_REPLAY_WRAPPER=str(WRAPPER),
             FOSSILIZE_REPLAY_WRAPPER_ORIGINAL_APP=str(self.original),
-            **{"ARMADA_FOSSILIZE_COMPILER": str(runner), **extra})
+            **{"ARMADA_FOSSILIZE_COMPILER": str(self.runner(COMPILER)), **extra})
         process = subprocess.Popen(
             ["/bin/sh", str(WRAPPER), *args], env=environment, pass_fds=(shmem, theirs.fileno()),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         theirs.close()
         return process, shmem, ours, args
 
-    def run_wrapper(self, scskiller, **extra):
-        process, shmem, _, args = self.start(scskiller, **extra)
+    def run_wrapper(self, **extra):
+        process, shmem, _, args = self.start(**extra)
         output, errors = process.communicate(timeout=30)
         return process.returncode, output, errors, shmem, args
 
@@ -120,36 +202,40 @@ class WrapperTest(Fixture):
 
     def test_toggle_off_runs_steams_replayer(self):
         self.enable(False)
-        code, output, errors, shmem, args = self.run_wrapper(self.compiler("sys.exit(9)"))
+        self.fake("sys.exit(9)")
+        code, output, errors, shmem, args = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
         self.assertFalse(self.stamp().exists())
 
     def test_cannot_compile_runs_steams_replayer(self):
-        code, output, errors, shmem, args = self.run_wrapper(
-            self.compiler("print('steam-step cannot: no data'); sys.exit(3)"))
+        self.fake("print('steam-step cannot: no data'); sys.exit(3)")
+        code, output, errors, shmem, args = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
         self.assertTrue(self.stamp().exists())
 
     def test_failure_before_compiling_runs_steams_replayer(self):
-        code, output, errors, shmem, args = self.run_wrapper(self.compiler("sys.exit(134)"))
+        self.fake("sys.exit(134)")
+        code, output, errors, shmem, args = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
         self.assertFalse(self.stamp().exists())
 
     def test_low_space_runs_steams_replayer(self):
-        code, output, errors, shmem, args = self.run_wrapper(
-            self.compiler("sys.exit(9)"), ARMADA_SHADER_MIN_FREE=str(1 << 62))
+        self.fake("sys.exit(9)")
+        self.start_daemon(ARMADA_SHADER_MIN_FREE=str(1 << 62))
+        code, output, errors, shmem, args = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
 
     def test_compile_drives_the_progress_block(self):
-        code, output, errors, shmem, _ = self.run_wrapper(self.compiler(
+        self.fake(
             "assert sys.argv[1:] == ['steam-step', 'steam:%s']\n"
             "assert not any(k.startswith(('LD_', 'FOSSILIZE_')) for k in os.environ)\n"
             "print('steam-step compile', flush=True)\n"
-            "print('steam-step progress 40 80', flush=True)\n" % APPID))
+            "print('steam-step progress 40 80', flush=True)\n" % APPID)
+        code, output, errors, shmem, _ = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assertEqual(output, "")
         self.assertEqual([self.word(shmem, offset) for offset in (12, 84, 108, 112, 116)],
@@ -157,15 +243,15 @@ class WrapperTest(Fixture):
         self.assertTrue(self.stamp().exists())
 
     def test_current_completes_without_replaying(self):
-        code, output, errors, shmem, _ = self.run_wrapper(
-            self.compiler("print('steam-step current'); sys.exit(2)"))
+        self.fake("print('steam-step current'); sys.exit(2)")
+        code, output, errors, shmem, _ = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assertEqual(output, "")
         self.assertEqual(self.word(shmem, 112), 1)
 
     def test_failure_while_compiling_never_blocks_the_launch(self):
-        code, output, errors, shmem, _ = self.run_wrapper(self.compiler(
-            "print('steam-step compile', flush=True); time.sleep(0.5); sys.exit(1)"))
+        self.fake("print('steam-step compile', flush=True); time.sleep(0.5); sys.exit(1)")
+        code, output, errors, shmem, _ = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assertEqual(output, "")
         self.assertEqual(self.word(shmem, 112), 1)
@@ -173,92 +259,60 @@ class WrapperTest(Fixture):
 
     def test_closing_the_control_socket_stops_the_compile(self):
         marker = self.work / "stopped"
-        process, shmem, ours, _ = self.start(self.compiler(
+        self.fake(
             "def stop(*_):\n"
             f"    open({str(marker)!r}, 'w').close(); sys.exit(1)\n"
             "signal.signal(signal.SIGTERM, stop)\n"
             "print('steam-step compile', flush=True)\n"
             "print('steam-step progress 1 10', flush=True)\n"
-            "time.sleep(60)\n"))
-        deadline = time.monotonic() + 15
-        while self.word(shmem, 116) != 10 and time.monotonic() < deadline:
-            time.sleep(0.05)
+            "time.sleep(60)\n")
+        process, shmem, ours, _ = self.start()
+        self.assertTrue(wait_for(lambda: self.word(shmem, 116) == 10, 15))
         ours.send(b"RUNNING_TARGET 4")
         ours.close()
         process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0)
-        self.assertTrue(marker.exists())
+        self.assertTrue(wait_for(marker.exists, 10))
         self.assertEqual(self.word(shmem, 112), 0)
         self.assertFalse(self.stamp().exists())
 
     def test_a_crashing_compiler_runs_steams_replayer(self):
         crash = script(self.work / "crash", "import sys\nsys.exit(1)\n")
-        code, output, errors, shmem, args = self.run_wrapper(
-            self.compiler("sys.exit(9)"), ARMADA_FOSSILIZE_COMPILER=str(crash))
+        code, output, errors, shmem, args = self.run_wrapper(ARMADA_FOSSILIZE_COMPILER=str(crash))
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
 
     def test_a_missing_compiler_runs_steams_replayer(self):
         code, output, errors, shmem, args = self.run_wrapper(
-            self.compiler("sys.exit(9)"), ARMADA_FOSSILIZE_COMPILER=str(self.work / "absent"))
+            ARMADA_FOSSILIZE_COMPILER=str(self.work / "absent"))
         self.assertEqual(code, 0, errors)
         self.assert_original(output, shmem, args)
 
+    def test_no_daemon_runs_steams_replayer(self):
+        process, shmem, _, args = self.start(daemon=False)
+        output, errors = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0, errors)
+        self.assert_original(output, shmem, args)
+
     def test_running_out_of_space_mid_compile_does_not_replay(self):
-        code, output, errors, shmem, _ = self.run_wrapper(
-            self.compiler("print('steam-step compile', flush=True); time.sleep(60)"),
-            ARMADA_SHADER_ABORT_FREE=str(1 << 62))
+        self.fake("print('steam-step compile', flush=True); time.sleep(60)")
+        self.start_daemon(ARMADA_SHADER_ABORT_FREE=str(1 << 62))
+        code, output, errors, shmem, _ = self.run_wrapper()
         self.assertEqual(code, 0, errors)
         self.assertEqual(output, "")
         self.assertEqual(self.word(shmem, 112), 0)
         self.assertFalse(self.stamp().exists())
 
 
-LAUNCH = """
-import os, sys
-import armada_game_tweaks, armada_shader_launch
-armada_shader_launch.precompile(
-    armada_game_tweaks.merged_settings(armada_game_tweaks.load(), sys.argv[1]),
-    sys.argv[1], os.environ, os.environ["HOME"])
-print("launched", os.environ.get("MESA_SHADER_CACHE_DIR", ""))
-"""
-
-
-LAUNCH_MASK = """
-import os, sys
-import armada_game_tweaks, armada_shader_launch
-os.sched_setaffinity(0, {0})
-armada_shader_launch.precompile(
-    armada_game_tweaks.merged_settings(armada_game_tweaks.load(), sys.argv[1]),
-    sys.argv[1], os.environ, os.environ["HOME"])
-print("mask", *sorted(os.sched_getaffinity(0)))
-"""
-
-
 @unittest.skipUnless(sys.platform == "linux", "needs Linux")
 class LaunchTest(Fixture):
-    def command_line(self, scskiller, source=LAUNCH):
-        runner = RUNNER.format(lib=str(LIB), script=str(script(self.work / "launch", source)),
-                               defaults=str(self.defaults), overrides=str(self.overrides))
-        environment = self.environment(
-            ARMADA_SCSKILLER=str(scskiller),
-            STEAM_COMPAT_SHADER_PATH="/games/shadercache/" + APPID)
-        for key in ("MESA_SHADER_CACHE_DIR", "STEAM_ROOT"):
-            environment.pop(key, None)
-        return [sys.executable, "-c", runner, APPID], environment
-
     def launch(self, body):
-        scskiller = script(self.work / "scskiller", "import os, signal, sys, time\n" + body)
-        command, environment = self.command_line(scskiller)
+        self.fake(body)
+        self.ensure_daemon()
+        command, environment = self.launch_command()
         result = subprocess.run(command, env=environment, capture_output=True, text=True,
-                                timeout=30, check=True)
+                                timeout=60, check=True)
         return result.stdout.split()
-
-    def attempt(self):
-        return self.stamp().with_name(APPID + ".attempt")
-
-    def cache(self):
-        return str(self.steam / "steamapps/shadercache" / APPID)
 
     def test_compiles_without_pre_caching_into_the_games_cache(self):
         marker = self.work / "ran"
@@ -268,8 +322,8 @@ class LaunchTest(Fixture):
             "assert not any(k.startswith('STEAM_COMPAT_') for k in os.environ)\n"
             "open(%r, 'a').write('x')\n"
             "print('steam-step compile', flush=True); time.sleep(0.5)\n"
-            % (self.cache(), str(marker)))
-        self.assertEqual(output, ["launched", self.cache()])
+            % (str(self.cache()), str(marker)))
+        self.assertEqual(output, ["launched", str(self.cache())])
         self.assertTrue(self.stamp().exists())
         self.assertFalse(self.attempt().exists())
         self.launch("open(%r, 'a').write('x')\n" % str(marker))
@@ -279,6 +333,12 @@ class LaunchTest(Fixture):
         self.enable(False)
         self.assertEqual(self.launch("sys.exit(9)"), ["launched"])
         self.assertFalse(self.stamp().exists())
+
+    def test_no_daemon_launches_without_a_compile(self):
+        command, environment = self.launch_command()
+        result = subprocess.run(command, env=environment, capture_output=True, text=True,
+                                timeout=30, check=True)
+        self.assertEqual(result.stdout.split(), ["launched", str(self.cache())])
 
     def test_a_failing_compile_is_retried_a_few_times_then_left_alone(self):
         marker = self.work / "ran"
@@ -292,16 +352,15 @@ class LaunchTest(Fixture):
 
     def test_a_compile_the_machine_did_not_survive_is_skipped_once(self):
         marker = self.work / "ran"
-        dying = ("open(%r, 'a').write('x')\n"
-                 "print('steam-step compile', flush=True); time.sleep(0.3)\n"
-                 "os.kill(os.getppid(), 9)\n" % str(marker))
-        scskiller = script(self.work / "scskiller", "import os, sys, time\n" + dying)
-        command, environment = self.command_line(scskiller)
-        subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
+        body = ("open(%r, 'a').write('x')\n"
+                "print('steam-step compile', flush=True); time.sleep(0.3)\n" % str(marker))
+        self.launch(body + "os.kill(os.getppid(), 9)\ntime.sleep(5)\n")
         self.assertEqual(marker.read_text(), "x")
-        self.launch(dying.replace("os.kill(os.getppid(), 9)", ""))
+        self.assertTrue(self.attempt().exists())
+        self.start_daemon()
+        self.launch(body)
         self.assertEqual(marker.read_text(), "x")
-        self.launch(dying.replace("os.kill(os.getppid(), 9)", ""))
+        self.launch(body)
         self.assertEqual(marker.read_text(), "xx")
 
     def test_a_cache_that_is_gone_is_compiled_again(self):
@@ -315,116 +374,90 @@ class LaunchTest(Fixture):
         self.launch(compiling)
         self.assertEqual(marker.read_text(), "x")
         self.assertEqual(self.stamp().read_text().split()[1], "compiled")
-        import shutil
-        shutil.rmtree(self.steam / "steamapps/shadercache" / APPID / "mesa_shader_cache_sf")
+        shutil.rmtree(self.cache() / "mesa_shader_cache_sf")
         self.launch(compiling)
         self.assertEqual(marker.read_text(), "xx")
 
     def test_a_hung_compile_is_stopped_and_counted_as_a_failure(self):
-        scskiller = script(self.work / "scskiller", (
-            "import time\nprint('steam-step compile', flush=True)\ntime.sleep(60)\n"))
-        command, environment = self.command_line(scskiller)
-        environment["ARMADA_SHADER_STALL"] = "1"
-        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
-        self.assertIn("launched", result.stdout)
+        self.start_daemon(ARMADA_SHADER_STALL="1")
+        self.assertIn("launched", self.launch(
+            "print('steam-step compile', flush=True)\ntime.sleep(60)\n"))
         self.assertFalse(self.stamp().exists())
         self.assertTrue(self.stamp().with_name(APPID + ".failures").exists())
 
-    @unittest.skipUnless(hasattr(os, "sched_getaffinity") and len(os.sched_getaffinity(0)) > 1,
-                         "needs two CPUs")
-    def test_the_games_cpu_mask_is_restored_after_the_compile(self):
-        scskiller = script(self.work / "scskiller", (
-            "import time\nprint('steam-step compile', flush=True)\ntime.sleep(0.5)\n"))
-        command, environment = self.command_line(scskiller, LAUNCH_MASK)
-        result = subprocess.run(command, env=environment, capture_output=True, text=True,
-                                timeout=30, check=True)
-        self.assertEqual(result.stdout.split(), ["mask", "0"])
-
-    def test_stopping_the_launch_stops_the_compile(self):
-        started, stopped = self.work / "started", self.work / "stopped"
-        scskiller = script(self.work / "scskiller", (
-            "import signal, sys, time\n"
+    def test_running_out_of_space_stops_the_compile_and_launches(self):
+        stopped = self.work / "stopped"
+        self.start_daemon(ARMADA_SHADER_ABORT_FREE=str(1 << 62))
+        output = self.launch(
             "def stop(*_):\n"
             f"    open({str(stopped)!r}, 'w').close(); sys.exit(1)\n"
             "signal.signal(signal.SIGTERM, stop)\n"
             "print('steam-step compile', flush=True)\n"
-            f"open({str(started)!r}, 'w').close()\n"
-            "time.sleep(60)\n"))
-        command, environment = self.command_line(scskiller)
-        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True)
-        deadline = time.monotonic() + 15
-        while not (started.exists() and self.attempt().exists()) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        process.terminate()
-        output, _ = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 0)
-        self.assertNotIn("launched", output)
-        self.assertTrue(stopped.exists())
+            "time.sleep(60)\n")
+        self.assertIn("launched", output)
+        self.assertTrue(wait_for(stopped.exists, 10))
         self.assertFalse(self.stamp().exists())
         self.assertFalse(self.attempt().exists())
 
-
-    def test_progress_is_published_and_skipping_launches_without_the_compile(self):
-        started = self.work / "started"
-        scskiller = script(self.work / "scskiller", (
-            "import sys, time\n"
+    def start_slow_launch(self):
+        stopped = self.work / "stopped"
+        self.fake(
+            "def stop(*_):\n"
+            f"    open({str(stopped)!r}, 'w').close(); sys.exit(1)\n"
+            "signal.signal(signal.SIGTERM, stop)\n"
             "print('steam-step compile', flush=True)\n"
             "print('steam-step progress 3 10', flush=True)\n"
-            f"open({str(started)!r}, 'w').close()\n"
-            "time.sleep(60)\n"))
-        command, environment = self.command_line(scskiller)
+            "time.sleep(60)\n")
+        self.ensure_daemon()
+        command, environment = self.launch_command()
         process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
-        status = self.run_dir() / (APPID + ".status")
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if started.exists() and status.exists() and json.loads(status.read_text())["total"] == 10:
-                break
-            time.sleep(0.05)
-        found = json.loads(status.read_text())
-        self.assertEqual((found["state"], found["done"], found["total"]), ("compiling", 3, 10))
-        os.kill(found["pid"], signal.SIGUSR1)
+        self.addCleanup(process.kill)
+
+        def progressing():
+            compiling = (self.ask(op="status") or {}).get("compiling")
+            return bool(compiling) and compiling["total"] == 10
+        self.assertTrue(wait_for(progressing, 20))
+        return process, stopped
+
+    def test_progress_is_published_and_skipping_launches_without_the_compile(self):
+        process, stopped = self.start_slow_launch()
+        found = self.ask(op="status")["compiling"]
+        self.assertEqual((found["appid"], found["done"], found["total"]), (APPID, 3, 10))
+        self.assertEqual(self.ask(op="skip", appid=APPID), {"ok": True})
         output, _ = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0)
         self.assertIn("launched", output)
-        self.assertFalse(status.exists())
-        self.assertFalse(self.stamp().exists())
-        self.assertFalse(self.attempt().exists())
-
-
-    def test_running_out_of_space_stops_the_compile_and_launches(self):
-        started, stopped = self.work / "started", self.work / "stopped"
-        scskiller = script(self.work / "scskiller", (
-            "import signal, sys, time\n"
-            "def stop(*_):\n"
-            f"    open({str(stopped)!r}, 'w').close(); sys.exit(1)\n"
-            "signal.signal(signal.SIGTERM, stop)\n"
-            "print('steam-step compile', flush=True)\n"
-            f"open({str(started)!r}, 'w').close()\n"
-            "time.sleep(60)\n"))
-        command, environment = self.command_line(scskiller)
-        environment["ARMADA_SHADER_ABORT_FREE"] = str(1 << 62)
-        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("launched", result.stdout)
-        self.assertTrue(stopped.exists())
+        self.assertTrue(wait_for(stopped.exists, 10))
+        self.assertTrue(wait_for(lambda: self.ask(op="status")["compiling"] is None, 10))
         self.assertFalse(self.stamp().exists())
         self.assertFalse(self.attempt().exists())
 
     def test_force_quit_ends_the_launch(self):
-        state, _, _ = self.modules()
-        state.write_status(str(self.home), APPID, "checking")
-        live, received = state._live, []
-        state._live = lambda *_: True
-        self.addCleanup(setattr, state, "_live", live)
-        previous = signal.signal(signal.SIGTERM, lambda *_: received.append(True))
-        self.addCleanup(signal.signal, signal.SIGTERM, previous)
-        self.assertTrue(state.request_stop(str(self.home), APPID))
-        self.assertEqual(received, [True])
-        self.assertFalse(state.request_stop(str(self.home), "1"))
-        state._live = lambda *_: False
-        self.assertFalse(state.request_stop(str(self.home), APPID))
+        process, stopped = self.start_slow_launch()
+        self.assertEqual(self.ask(op="stop", appid=APPID), {"ok": True})
+        output, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0)
+        self.assertNotIn("launched", output)
+        self.assertTrue(wait_for(stopped.exists, 10))
+        self.assertFalse(self.stamp().exists())
+        self.assertFalse(self.attempt().exists())
+
+    def test_stopping_the_launch_stops_the_compile(self):
+        process, stopped = self.start_slow_launch()
+        process.terminate()
+        output, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0)
+        self.assertNotIn("launched", output)
+        self.assertTrue(wait_for(stopped.exists, 10))
+        self.assertFalse(self.stamp().exists())
+        self.assertFalse(self.attempt().exists())
+
+    def test_only_a_compiling_launch_can_be_skipped_or_stopped(self):
+        self.ensure_daemon()
+        self.assertEqual(self.ask(op="skip", appid=APPID), {"ok": False})
+        self.assertEqual(self.ask(op="stop", appid=APPID), {"ok": False})
+        self.assertEqual(self.ask(op="nonsense"), {"error": "unknown op"})
 
     def test_tools_are_not_games(self):
         _, library, _ = self.modules()
@@ -436,72 +469,64 @@ class LaunchTest(Fixture):
         self.assertEqual(library.installed([self.steam]), ["5", APPID])
 
 
-BACKGROUND = ROOT / "system_files/usr/libexec/armada/armada-shader-background"
-
-
 @unittest.skipUnless(sys.platform == "linux", "needs Linux")
-class BackgroundTest(Fixture):
+class IdleTest(Fixture):
     def setUp(self):
         super().setUp()
-        self.defaults.write_text(json.dumps({"global": {"precompileShaders": False, "backgroundShaders": True}}))
-        self.proc = self.work / "proc"
-        self.process("1", "steam", "steam")
+        self.defaults.write_text(json.dumps(
+            {"global": {"precompileShaders": False, "backgroundShaders": True}}))
 
-    def process(self, pid, comm, cmdline):
-        directory = self.proc / pid
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "comm").write_text(comm + "\n")
-        (directory / "cmdline").write_bytes(cmdline.replace(" ", "\0").encode() + b"\0")
+    def idle(self, body):
+        self.fake(body)
+        self.start_daemon(ARMADA_SHADER_IDLE="0")
 
-    def run_background(self, body, wait=True):
-        scskiller = script(self.work / "scskiller", "import os, signal, sys, time\n" + body)
-        runner = RUNNER.format(lib=str(LIB), script=str(BACKGROUND),
-                               defaults=str(self.defaults), overrides=str(self.overrides))
-        environment = self.environment(ARMADA_SCSKILLER=str(scskiller), ARMADA_PROC=str(self.proc))
-        process = subprocess.Popen([sys.executable, "-c", runner, "--once"], env=environment,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if not wait:
-            return process
-        _, errors = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 0, errors)
-        return errors
+    def quiet(self, seconds=2.5):
+        time.sleep(seconds)
 
     def test_compiles_a_stale_game_when_no_game_runs(self):
         marker = self.work / "ran"
-        self.run_background(
+        self.idle(
             "assert os.environ['MESA_SHADER_CACHE_DIR'].endswith('/shadercache/%s')\n"
             "open(%r, 'a').write('x')\n"
             "print('steam-step compile', flush=True)\n" % (APPID, str(marker)))
+        self.assertTrue(wait_for(self.stamp().exists, 20))
         self.assertEqual(marker.read_text(), "x")
-        self.assertTrue(self.stamp().exists())
-        self.assertFalse((self.run_dir() / (APPID + ".background")).exists())
-        self.run_background("open(%r, 'a').write('x')\n" % str(marker))
+        self.quiet(1)
         self.assertEqual(marker.read_text(), "x")
 
     def test_does_nothing_while_a_game_runs(self):
         self.process("7", "reaper", "/steam/reaper SteamLaunch AppId=1 --")
-        self.run_background("sys.exit(9)")
+        self.idle("sys.exit(9)")
+        self.quiet()
         self.assertFalse(self.stamp().exists())
-        self.assertFalse((self.run_dir() / (APPID + ".log")).exists())
 
     def test_does_nothing_while_the_game_launch_compiles(self):
         self.process("8", "python3", "/usr/bin/python3 /usr/libexec/armada/armada-game-launch %command%")
-        self.run_background("sys.exit(9)")
+        self.idle("sys.exit(9)")
+        self.quiet()
         self.assertFalse(self.stamp().exists())
 
     def test_does_nothing_when_turned_off(self):
-        self.defaults.write_text(json.dumps({"global": {"precompileShaders": False, "backgroundShaders": False}}))
-        self.run_background("sys.exit(9)")
+        self.defaults.write_text(json.dumps(
+            {"global": {"precompileShaders": False, "backgroundShaders": False}}))
+        self.idle("sys.exit(9)")
+        self.quiet()
         self.assertFalse(self.stamp().exists())
 
     def test_leaves_games_without_the_precompile_toggle_alone(self):
         self.enable(False)
-        self.run_background("sys.exit(9)")
+        self.idle("sys.exit(9)")
+        self.quiet()
         self.assertFalse(self.stamp().exists())
 
-    def test_a_failed_compile_is_not_stamped(self):
-        self.run_background("print('steam-step compile', flush=True); sys.exit(1)")
+    def test_a_failed_compile_is_not_stamped_or_retried(self):
+        marker = self.work / "ran"
+        self.idle("open(%r, 'a').write('x')\nprint('steam-step compile', flush=True); sys.exit(1)"
+                  % str(marker))
+        self.assertTrue(wait_for(marker.exists, 20))
+        self.quiet()
         self.assertFalse(self.stamp().exists())
+        self.assertEqual(marker.read_text(), "x")
 
     def battery(self, status, capacity):
         supply = self.work / "power/BAT0"
@@ -512,41 +537,37 @@ class BackgroundTest(Fixture):
 
     def test_waits_for_charge_on_a_low_battery(self):
         self.battery("Discharging", 20)
-        self.run_background("sys.exit(9)")
+        self.idle("print('steam-step current'); sys.exit(2)")
+        self.quiet()
         self.assertFalse(self.stamp().exists())
-        self.battery("Charging", 20)
-        self.run_background("print('steam-step current'); sys.exit(2)")
-        self.assertTrue(self.stamp().exists())
 
-    def test_gives_way_when_a_launch_asks(self):
-        started, stopped = self.work / "started", self.work / "stopped"
-        process = self.run_background(
-            "def stop(*_):\n"
-            f"    open({str(stopped)!r}, 'w').close(); sys.exit(1)\n"
-            "signal.signal(signal.SIGTERM, stop)\n"
+    def test_compiles_on_a_low_battery_that_is_charging(self):
+        self.battery("Charging", 20)
+        self.idle("print('steam-step current'); sys.exit(2)")
+        self.assertTrue(wait_for(self.stamp().exists, 20))
+
+    def test_gives_way_to_a_launch_of_the_same_game(self):
+        marker, started = self.work / "ran", self.work / "started"
+        self.idle(
+            "open(%r, 'a').write('x')\n"
             "print('steam-step compile', flush=True)\n"
-            f"open({str(started)!r}, 'w').close()\n"
-            "time.sleep(60)\n", wait=False)
-        marker = self.run_dir() / (APPID + ".background")
-        deadline = time.monotonic() + 15
-        while not (started.exists() and marker.exists()) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        process.send_signal(signal.SIGUSR2)
-        _, errors = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 0, errors)
-        self.assertTrue(stopped.exists())
-        self.assertFalse(self.stamp().exists())
-        self.assertFalse(marker.exists())
+            "if len(open(%r).read()) == 1:\n"
+            f"    open({str(started)!r}, 'w').close(); time.sleep(60)\n" % (str(marker), str(marker)))
+        self.assertTrue(wait_for(started.exists, 20))
+        self.assertEqual(self.ask(op="status")["idle"], APPID)
+        command, environment = self.launch_command()
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
+        self.assertIn("launched", result.stdout)
+        self.assertEqual(marker.read_text(), "xx")
+        self.assertTrue(self.stamp().exists())
 
 
 @unittest.skipUnless(sys.platform == "linux", "needs Linux")
 class EraseTest(Fixture):
     def setUp(self):
         super().setUp()
-        self.proc = self.work / "proc"
-        self.proc.mkdir()
         for appid in (APPID, "99"):
-            base = self.steam / "steamapps/shadercache" / appid
+            base = self.cache(appid)
             (base / "mesa_shader_cache_sf").mkdir(parents=True)
             (base / "mesa_shader_cache_sf/entry").write_bytes(b"x" * 1000)
             (base / "DXVK_state_cache").mkdir()
@@ -559,49 +580,51 @@ class EraseTest(Fixture):
         self.stamp().parent.mkdir(parents=True, exist_ok=True)
         self.stamp().write_text("old")
         self.stamp().with_name("99").write_text("old")
-
-    def erase(self, *args):
-        code = ("import sys, armada_shader_cache as c; print(c.erase(sys.argv[1], *sys.argv[2:]))")
-        result = subprocess.run([sys.executable, "-c", code, str(self.home), *args],
-                                env=self.environment(PYTHONPATH=str(LIB), ARMADA_PROC=str(self.proc)),
-                                capture_output=True, text=True, check=True)
-        return result.stdout.strip()
-
-    def cache(self, appid):
-        return self.steam / "steamapps/shadercache" / appid
+        self.start_daemon()
 
     def test_erases_one_game_and_keeps_steams_data(self):
-        self.assertEqual(self.erase(APPID), "1012")
-        self.assertFalse((self.cache(APPID) / "mesa_shader_cache_sf").exists())
-        self.assertFalse((self.cache(APPID) / "DXVK_state_cache").exists())
-        self.assertTrue((self.cache(APPID) / "fozpipelinesv6/steam_pipeline_cache.foz").exists())
+        self.assertEqual(self.ask(op="erase", appid=APPID), {"ok": True, "reason": None, "freed": 1012})
+        self.assertFalse((self.cache() / "mesa_shader_cache_sf").exists())
+        self.assertFalse((self.cache() / "DXVK_state_cache").exists())
+        self.assertTrue((self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz").exists())
         self.assertFalse(self.stamp().exists())
         self.assertFalse((self.home / ".local/share/SCSKiller/games" / f"steam_{APPID}").exists())
         self.assertTrue((self.cache("99") / "mesa_shader_cache_sf").exists())
         self.assertTrue(self.stamp().with_name("99").exists())
 
     def test_erases_every_game(self):
-        self.assertEqual(self.erase(), "2024")
+        self.assertEqual(self.ask(op="erase")["freed"], 2024)
         for appid in (APPID, "99"):
             self.assertFalse((self.cache(appid) / "mesa_shader_cache_sf").exists())
             self.assertTrue((self.cache(appid) / "fozpipelinesv6").exists())
         self.assertFalse(self.stamp().with_name("99").exists())
 
     def test_refuses_while_a_game_runs(self):
-        directory = self.proc / "7"
-        directory.mkdir()
-        (directory / "comm").write_text("reaper" + chr(10))
-        (directory / "cmdline").write_bytes("/s/reaper SteamLaunch AppId=1 ".replace(" ", chr(0)).encode())
-        self.assertEqual(self.erase(APPID), "None")
-        self.assertTrue((self.cache(APPID) / "mesa_shader_cache_sf").exists())
+        self.process("7", "reaper", "/s/reaper SteamLaunch AppId=1")
+        self.assertEqual(self.ask(op="erase", appid=APPID),
+                         {"ok": False, "reason": "running", "freed": 0})
+        self.assertTrue((self.cache() / "mesa_shader_cache_sf").exists())
+
+    def test_refuses_while_the_game_compiles(self):
+        marker = self.work / "started"
+        self.fake("print('steam-step compile', flush=True)\n"
+                  f"open({str(marker)!r}, 'w').close()\ntime.sleep(60)\n")
+        command, environment = self.launch_command()
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        self.assertTrue(wait_for(marker.exists, 20))
+        self.assertEqual(self.ask(op="erase", appid=APPID)["reason"], "compiling")
+        self.assertTrue((self.cache() / "mesa_shader_cache_sf").exists())
 
 
 class RequeueTest(Fixture):
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.proc / "1")
+
     def requeue(self):
         config = self.steam / "config/config.vdf"
-        subprocess.run(
-            self.command(REQUEUE, [str(self.steam)]),
-            env=self.environment(ARMADA_PROC=str(self.work / "proc")), check=True)
+        subprocess.run(self.command(REQUEUE, [str(self.steam)]), env=self.environment(), check=True)
         return config.read_text()
 
     def configure(self, queue="1;", disabled="0"):
@@ -633,8 +656,8 @@ class RequeueTest(Fixture):
         for path, content in ((download, "pipelines"), (prefix, "proton-11"),
                               (manifest, '\t"buildid"\t\t"8"\n')):
             state.write_stamp(
-                self.home, APPID, policy.signature(
-                    settings, APPID, [self.steam], str(self.home)), state.CANNOT)
+                self.home, APPID, policy.signature(settings, APPID, [self.steam], str(self.home)),
+                state.CANNOT)
             self.configure()
             self.assertIn('"ProcessingQueue"\t\t"1;"', self.requeue(), path)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -642,7 +665,7 @@ class RequeueTest(Fixture):
             self.assertIn(f'"{APPID};1;"', self.requeue(), path)
 
     def archive(self):
-        return self.steam / "steamapps/shadercache" / APPID / "fozpipelinesv6/steam_pipeline_cache.foz"
+        return self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz"
 
     def test_gives_a_game_without_pipeline_data_an_empty_archive(self):
         self.configure()
@@ -662,8 +685,8 @@ class RequeueTest(Fixture):
 
     def test_never_edits_while_steam_runs(self):
         self.configure()
-        (self.work / "proc/4").mkdir(parents=True)
-        (self.work / "proc/4/comm").write_text("steam\n")
+        (self.proc / "4").mkdir(parents=True)
+        (self.proc / "4/comm").write_text("steam\n")
         self.assertIn('"ProcessingQueue"\t\t"1;"', self.requeue())
 
 

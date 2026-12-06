@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+# The per-user shader compile service. Started on demand by armada-shaderd.socket.
+import os
+import signal
+import sys
+
+sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
+import armada_shaderd
+import armada_shaderd_protocol
+
+signal.signal(signal.SIGTERM, armada_shaderd.stop)
+signal.signal(signal.SIGINT, armada_shaderd.stop)
+armada_shaderd.run(os.path.expanduser("~"), armada_shaderd_protocol.socket_path())

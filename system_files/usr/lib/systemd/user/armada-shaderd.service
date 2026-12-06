@@ -1,0 +1,13 @@
+[Unit]
+Description=Compile game shaders
+Requires=armada-shaderd.socket
+After=armada-shaderd.socket
+PartOf=gamescope-session-plus@steam.service graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/armada/armada-shaderd
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

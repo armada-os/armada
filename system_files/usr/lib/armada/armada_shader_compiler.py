@@ -5,6 +5,7 @@ import collections
 import ctypes
 import os
 import pathlib
+import platform
 import signal
 import subprocess
 import threading
@@ -69,8 +70,26 @@ def die_with_parent():
     ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
+# ioprio_set(2) by architecture; the idle class is 3 shifted into the class bits
+IOPRIO_SET = {"aarch64": 30, "x86_64": 251}
+IOPRIO_IDLE = 3 << 13
+
+
+def _idle_priority():
+    """For a compile that must never get in the way: the idle CPU and IO classes, which
+    the compile's own processes inherit."""
+    die_with_parent()
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+        number = IOPRIO_SET.get(platform.machine())
+        if number:
+            ctypes.CDLL(None, use_errno=True).syscall(number, 1, 0, IOPRIO_IDLE)
+    except OSError:
+        pass
+
+
 class Compiler:
-    def __init__(self, appid, logfile, environment):
+    def __init__(self, appid, logfile, environment, idle=False):
         self.verdict = None
         self.counts = None
         self.last_output = time.monotonic()
@@ -78,7 +97,8 @@ class Compiler:
             [config.scskiller(), "steam-step", f"steam:{appid}"],
             env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace",
-            start_new_session=True, preexec_fn=die_with_parent)
+            start_new_session=True,
+            preexec_fn=_idle_priority if idle else die_with_parent)
         self.reader = threading.Thread(target=self._read, args=(logfile,), daemon=True)
         self.reader.start()
 
@@ -113,13 +133,13 @@ class Compiler:
         return True
 
 
-def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None):
+def run(appid, logfile, environment, paths, should_stop, on_start=None, on_progress=None, idle=False):
     """Compiles until it ends or something asks it to stop.
 
     should_stop() returns a reason to stop, or None. on_start() is called once the
     compiler has decided there is something to compile; on_progress(done, total)
     whenever the counts change."""
-    compiler = Compiler(appid, logfile, environment)
+    compiler = Compiler(appid, logfile, environment, idle)
     started, shown, checked = False, None, time.monotonic()
 
     def report():

@@ -15,13 +15,9 @@ import sys
 import time
 
 sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
-import armada_game_tweaks
+import armada_shader_client as client
 import armada_shader_compiler as compiler
-import armada_shader_config as config
 import armada_shader_log
-import armada_shader_policy as policy
-import armada_shader_state as state
-import armada_steam_library as library
 
 
 # Fossilize's SharedControlBlock (fossilize_external_replayer_control_block.hpp).
@@ -113,70 +109,43 @@ def precompile():
     """True once Steam's step is handled; False if its replayer should run instead."""
     args = sys.argv[1:]
     appid = appid_from(args)
-    if appid is None:
-        return False
-    settings = policy.enabled_settings(armada_game_tweaks.load(), appid)
-    if settings is None:
-        return False
-    if not os.access(config.scskiller(), os.X_OK):
-        log(f"app {appid}: SCSKiller is not installed")
-        return False
     shmem = fd_option(args, "--shmem-fd")
-    if shmem is None:
+    if appid is None or shmem is None:
         return False
     progress = Progress(shmem)
     control = Control(fd_option(args, "--control-fd"))
-    home = os.path.expanduser("~")
-    paths = (os.environ.get("MESA_SHADER_CACHE_DIR") or home, home)
-    full = compiler.full_path(paths)
-    if full:
-        log(f"app {appid}: not enough free space on {full}")
-        return False
-
-    lock = state.lock(home, appid)
-    if lock is None:
-        log(f"app {appid}: already compiling")
-        return False
-
-    libraries = library.libraries(library.steam_root(home))
-    inputs = policy.signature(settings, appid, libraries, home)
-    logfile_path = state.state_dir(home) / f"{appid}.log"
-
     stopping = []
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda *_: stopping.append(True))
-
     started = []
 
-    def start():
-        started.append(True)
-        log(f"app {appid}: compiling")
-        state.begin_attempt(home, appid, inputs)
-        progress.report(0, 1)
+    def on_event(event):
+        if event.get("event") == "started":
+            started.append(True)
+            progress.report(0, 1)
+        elif event.get("event") == "progress":
+            progress.report(event.get("done", 0), event.get("total", 1))
 
-    def skipped():
-        return "skipped" if stopping or control.closed(consume=bool(started)) else None
-
+    # Closing the connection is how Steam's Skip reaches the compile.
+    skipped = lambda: bool(stopping) or control.closed(consume=bool(started))  # noqa: E731
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(("LD_", "FOSSILIZE_"))}
-    with lock, open(logfile_path, "w", encoding="utf-8") as logfile:
-        result = compiler.run(appid, logfile, environment, paths, skipped,
-                              on_start=start, on_progress=progress.report)
-    outcome = compiler.record(home, appid, inputs, result, libraries)
-    if result.kind != "exit":
-        log(f"app {appid}: {result.reason}")
-        # a stop for lack of space must not be followed by Steam's replay filling the disk
-        return result.kind in ("requested", "space")
-    if result.code not in (compiler.COMPILED, compiler.CURRENT):
-        log(f"app {appid}: not compiled ({result.code}), see {logfile_path}")
-        if not result.started:
-            return False
-    else:
-        log(f"app {appid}: {'compiled' if result.code == compiler.COMPILED else 'already compiled'}")
-    if outcome == state.FAILED:
-        log(f"app {appid}: failed {config.MAX_FAILURES} times, not trying again until it changes")
-    progress.complete()
-    return True
+    done = client.compile(appid, "steam", environment, os.environ.get("MESA_SHADER_CACHE_DIR"),
+                          on_event=on_event, should_abort=skipped)
+    if done is None:
+        if skipped():
+            log(f"app {appid}: skipped")
+            return True
+        log(f"app {appid}: the shader service did not answer")
+        return False
+    outcome = done["outcome"]
+    log(f"app {appid}: {outcome}")
+    if outcome in ("compiled", "current") or (outcome in ("cannot", "failed") and done["started"]):
+        progress.complete()
+        return True
+    if outcome == "space":
+        return bool(done["started"])
+    return outcome in ("skipped", "stopped", "shutting down", "client gone")
 
 
 def main():
