@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 16:08:56 -0500
+Subject: [PATCH] Makefile.in: Ship FFmpeg with every native decoder
+
+Valve's Proton loads the Steam client's FFmpeg at runtime, which has no
+WMV, VC-1 or MPEG decoders and on ARM64 no working H.264, so such videos
+fall back to Steam's transcoded copy or the color bars placeholder.
+
+Build and ship FFmpeg with every native decoder, demuxer, parser,
+bitstream filter, filter and protocol, as Proton-CachyOS does. External
+libraries are not autodetected, so it needs only libc, libm and zlib and
+stays LGPL. List FFmpeg in dist.LICENSE.
+---
+ Makefile.in  | 21 +++++++++++++--------
+ dist.LICENSE |  8 ++++++++
+ 2 files changed, 21 insertions(+), 8 deletions(-)
+
+diff --git a/Makefile.in b/Makefile.in
+index 6ffa636..ecbf687 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -310,6 +310,19 @@ FFMPEG_CONFIGURE_ARGS := \
+ 	--disable-inline-asm \
+ 	--enable-demuxer=matroska \
+ 
++# No autodetected external libraries; only zlib from the runtime.
++FFMPEG_CONFIGURE_ARGS += \
++	--disable-autodetect \
++	--disable-avdevice \
++	--disable-network \
++	--enable-zlib \
++	--enable-decoders \
++	--enable-demuxers \
++	--enable-parsers \
++	--enable-bsfs \
++	--enable-filters \
++	--enable-protocols
++
+ FFMPEG_i386-unix_CONFIGURE_ARGS := \
+ 	--cross-prefix=i686-linux-gnu- \
+ 	--arch=x86 \
+@@ -330,14 +343,6 @@ $(eval $(call rules-configure,ffmpeg,i386,unix))
+ $(eval $(call rules-configure,ffmpeg,x86_64,unix))
+ $(eval $(call rules-configure,ffmpeg,aarch64,unix))
+ 
+-## Only use ffmpeg to build gst-libav; we don't ship it.
+-$(OBJ)/.ffmpeg-i386-dist:
+-	touch $@
+-$(OBJ)/.ffmpeg-x86_64-dist:
+-	touch $@
+-$(OBJ)/.ffmpeg-aarch64-dist:
+-	touch $@
+-
+ ##
+ ## gst-libav
+ ##
+diff --git a/dist.LICENSE b/dist.LICENSE
+index ad7aea9..3adb41e 100644
+--- a/dist.LICENSE
++++ b/dist.LICENSE
+@@ -89,6 +89,14 @@ Visit gstreamer at
+ 
+ ---- ---- ---- ----
+ 
++This software contains FFmpeg licensed under the LGPL 2.1 or later.
++
++Visit FFmpeg at
++
++    https://ffmpeg.org/
++
++---- ---- ---- ----
++
+ This software contains some Liberation Fonts licensed under the SIL Open Font License, available at LICENSE.OFL. These fonts are
+ 
+     Copyright (c) 2010 Google Corporation
+-- 
+2.56.0
+

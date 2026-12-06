@@ -1,0 +1,147 @@
+Subject: [PATCH] winevulkan: Make the loader functions hotpatchable on ARM64EC.
+
+vkGetInstanceProcAddr and vkGetDeviceProcAddr returned the address of
+ARM64EC code. Ubisoft Connect's overlay wrote an x86-64 jump over
+vkEnumeratePhysicalDevices and Immortals Fenyx Rising stopped on an
+illegal instruction at its next call. With a hybrid patchable thunk the
+address is x86-64 code, as for dinput's GetDeviceState.
+---
+--- a/dlls/winevulkan/loader.c
++++ b/dlls/winevulkan/loader.c
+@@ -32,7 +32,7 @@
+ static BOOL get_device_proc_addr_instance_procs = FALSE;
+ static struct vulkan_instance_extensions instance_extensions; /* supported client instance extensions */
+ 
+-VkResult WINAPI vkEnumerateInstanceLayerProperties(uint32_t *count, VkLayerProperties *properties)
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkEnumerateInstanceLayerProperties(uint32_t *count, VkLayerProperties *properties)
+ {
+     TRACE("%p, %p\n", count, properties);
+ 
+@@ -84,7 +84,7 @@
+     return object;
+ }
+ 
+-PFN_vkVoidFunction WINAPI vkGetInstanceProcAddr(VkInstance instance, const char *name)
++PFN_vkVoidFunction WINAPI DECLSPEC_CHPE_PATCHABLE vkGetInstanceProcAddr(VkInstance instance, const char *name)
+ {
+     void *func;
+ 
+@@ -132,7 +132,7 @@
+     return NULL;
+ }
+ 
+-PFN_vkVoidFunction WINAPI vkGetDeviceProcAddr(VkDevice device, const char *name)
++PFN_vkVoidFunction WINAPI DECLSPEC_CHPE_PATCHABLE vkGetDeviceProcAddr(VkDevice device, const char *name)
+ {
+     void *func;
+     TRACE("%p, %s\n", device, debugstr_a(name));
+@@ -373,7 +373,7 @@
+     return FALSE;
+ }
+ 
+-VkResult WINAPI vkCreateInstance(const VkInstanceCreateInfo *create_info,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkCreateInstance(const VkInstanceCreateInfo *create_info,
+         const VkAllocationCallbacks *allocator, VkInstance *ret)
+ {
+     struct vulkan_instance_extensions extensions = {0};
+@@ -435,7 +435,7 @@
+     return params.result;
+ }
+ 
+-void WINAPI vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *pAllocator)
++void WINAPI DECLSPEC_CHPE_PATCHABLE vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *pAllocator)
+ {
+     struct vkDestroyInstance_params params;
+ 
+@@ -470,7 +470,7 @@
+     }
+ }
+ 
+-VkResult WINAPI vkEnumerateInstanceExtensionProperties(const char *layer_name,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkEnumerateInstanceExtensionProperties(const char *layer_name,
+         uint32_t *count, VkExtensionProperties *properties)
+ {
+     uint32_t i, len, capacity = properties ? *count : UINT_MAX, host_count = 0;
+@@ -543,7 +543,7 @@
+     }
+ }
+ 
+-VkResult WINAPI vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical_device, const char *layer_name,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical_device, const char *layer_name,
+         uint32_t *count, VkExtensionProperties *properties)
+ {
+     uint32_t i, len, capacity = properties ? *count : UINT_MAX, host_count = 0;
+@@ -615,7 +615,7 @@
+     return res;
+ }
+ 
+-VkResult WINAPI vkEnumerateInstanceVersion(uint32_t *version)
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkEnumerateInstanceVersion(uint32_t *version)
+ {
+     struct vkEnumerateInstanceVersion_params params;
+ 
+@@ -632,7 +632,7 @@
+     return params.result;
+ }
+ 
+-VkResult WINAPI vkCreateDevice(VkPhysicalDevice physical_device, const VkDeviceCreateInfo *create_info,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkCreateDevice(VkPhysicalDevice physical_device, const VkDeviceCreateInfo *create_info,
+                                const VkAllocationCallbacks *allocator, VkDevice *ret)
+ {
+     struct vulkan_device_extensions extensions = {0};
+@@ -672,7 +672,7 @@
+     return params.result;
+ }
+ 
+-void WINAPI vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
++void WINAPI DECLSPEC_CHPE_PATCHABLE vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
+ {
+     struct vkDestroyDevice_params params;
+ 
+@@ -682,7 +682,7 @@
+     free(device);
+ }
+ 
+-VkResult WINAPI vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *create_info,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *create_info,
+                                     const VkAllocationCallbacks *allocator, VkCommandPool *ret)
+ {
+     struct vkCreateCommandPool_params params;
+@@ -703,7 +703,7 @@
+     return params.result;
+ }
+ 
+-void WINAPI vkDestroyCommandPool(VkDevice device, VkCommandPool handle, const VkAllocationCallbacks *allocator)
++void WINAPI DECLSPEC_CHPE_PATCHABLE vkDestroyCommandPool(VkDevice device, VkCommandPool handle, const VkAllocationCallbacks *allocator)
+ {
+     struct vk_command_pool *cmd_pool = command_pool_from_handle(handle);
+     struct vkDestroyCommandPool_params params;
+@@ -728,7 +728,7 @@
+     free(cmd_pool);
+ }
+ 
+-VkResult WINAPI vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *allocate_info,
++VkResult WINAPI DECLSPEC_CHPE_PATCHABLE vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *allocate_info,
+                                          VkCommandBuffer *buffers)
+ {
+     struct vk_command_pool *pool = command_pool_from_handle(allocate_info->commandPool);
+@@ -758,7 +758,7 @@
+     return params.result;
+ }
+ 
+-void WINAPI vkFreeCommandBuffers(VkDevice device, VkCommandPool cmd_pool, uint32_t count,
++void WINAPI DECLSPEC_CHPE_PATCHABLE vkFreeCommandBuffers(VkDevice device, VkCommandPool cmd_pool, uint32_t count,
+                                  const VkCommandBuffer *buffers)
+ {
+     struct vkFreeCommandBuffers_params params;
+--- a/dlls/winevulkan/make_vulkan
++++ b/dlls/winevulkan/make_vulkan
+@@ -890,7 +890,7 @@
+         return thunk
+ 
+     def loader_thunk(self, prefix=None):
+-        thunk = self.prototype(call_conv="WINAPI", prefix=prefix)
++        thunk = self.prototype(call_conv="WINAPI DECLSPEC_CHPE_PATCHABLE", prefix=prefix)
+         thunk += "\n{\n"
+         thunk += self.loader_body()
+         thunk += "}\n\n"
