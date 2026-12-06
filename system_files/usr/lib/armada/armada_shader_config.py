@@ -25,12 +25,6 @@ def stall_seconds():
     return float(os.environ.get("ARMADA_SHADER_STALL", "600"))
 
 
-# Threads the compiler may use: half the cores for a launch, a quarter at idle.
-def compile_threads(idle):
-    cores = os.cpu_count() or 4
-    return max(1, int(os.environ.get("ARMADA_SHADER_THREADS", cores // (4 if idle else 2))))
-
-
 # A game that just closed is still saving and suspending.
 def idle_seconds():
     return float(os.environ.get("ARMADA_SHADER_IDLE", "60"))

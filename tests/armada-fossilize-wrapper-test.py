@@ -242,12 +242,11 @@ class WrapperTest(Fixture):
                          [100, 100, 1, 1, 100])
         self.assertTrue(self.stamp().exists())
 
-    def test_planning_steps_move_the_progress_and_the_threads_are_limited(self):
+    def test_planning_steps_move_the_progress(self):
         self.fake(
             "print('steam-step compile', flush=True)\n"
             "print('steam-step stage Indexing', flush=True)\n"
             "print('steam-step stage Materializing', flush=True)\n"
-            "print(os.environ['SCSKILLER_THREADS'], file=sys.stderr, flush=True)\n"
             "print('steam-step stage Warming', flush=True)\n"
             "print('steam-step progress 0 80', flush=True)\n"
             "time.sleep(60)\n")
@@ -256,8 +255,6 @@ class WrapperTest(Fixture):
         ours.send(b"RUNNING_TARGET 4")
         ours.close()
         process.communicate(timeout=30)
-        log = (self.home / ".local/share/armada/shader-step/run" / f"{APPID}.log").read_text()
-        self.assertIn(str(max(1, (os.cpu_count() or 4) // 2)), log)
 
     def test_current_completes_without_replaying(self):
         self.fake("print('steam-step current'); sys.exit(2)")
