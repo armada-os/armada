@@ -660,20 +660,14 @@ class RecordTest(Fixture):
         self.assertEqual(self.record({}, {"precompileShaders": False}), {})
         self.assertFalse((self.cache() / "fozpipelinesv6").exists())
 
-    def test_a_new_recording_makes_the_game_stale(self):
+    def test_a_new_recording_leaves_the_game_current(self):
         state, _, policy = self.modules()
         settings, libraries = {"precompileShaders": True}, [self.steam]
         before = policy.signature(settings, APPID, libraries, str(self.home))
         bucket = self.cache() / "fozpipelinesv6/steamapprun_pipeline_cache.eb3c3503f5dca012"
         bucket.mkdir(parents=True)
-        (bucket / "TOUCH").write_text("")
+        (bucket / "steamapprun_pipeline_cache.d6210e478515723b.1.foz").write_bytes(b"a")
         self.assertEqual(policy.signature(settings, APPID, libraries, str(self.home)), before)
-        recording = bucket / "steamapprun_pipeline_cache.d6210e478515723b.1.foz"
-        recording.write_bytes(b"a")
-        grown = policy.signature(settings, APPID, libraries, str(self.home))
-        self.assertNotEqual(grown, before)
-        recording.write_bytes(b"ab")
-        self.assertNotEqual(policy.signature(settings, APPID, libraries, str(self.home)), grown)
 
 
 class RequeueTest(Fixture):

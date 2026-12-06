@@ -7,7 +7,6 @@ import armada_steam_library as library
 # with Steam's engine filter the layer writes a bucket folder ".<hash>" next to the dump
 # path, the layout SCSKiller reads; without it the files land at the top level, unread
 DUMP_NAME = "steamapprun_pipeline_cache"
-RECORDED_GLOBS = (f"{DUMP_NAME}.*/*.foz",)
 LAYER_ENABLE = "ENABLE_VK_LAYER_VALVE_steam_fossilize_1"
 DUMP_PATH = "STEAM_FOSSILIZE_DUMP_PATH"
 FILTER_PATH = "FOSSILIZE_APPLICATION_INFO_FILTER_PATH"

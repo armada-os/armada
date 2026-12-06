@@ -5,7 +5,6 @@ import pathlib
 
 import armada_game_tweaks
 import armada_shader_config
-import armada_shader_record
 import armada_shader_state
 import armada_steam_library
 import armada_turnip
@@ -56,17 +55,14 @@ def _text(path):
 
 
 def _steam_inputs(libraries, appid):
-    """Valve's pipeline downloads, what this machine recorded, and the Proton that last
-    ran the prefix."""
+    """Valve's pipeline downloads and the Proton that last ran the prefix. Recordings are
+    left out: what they hold the game already built into its cache."""
     found = []
     for library in libraries:
         apps = library / "steamapps"
         archives = apps / "shadercache" / str(appid) / "fozpipelinesv6"
         for path in sorted(archives.rglob("steam_pipeline_cache.foz")):
             found.append([str(path), _identity(path)])
-        for pattern in armada_shader_record.RECORDED_GLOBS:
-            for path in sorted(archives.glob(pattern)):
-                found.append([str(path), _identity(path)])
         found.append(_text(apps / "compatdata" / str(appid) / "config_info"))
     return found
 
