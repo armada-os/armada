@@ -28,6 +28,7 @@ from armada_control.steam import (
     installed_games,
     shader_compile_progress,
     erase_shader_caches,
+    expect_shader_compile,
     shader_caches_size,
     skip_shader_compile,
     stop_shader_compile,
@@ -115,6 +116,9 @@ class Plugin:
 
     async def get_shader_caches_size(self, appid=None):
         return await asyncio.to_thread(shader_caches_size, None if appid is None else str(appid))
+
+    async def expect_shader_compile(self, appid):
+        return await asyncio.to_thread(expect_shader_compile, str(appid))
 
     async def stop_shader_compile(self, appid):
         return await asyncio.to_thread(stop_shader_compile, str(appid))

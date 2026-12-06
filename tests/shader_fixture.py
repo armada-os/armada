@@ -138,6 +138,12 @@ class Fixture(unittest.TestCase):
         if self.daemon is None or self.daemon.poll() is not None:
             self.start_daemon()
 
+    def protocol(self):
+        sys.path.insert(0, str(LIB))
+        self.addCleanup(sys.path.remove, str(LIB))
+        import armada_shaderd_protocol
+        return armada_shaderd_protocol
+
     def ask(self, **message):
         sys.path.insert(0, str(LIB))
         try:

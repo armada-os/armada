@@ -26,6 +26,7 @@ export const eraseShaderCaches = (appid?: string) =>
   call<[string | null], { freed: number; reason: "running" | "compiling" | null }>("erase_shader_caches", appid ?? null);
 export const getShaderCachesSize = (appid?: string) => call<[string | null], number | null>("get_shader_caches_size", appid ?? null);
 export const stopShaderCompile = (appid: string) => call<[string], boolean>("stop_shader_compile", appid);
+export const expectShaderCompile = (appid: string) => call<[string], boolean>("expect_shader_compile", appid);
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
 export const savePowerProfile = (id: string, profile: PowerProfile) => call<[string, PowerProfile], FullConfig>("save_power_profile", id, profile);
 export const saveTweaks = (data: Tweaks, baseline: Tweaks) =>

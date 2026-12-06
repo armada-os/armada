@@ -3,6 +3,8 @@
 Requests:  {"op": "compile", "appid": "123", "mode": "launch", "env": {...}, "cache": "/dir"}
            {"op": "status"} {"op": "skip", "appid": "123"} {"op": "stop", "appid": "123"}
            {"op": "watch"}  the status, again each time it changes, until the client hangs up
+           {"op": "expect", "appid": "123"}  waits, then {"compile": "compiling" or "none"}:
+                            whether the game's launch compiles
            {"op": "erase", "appid": "123" or absent for every game}
            {"op": "size", "appid": "123" or absent for every game}  the bytes erase would free
 Replies:   one object per request, except compile, which streams

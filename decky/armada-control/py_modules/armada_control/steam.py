@@ -143,6 +143,14 @@ def skip_shader_compile(appid):
     return bool((_shaderd({"op": "skip", "appid": str(appid)}) or {}).get("ok"))
 
 
+def expect_shader_compile(appid):
+    """True when the game's launch is about to compile; waits until that is known."""
+    reply = armada_shaderd_protocol.request(
+        {"op": "expect", "appid": str(appid)},
+        armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid), timeout=60)
+    return (reply or {}).get("compile") == "compiling"
+
+
 def stop_shader_compile(appid):
     return bool((_shaderd({"op": "stop", "appid": str(appid)}) or {}).get("ok"))
 

@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -193,6 +194,27 @@ class LaunchTest(Fixture):
         gone = lambda: not os.path.exists(f"/proc/{pid.read_text()}")  # noqa: E731
         self.assertTrue(wait_for(gone, 10))
         self.assertTrue(wait_for(lambda: self.ask(op="status")["compiling"] is None, 10))
+
+    def test_expect_answers_once_the_launch_compiles(self):
+        self.ensure_daemon()
+        protocol = self.protocol()
+        answer = []
+        asking = threading.Thread(target=lambda: answer.append(
+            protocol.request({"op": "expect", "appid": APPID}, str(self.socket), timeout=30)))
+        asking.start()
+        self.start_slow_launch()
+        asking.join(30)
+        self.assertEqual(answer, [{"compile": "compiling"}])
+
+    def test_expect_answers_none_when_the_launch_will_not_compile(self):
+        self.ensure_daemon()
+        self.enable(False)
+        self.assertEqual(self.ask(op="expect", appid=APPID), {"compile": "none"})
+        self.enable(True)
+        self.launch("print('steam-step current', flush=True); sys.exit(2)")
+        started = time.monotonic()
+        self.assertEqual(self.ask(op="expect", appid=APPID), {"compile": "none"})
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_only_a_compiling_launch_can_be_skipped_or_stopped(self):
         self.ensure_daemon()

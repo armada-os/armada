@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./helpers/loadModule.ts";
 
-function setup(options: { store?: boolean } = {}) {
+function setup(options: { store?: boolean; expect?: (appid: string) => Promise<boolean>; onPage?: boolean } = {}) {
   const calls: string[] = [];
   const skipped: string[] = [];
   const timers: (() => void)[] = [];
@@ -22,9 +22,11 @@ function setup(options: { store?: boolean } = {}) {
     store: () => (options.store === false ? undefined : store),
     apps: () => apps,
     showGame: (appid: string) => calls.push(`game ${appid}`),
-    showRunning: () => calls.push("running"),
+    showRunning: (toGame: boolean) => { if (toGame) calls.push("running"); },
     skip: (appid: string) => skipped.push(appid),
     unavailable: (appid: string) => calls.push(`unavailable ${appid}`),
+    expect: options.expect,
+    onGamePage: () => options.onPage === true,
     later: (run: () => void) => { timers.push(run); return () => { if (timers.includes(run)) timers.splice(timers.indexOf(run), 1); }; },
   });
   const details = () => { let value: any; apps.GetGameActionDetails(2000000001, (v: any) => { value = v; }); return value; };
@@ -138,4 +140,108 @@ test("the panel follows the backend's progress events and stops listening on unl
   assert.deepEqual(added, ["10"]);
   unregister();
   assert.equal(listeners.size, 0);
+});
+
+test("a launch Steam ends keeps its Starting screen and turns into the compile in place", async () => {
+  let answer: (coming: boolean) => void = () => {};
+  const { panel, calls, details } = setup({ expect: () => new Promise((resolve) => { answer = resolve; }) });
+  assert.equal(panel.hold("10"), true);
+  assert.deepEqual(calls, ["add 10 2000000001"]);
+  assert.equal(details().strTaskName, "WaitingGameWindow");
+  panel.update(null);
+  assert.equal(panel.active(), true);
+  panel.update({ appid: "10", done: 1, total: 4 });
+  assert.deepEqual(calls, ["add 10 2000000001"]);
+  assert.deepEqual([details().strTaskName, details().strNumDone], ["ProcessingShaderCache", "1"]);
+  answer(true);
+  await Promise.resolve();
+  assert.equal(panel.active(), true);
+});
+
+test("a held launch that will not compile is let go without leaving the page", async () => {
+  const { panel, calls, apps, nativeDetails } = setup({ expect: async () => false });
+  assert.equal(panel.hold("10"), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["add 10 2000000001", "remove 10"]);
+  assert.equal(apps.GetGameActionDetails, nativeDetails);
+  assert.equal(panel.hold("11"), true);
+});
+
+test("nothing is held without a way to ask, or while a compile shows", () => {
+  assert.equal(setup().panel.hold("10"), false);
+  const { panel } = setup({ expect: () => new Promise(() => {}) });
+  panel.update({ appid: "10", done: 0, total: 1 });
+  assert.equal(panel.hold("11"), false);
+});
+
+test("the game's page is not opened again when it is already open", () => {
+  const { panel, calls } = setup({ onPage: true });
+  panel.update({ appid: "10", done: 0, total: 1 });
+  assert.deepEqual(calls, ["add 10 2000000001"]);
+});
+
+test("Steam's end of its launch is held only when asked, and put back on unload", () => {
+  const removed: string[] = [];
+  class Store { RemoveActiveLaunch(id: string) { removed.push(id); } }
+  const store: any = new Store();
+  const exports = loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: () => undefined },
+    "@decky/api": { toaster: { toast: () => {} } },
+    "../i18n": { t: (key: string) => key },
+    "../backend": {},
+  }, {});
+  const launches = exports.interceptLaunchEnd(store, (id: string) => id === "10");
+  store.RemoveActiveLaunch("10");
+  store.RemoveActiveLaunch("11");
+  launches.remove("10");
+  assert.deepEqual(removed, ["11", "10"]);
+  launches.restore();
+  assert.equal(Object.prototype.hasOwnProperty.call(store, "RemoveActiveLaunch"), false);
+});
+
+test("Steam's move to the running game waits for the launch screen to go", () => {
+  const exports = loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: () => undefined },
+    "@decky/api": { toaster: { toast: () => {} } },
+    "../i18n": { t: (key: string) => key },
+    "../backend": {},
+  }, {});
+  const moves: unknown[] = [];
+  class Ui { NavigateToRunningApp(resume?: boolean) { moves.push(resume); } }
+  const ui: any = new Ui();
+  let held = true;
+  const running = exports.holdRunningApp(ui, () => held);
+  ui.NavigateToRunningApp();
+  ui.NavigateToRunningApp(true);
+  assert.deepEqual(moves, [true]);
+  held = false;
+  running.leave(false);
+  running.leave(false);
+  assert.deepEqual(moves, [true, false]);
+  running.leave(true);
+  ui.NavigateToRunningApp();
+  assert.deepEqual(moves, [true, false, false, undefined]);
+  running.restore();
+  assert.equal(Object.prototype.hasOwnProperty.call(ui, "NavigateToRunningApp"), false);
+});
+
+test("only the game page's sound is dropped, and only while quiet", () => {
+  const exports = loadModule("lib/shaderCompilePanel.ts", {
+    "@decky/ui": { findModuleExport: () => undefined },
+    "@decky/api": { toaster: { toast: () => {} } },
+    "../i18n": { t: (key: string) => key },
+    "../backend": {},
+  }, {});
+  const played: number[] = [];
+  const native = (sound: number) => { played.push(sound); };
+  const audio: any = { PlayNavSound: native };
+  let quiet = true;
+  const restore = exports.quietNavSound(audio, 7, () => quiet);
+  audio.PlayNavSound(7);
+  audio.PlayNavSound(0);
+  quiet = false;
+  audio.PlayNavSound(7);
+  assert.deepEqual(played, [0, 7]);
+  restore();
+  assert.equal(audio.PlayNavSound, native);
 });

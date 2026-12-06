@@ -24,6 +24,8 @@ import armada_steam_library as library
 log = armada_shader_log.logger("armada-shaderd")
 TICK_SECONDS = 5
 WATCH_SECONDS = 0.5
+# how long after Steam's launch step the launch's compile request may take to arrive
+EXPECT_SECONDS = 5
 SD_LISTEN_FDS_START = 3
 
 
@@ -212,6 +214,38 @@ class Daemon:
             "idle": idle.appid if idle else None,
         }
 
+    def expect(self, appid):
+        """Whether the game's launch is about to compile: "compiling" once it does, "none" when
+        it will not. Steam ends its own launch step before the launch asks for a compile."""
+        none = {"compile": "none"}
+        tweaks = armada_game_tweaks.load()
+        settings = policy.enabled_settings(tweaks, appid)
+        libraries = library.libraries(library.steam_root(self.home))
+        if (settings is None or not os.access(config.scskiller(), os.X_OK)
+                or not library.is_installed(libraries, appid)):
+            return none
+        full, launch = policy.inputs(tweaks, settings, appid, libraries, self.home)
+        if policy.is_current(self.home, appid, full, policy.game_cache(self.home, appid), launch):
+            return none
+        start = time.monotonic()
+        seen = False
+        while not self.stopping:
+            with self.mutex:
+                job = self.jobs.get(appid)
+            waited = time.monotonic() - start
+            if job is not None and job.mode == "launch":
+                if job.state == "compiling":
+                    return {"compile": "compiling"}
+                seen = True
+            elif job is not None and job.mode == "idle":
+                pass  # the launch waits for it to give way
+            elif seen or waited > EXPECT_SECONDS:
+                return none
+            if waited > EXPECT_SECONDS + config.stop_seconds():
+                return none
+            time.sleep(0.1)
+        return none
+
     def ask(self, appid, request):
         with self.mutex:
             job = self.jobs.get(str(appid))
@@ -266,6 +300,9 @@ class Daemon:
                 channel.send(self.status())
             elif op == "watch":
                 self.watch(channel)
+            elif op == "expect":
+                appid = str(message.get("appid", ""))
+                channel.send(self.expect(appid) if appid.isdigit() else {"compile": "none"})
             elif op in ("skip", "stop"):
                 channel.send(self.ask(message.get("appid"), "skipped" if op == "skip" else "stopped"))
             elif op == "size":
