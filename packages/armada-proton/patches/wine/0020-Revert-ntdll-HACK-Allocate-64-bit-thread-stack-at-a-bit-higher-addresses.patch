@@ -1,11 +1,14 @@
 Subject: [PATCH] Revert "ntdll: HACK: Allocate 64 bit thread stack at a bit higher addresses."
 
-This reverts Valve's wine commit afecae015a1835953502309b3800ec9e23e04e2f.
+This reverts Valve's wine commit
+afecae015a1835953502309b3800ec9e23e04e2f.
 
-With it, Immortals Fenyx Rising stops at start and Ubisoft's crash reporter
-runs; without it, the game reaches its title screen. The cause is not known.
-One visible difference: with the main thread stack moved up, the code Ubisoft
-Connect's launcher writes into the game lands at 0x50000 instead of 0x150000.
+With the main thread stack moved up, memory above it is mapped, so the
+store Ubisoft Connect's overlay loader makes above StackBase stops
+faulting and the overlay loads into Immortals Fenyx Rising. That is
+fixed in winevulkan and ntdll by the next two patches; this revert keeps
+the stack where upstream Wine puts it, the configuration they were
+tested with.
 ---
 diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
 index 65a175b88..9eb5c3a7e 100644
