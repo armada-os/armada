@@ -1,4 +1,6 @@
+import { toaster } from "@decky/api";
 import { findModuleExport } from "@decky/ui";
+import { t } from "../i18n";
 import { getShaderCompileProgress, skipShaderCompile, stopShaderCompile } from "../backend";
 
 export type ShaderCompileProgress = { appid: string; done: number; total: number } | null;
@@ -14,6 +16,8 @@ type PanelDeps = {
   showGame: (appid: string) => void;
   showRunning: () => void;
   skip: (appid: string) => void;
+  // Steam's own screen cannot be shown, so say that a compile is running.
+  unavailable?: (appid: string) => void;
 };
 
 // Steam draws its launch screen for the app that has an active launch, reading the
@@ -27,6 +31,7 @@ export function createShaderCompilePanel(deps: PanelDeps) {
   let shown: string | undefined;
   let progress = { done: 0, total: 0 };
   let restore: (() => void) | undefined;
+  let warned: string | undefined;
 
   const hide = () => {
     if (!shown) return;
@@ -41,10 +46,13 @@ export function createShaderCompilePanel(deps: PanelDeps) {
   const show = (appid: string) => {
     const store = deps.store();
     const apps = deps.apps();
-    if (!store || !apps) return;
-    const details = apps.GetGameActionDetails;
-    const proceed = apps.ContinueGameAction;
-    if (typeof details !== "function" || typeof proceed !== "function") return;
+    const details = apps?.GetGameActionDetails;
+    const proceed = apps?.ContinueGameAction;
+    if (!store || typeof details !== "function" || typeof proceed !== "function") {
+      if (warned !== appid) deps.unavailable?.(appid);
+      warned = appid;
+      return;
+    }
     apps.GetGameActionDetails = (action: number, callback: (value: unknown) => void) =>
       action !== ACTION_ID ? details.call(apps, action, callback) : callback({
         nGameActionID: ACTION_ID, gameid: appid, strActionName: "LaunchApp",
@@ -95,6 +103,7 @@ export function registerShaderCompilePanel(): () => void {
     showGame: (appid) => window.SteamClient?.URL?.ExecuteSteamURL?.(`steam://nav/games/details/${appid}`),
     showRunning: () => (window as any).SteamUIStore?.NavigateToRunningApp?.(false),
     skip: (appid) => { skipShaderCompile(appid).catch(() => {}); },
+    unavailable: () => toaster.toast({ title: t("compatibility.shaderCompileTitle"), body: t("compatibility.shaderCompileBody") }),
   });
   let busy = false;
   let stopped = false;

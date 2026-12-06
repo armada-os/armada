@@ -12,6 +12,8 @@ function setup(options: { store?: boolean } = {}) {
   const apps: any = { GetGameActionDetails: nativeDetails, ContinueGameAction: nativeContinue };
   const exports = loadModule("lib/shaderCompilePanel.ts", {
     "@decky/ui": { findModuleExport: () => undefined },
+    "@decky/api": { toaster: { toast: () => {} } },
+    "../i18n": { t: (key: string) => key },
     "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
       stopShaderCompile: async () => true },
   }, {});
@@ -21,6 +23,7 @@ function setup(options: { store?: boolean } = {}) {
     showGame: (appid: string) => calls.push(`game ${appid}`),
     showRunning: () => calls.push("running"),
     skip: (appid: string) => skipped.push(appid),
+    unavailable: (appid: string) => calls.push(`unavailable ${appid}`),
   });
   const details = () => { let value: any; apps.GetGameActionDetails(2000000001, (v: any) => { value = v; }); return value; };
   return { panel, calls, skipped, apps, details, nativeDetails, nativeContinue };
@@ -66,7 +69,8 @@ test("when the compile ends Steam's functions come back and the running game is 
 test("nothing changes when Steam's launch store cannot be found", () => {
   const { panel, calls, apps, nativeDetails } = setup({ store: false });
   panel.update({ appid: "10", done: 1, total: 2 });
-  assert.deepEqual(calls, []);
+  panel.update({ appid: "10", done: 2, total: 2 });
+  assert.deepEqual(calls, ["unavailable 10"]);
   assert.equal(apps.GetGameActionDetails, nativeDetails);
   assert.equal(panel.active(), false);
 });
@@ -74,6 +78,8 @@ test("nothing changes when Steam's launch store cannot be found", () => {
 test("Force quit tells the launch to end before Steam terminates the app", () => {
   const { exports } = { exports: loadModule("lib/shaderCompilePanel.ts", {
     "@decky/ui": { findModuleExport: () => undefined },
+    "@decky/api": { toaster: { toast: () => {} } },
+    "../i18n": { t: (key: string) => key },
     "../backend": { getShaderCompileProgress: async () => null, skipShaderCompile: async () => true,
       stopShaderCompile: async () => true },
   }, {}) };

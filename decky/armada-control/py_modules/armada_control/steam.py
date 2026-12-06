@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
-import armada_shader_step
+import armada_shader_cache
+import armada_shader_state
 
 USER_HOME = Path("/var/home/armada")
 STEAM_ROOT = USER_HOME / ".local/share/Steam"
@@ -93,21 +94,21 @@ def compat_mapped_appids(tool_name):
 
 
 def shader_compile_progress():
-    found = armada_shader_step.compiling(USER_HOME)
+    found = armada_shader_state.compiling(USER_HOME)
     return {"appid": found[0], "done": found[1], "total": found[2]} if found else None
 
 
 def skip_shader_compile(appid):
-    return armada_shader_step.request_skip(USER_HOME, appid)
+    return armada_shader_state.request_skip(USER_HOME, appid)
 
 
 def erase_shader_caches(appid=None):
     """Bytes freed, or None while a game runs."""
-    return armada_shader_step.erase_caches(USER_HOME, appid)
+    return armada_shader_cache.erase(USER_HOME, appid)
 
 
 def stop_shader_compile(appid):
-    return armada_shader_step.request_stop(USER_HOME, appid)
+    return armada_shader_state.request_stop(USER_HOME, appid)
 
 
 def installed_games():

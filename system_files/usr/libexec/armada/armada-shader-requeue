@@ -10,23 +10,13 @@ import sys
 
 sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
 import armada_game_tweaks
-import armada_shader_step
+import armada_shader_compiler
+import armada_shader_policy
 
 
-PROC = pathlib.Path(os.environ.get("ARMADA_PROC", "/proc"))
 QUEUE = re.compile(rb'("ProcessingQueue"[ \t]+")([^"\n]*)"')
 DISABLED = re.compile(rb'"DisableShaderCache"[ \t]+"1"')
 EMPTY_ARCHIVE = b"\x81FOSSILIZEDB\x00\x00\x00\x06"
-
-
-def steam_running():
-    for entry in PROC.glob("[0-9]*/comm"):
-        try:
-            if entry.read_bytes().strip() == b"steam":
-                return True
-        except OSError:
-            pass
-    return False
 
 
 def seed_archive(steam_root, libraries, appid):
@@ -40,16 +30,11 @@ def seed_archive(steam_root, libraries, appid):
 
 
 def stale_apps(steam_root, home):
-    tweaks = armada_game_tweaks.load()
-    libraries = armada_shader_step.libraries(steam_root)
     stale = []
-    for appid in armada_shader_step.installed(libraries):
-        settings = armada_shader_step.enabled_settings(tweaks, appid)
-        if settings is None or not appid.isdigit():
-            continue
+    for appid, settings, libraries in armada_shader_policy.games(armada_game_tweaks.load(), home):
         seed_archive(steam_root, libraries, appid)
-        wanted = armada_shader_step.signature(settings, appid, libraries, home)
-        if armada_shader_step.read_stamp(home, appid) != wanted:
+        inputs = armada_shader_policy.signature(settings, appid, libraries, home)
+        if not armada_shader_policy.is_current(home, appid, inputs, libraries):
             stale.append(appid)
     return stale
 
@@ -76,7 +61,7 @@ def main():
     home = os.path.expanduser("~")
     steam_root = pathlib.Path(
         sys.argv[1] if len(sys.argv) > 1 else os.path.join(home, ".local/share/Steam"))
-    if steam_running():
+    if armada_shader_compiler.processes()[0]:
         return
     config = steam_root / "config/config.vdf"
     # With Shader Pre-Caching off Steam has no step; the game launch compiles instead.

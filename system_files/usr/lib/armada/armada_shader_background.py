@@ -1,52 +1,48 @@
 """Compiles shaders at idle for the games that precompile them, so launches wait less."""
 import os
-import pathlib
 import signal
-import sys
-import syslog
 import time
 
 import armada_game_tweaks
-import armada_shader_launch
-import armada_shader_step
+import armada_shader_compiler as compiler
+import armada_shader_config as config
+import armada_shader_log
+import armada_shader_policy as policy
+import armada_shader_state as state
+import armada_steam_library as library
 
-
-SETTING = "backgroundShaders"
-# A game that just closed is still saving and suspending.
-IDLE_SECONDS = float(os.environ.get("ARMADA_SHADER_IDLE", "60"))
+log = armada_shader_log.logger("armada-shader-background")
 SCAN_SECONDS = 600
 WATCH_SECONDS = 1
 
 
-def log(message):
-    syslog.syslog(f"armada-shader-background: {message}")
-    try:
-        print(f"armada-shader-background: {message}", file=sys.stderr, flush=True)
-    except OSError:
-        pass
-
-
 def enabled(tweaks):
-    return (tweaks.get("global") or {}).get(SETTING) is True
+    return (tweaks.get("global") or {}).get(config.BACKGROUND_SETTING) is True
 
 
-def stale_games(tweaks, home, failed):
-    libraries = armada_shader_step.libraries(armada_shader_step.steam_root(home))
-    found = []
-    for appid in armada_shader_step.installed(libraries):
-        settings = armada_shader_step.enabled_settings(tweaks, appid)
-        if settings is None or not appid.isdigit():
+def low_battery():
+    """True while running on a battery that is not charging and is below the limit."""
+    try:
+        supplies = list(config.power_supply().iterdir())
+    except OSError:
+        return False
+    for supply in supplies:
+        try:
+            if (supply / "type").read_text().strip() != "Battery":
+                continue
+            status = (supply / "status").read_text().strip()
+            capacity = int((supply / "capacity").read_text())
+        except (OSError, ValueError):
             continue
-        signature = armada_shader_step.signature(settings, appid, libraries, home)
-        if armada_shader_step.read_stamp(home, appid) != signature and failed.get(appid) != signature:
-            found.append((appid, signature))
-    return found
+        if status == "Discharging" and capacity < config.low_battery_percent():
+            return True
+    return False
 
 
 class Background:
     def __init__(self, home):
         self.home = home
-        self.failed = {}
+        self.skip = {}
         self.queue = []
         self.next_scan = 0
         self.idle_since = None
@@ -57,61 +53,65 @@ class Background:
 
     def blocked(self):
         """Why nothing should compile now, or None."""
-        if not os.access(armada_shader_step.SCSKILLER, os.X_OK):
+        if not os.access(config.scskiller(), os.X_OK):
             return "SCSKiller is not installed"
         if not enabled(armada_game_tweaks.load()):
             return "turned off"
-        steam, game = armada_shader_step.processes()
+        steam, game = compiler.processes()
         if not steam:
             return "Steam is not running"
         if game:
             return "a game is running"
+        if low_battery():
+            return "the battery is low"
         return None
 
-    def compile(self, appid, signature):
-        root = armada_shader_step.steam_root(self.home)
-        cache = root / "steamapps/shadercache" / appid
-        full = armada_shader_step.full_path((cache, self.home))
+    def stale(self):
+        return list(policy.stale(armada_game_tweaks.load(), self.home, self.skip))
+
+    def compile(self, appid, inputs):
+        libraries = library.libraries(library.steam_root(self.home))
+        cache = library.steam_root(self.home) / "steamapps/shadercache" / appid
+        full = compiler.full_path((cache, self.home))
         if full:
             log(f"app {appid}: not enough free space on {full}")
             return
-        lock = armada_shader_step.lock(self.home, appid)
+        lock = state.lock(self.home, appid)
         if lock is None:
             return
-        environment = armada_shader_launch.compile_environment(os.environ)
+        environment = compiler.compile_environment(os.environ)
         environment.update(MESA_SHADER_CACHE_DIR=str(cache), MESA_DISK_CACHE_SINGLE_FILE="1")
         cache.mkdir(parents=True, exist_ok=True)
-        marker = armada_shader_step.background_path(self.home, appid)
+        self.leave = False
         with lock:
-            marker.write_text(str(os.getpid()), encoding="ascii")
+            marker = state.mark_background(self.home, appid)
             try:
-                self._run(appid, signature, environment, (cache, self.home))
+                self._run(appid, inputs, environment, (cache, self.home), libraries)
             finally:
                 marker.unlink(missing_ok=True)
 
-    def _run(self, appid, signature, environment, paths):
-        state = armada_shader_step.state_dir(self.home)
-        with open(state / f"{appid}.log", "w", encoding="utf-8") as logfile:
-            compiler = armada_shader_step.Compiler(appid, logfile, environment)
-            log(f"app {appid}: compiling at idle")
-            while (code := compiler.exited()) is None:
-                time.sleep(WATCH_SECONDS)
-                reason = ("shutting down" if self.exit else "a launch needs the game" if self.leave
-                          else self.blocked())
-                if reason is None and armada_shader_step.full_path(
-                        paths, armada_shader_step.ABORT_FREE_BYTES):
-                    reason = "out of space"
-                if reason:
-                    log(f"app {appid}: stopped, {reason}")
-                    compiler.stop()
-                    self.leave = False
-                    return
-        if code in (armada_shader_step.COMPILED, armada_shader_step.CURRENT,
-                    armada_shader_step.CANNOT):
-            armada_shader_step.write_stamp(self.home, appid, signature)
-        else:
-            self.failed[appid] = signature
-            log(f"app {appid}: not compiled ({code}), see {state / f'{appid}.log'}")
+    def _run(self, appid, inputs, environment, paths, libraries):
+        log(f"app {appid}: compiling at idle")
+        logfile_path = state.state_dir(self.home) / f"{appid}.log"
+        with open(logfile_path, "w", encoding="utf-8") as logfile:
+            result = compiler.run(appid, logfile, environment, paths, self._reason)
+        if result.kind != "exit":
+            log(f"app {appid}: stopped, {result.reason}")
+        outcome = compiler.record(self.home, appid, inputs, result, libraries)
+        if result.kind == "exit" and result.code not in (compiler.COMPILED, compiler.CURRENT,
+                                                         compiler.CANNOT):
+            self.skip[appid] = inputs
+            log(f"app {appid}: not compiled ({result.code}), see {logfile_path}")
+        if outcome == state.FAILED:
+            log(f"app {appid}: failed {config.MAX_FAILURES} times, not trying again until it changes")
+
+    def _reason(self):
+        time.sleep(WATCH_SECONDS)
+        if self.exit:
+            return "shutting down"
+        if self.leave:
+            return "a launch needs the game"
+        return self.blocked()
 
     def step(self, now):
         """Does one unit of work and returns the seconds to wait before the next."""
@@ -120,10 +120,10 @@ class Background:
             return 5
         if self.idle_since is None:
             self.idle_since = now
-        if now - self.idle_since < IDLE_SECONDS:
+        if now - self.idle_since < config.idle_seconds():
             return 2
         if not self.queue and now >= self.next_scan:
-            self.queue = stale_games(armada_game_tweaks.load(), self.home, self.failed)
+            self.queue = self.stale()
             self.next_scan = now + SCAN_SECONDS
         if not self.queue:
             return 10
@@ -136,6 +136,7 @@ class Background:
 
 def main(argv):
     """With --once, compiles what is stale now and exits instead of waiting for idle."""
+    import syslog
     syslog.openlog("armada-shader-background")
     home = os.path.expanduser("~")
     background = Background(home)
@@ -143,10 +144,10 @@ def main(argv):
         if reason := background.blocked():
             log(f"nothing to do: {reason}")
             return 0
-        for appid, signature in stale_games(armada_game_tweaks.load(), home, background.failed):
+        for appid, inputs in background.stale():
             if background.exit or background.leave:
                 break
-            background.compile(appid, signature)
+            background.compile(appid, inputs)
         return 0
     while not background.exit:
         try:

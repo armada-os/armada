@@ -1,127 +1,111 @@
 """Compiles at game launch what Steam's shader step did not: pre-caching off, a step
-Steam never ran, or a driver changed since."""
+Steam never ran, or inputs changed since."""
 import os
 import signal
-import sys
-import syslog
 import time
 
 import armada_perf
-import armada_shader_step
+import armada_shader_compiler as compiler
+import armada_shader_config as config
+import armada_shader_log
+import armada_shader_policy as policy
+import armada_shader_state as state
+import armada_steam_library as library
 
-
-# Steam gives its own shader step none of these.
-GAME_ONLY_PREFIXES = ("LD_", "FOSSILIZE_", "STEAM_COMPAT_", "ENABLE_VK_LAYER_VALVE_",
-                      "DXVK_", "VKD3D_", "PROTON_", "WINE")
-GAME_ONLY = ("SteamAppId", "SteamGameId", "SteamOverlayGameId", "FEX_APP_CONFIG")
-
-
-def log(message):
-    syslog.syslog(f"armada-game-launch: {message}")
-    try:
-        print(f"armada-game-launch: {message}", file=sys.stderr, flush=True)
-    except OSError:
-        pass
+log = armada_shader_log.logger("armada-game-launch")
+STOPPED, SKIPPED = "launch stopped", "skipped"
 
 
 def set_cache_dir(appid, env, home):
     """With Shader Pre-Caching off Steam gives the game no Mesa cache of its own."""
     if env.get("MESA_SHADER_CACHE_DIR") or not env.get("STEAM_COMPAT_SHADER_PATH"):
         return
-    cache = armada_shader_step.steam_root(home) / "steamapps/shadercache" / appid
+    cache = library.steam_root(home) / "steamapps/shadercache" / appid
     cache.mkdir(parents=True, exist_ok=True)
     env["MESA_SHADER_CACHE_DIR"] = str(cache)
     env["MESA_DISK_CACHE_SINGLE_FILE"] = "1"
 
 
-def compile_environment(env):
-    return {key: value for key, value in env.items()
-            if key not in GAME_ONLY and not key.startswith(GAME_ONLY_PREFIXES)}
-
-
 def precompile(settings, appid, env, home):
     """Never blocks a launch on a failure. Exits only if the launch itself is stopped."""
-    if settings.get(armada_shader_step.SETTING) is not True or not appid:
+    if settings.get(config.SETTING) is not True or not appid:
         return
-    if not os.access(armada_shader_step.SCSKILLER, os.X_OK):
+    if not os.access(config.scskiller(), os.X_OK):
         return
     set_cache_dir(appid, env, home)
     cache = env.get("MESA_SHADER_CACHE_DIR")
     if not cache:
         return
-    libraries = armada_shader_step.libraries(armada_shader_step.steam_root(home))
-    signature = armada_shader_step.signature(settings, appid, libraries, home)
-    if armada_shader_step.read_stamp(home, appid) == signature:
+    libraries = library.libraries(library.steam_root(home))
+    inputs = policy.signature(settings, appid, libraries, home)
+    if policy.is_current(home, appid, inputs, libraries):
         return
-    if armada_shader_step.take_attempt(home, appid, signature):
+    if state.take_attempt(home, appid, inputs):
         log(f"app {appid}: the last compile did not finish, launching without one")
         return
-    full = armada_shader_step.full_path((cache, home))
+    full = compiler.full_path((cache, home))
     if full:
         log(f"app {appid}: not enough free space on {full}")
         return
-    lock = armada_shader_step.lock(home, appid)
-    if lock is None and armada_shader_step.stop_background(home, appid):
+    lock = state.lock(home, appid)
+    if lock is None and state.stop_background(home, appid):
         log(f"app {appid}: waiting for the background compile to give way")
-        deadline = time.monotonic() + armada_shader_step.STOP_TIMEOUT + 5
+        deadline = time.monotonic() + compiler.STOP_TIMEOUT + 5
         while lock is None and time.monotonic() < deadline:
             time.sleep(0.5)
-            lock = armada_shader_step.lock(home, appid)
+            lock = state.lock(home, appid)
     if lock is None:
         log(f"app {appid}: already compiling")
         return
+    # A restrictive gamescope mask would leak into the compile; the game keeps its own.
+    previous = None
     try:
-        # a restrictive gamescope mask would leak into the compile
+        previous = os.sched_getaffinity(0)
         os.sched_setaffinity(0, armada_perf.online_cpus())
     except OSError:
         pass
-    with lock:
-        _compile(appid, signature, env, home, (cache, home))
+    try:
+        with lock:
+            _compile(appid, inputs, env, home, (cache, home), libraries)
+    finally:
+        if previous:
+            try:
+                os.sched_setaffinity(0, previous)
+            except OSError:
+                pass
 
 
-def _compile(appid, signature, env, home, paths):
+def _compile(appid, inputs, env, home, paths, libraries):
     stopping, skipping = [], []
     handlers = {number: signal.signal(number, lambda *_: stopping.append(True))
                 for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     handlers[signal.SIGUSR1] = signal.signal(signal.SIGUSR1, lambda *_: skipping.append(True))
-    state = armada_shader_step.state_dir(home)
+
+    def start():
+        log(f"app {appid}: compiling before launch")
+        state.begin_attempt(home, appid, inputs)
+        state.write_status(home, appid, "compiling")
+
     try:
-        armada_shader_step.write_status(home, appid, "checking")
-        with open(state / f"{appid}.log", "w", encoding="utf-8") as logfile:
-            compiler = armada_shader_step.Compiler(appid, logfile, compile_environment(env))
-            compiling, shown, checked = False, False, time.monotonic()
-            while (code := compiler.exited()) is None and not stopping and not skipping:
-                if compiler.verdict == "compile" and not compiling:
-                    compiling = True
-                    log(f"app {appid}: compiling before launch")
-                    armada_shader_step.begin_attempt(home, appid, signature)
-                if compiling and compiler.counts != shown:
-                    shown = compiler.counts
-                    armada_shader_step.write_status(home, appid, "compiling", *(shown or (0, 0)))
-                if time.monotonic() - checked >= armada_shader_step.SPACE_CHECK_SECONDS:
-                    checked = time.monotonic()
-                    if full := armada_shader_step.full_path(paths, armada_shader_step.ABORT_FREE_BYTES):
-                        log(f"app {appid}: out of space on {full}, compile stopped")
-                        compiler.stop()
-                        armada_shader_step.take_attempt(home, appid, signature)
-                        return
-                time.sleep(0.2)
-            if stopping or skipping:
-                # Stopped, a launch goes no further; skipped, it starts. Either way the
-                # next launch compiles again.
-                log(f"app {appid}: {'launch stopped' if stopping else 'skipped'} during the compile")
-                if not compiler.stop():
-                    log(f"app {appid}: compile is still finishing")
-                armada_shader_step.take_attempt(home, appid, signature)
-                if stopping:
-                    raise SystemExit(0)
-                return
-        if code in (armada_shader_step.COMPILED, armada_shader_step.CURRENT,
-                    armada_shader_step.CANNOT):
-            armada_shader_step.write_stamp(home, appid, signature)
-        if code not in (armada_shader_step.COMPILED, armada_shader_step.CURRENT):
-            log(f"app {appid}: not compiled ({code}), see {state / f'{appid}.log'}")
+        state.write_status(home, appid, "checking")
+        logfile_path = state.state_dir(home) / f"{appid}.log"
+        with open(logfile_path, "w", encoding="utf-8") as logfile:
+            result = compiler.run(
+                appid, logfile, compiler.compile_environment(env), paths,
+                should_stop=lambda: STOPPED if stopping else SKIPPED if skipping else None,
+                on_start=start,
+                on_progress=lambda done, total: state.write_status(home, appid, "compiling", done, total))
+        if result.kind != "exit":
+            log(f"app {appid}: {result.reason} during the compile")
+        outcome = compiler.record(home, appid, inputs, result, libraries)
+        if result.kind == "requested" and result.reason == STOPPED:
+            raise SystemExit(0)
+        if result.kind == "exit" and result.code not in (
+                compiler.COMPILED, compiler.CURRENT, compiler.CANNOT):
+            log(f"app {appid}: not compiled ({result.code}), see {logfile_path}")
+        if outcome == state.FAILED:
+            log(f"app {appid}: failed {config.MAX_FAILURES} times, not trying again until it changes")
     finally:
-        armada_shader_step.clear_status(home, appid)
+        state.clear_status(home, appid)
         for number, handler in handlers.items():
             signal.signal(number, handler)
