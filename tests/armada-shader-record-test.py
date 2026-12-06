@@ -104,6 +104,14 @@ class RecordTest(Fixture):
         (built / "entry").write_text("x")
         self.assertFalse(policy.is_current(str(self.home), APPID, "inputs", cache))
         self.assertTrue(policy.is_current(str(self.home), APPID, "inputs", self.cache()))
+        # Steam's ARM64 client keeps such a game's download in its own folder
+        settings = {"precompileShaders": True}
+        libraries = library.libraries(self.steam)
+        before = policy.signature(settings, APPID, libraries, str(self.home))
+        download = self.cache() / "fozpipelinesv6/steam_pipeline_cache.foz"
+        download.parent.mkdir(parents=True)
+        download.write_bytes(b"pipelines")
+        self.assertNotEqual(policy.signature(settings, APPID, libraries, str(self.home)), before)
 
     def proton(self, timestamp="1.0"):
         lib = self.work / "proton/files/lib"

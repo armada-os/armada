@@ -1,4 +1,4 @@
-From a3d14449d0af330c0177b0fd8736246ba7ea742e Mon Sep 17 00:00:00 2001
+From bdd318fc17db2f49d6689935af34b441307d6d14 Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sun, 6 Dec 2026 13:24:49 -0300
 Subject: [PATCH] Linux: add steam-step, a compile run before a game's launch
@@ -162,7 +162,7 @@ index e54f9fc..0e47e6e 100644
          nameof(GameRecord.LastWarmCrashed), nameof(GameRecord.LastWarmCrashedBefore), nameof(GameRecord.LastWarmDriverSkipped), nameof(GameRecord.LastWarmKnown), nameof(GameRecord.LastWarmUnbuilt), nameof(GameRecord.LastWarmInvalid),
          nameof(GameRecord.LastWarmUnsupported), nameof(GameRecord.LastWarmTried), nameof(GameRecord.LastWarmFailedBy), nameof(GameRecord.WarmedRoomLeft), nameof(GameRecord.WarmedIndexHash), nameof(GameRecord.WarmedExeStamp),
 diff --git a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
-index abc52e6..989a25a 100644
+index 38b7a17..6973329 100644
 --- a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
 +++ b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
 @@ -291,7 +291,7 @@ public sealed partial class ScsKiller

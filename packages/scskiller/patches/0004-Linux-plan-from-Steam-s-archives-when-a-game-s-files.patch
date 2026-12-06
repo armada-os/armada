@@ -1,4 +1,4 @@
-From 9d99276c671e41165169e67cd19e7bc92e594453 Mon Sep 17 00:00:00 2001
+From 84c4ead3d84ed15bc50355e9b1b65d55b1766856 Mon Sep 17 00:00:00 2001
 From: Raxcoms <mpaulo968@gmail.com>
 Date: Sat, 5 Dec 2026 10:12:39 -0300
 Subject: [PATCH] Linux: plan from Steam's archives when a game's files can't
@@ -11,17 +11,21 @@ this GPU, which is enough for a compile, so its files are not indexed.
 The graphics API of such a game isn't known, so DXVK's bucket is taken
 when its files give D3D11 as a possibility.
 
-Steam's ARM64 client keeps the archives of a game installed in another
-library under its own folder, so look there when the library has none.
+For a game installed in another library, Steam's ARM64 client keeps
+Valve's download and the recordings of its own pre-caching under its
+own folder, while the game's launch, which records into the folder Steam
+names for the game, writes to the library's. Read the archives of both,
+those of one bucket as one.
 ---
- src/SCSKiller.Core/App/ScsKiller.Linux.cs  | 10 +++++++---
- src/SCSKiller.Core/App/ScsKiller.Vulkan.cs |  6 +++++-
- src/SCSKiller.Core/App/ScsKiller.cs        |  3 ++-
- src/SCSKiller.Core/Planning/Planner.cs     |  2 ++
- 4 files changed, 16 insertions(+), 5 deletions(-)
+ src/SCSKiller.Core/App/ScsKiller.Linux.cs     | 10 ++++--
+ src/SCSKiller.Core/App/ScsKiller.Vulkan.cs    | 31 ++++++++++++-------
+ src/SCSKiller.Core/App/ScsKiller.cs           |  3 +-
+ src/SCSKiller.Core/Planning/Planner.cs        |  2 ++
+ .../Vulkan/SteamPipelineCache.cs              | 11 +++++++
+ 5 files changed, 42 insertions(+), 15 deletions(-)
 
 diff --git a/src/SCSKiller.Core/App/ScsKiller.Linux.cs b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
-index 2a68a4c..9570304 100644
+index 2a68a4c..8a448db 100644
 --- a/src/SCSKiller.Core/App/ScsKiller.Linux.cs
 +++ b/src/SCSKiller.Core/App/ScsKiller.Linux.cs
 @@ -551,9 +551,13 @@ public sealed partial class ScsKiller
@@ -31,8 +35,8 @@ index 2a68a4c..9570304 100644
 -        if (name == null || SteamCache(g) is not var (dir, root)
 -            || SteamPipelineCache.Choose(SteamPipelineCache.Buckets(dir, Log).Where(b => b.Hash != null), (uint)Vendor.Gpu.Vendor, FossilizeFilter.Read(root), name) is not { } bucket)
 -            return;
-+        if (name == null || SteamCache(g) is not var (dir, root)) return;
-+        var buckets = SteamPipelineCache.Buckets(dir, Log).Where(b => b.Hash != null).ToList();
++        if (name == null || SteamCache(g) is not var (dirs, root)) return;
++        var buckets = SteamPipelineCache.Buckets(dirs, Log).Where(b => b.Hash != null).ToList();
 +        var filter = FossilizeFilter.Read(root);
 +        SteamBucket? Pick(string made) => SteamPipelineCache.Choose(buckets, (uint)Vendor.Gpu.Vendor, filter, made);
 +        // game files that can't be read leave the API open: DirectX 11 when Steam has nothing of vkd3d-proton's
@@ -42,19 +46,70 @@ index 2a68a4c..9570304 100644
          if (list.Count > 0) sources = list;
      }
 diff --git a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
-index 08fe4ee..abc52e6 100644
+index 08fe4ee..38b7a17 100644
 --- a/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
 +++ b/src/SCSKiller.Core/App/ScsKiller.Vulkan.cs
-@@ -894,6 +894,10 @@ public sealed partial class ScsKiller
+@@ -851,8 +851,8 @@ public sealed partial class ScsKiller
+ 
+     partial void SteamSources(Game g, string? ours, ref List<FozSource>? sources)
+     {
+-        if (SteamCache(g) is not var (dir, root)) return;
+-        if (SteamPipelineCache.Choose(SteamPipelineCache.Buckets(dir, Log).Where(b => b.Hash == null), (uint)Vendor.Gpu.Vendor, FossilizeFilter.Read(root)) is { } bucket)
++        if (SteamCache(g) is not var (dirs, root)) return;
++        if (SteamPipelineCache.Choose(SteamPipelineCache.Buckets(dirs, Log).Where(b => b.Hash == null), (uint)Vendor.Gpu.Vendor, FossilizeFilter.Read(root)) is { } bucket)
+             sources = SteamPipelineCache.Sources(bucket, ours);
+     }
+ 
+@@ -861,10 +861,11 @@ public sealed partial class ScsKiller
+     {
+         string? dx = null;
+         if (engine != null) SteamDxEngine(engine, ref dx);
+-        if (engine == null || !VulkanPlan.IsVulkan(engine) && dx == null || SteamCache(g) is not var (dir, root)) return;
++        if (engine == null || !VulkanPlan.IsVulkan(engine) && dx == null || SteamCache(g) is not var (dirs, root)) return;
+         try
+         {
+-            var files = (Directory.Exists(dir) ? new DirectoryInfo(dir).GetFiles("*.foz", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }) : [])
++            var files = dirs.Where(Directory.Exists)
++                .SelectMany(dir => new DirectoryInfo(dir).GetFiles("*.foz", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                 .Append(new FileInfo(Path.Combine(root, FossilizeFilter.FileName)))
+                 .Where(f => f.Exists).ToList();
+             key += $"|steam:{files.Count}.{files.Sum(f => f.Length)}.{files.Select(f => f.LastWriteTimeUtc.Ticks).DefaultIfEmpty().Max()}";
+@@ -878,22 +879,30 @@ public sealed partial class ScsKiller
+     {
+         string? dx = null;
+         if (engine != null) SteamDxEngine(engine, ref dx);
+-        if (engine == null || !VulkanPlan.IsVulkan(engine) && dx == null || SteamCache(g) is not var (dir, _) || !Directory.Exists(dir)) return null;
++        if (engine == null || !VulkanPlan.IsVulkan(engine) && dx == null || SteamCache(g) is not var (dirs, _)) return null;
+         try
+         {
+-            var files = new DirectoryInfo(dir).GetFiles(SteamPipelineCache.Download, new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
+-                .Select(f => $"{Path.GetRelativePath(dir, f.FullName)}:{f.Length}:{f.LastWriteTimeUtc.Ticks}").Order(StringComparer.Ordinal).ToList();
++            var files = dirs.Where(Directory.Exists)
++                .SelectMany(dir => new DirectoryInfo(dir).GetFiles(SteamPipelineCache.Download, new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
++                    .Select(f => $"{Path.GetRelativePath(dir, f.FullName)}:{f.Length}:{f.LastWriteTimeUtc.Ticks}"))
++                .Order(StringComparer.Ordinal).ToList();
+             return files.Count == 0 ? null : string.Join('|', files);
+         }
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+     }
+ 
+-    /// <summary>The game's shadercache folder in its Steam library and Steam's folder; null for a game not in a Steam
+-    /// library, or where Steam's archives aren't read.</summary>
+-    (string Dir, string Root)? SteamCache(Game g)
++    /// <summary>The game's archive folders, in its Steam library and, for a game of another library, in Steam's own; and
++    /// Steam's folder. Null for a game not in a Steam library, or where Steam's archives aren't read.</summary>
++    (IReadOnlyList<string> Dirs, string Root)? SteamCache(Game g)
      {
          var install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(g.InstallDir)) + Path.DirectorySeparatorChar;
          var at = install.IndexOf(SteamSource.CommonPart, StringComparison.OrdinalIgnoreCase);
 -        return SteamRoot is { } root && SteamSource.AppId(g.Id) is { } app && at >= 0 ? (SteamPipelineCache.Dir(install[..at], app), root) : null;
 +        if (SteamRoot is not { } root || SteamSource.AppId(g.Id) is not { } app || at < 0) return null;
 +        var dir = SteamPipelineCache.Dir(install[..at], app);
-+        // the ARM64 client keeps the archives of a game in another library under its own folder
-+        if (!Directory.Exists(dir) && SteamPipelineCache.Dir(root, app) is var own && Directory.Exists(own)) dir = own;
-+        return (dir, root);
++        // the ARM64 client keeps Valve's download and its own recordings of a game in another library under its own
++        // folder, while the game's launch records into its library's
++        var own = SteamPipelineCache.Dir(root, app);
++        IReadOnlyList<string> dirs = string.Equals(Path.GetFullPath(dir), Path.GetFullPath(own), StringComparison.Ordinal) ? [dir] : [dir, own];
++        return (dirs, root);
      }
  }
 diff --git a/src/SCSKiller.Core/App/ScsKiller.cs b/src/SCSKiller.Core/App/ScsKiller.cs
@@ -84,3 +139,25 @@ index 60b7d49..907659e 100644
          if (engine.Unsupported != null) return new(Readiness.Unsupported, Dx9For(engine.Unsupported, caps));
          if (engine.Encrypted) return new(Readiness.Unsupported, "encrypted game files");
          // GraphicsApi: "D3D12[ (why)]", "D3D11[ (why)]", "Vulkan…", or "D3D11 or D3D12" when the game offers both (UnrealRhi)
+diff --git a/src/SCSKiller.Core/Vulkan/SteamPipelineCache.cs b/src/SCSKiller.Core/Vulkan/SteamPipelineCache.cs
+index 15a4796..3f86bc9 100644
+--- a/src/SCSKiller.Core/Vulkan/SteamPipelineCache.cs
++++ b/src/SCSKiller.Core/Vulkan/SteamPipelineCache.cs
+@@ -37,6 +37,17 @@ public static class SteamPipelineCache
+         return list;
+     }
+ 
++    /// <summary>The buckets of the folders of one game's archives (<see cref="Buckets(string, IProgress{string})"/>), those of the
++    /// same hash read as one: the first folder's recordings first, the newest download.</summary>
++    public static List<SteamBucket> Buckets(IEnumerable<string> dirs, IProgress<string>? log = null) =>
++        [.. dirs.SelectMany(d => Buckets(d, log)).GroupBy(b => b.Hash).Select(same => same.Aggregate((a, b) => a with
++        {
++            Recorded = [.. a.Recorded, .. b.Recorded],
++            Download = a.Download == null || b.Download != null && File.GetLastWriteTimeUtc(b.Download) > File.GetLastWriteTimeUtc(a.Download) ? b.Download : a.Download,
++            Apps = [.. a.Apps.Union(b.Apps)],
++            RecordedAt = a.RecordedAt > b.RecordedAt ? a.RecordedAt : b.RecordedAt,
++        }))];
++
+     static SteamBucket Read(string dir, ulong? hash, IProgress<string>? log)
+     {
+         var runs = Directory.EnumerateFiles(dir, RunPrefix + "*.foz").Order(StringComparer.Ordinal);
