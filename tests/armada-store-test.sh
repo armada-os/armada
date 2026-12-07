@@ -397,6 +397,42 @@ assert got[0]["prerelease"] and not got[1]["prerelease"], got
 assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
 
 
+# Rollback through the jobs layer: it needs an installed app with a release
+# feed and a chosen tag, and carries the tag into the job.
+feed_app = {"id": "feed", "name": "Feed", "install": {
+    "type": "proton", "releases": "https://api.github.com/repos/o/r/releases?per_page=5",
+    "asset": r"^T-v\d\.zip$", "version": "^v(.+)$"}}
+pinned_app = {"id": "pinned", "name": "Pinned", "install": {
+    "type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
+found_apps = {"feed": feed_app, "pinned": pinned_app}
+real_find_app, real_installed_map, real_list_releases = catalog.find_app, catalog.installed_map, installers.list_releases
+catalog.find_app = lambda app_id: found_apps.get(app_id)
+catalog.installed_map = lambda current=None: {"feed": {"installed": True}, "pinned": {"installed": True}}
+started = []
+real_start = jobs.start
+jobs.start = lambda app_id, action, tag=None: started.append((app_id, action, tag)) or {"appId": app_id}
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
+    try:
+        jobs.rollback(*args)
+        raise AssertionError("rollback accepted " + repr(args))
+    except ValueError:
+        pass
+catalog.installed_map = lambda current=None: {"feed": {"installed": False}}
+try:
+    jobs.rollback("feed", "v1")
+    raise AssertionError("rolled back an app that is not installed")
+except ValueError:
+    pass
+catalog.installed_map = lambda current=None: {"feed": {"installed": True}}
+jobs.rollback("feed", "v1")
+assert started == [("feed", "install", "v1")], started
+jobs.start = real_start
+installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False}]
+assert jobs.list_releases("feed") == [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"}]
+assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
+catalog.find_app, catalog.installed_map, installers.list_releases = real_find_app, real_installed_map, real_list_releases
+
+
 def serve(path, digest=None):
     sums = None
     if digest is not None:
@@ -1369,6 +1405,14 @@ asked.clear()
 rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
+# An app's icon named by file is fetched like a section's; a URL is left alone.
+(remote / "icons" / "tile.svg").write_bytes(svg("M4 4"))
+asked.clear()
+rc.fetch = lambda base, rel, limit, etag=None: (asked.append(rel), real_fetch(base, rel, limit, etag))[1]
+publish([entry("a", icon="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
+rc.fetch = real_fetch
+assert "icons/tile.svg" in asked and not [r for r in asked if "example.org" in r or r.endswith("x.png")], asked
+assert icons.load("tile.svg") == svg("M4 4")
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 
