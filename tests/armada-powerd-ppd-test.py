@@ -6,10 +6,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import gi
+try:
+    import gi
 
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+except (ImportError, ValueError):
+    Gio = GLib = None
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +46,7 @@ class FakeConnection:
         return [args[0] for _path, _iface, name, args in self.signals if name == "ProfileReleased"]
 
 
+@unittest.skipUnless(GLib, "needs PyGObject (python3-gobject)")
 class PowerProfilesTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
