@@ -1,10 +1,10 @@
 import { FileSelectionType, openFilePicker } from "@decky/api";
-import { Button, ButtonItem, Focusable, GamepadButton, PanelSection, PanelSectionRow, TextField } from "@decky/ui";
+import { Button, ButtonItem, Focusable, PanelSection, PanelSectionRow, TextField } from "@decky/ui";
 import { useState } from "react";
 import * as backend from "./armada-apps/backend";
 import { addIcon, searchIcon } from "./armada-apps/icons";
 import { addToSteam } from "./armada-apps/lib/shortcuts";
-import { AppRows, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
+import { AppRows, BackScope, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
 import type { CatalogApp } from "./armada-apps/types";
 import { t } from "./armada-apps/i18n";
@@ -163,12 +163,7 @@ export function Content() {
     return (
       <div className={fontClass} lang={locale}>
         <style>{styles}</style>
-        <Focusable onButtonDown={(event) => {
-          if (event.detail.button === GamepadButton.BUMPER_LEFT) {
-            event.stopPropagation();
-            if (!event.detail.is_repeat) androidBack();
-          }
-        }} actionDescriptionMap={{ [GamepadButton.BUMPER_LEFT]: t("common.back") }}>
+        <BackScope onBack={androidBack}>
           <PanelSection>
             <PanelSectionRow><ButtonItem layout="below" onClick={androidBack}>{t("common.back")}</ButtonItem></PanelSectionRow>
           </PanelSection>
@@ -212,7 +207,7 @@ export function Content() {
                 onClick={() => searchAndroid(false, feed.data)}>{t(feed.label)}</ButtonItem>
             </PanelSectionRow>)}
           </PanelSection>}
-        </Focusable>
+        </BackScope>
       </div>
     );
   }

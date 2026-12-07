@@ -45,15 +45,32 @@ export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: C
   ))}</>;
 }
 
+// B on a subpage goes back a level instead of closing the panel.
+export function BackScope({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+  return (
+    <Focusable flow-children="column" onCancelActionDescription={t("common.back")}
+      onCancelButton={(event) => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onBack();
+      }}>
+      {children}
+    </Focusable>
+  );
+}
+
 // One catalog section: a back button and its apps.
 export function SectionScreen({ manager, category }: { manager: Manager; category: CatalogCategory }) {
   return (
-    <PanelSection title={categoryTitle(category, manager.locale)}>
-      <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => manager.setView(null)}>{t("common.back")}</ButtonItem>
-      </PanelSectionRow>
-      <AppRows manager={manager} apps={manager.categoryApps(category.id)} />
-    </PanelSection>
+    <BackScope onBack={() => manager.setView(null)}>
+      <PanelSection title={categoryTitle(category, manager.locale)}>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => manager.setView(null)}>{t("common.back")}</ButtonItem>
+        </PanelSectionRow>
+        <AppRows manager={manager} apps={manager.categoryApps(category.id)} />
+      </PanelSection>
+    </BackScope>
   );
 }
 
@@ -72,23 +89,25 @@ export function UpdatesScreen({ manager }: { manager: Manager }) {
   const message = updatesMessage(manager);
   const busy = !!running.length;
   return (
-    <PanelSection title={t("updates.title")}>
-      <PanelSectionRow>
-        <Focusable className="armada-store-toolbar">
-          <DialogButton className="armada-store-tool" aria-label={t("common.back")}
-            onOKActionDescription={t("common.back")} onClick={() => manager.setView(null)}>{backIcon}</DialogButton>
-          <DialogButton className="armada-store-primary" disabled={!startable.length} onClick={updateAll}>
-            {startable.length ? `${t("updates.updateAll")} (${startable.length})` : t("updates.updateAll")}
-          </DialogButton>
-          <DialogButton className="armada-store-tool" aria-label={t(busy ? "updates.cancelAll" : "updates.check")}
-            onOKActionDescription={t(busy ? "updates.cancelAll" : "updates.check")}
-            disabled={!busy && (!status || status.updateCheck === "checking")}
-            onClick={busy ? cancelAll : checkForUpdates}>{busy ? cancelIcon : updatesIcon}</DialogButton>
-        </Focusable>
-      </PanelSectionRow>
-      {message && <PanelSectionRow><div className="armada-store-message">{message}</div></PanelSectionRow>}
-      <AppRows manager={manager} apps={listed} detailed />
-    </PanelSection>
+    <BackScope onBack={() => manager.setView(null)}>
+      <PanelSection title={t("updates.title")}>
+        <PanelSectionRow>
+          <Focusable className="armada-store-toolbar">
+            <DialogButton className="armada-store-tool" aria-label={t("common.back")}
+              onOKActionDescription={t("common.back")} onClick={() => manager.setView(null)}>{backIcon}</DialogButton>
+            <DialogButton className="armada-store-primary" disabled={!startable.length} onClick={updateAll}>
+              {startable.length ? `${t("updates.updateAll")} (${startable.length})` : t("updates.updateAll")}
+            </DialogButton>
+            <DialogButton className="armada-store-tool" aria-label={t(busy ? "updates.cancelAll" : "updates.check")}
+              onOKActionDescription={t(busy ? "updates.cancelAll" : "updates.check")}
+              disabled={!busy && (!status || status.updateCheck === "checking")}
+              onClick={busy ? cancelAll : checkForUpdates}>{busy ? cancelIcon : updatesIcon}</DialogButton>
+          </Focusable>
+        </PanelSectionRow>
+        {message && <PanelSectionRow><div className="armada-store-message">{message}</div></PanelSectionRow>}
+        <AppRows manager={manager} apps={listed} detailed />
+      </PanelSection>
+    </BackScope>
   );
 }
 
