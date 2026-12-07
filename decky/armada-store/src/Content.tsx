@@ -97,9 +97,13 @@ export function Content() {
     }
   };
 
-  const clearAndroidText = () => {
-    androidText = "";
-    setSearchText("");
+  const setAndroidText = (text: string) => {
+    androidText = text;
+    setSearchText(text);
+    if (!text.trim() && androidScreen === "search") {
+      androidScreen = "home";
+      redrawAndroid((value) => value + 1);
+    }
   };
 
   const androidBack = () => {
@@ -179,15 +183,12 @@ export function Content() {
                   onSecondaryButton={searchText ? (event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    clearAndroidText();
+                    setAndroidText("");
                   } : undefined}>
                   <span aria-hidden="true">{searchIcon}</span>
                   <TextField {...{ placeholder: t("android.searchPlaceholder") }} bShowClearAction
                     aria-label={androidScreen === "category" ? t("android.filterList") : t("android.searchApps")}
-                    value={searchText} onChange={(event) => {
-                      androidText = event.target.value;
-                      setSearchText(androidText);
-                    }} onKeyDown={(event) => {
+                    value={searchText} onChange={(event) => setAndroidText(event.target.value)} onKeyDown={(event) => {
                       if (event.key === "Enter" && androidScreen !== "category") searchAndroid(false);
                     }} />
                 </Focusable>
