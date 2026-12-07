@@ -307,7 +307,6 @@ export const zhCN = {
   "gameSettings.inherit": "默认（{value}）",
   "gameSettings.usePerGame": "使用游戏专属设置",
   "gameSettings.usePerGameDescription": "关闭后，此游戏使用全局配置，同时保留已保存的游戏专用设置。",
-  "gameSettings.unavailableProfiles": "Steam 无法找到以下游戏配置：{ids}。请在游戏信息可用后重试。",
   "gameSettings.updateError": "无法更新游戏设置：{error}",
   "profiles.fans": "风扇配置",
   "profiles.performance": "性能配置",

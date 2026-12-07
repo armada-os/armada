@@ -140,7 +140,10 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     setGameCompatProfiles: () => {},
     updateGameCompatProfile: () => {},
     migrateWindowsCompatTool: async () => {},
-    resetCompatToolToDefault: async (appid: string) => { compatStates.set(appid, { tool: "", priority: 0 }); return ""; },
+    resetCompatToolToDefault: async (appid: string) => {
+      if (!config.installedGames.some((game: any) => game.appid === appid && game.nonSteam)) compatStates.set(appid, { tool: "", priority: 0 });
+      return "";
+    },
     resetLaunchOptionsForGame: async (id: string) => { resetPolicyCalls.push(id); launchOptions.set(id, "default"); return true; },
     snapshotGameCompat: async (id: string) => {
       const before = compatStates.get(id);
@@ -730,14 +733,15 @@ test("reset all targets saved active profiles, including uninstalled games", asy
   assert.deepEqual(Object.keys(app.config.tweaks.games), []);
 });
 
-test("reset all deletes available profiles and reports unresolved ones", async () => {
+test("delete all also removes profiles for apps Steam no longer knows, without touching Steam for them", async () => {
   const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true }, "3": { enabled: true } } } }, false, true);
   app.compat.resolveProfileAppids = async () => ["1"];
   app.confirmDeleteAll();
   await app.settle();
-  assert.deepEqual(Object.keys(app.config.tweaks.games), ["3"]);
+  assert.deepEqual(Object.keys(app.config.tweaks.games), []);
   assert.deepEqual(app.resolutionWrites, [[1, "Default"]]);
-  assert.ok(app.elements().some((node) => String(node.props.children).includes("gameSettings.unavailableProfiles")));
+  assert.deepEqual(app.resetPolicyCalls, ["1"]);
+  assert.equal(app.elements().some((node) => String(node.props.children).includes("gameSettings.updateError")), false);
 });
 
 test("delete all restores Steam settings for profiles that cannot be deleted", async () => {
@@ -1197,4 +1201,51 @@ test("interactive edits wait for the active write, precede queued background wor
   finish();
   await Promise.all([active, background, failure]);
   assert.deepEqual(events, ["active background", "interactive edit", "queued background"]);
+});
+
+const shortcutGames = [{ appid: "1", name: "First game", nonSteam: true }, { appid: "2", name: "Second game" }];
+
+test("turning off, resetting or deleting a shortcut's profile leaves its Steam compatibility tool alone", async () => {
+  for (const action of ["off", "gameLibrary.deleteConfig", "common.resetToDefault"]) {
+    const app = setup({
+      installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+      tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true, steamCompatTool: "preview" } } },
+    });
+    app.compatStates.set("1", { tool: "preview", priority: 250 });
+    await app.settle();
+    if (action === "off") app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
+    else {
+      app.control("1", "ButtonRow", action).props.onClick();
+      if (action === "gameLibrary.deleteConfig") app.modals.at(-1)!.props.onConfirm();
+    }
+    await app.settle();
+    assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 }, action);
+  }
+});
+
+test("a shortcut pinned to the global default Proton keeps it when its profile is turned off and on", async () => {
+  const app = setup({
+    installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+    tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true } } },
+  });
+  const pinned = { tool: "stable", priority: 250 };
+  app.compatStates.set("1", pinned);
+  await app.settle();
+  for (const enabled of [false, true]) {
+    app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(enabled);
+    await app.settle();
+    assert.deepEqual(app.compatStates.get("1"), pinned);
+  }
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "stable");
+});
+
+test("picking Default for a shortcut clears its tool instead of pinning the global Proton", async () => {
+  const app = setup({
+    installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+    tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true, steamCompatTool: "preview" } } },
+  });
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  await app.control("1", "SelectEdit", "compatibility.tool").props.onChange(USE_DEFAULT_COMPAT);
+  await app.settle();
+  assert.deepEqual(app.compatStates.get("1"), { tool: "", priority: 0 });
 });

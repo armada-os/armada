@@ -109,13 +109,13 @@ export async function deleteGameProfiles(
   profiles: Record<string, GameTweak>,
   defaults: ResetDefaults,
   persist: (removed: string[]) => Promise<void>,
-): Promise<{ unavailable: string[]; failures: string[] }> {
+): Promise<{ failures: string[] }> {
   const ids = Object.keys(profiles);
   const active = ids.filter((id) => profiles[id].enabled !== false);
   const resolved = await resolveProfileAppids(active);
   const available = new Set(resolved);
-  const unavailable = active.filter((id) => !available.has(id));
-  const removed = ids.filter((id) => profiles[id].enabled === false);
+  // Steam has nothing left to reset for an app it no longer knows, e.g. a removed shortcut.
+  const removed = ids.filter((id) => profiles[id].enabled === false || !available.has(id));
   const rollback = new Map<string, () => Promise<void>>();
   const failures: string[] = [];
   let next = 0;
@@ -138,5 +138,5 @@ export async function deleteGameProfiles(
       await rollbackAfterFailure([...rollback.values()], error);
     }
   }
-  return { unavailable, failures };
+  return { failures };
 }

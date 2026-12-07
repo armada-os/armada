@@ -8,7 +8,7 @@ export const stable = "proton_11-arm64";
 
 export function createSteamFixture(tools = [experimental, stable]) {
   const details = new Map<number, any>();
-  const types = new Map<number, number>();
+  const types = new Map<number, number | null>();
   const listeners = new Map<number, Set<(value: any) => void>>();
   const writes: Array<[number, string]> = [];
   const launchWrites: number[] = [];
@@ -25,7 +25,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
   }, { window: {
     setTimeout, clearTimeout, setInterval, clearInterval,
     appDetailsStore: { GetAppDetails: (appid: number) => details.get(appid) },
-    appStore: { GetAppOverviewByAppID: (appid: number) => ({ app_type: types.get(appid) ?? 1 }) },
+    appStore: { GetAppOverviewByAppID: (appid: number) => types.get(appid) === null ? null : ({ app_type: types.get(appid) ?? 1 }) },
     SteamClient: {
       Settings: { GetGlobalCompatTools: async () => tools.map((name) => ({ name })) },
       Apps: {
@@ -49,7 +49,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
       },
     },
   } });
-  function game(appid: number, tool = stable, priority = 0, type = 1) {
+  function game(appid: number, tool = stable, priority = 0, type: number | null = 1) {
     types.set(appid, type);
     details.set(appid, { strCompatToolName: tool, nCompatToolPriority: priority, strLaunchOptions: "" });
     return { appid: String(appid) };

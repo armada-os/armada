@@ -307,7 +307,6 @@ export const ptPT = {
   "gameSettings.inherit": "Predefinição ({value})",
   "gameSettings.usePerGame": "Usar definições por jogo",
   "gameSettings.usePerGameDescription": "Quando desativado, utiliza o perfil global sem eliminar as definições guardadas deste jogo.",
-  "gameSettings.unavailableProfiles": "A Steam não encontrou os perfis destes jogos: {ids}. Tenta novamente quando os dados estiverem disponíveis.",
   "gameSettings.updateError": "Não foi possível atualizar as definições do jogo: {error}",
   "profiles.fans": "Perfis de ventoinha",
   "profiles.performance": "Perfis de desempenho",
