@@ -30,7 +30,7 @@ export const en = {
   "actions.removeFromStore": "Remove from Store",
   "actions.resetConfiguration": "Reset Configuration",
   "actions.uninstall": "Uninstall",
-  "actions.rollback": "Roll back to a previous version",
+  "actions.rollback": "Rollback",
   "status.prerelease": "pre-release",
   "actions.addNonSteamGame": "Add Non-Steam Game",
   "notifications.addedToSteam": "Added to Steam",

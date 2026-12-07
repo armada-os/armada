@@ -32,7 +32,7 @@ export const zhCN = {
   "actions.removeFromStore": "从商店移除",
   "actions.resetConfiguration": "重置配置",
   "actions.uninstall": "卸载",
-  "actions.rollback": "回退到以前的版本",
+  "actions.rollback": "回退",
   "status.prerelease": "预发布",
   "actions.addNonSteamGame": "添加非 Steam 游戏",
   "notifications.addedToSteam": "已添加到 Steam",
