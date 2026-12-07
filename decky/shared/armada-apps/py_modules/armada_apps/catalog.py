@@ -292,8 +292,9 @@ def _log_skip(revision, what, item_id, problem):
 
 def _with_translations(category):
     """The category with nameTranslations merged into its name. They are a key
-    of their own because Stores before it hide a section whose name has a
-    language other than en or zh-CN. A malformed translation is dropped."""
+    of their own because older Stores hide a section whose name has a language
+    they lack; those Stores show the English name instead. A malformed
+    translation is dropped."""
     extra = category.get("nameTranslations")
     if not isinstance(extra, dict):
         return category
