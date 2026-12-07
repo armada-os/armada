@@ -467,7 +467,7 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
         else if (savedTool && savedTool !== FOLLOW_STEAM_COMPAT && !compatTools.some((tool) => tool.id === savedTool)) {
           pinned = await getCompatMappedAppids(savedTool).catch(() => null);
         }
-        const { unavailable, failures } = await deleteGameProfiles(profiles, { pinned, tool: savedTool }, async (removed) => {
+        const { failures } = await deleteGameProfiles(profiles, { pinned, tool: savedTool }, async (removed) => {
           markConfigFieldChange(setConfig, "tweaks", removed.map((appid) => ["games", appid]));
           const saved = await saveTweaksNow((current) => {
             const next = clone(current);
@@ -478,7 +478,6 @@ export function GameSettingsContent({ config, setConfig, saveTweaksNow, initial,
           setGameCompatProfiles(saved.tweaks.games);
           void persistCompatHandledGames(saveCompatApplied).catch(() => {});
         });
-        if (unavailable.length) failures.push(t("gameSettings.unavailableProfiles", { ids: unavailable.join(", ") }));
         if (failures.length) throw new Error(failures.join("\n"));
       }));
     } catch (error) {
@@ -675,6 +674,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     return saved && (saved === FOLLOW_STEAM_COMPAT || compatTools.some((tool) => tool.id === saved))
       ? saved : resolvedDefaultTool;
   };
+  // Armada never pins a shortcut to the global default; its default is whatever Steam has.
+  const gameDefaultTool = () => game?.nonSteam ? FOLLOW_STEAM_COMPAT : currentGlobalTool();
   const currentSettings = () => game ? tweaksRef.current.games[game.appid] || {} : {};
   useEffect(() => {
     if (!game || !initialPolicy || initialPolicy.resolution === null || pendingResolution.current || profileTransition.current) return;
@@ -797,7 +798,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     const settings = currentSettings();
     if (settings.enabled === false) return;
     const selection = state
-      ? steamCompatSelection(settings, state, currentGlobalTool())
+      ? steamCompatSelection(settings, state, gameDefaultTool())
       : gameCompatSelection(settings, state, currentGlobalTool(), cached);
     setCurrentTool(selection);
     if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
@@ -831,7 +832,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       },
       restoreCompat: (state) => specifyCompatTool(appid, state.priority >= 250 ? state.tool : ""),
       writeResolution: (value) => setGameResolution(appid, value),
-      compatSelection: (state) => steamCompatSelection(settings, state, currentGlobalTool()),
+      compatSelection: (state) => steamCompatSelection(settings, state, gameDefaultTool()),
       persist,
     });
   };
@@ -898,7 +899,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           updateGameCompatProfile(appid, null);
           persistHandledGames();
         });
-        if (result.unavailable.length) throw new Error(t("gameSettings.unavailableProfiles", { ids: appid }));
         if (result.failures.length) throw new Error(result.failures[0]);
         setResolution("Default");
         setCurrentTool(USE_DEFAULT_COMPAT);
@@ -1051,7 +1051,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     selectableTools.set(currentTool, { id: currentTool, label: currentTool });
   }
   const perGameToolOptions = [
-    { data: USE_DEFAULT_COMPAT, label: t("gameSettings.inherit", { value: toolOptions.find((option) => option.data === activeGlobalTool)?.label || activeGlobalTool }) },
+    { data: USE_DEFAULT_COMPAT, label: t("gameSettings.inherit", { value: toolOptions.find((option) => option.data === (game?.nonSteam ? FOLLOW_STEAM_COMPAT : activeGlobalTool))?.label || activeGlobalTool }) },
     { data: FOLLOW_STEAM_COMPAT, label: t("compatibility.followSteam") },
     ...Array.from(selectableTools.values()).map((tool) => ({ data: tool.id, label: tool.label })),
   ];
@@ -1065,8 +1065,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        const target = selection === USE_DEFAULT_COMPAT ? currentGlobalTool()
-          : selection === FOLLOW_STEAM_COMPAT ? "" : selection;
+        const target = selection === USE_DEFAULT_COMPAT ? gameDefaultTool() : selection;
         const before = await resolveCompatState(game.appid);
         if (!before) throw new Error("Steam compatibility settings are unavailable");
         await specifyCompatTool(game.appid, target);

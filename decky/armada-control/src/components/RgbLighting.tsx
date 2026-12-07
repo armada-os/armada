@@ -55,6 +55,7 @@ export function RgbLighting({ config, setConfig }: {
     async (next) => next ? setRgb(next.enabled, next.linkBrightness, next.color, next.saturation, next.maxBrightness, next.brightness) : null,
     t("rgb.changeError"),
     UPDATE_INTERVAL_MS,
+    true,
   );
 
   return (

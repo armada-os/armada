@@ -76,7 +76,8 @@ export function System({ config, setConfig, deviceState }: {
         {device.panelCalibrationSupported && <PanelSection title={t("settings.display")}>
           <PanelCalibration supported={device.panelCalibrationSupported} />
         </PanelSection>}
-        {device.chargingFanSupported && <PanelSection title={t("settings.charging")}>
+        {/* SM8250 only sees charger changes on resume */}
+        {device.chargingFanSupported && config.cpuDeviceClass !== "SM8250" && <PanelSection title={t("settings.charging")}>
           <SliderEdit
             label={t("settings.chargingFanSpeed")}
             value={pwmToPercent(device.chargingFanPwm)}

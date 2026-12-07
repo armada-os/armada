@@ -21,12 +21,13 @@ function setup() {
     },
   });
   return {
-    mount: (read: () => Promise<any>, show: (value: any) => void, apply: (value: any) => Promise<any>) => {
+    mount: (read: () => Promise<any>, show: (value: any) => void, apply: (value: any) => Promise<any>, throttle = false) => {
       slots = [];
       cursor = 0;
       cleanup = [];
-      return api.useDebouncedApply(read, show, apply, "error", 100);
+      return api.useDebouncedApply(read, show, apply, "error", 100, throttle);
     },
+    timerIds: () => [...timers.keys()],
     unmount: () => { for (const close of cleanup) close(); },
     flush: () => { const pending = [...timers.values()]; timers.clear(); for (const callback of pending) callback(); },
     read: (reader: () => Promise<any>) => api.readAfterPendingApplies(reader),
@@ -67,4 +68,27 @@ test("late slider responses cannot replace newer edits", async () => {
   await app.settle();
   assert.deepEqual(shown, [1, 2, 2]);
   app.unmount();
+});
+
+test("throttled applies keep the running timer during a continuous change and send the newest value", async () => {
+  for (const throttle of [false, true]) {
+    const app = setup();
+    const applied: number[] = [];
+    const update = app.mount(async () => 0, () => {}, async (value) => { applied.push(value); return value; }, throttle);
+    update(1);
+    const first = app.timerIds();
+    update(2);
+    assert.equal(app.timerIds()[0] === first[0], throttle);
+    app.flush();
+    await app.settle();
+    assert.deepEqual(applied, [2]);
+    update(3);
+    const second = app.timerIds();
+    assert.notEqual(second[0], first[0]);
+    update(4);
+    assert.equal(app.timerIds()[0] === second[0], throttle);
+    app.unmount();
+    await app.settle();
+    assert.deepEqual(applied, [2, 4]);
+  }
 });

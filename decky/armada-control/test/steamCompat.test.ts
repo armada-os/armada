@@ -89,6 +89,14 @@ test("current profile policy protects restored explicit choices from queued glob
   assert.deepEqual(writes, [[1, stable]]);
 });
 
+test("resetting a shortcut to the default keeps its compatibility tool", async () => {
+  const { api, game, writes } = setup();
+  game(1, "lepton_armada", 250, 1073741824);
+  api.configureCompatPolicy(stable, true, [], [stable]);
+  assert.equal(await api.resetCompatToolToDefault("1"), "");
+  assert.deepEqual(writes, []);
+});
+
 test("resetting a game under Follow Steam clears its pin without discovery or a known pin state", async () => {
   const { api, game, writes } = setup([]);
   game(1, experimental, 250);
@@ -149,6 +157,35 @@ test("failed global propagation reports errors and retrying the same choice repa
   const before = app.writes.length;
   await app.api.migrateWindowsCompatTool(["1", "2", "3", "4"], experimental, experimental);
   assert.deepEqual(app.writes.slice(before), [[2, experimental]]);
+});
+
+test("global propagation skips apps Steam no longer knows instead of failing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const app = setup();
+  app.game(1, stable, 250);
+  app.game(9, stable, 250, null);
+  app.api.configureCompatPolicy(stable, true, [], [stable]);
+  const migrating = app.api.migrateWindowsCompatTool(["1", "9"], stable, experimental);
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(1000);
+  }
+  await migrating;
+  assert.deepEqual(app.writes, [[1, experimental]]);
+});
+
+test("the startup sweep settles games concurrently rather than one at a time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  app.api.configureCompatPolicy(stable, true, [], [stable]);
+  app.api.initializeHandledGames([]);
+  const games = [1, 2, 3].map((appid) => app.game(appid, "", 0));
+  const sweeping = app.api.sweepInstalledGames(games);
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(500);
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...app.api.handledGameAppids()], ["1", "2", "3"]);
+  await sweeping;
 });
 
 test("partial cached app details wait for the field being read rather than fabricating defaults", async (t) => {

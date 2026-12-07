@@ -305,7 +305,6 @@ export const en = {
   "gameSettings.inherit": "Default ({value})",
   "gameSettings.usePerGame": "Use per-game settings",
   "gameSettings.usePerGameDescription": "When this is off, the game uses the global profile and keeps its saved settings.",
-  "gameSettings.unavailableProfiles": "Steam could not find these game profiles: {ids}. Try again when their details are available.",
   "gameSettings.updateError": "Could not update game settings: {error}",
   "profiles.fans": "Fan Profiles",
   "profiles.performance": "Performance Profiles",
