@@ -20,9 +20,6 @@ copies, so each tracks its own Mesa.
 - `patches/0007-freedreno-a722-no-lpac.patch`
   source: armada
   affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
-  source: armada
-  affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
   source: armada
   affects: A722
