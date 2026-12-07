@@ -5,7 +5,9 @@
       "id": "emulators",
       "name": {
         "en": "Emulators",
-        "zh-CN": "模拟器",
+        "zh-CN": "模拟器"
+      },
+      "nameTranslations": {
         "pt-BR": "Emuladores",
         "pt-PT": "Emuladores"
       },
@@ -15,7 +17,9 @@
       "id": "frontends",
       "name": {
         "en": "Frontends",
-        "zh-CN": "前端",
+        "zh-CN": "前端"
+      },
+      "nameTranslations": {
         "pt-BR": "Frontends",
         "pt-PT": "Frontends"
       },
@@ -25,7 +29,9 @@
       "id": "tools",
       "name": {
         "en": "Tools",
-        "zh-CN": "工具",
+        "zh-CN": "工具"
+      },
+      "nameTranslations": {
         "pt-BR": "Ferramentas",
         "pt-PT": "Ferramentas"
       },

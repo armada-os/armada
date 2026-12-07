@@ -42,6 +42,15 @@ for category in categories:
 assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
 assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
 assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+# Stores before nameTranslations hide a section named in other languages.
+for category in categories:
+    assert isinstance(category["name"], str) or set(category["name"]) <= {"en", "zh-CN"}, (
+        category["id"], "name other languages in nameTranslations")
+merged = catalog._with_translations({"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+                                     "nameTranslations": {"pt-BR": "P", "en": "Wrong", "pt-PT": ""}})
+assert merged["name"] == {"pt-BR": "P", "en": "X", "zh-CN": "Z"}, merged
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": {"pt-BR": "P"}})["name"] == {"en": "X", "pt-BR": "P"}
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": ["bad"]})["name"] == "X"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:

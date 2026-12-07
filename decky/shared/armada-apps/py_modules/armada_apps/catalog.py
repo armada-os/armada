@@ -290,6 +290,19 @@ def _log_skip(revision, what, item_id, problem):
         print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
 
 
+def _with_translations(category):
+    """The category with nameTranslations merged into its name. They are a key
+    of their own because Stores before it hide a section whose name has a
+    language other than en or zh-CN. A malformed translation is dropped."""
+    extra = category.get("nameTranslations")
+    if not isinstance(extra, dict):
+        return category
+    name = category["name"]
+    merged = {key: text for key, text in extra.items() if isinstance(key, str) and _str(text, True)}
+    merged.update({"en": name} if isinstance(name, str) else name)
+    return {**category, "name": merged}
+
+
 def catalog_categories(current=None):
     """The active catalog's categories this plugin can show, before empty ones
     are dropped."""
@@ -298,7 +311,7 @@ def catalog_categories(current=None):
     for category in current["categories"]:
         problem = category_problem(category)
         if problem is None:
-            shown.append(category)
+            shown.append(_with_translations(category))
         else:
             item_id = category.get("id") if isinstance(category, dict) else category
             _log_skip(current["revision"], "category", str(item_id), problem)
