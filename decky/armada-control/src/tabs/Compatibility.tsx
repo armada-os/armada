@@ -51,9 +51,7 @@ import {
 import type { CompatTool } from "../lib/steamCompat";
 import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
 
-// The CPU mask and nice are the only live game settings, and the scheduler decides
-// whether the mask applies. The rest applies at launch or, for gamescope and the
-// scheduler itself, from the saved file.
+// Settings the live re-apply uses; the scheduler decides whether the CPU mask applies.
 const LIVE_PERF_KEYS = ["cores", "nice", "scheduler"];
 
 function cpulistError(text: string, cpuCount: number): string {
