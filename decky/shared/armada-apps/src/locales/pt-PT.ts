@@ -61,6 +61,7 @@ export const ptPT = {
   "android.noMatchingApps": "Nenhuma aplicação encontrada",
   "android.searchResults": "Resultados da pesquisa",
   "android.searchPlaceholder": "Pesquisar",
+  "android.clearSearch": "Limpar pesquisa",
   "android.filterList": "Filtrar esta lista",
   "android.searchApps": "Pesquisar aplicações",
   "android.addLocalApk": "+ Adicionar .apk local",

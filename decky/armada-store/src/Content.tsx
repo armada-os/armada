@@ -97,6 +97,11 @@ export function Content() {
     }
   };
 
+  const clearAndroidText = () => {
+    androidText = "";
+    setSearchText("");
+  };
+
   const androidBack = () => {
     if (androidScreen === "home") setView(null);
     else {
@@ -169,9 +174,15 @@ export function Content() {
           </PanelSection>
           <PanelSection title={androidTitle}>
               <PanelSectionRow>
-                <div className="armada-store-search">
+                <Focusable className="armada-store-search" noFocusRing
+                  onSecondaryActionDescription={searchText ? t("android.clearSearch") : undefined}
+                  onSecondaryButton={searchText ? (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearAndroidText();
+                  } : undefined}>
                   <span aria-hidden="true">{searchIcon}</span>
-                  <TextField {...{ placeholder: t("android.searchPlaceholder") }}
+                  <TextField {...{ placeholder: t("android.searchPlaceholder") }} bShowClearAction
                     aria-label={androidScreen === "category" ? t("android.filterList") : t("android.searchApps")}
                     value={searchText} onChange={(event) => {
                       androidText = event.target.value;
@@ -179,7 +190,7 @@ export function Content() {
                     }} onKeyDown={(event) => {
                       if (event.key === "Enter" && androidScreen !== "category") searchAndroid(false);
                     }} />
-                </div>
+                </Focusable>
               </PanelSectionRow>
               {androidScreen === "home" ? <PanelSectionRow>
                 <ButtonItem layout="below" disabled={androidSearch.busy}

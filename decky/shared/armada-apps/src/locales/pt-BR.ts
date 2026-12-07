@@ -61,6 +61,7 @@ export const ptBR = {
   "android.noMatchingApps": "Nenhum app encontrado",
   "android.searchResults": "Resultados da busca",
   "android.searchPlaceholder": "Buscar",
+  "android.clearSearch": "Limpar busca",
   "android.filterList": "Filtrar esta lista",
   "android.searchApps": "Buscar apps",
   "android.addLocalApk": "+ Adicionar .apk local",

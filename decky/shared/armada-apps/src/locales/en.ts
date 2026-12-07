@@ -59,6 +59,7 @@ export const en = {
   "android.noMatchingApps": "No matching apps",
   "android.searchResults": "Search results",
   "android.searchPlaceholder": "Search",
+  "android.clearSearch": "Clear Search",
   "android.filterList": "Filter this list",
   "android.searchApps": "Search apps",
   "android.addLocalApk": "+ Add local .apk",

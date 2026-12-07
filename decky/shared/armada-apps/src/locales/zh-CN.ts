@@ -61,6 +61,7 @@ export const zhCN = {
   "android.noMatchingApps": "未找到匹配的应用",
   "android.searchResults": "搜索结果",
   "android.searchPlaceholder": "搜索",
+  "android.clearSearch": "清除搜索",
   "android.filterList": "筛选此列表",
   "android.searchApps": "搜索应用",
   "android.addLocalApk": "+ 添加本地 .apk",
