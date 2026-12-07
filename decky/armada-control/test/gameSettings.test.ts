@@ -410,6 +410,37 @@ test("HDR modes the display or the app does not know show as set by game", () =>
   app.unmount();
 });
 
+test("Advanced CPU pickers name the inherited default for games", () => {
+  const perf = { governors: [], schedulers: ["eevdf", "lavd"], cpuCount: 8, corePresets: [
+    { data: "all", label: "All Cores" }, { data: "prime", label: "Prime Cores (6-7)" }] };
+  const app = setup({ perf, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, cores: "prime", gamescopeCores: "0,1", scheduler: null },
+    games: { "1": { enabled: true } },
+  } });
+  const firstLabel = (label: string) => app.modalControl("SelectEdit", label).props.options[0].label;
+  app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(app.modalControl("SelectEdit", "compatibility.gameCpuCores").props.value, "");
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "gameSettings.inherit:Prime Cores (6-7)");
+  assert.equal(firstLabel("compatibility.gamescopeCpuCores"), "gameSettings.inherit:0,1");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "gameSettings.inherit:EEVDF");
+  app.closeModal();
+  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks,
+    global: { ...current.tweaks.global, cores: null, scheduler: "lavd" } } }));
+  app.render();
+  app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "gameSettings.inherit:All Cores");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "gameSettings.inherit:LAVD");
+  app.closeModal();
+  app.openDefault();
+  app.control(null, "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "common.default");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "common.default");
+  app.unmount();
+});
+
 const variablePresets = [
   { name: "COMMON_OPTION", description: "A documented choice", options: [{ data: "on", label: "On" }, { data: "off", label: "Off" }] },
   { name: "COMMON_TEXT", description: "A documented text value", example: "example" },

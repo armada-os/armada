@@ -1157,11 +1157,22 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   // "" in a dropdown means unset (fall back to global default / built-in).
   const perf = config.perf;
   const presetIds = ["all", ...(perf?.corePresets || []).map((option) => option.data)];
-  const coreOptions = [
-    { data: "", label: t("common.default") },
-    ...(perf?.corePresets || [{ data: "all", label: "All Cores" }]).map((option) => ({ ...option, label: translateLabel(option.label) })),
+  const corePresetOptions = (perf?.corePresets || [{ data: "all", label: "All Cores" }]).map((option) => ({ ...option, label: translateLabel(option.label) }));
+  // An unset default launches on all cores under EEVDF.
+  const defaultOption = (options: { data: string; label: string }[], value: unknown, unset: string) => {
+    if (editingDefault) return { data: "", label: t("common.default") };
+    const id = String(value ?? "");
+    const label = id ? options.find((option) => option.data === id)?.label ?? id : unset;
+    return { data: "", label: t("gameSettings.inherit", { value: label }) };
+  };
+  const unsetCoresLabel = corePresetOptions.find((option) => option.data === "all")?.label || translateLabel("All Cores");
+  const coreOptionsFor = (inherited: unknown) => [
+    defaultOption(corePresetOptions, inherited, unsetCoresLabel),
+    ...corePresetOptions,
     { data: "custom", label: t("common.custom") },
   ];
+  const coreOptions = coreOptionsFor(tweaks.global.cores);
+  const gsCoreOptions = coreOptionsFor(tweaks.global.gamescopeCores);
   const coresValue = String(draft.cores ?? "");
   const coresIsCustom = customCores || (coresValue !== "" && !presetIds.includes(coresValue));
   const cpuCount = perf?.cpuCount || 8;
@@ -1181,10 +1192,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setCoresDraft(null);
     patchAdvanced({ cores: id || undefined });
   };
-  const schedulerOptions = [
-    { data: "", label: t("common.default") },
-    ...(perf?.schedulers || ["eevdf"]).map((name) => ({ data: name, label: name.toUpperCase() })),
-  ];
+  const schedulerChoices = (perf?.schedulers || ["eevdf"]).map((name) => ({ data: name, label: name.toUpperCase() }));
+  const schedulerOptions = [defaultOption(schedulerChoices, tweaks.global.scheduler, "EEVDF"), ...schedulerChoices];
   const restoreAdvanced = () => {
     if (advancedBusy.current || (editingDefault && !config.tweaksDefaults)) return;
     restoredAdvanced.current = true;
@@ -1304,7 +1313,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       <SelectEdit
         label={t("compatibility.gamescopeCpuCores")}
         value={gsCoresIsCustom ? "custom" : gsCoresValue}
-        options={coreOptions}
+        options={gsCoreOptions}
         disabled={advancedSaving}
         onChange={(choice) => {
           const id = String(choice);
