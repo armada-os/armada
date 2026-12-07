@@ -3,7 +3,7 @@ import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
-import { registeredCompatTools, syncCompatToolLabels } from "./lib/compatTools";
+import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -221,6 +221,7 @@ export function useAppManager(title: string) {
       .then(() => {
         onDone?.();
         refreshStatus();
+        watchCompatToolLabels();
       })
       .catch((error) => toast(title, String(error)));
   }, [refreshStatus, toast]);

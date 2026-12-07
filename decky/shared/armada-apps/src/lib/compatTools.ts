@@ -2,7 +2,7 @@ import { findModuleExport } from "@decky/ui";
 import * as backend from "../backend";
 import { getCurrentLocale } from "../i18n";
 import type { Catalog, Status } from "../types";
-import { displayVersion } from "./updates";
+import { displayVersion, isActive } from "./updates";
 
 // Steam reads a custom tool's compatibilitytool.vdf only at startup, so a name
 // written there is stale after an update. The UI fetches its tool list through
@@ -140,6 +140,28 @@ export function syncCompatToolLabels(catalog: Catalog, status: Status): void {
     next[app.id] = version ? `${app.name} ${version}` : app.name;
   }
   setCompatToolLabels(next);
+}
+
+let watching = false;
+
+// A job can finish after the panel is closed, so the labels follow it here.
+export function watchCompatToolLabels(): void {
+  if (watching) return;
+  watching = true;
+  (async () => {
+    try {
+      const catalog = await backend.getCatalog();
+      for (let poll = 0; poll < 600; poll++) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const status = await backend.getStatus();
+        syncCompatToolLabels(catalog, status);
+        if (!status.jobs.some(isActive)) return;
+      }
+    } catch {
+    } finally {
+      watching = false;
+    }
+  })();
 }
 
 // For plugin load: the labels must be back before the panel is first opened.

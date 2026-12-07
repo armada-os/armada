@@ -621,7 +621,7 @@ def catalog_payload():
             "name": app.get("name") or "",
             "summary": app.get("summary") or "",
             "category": category,
-            "icon": app.get("icon") or "",
+            "icon": icons.app_icon(app.get("icon")),
             "note": app.get("note") or "",
             "installType": install.get("type") or "",
             "imported": install.get("type") in profile.kinds and bool(install.get("path")),
