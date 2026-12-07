@@ -50,6 +50,8 @@ Patches apply in path order: directories by name, then files by name.
   notes: plugin set from Proton-CachyOS, without adaptivedemux2
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
+- `patches/vkd3d-proton/0002-vkd3d-Enable-fair-scheduling-for-UE5-Nanite-culling.patch`
+  source: armada
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`
   source: https://gitlab.winehq.org/wine/wine/-/commit/c5a96a0b6c635995718602ca0d0792833de1f46f
 - `patches/wine/0002-ntdll-Pass-the-right-exception-record-to-the-ARM64EC-exception-hook.patch`
