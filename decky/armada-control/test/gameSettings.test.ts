@@ -447,7 +447,7 @@ test("Advanced CPU pickers name the inherited default for games", () => {
   app.unmount();
 });
 
-test("Advanced Save applies CPU cores and priority to the running game it affects", async () => {
+test("Advanced Save applies CPU cores, priority and scheduler to the running game it affects", async () => {
   const running = { appid: "1", name: "Game 1" };
   const app = setup({ game: running, tweaks: {
     global: { windowsCompatTool: FOLLOW_STEAM_COMPAT },
@@ -479,18 +479,25 @@ test("Advanced Save applies CPU cores and priority to the running game it affect
   await save();
   assert.equal(app.reapplyCalls.length, 1, "thunks only take effect at launch");
 
+  open("1");
+  app.modalControl("SelectEdit", "compatibility.cpuScheduler").props.onChange("cosmos");
+  app.render();
+  await save();
+  assert.equal(app.config.tweaks.games["1"].scheduler, "cosmos");
+  assert.equal(app.reapplyCalls.length, 2, "cosmos drops the hard CPU mask");
+
   open("2");
   app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-5);
   app.render();
   await save();
   assert.equal(app.config.tweaks.games["2"].nice, -5);
-  assert.equal(app.reapplyCalls.length, 1, "another game is running");
+  assert.equal(app.reapplyCalls.length, 2, "another game is running");
 
   open(null);
   app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-3);
   app.render();
   await save();
-  assert.equal(app.reapplyCalls.length, 2, "defaults reach the running game");
+  assert.equal(app.reapplyCalls.length, 3, "defaults reach the running game");
 
   app.respondReapply(async () => { throw new Error("no running game to re-apply"); });
   open("1");
@@ -507,7 +514,7 @@ test("Advanced Save applies CPU cores and priority to the running game it affect
   app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-2);
   app.render();
   await save();
-  assert.equal(app.reapplyCalls.length, 3, "nothing to apply with no game running");
+  assert.equal(app.reapplyCalls.length, 4, "nothing to apply with no game running");
   app.unmount();
 });
 
