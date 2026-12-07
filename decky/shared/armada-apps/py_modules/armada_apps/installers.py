@@ -93,14 +93,55 @@ def _asset_date(asset):
     return ""
 
 
-def resolve_release(releases_url, asset_pattern, checksum_pattern=None):
-    """(tag, asset url, stamp, checksum url) of the newest matching release;
-    the checksum file must come from the same release as the asset."""
+RELEASE_LIST_LIMIT = 15
+
+
+def release_list_url(releases_url):
+    """The releases feed as a list of releases, or None when the catalog pins
+    a single release."""
+    if re.search(r"/releases/\d+$", releases_url):
+        return None
+    if releases_url.endswith("/releases/latest"):
+        return releases_url[:-len("/latest")] + "?per_page=" + str(RELEASE_LIST_LIMIT)
+    return releases_url
+
+
+def _fetch_releases(releases_url):
     with urllib.request.urlopen(_request(releases_url), timeout=30, context=_ssl_context()) as resp:
         data = json.load(resp)
-    releases = [data] if isinstance(data, dict) else data
+    return [data] if isinstance(data, dict) else data
+
+
+def _matching_asset(release, pattern, checksum):
+    """(url, asset date, checksum url) of the release's asset, or None when it
+    has none or lacks the checksum file the asset must come with."""
+    assets = _release_assets(release)
+    for name, url, asset_date in assets:
+        if url and pattern.search(name):
+            sums = [sum_url for sum_name, sum_url, _ in assets
+                    if checksum and sum_url and checksum.search(sum_name)]
+            if checksum and not sums:
+                return None
+            return url, asset_date, sums[0] if sums else None
+    return None
+
+
+def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None):
+    """(tag, asset url, stamp, checksum url) of the newest matching release,
+    or of the one with the given tag; the checksum file must come from the
+    same release as the asset."""
     pattern = re.compile(asset_pattern)
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
+    if tag:
+        feed = release_list_url(releases_url)
+        for release in _fetch_releases(feed) if feed else []:
+            if release.get("draft") or release.get("tag_name") != tag:
+                continue
+            found = _matching_asset(release, pattern, checksum)
+            if found:
+                return tag, found[0], found[1] or _release_date(release), found[2]
+        raise RuntimeError("Release " + tag + " is no longer available")
+    releases = _fetch_releases(releases_url)
     # Prereleases lose to any stable build, but a project that publishes
     # nothing else must stay installable.
     for skip_prerelease in (True, False):
@@ -108,23 +149,37 @@ def resolve_release(releases_url, asset_pattern, checksum_pattern=None):
         for release in releases:
             if release.get("draft") or (skip_prerelease and release.get("prerelease")):
                 continue
-            assets = _release_assets(release)
-            for name, url, asset_date in assets:
-                if url and pattern.search(name):
-                    sums = [sum_url for sum_name, sum_url, _ in assets
-                            if checksum and sum_url and checksum.search(sum_name)]
-                    if checksum and not sums:
-                        break
-                    # RPCS3's arm64 feed is ordered by tag string, so taking
-                    # the head of the list pinned a build a year stale.
-                    date = _release_date(release)
-                    if best is None or date > best[0]:
-                        best = (date, release.get("tag_name") or "", url, asset_date or date,
-                                sums[0] if sums else None)
-                    break
+            found = _matching_asset(release, pattern, checksum)
+            if found:
+                # RPCS3's arm64 feed is ordered by tag string, so taking
+                # the head of the list pinned a build a year stale.
+                date = _release_date(release)
+                if best is None or date > best[0]:
+                    best = (date, release.get("tag_name") or "", found[0], found[1] or date, found[2])
         if best is not None:
             return best[1], best[2], best[3], best[4]
     raise RuntimeError("No release asset matched " + asset_pattern)
+
+
+def list_releases(releases_url, asset_pattern, checksum_pattern=None):
+    """[{tag, stamp, prerelease}] of the installable releases, newest first;
+    empty when the catalog pins a single release."""
+    feed = release_list_url(releases_url)
+    if not feed:
+        return []
+    pattern = re.compile(asset_pattern)
+    checksum = re.compile(checksum_pattern) if checksum_pattern else None
+    found = []
+    for release in _fetch_releases(feed):
+        if release.get("draft") or not release.get("tag_name"):
+            continue
+        asset = _matching_asset(release, pattern, checksum)
+        if asset:
+            date = _release_date(release)
+            found.append((date, {"tag": release["tag_name"], "stamp": asset[1] or date,
+                                 "prerelease": bool(release.get("prerelease"))}))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [entry for _, entry in found[:RELEASE_LIST_LIMIT]]
 
 
 CHECKSUM_LIMIT = 65536
@@ -312,14 +367,16 @@ def uninstall_flatpak(ref, cancel):
         pass
 
 
-def install_appimage(install, cancel, progress):
+def install_appimage(install, cancel, progress, tag=None):
     filename = install["filename"]
-    tag = stamp = ""
+    stamp = ""
     url = install.get("url")
     checksum_url = None
-    if not url:
+    if url:
+        tag = ""
+    else:
         tag, url, stamp, checksum_url = resolve_release(
-            install["releases"], install["asset"], install.get("checksum"))
+            install["releases"], install["asset"], install.get("checksum"), tag)
     home_fd, staging_name, staging_fd = userfs.make_staging("download")
     apps_fd = None
     try:
@@ -538,8 +595,9 @@ def _check_fixed_plugin(expected, dirname, tree):
         raise RuntimeError("Already up to date")
 
 
-def install_decky_plugin(install, cancel, on_download, on_extract):
-    tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
+def install_decky_plugin(install, cancel, on_download, on_extract, tag=None):
+    tag, url, stamp, checksum_url = resolve_release(
+        install["releases"], install["asset"], install.get("checksum"), tag)
     home_fd, staging_name, staging_fd = userfs.make_staging("plugin")
     plugins_fd = None
     preserved_staging = [False]
@@ -662,11 +720,12 @@ def _turnip_payload(tree, install):
     return folder
 
 
-def install_component(app_id, install, cancel, on_download, on_extract, name=None):
+def install_component(app_id, install, cancel, on_download, on_extract, name=None, tag=None):
     """A Proton build or Turnip driver, unpacked into its kind's folder under
     the name app_id, so an update replaces it in place."""
     kind = install["type"]
-    tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
+    tag, url, stamp, checksum_url = resolve_release(
+        install["releases"], install["asset"], install.get("checksum"), tag)
     asset_name = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])
     home_fd, staging_name, staging_fd = userfs.make_staging(kind)
     dest_fd = None

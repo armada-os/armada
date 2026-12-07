@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from . import icons, records, target
+from . import icons, installers, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
@@ -358,6 +358,15 @@ def all_apps(current=None, state=None):
     return offered + retired_apps(offered, state) + profile.extra_apps()
 
 
+def rollbackable(app):
+    """Whether older releases of the app can be installed: it downloads from a
+    release feed that offers more than one release."""
+    install = app.get("install") or {}
+    return (install.get("type") in ("appimage", "deckyplugin", *COMPONENT_TYPES)
+            and bool(install.get("releases")) and not install.get("url")
+            and installers.release_list_url(install["releases"]) is not None)
+
+
 def find_app(app_id):
     for app in all_apps():
         if app.get("id") == app_id:
@@ -621,6 +630,7 @@ def catalog_payload():
             "removable": removable(app),
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
+            "rollback": rollbackable(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

@@ -302,6 +302,37 @@ export function useAppManager(title: string) {
     await backend.uninstallApp(app.id);
   };
 
+  const openRollback = async (app: CatalogApp) => {
+    let releases;
+    try {
+      releases = await backend.listReleases(app.id);
+    } catch (error) {
+      toast(app.name, t("notifications.couldNotListReleases"));
+      return;
+    }
+    if (!releases.length) {
+      toast(app.name, t("notifications.noOtherReleases"));
+      return;
+    }
+    const current = status?.installed?.[app.id]?.version;
+    const items = releases.map((release) => {
+      const label = displayVersion(locale, release.version, release.stamp);
+      const date = release.stamp ? new Date(release.stamp) : null;
+      const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
+      const text = [label, release.prerelease ? "pre-release" : "", when].filter(Boolean).join("  ");
+      return (
+        <MenuItem
+          key={release.tag}
+          disabled={release.version === current}
+          onSelected={() => run(backend.rollbackApp(app.id, release.tag))}
+        >
+          {menuText(text)}
+        </MenuItem>
+      );
+    });
+    showContextMenu(<Menu label={app.name}>{items}</Menu>);
+  };
+
   const openMenu = (app: CatalogApp) => {
     const job = jobs.get(app.id) || null;
     const active = isActive(job);
@@ -368,6 +399,13 @@ export function useAppManager(title: string) {
         items.push(
           <MenuItem key="install" onSelected={() => run(backend.installApp(app.id))}>
             {menuText(installed ? t("actions.updateLatest") : t("actions.install"))}
+          </MenuItem>,
+        );
+      }
+      if (installed && app.rollback && app.canInstall !== false) {
+        items.push(
+          <MenuItem key="rollback" onSelected={() => { openRollback(app); }}>
+            {menuText(t("actions.rollback"))}
           </MenuItem>,
         );
       }

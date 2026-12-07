@@ -332,7 +332,7 @@ for text in (a + "  other.zip\n", "", "not a digest  x.zip\n", a + "  x.zip\n" +
 
 
 # The checksum file must come from the asset's own release.
-def resolve(releases, asset, checksum):
+def resolve(releases, asset, checksum, tag=None, url="https://example.invalid"):
     payload = io.BytesIO(json.dumps(releases).encode())
     payload.geturl = lambda: "https://example.invalid"
     payload.__enter__ = lambda self=payload: self
@@ -340,7 +340,7 @@ def resolve(releases, asset, checksum):
     real = installers.urllib.request.urlopen
     installers.urllib.request.urlopen = lambda *a, **k: payload
     try:
-        return installers.resolve_release("https://example.invalid", asset, checksum)
+        return installers.resolve_release(url, asset, checksum, tag)
     finally:
         installers.urllib.request.urlopen = real
 
@@ -355,6 +355,46 @@ feed = [rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
 tag, url, stamp, sums = resolve(feed, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
 assert (tag, sums) == ("v1", "https://x/T-v1.zip.sha256"), (tag, sums)
 assert resolve(feed, r"^T-v\d\.zip$", None)[0] == "v2"
+
+# Rolling back: a chosen tag resolves to its own release, and a feed pinned to
+# one release or lacking the tag refuses.
+older = resolve(feed, r"^T-v\d\.zip$", None, "v1")
+assert older[:2] == ("v1", "https://x/T-v1.zip"), older
+for bad_tag, bad_url in (("v9", "https://example.invalid"), ("v1", "https://api.github.com/repos/o/r/releases/42")):
+    try:
+        resolve(feed, r"^T-v\d\.zip$", None, bad_tag, bad_url)
+        raise AssertionError("resolved " + bad_tag + " from " + bad_url)
+    except RuntimeError:
+        pass
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/latest")     == "https://api.github.com/repos/o/r/releases?per_page=15"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases?per_page=10")     == "https://api.github.com/repos/o/r/releases?per_page=10"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/42") is None
+
+
+def listed(releases, asset, checksum, url="https://example.invalid"):
+    payload = io.BytesIO(json.dumps(releases).encode())
+    payload.geturl = lambda: url
+    payload.__enter__ = lambda self=payload: self
+    payload.__exit__ = lambda *a: False
+    real = installers.urllib.request.urlopen
+    installers.urllib.request.urlopen = lambda *a, **k: payload
+    try:
+        return installers.list_releases(url, asset, checksum)
+    finally:
+        installers.urllib.request.urlopen = real
+
+
+# Newest first; a release lacking the asset or its checksum is not offered.
+more = [rel("v1", "2026-01-01T00:00:00Z", "T-v1.zip", "T-v1.zip.sha256"),
+        rel("v3", "2026-03-01T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"),
+        rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
+        rel("v0", "2025-12-01T00:00:00Z", "other.zip"),
+        dict(rel("v4", "2026-04-01T00:00:00Z", "T-v4.zip", "T-v4.zip.sha256"), draft=True),
+        dict(rel("v3b", "2026-03-15T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"), prerelease=True)]
+got = listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
+assert [r["tag"] for r in got] == ["v3b", "v3", "v1"], got
+assert got[0]["prerelease"] and not got[1]["prerelease"], got
+assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
 
 
 def serve(path, digest=None):
@@ -445,6 +485,19 @@ vdf = (dest / "compatibilitytool.vdf").read_text()
 assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+
+# An installed tool keeps its folder and internal name; only the display name
+# is replaced, and a second run changes nothing.
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton", "absent": "X", "../x": "Y"}) == ["foo-proton"]
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert '"foo-proton"' in vdf and '"display_name" "Foo Proton"' in vdf and "1.2" not in vdf, vdf
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton"}) == []
+assert not list(dest.glob(".compatibilitytool.vdf*")), "a temporary manifest was left"
+assert catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases?per_page=5"}})
+assert catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42"}})
+assert not catalog.rollbackable({"install": {"type": "appimage", "url": "https://x/a.AppImage", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "flatpak", "ref": "x"}})
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"
