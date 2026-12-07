@@ -1,4 +1,5 @@
 import { showArmadaModal } from "../components/modalFocusView";
+import { toaster } from "@decky/api";
 import {
   DialogButton,
   DialogButtonPrimary,
@@ -49,6 +50,10 @@ import {
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
 import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
+
+// Only the CPU mask and nice can change on a running game; the rest applies at launch
+// or, for gamescope and the scheduler, from the saved file.
+const LIVE_PERF_KEYS = ["cores", "nice"];
 
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
@@ -1235,24 +1240,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       />,
     );
   };
-  const runningSelectedGame = !!game?.appid && game.appid === runtimeGame?.appid;
-  const onReapply = async () => {
-    if (advancedBusy.current || advancedDirty) return;
-    advancedBusy.current = true;
-    setAdvancedAction("applying");
-    setReapplyStatus(t("common.applying"));
-    try {
-      // flush the debounce: the daemon re-reads the on-disk tweaks
-      await saveTweaksNow((current) => current);
-      await reapplyPerf();
-      setReapplyStatus(t("compatibility.appliedToRunningGame"));
-    } catch (error) {
-      setReapplyStatus(String(error));
-    } finally {
-      advancedBusy.current = false;
-      setAdvancedAction(null);
-    }
-  };
   const restartWithTweaks = async () => {
     setReapplyStatus(t("compatibility.restartingGameMode"));
     try {
@@ -1423,6 +1410,15 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         return next;
       });
       markConfigFieldChange(setConfig, "tweaks", Object.keys(advancedPatch).map((key) => game ? ["games", game.appid, key] : ["global", key]));
+      const running = runtimeGame?.appid;
+      if (running && (!game || game.appid === running) && LIVE_PERF_KEYS.some((key) => key in advancedPatch)) {
+        setAdvancedAction("applying");
+        try {
+          await reapplyPerf();
+        } catch (error) {
+          toaster.toast({ title: t("compatibility.advancedSettings"), body: t("compatibility.applyRunningGameError", { error: String(error) }) });
+        }
+      }
       advancedBusy.current = false;
       closeAdvanced();
       if (restartRequired) confirmGameModeRestart();
@@ -1452,12 +1448,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>
       <ArmadaDialogFooter>
-        <DialogButtonPrimary disabled={advancedSaving || !advancedDirty || !!gsCoresError || !!coresError} onClick={() => { void saveAdvanced(); }}>{advancedAction === "saving" ? t("common.saving") : t("common.saveChanges")}</DialogButtonPrimary>
+        <DialogButtonPrimary disabled={advancedSaving || !advancedDirty || !!gsCoresError || !!coresError} onClick={() => { void saveAdvanced(); }}>{advancedAction === "saving" ? t("common.saving") : advancedAction === "applying" ? t("common.applying") : t("common.saveChanges")}</DialogButtonPrimary>
         <DialogButton disabled={advancedSaving} onClick={closeAdvanced}>{t("common.cancel")}</DialogButton>
         <DialogButton disabled={advancedSaving || (editingDefault && !config.tweaksDefaults)} onClick={restoreAdvanced}>{t("common.resetToDefault")}</DialogButton>
-        {runningSelectedGame ? (
-          <DialogButton disabled={advancedSaving || advancedDirty} onClick={() => { void onReapply(); }}>{advancedAction === "applying" ? t("common.applying") : t("compatibility.reapplyRunningGame")}</DialogButton>
-        ) : null}
       </ArmadaDialogFooter>
     </ArmadaModalRoot>,
   );
