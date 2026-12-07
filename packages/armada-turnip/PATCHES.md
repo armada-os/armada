@@ -35,9 +35,6 @@ copies, so each tracks its own Mesa.
 - `patches/0012-tu-z-mutable-ubwc-copy-format.patch`
   source: armada
   affects: A740
-- `patches/0013-freedreno-a7xx-gen1-no-early-preamble.patch`
-  source: armada
-  affects: A710, A720, A722, A725, A730
 - `patches/0019-tu-ir3-assume-speculatable-loads.patch`
   source: armada
   affects: all GPUs (Turnip only)
