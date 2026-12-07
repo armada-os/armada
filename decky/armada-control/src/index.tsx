@@ -17,12 +17,14 @@ import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization
 import { registerLockWatcher } from "./lib/lockWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
 import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
+import { registerShaderCompilePanel } from "./lib/shaderCompilePanel";
 
 export default definePlugin(() => {
   let unregisterDownloadWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
   const unregisterLockWatcher = registerLockWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
+  const unregisterShaderCompilePanel = registerShaderCompilePanel();
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -102,6 +104,7 @@ export default definePlugin(() => {
       unregisterProfileLocalization();
       unregisterLockWatcher();
       unregisterLowPowerDownloadEntry();
+      unregisterShaderCompilePanel();
     },
     icon: (
       <svg

@@ -1,0 +1,25 @@
+From a28b782ba05f2991739600d353fc8ae35708958b Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sat, 5 Dec 2026 11:52:37 -0300
+Subject: [PATCH] FromSoft: read Sekiro's shaders
+
+Sekiro was left to Steam's pipeline archives, which hold only what the
+game has already created on this device. Its Data1-5 archives open with
+the keys its executable carries in clear, so its shaders can be compiled
+before the first play.
+---
+ src/SCSKiller.Core/FromSoft/FromSoftReader.cs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/SCSKiller.Core/FromSoft/FromSoftReader.cs b/src/SCSKiller.Core/FromSoft/FromSoftReader.cs
+index 5b2d706..412adde 100644
+--- a/src/SCSKiller.Core/FromSoft/FromSoftReader.cs
++++ b/src/SCSKiller.Core/FromSoft/FromSoftReader.cs
+@@ -38,6 +38,7 @@ public sealed class FromSoftReader(string dataDir, Func<string, byte[]?>? downlo
+     public static readonly Title[] Titles =
+     [
+         new("DarkSoulsIII.exe", "Dark Souls III", "D3D11", false, ["Data1", "Data2", "Data3", "Data4", "Data5", "DLC1", "DLC2"], "DarkSouls3Keys"),
++        new("sekiro.exe", "Sekiro: Shadows Die Twice", "D3D11", false, ["Data1", "Data2", "Data3", "Data4", "Data5"]),
+         new("DarkSoulsRemastered.exe", "Dark Souls: Remastered", "D3D11", false, []),
+         new("eldenring.exe", "Elden Ring", "D3D12", true, ["Data0", "Data1", "Data2", "Data3", "DLC"], "EldenRingKeys"),
+         new("nightreign.exe", "Elden Ring Nightreign", "D3D12", true, ["Data0", "Data1", "Data2", "Data3"]),

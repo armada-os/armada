@@ -1,0 +1,459 @@
+From 104f64be48af74550a94b6118071e6b9625afcc3 Mon Sep 17 00:00:00 2001
+From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:46:38 -0800
+Subject: [PATCH] Linux: Qualcomm Adreno through Mesa's Turnip on arm64
+
+Turnip shares Mesa's disk cache with RADV, so Adreno takes the Mesa path
+(experimental, its cache behaviour unmeasured): Turnip's VkDriverId (18),
+its build-tagged version as RADV's, Qualcomm offered for a pick on Linux,
+libvulkan_freedreno named as Turnip in a game's driver files, and a
+refusal for Qualcomm's own driver.
+
+What ARM64 Proton and an SoC GPU needed, on arm64 alone:
+- ProtonScript follows the script's arm64 branch where it runs (an arm64
+  machine, files/bin-arm64, PROTON_USE_ARM64 unset or 1): its
+  default_pfx_arm64, and use_nvapi False there. Valve's Proton 11 and
+  Experimental ARM64, Proton-CachyOS and GE-Proton aarch64 all read.
+- The native warm matches a GPU with no PCI address (Adreno under Turnip
+  has no VK_EXT_pci_bus_info) by its vendor id and name, exactly one
+  device required.
+- A Proton or Wine warm started without DISPLAY or WAYLAND_DISPLAY takes
+  the session's, from the systemd user manager (a desktop session) or
+  else gamescope's $XDG_RUNTIME_DIR/gamescope-environment (a handheld's
+  game mode): without one, Proton 11 ARM64's win32u deadlocks at start
+  (its Vulkan init loads the display driver, whose GPU list waits on
+  that same pthread_once).
+
+Measured on an AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Turnip 26.2
+and 27.0-devel): FF Resonance's 6,541 recorded pipelines compile in 33 s
+into the game's own cache, and play afterwards adds only what Steam saw
+for the first time; its 8,016-pipeline recording compiles (97,727 of
+97,811 with the generated ones, through vkd3d-proton); DirectX 11 games
+compile with 0 failures, also over SSH.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+---
+ proxy/warm_linux.cpp                          | 40 +++++++++++----
+ src/SCSKiller.Core/App/Format.cs              |  1 +
+ .../Games/ProtonScript.Linux.cs               | 38 ++++++++++++--
+ .../Vendors/GpuBackends.Linux.cs              | 13 +++--
+ src/SCSKiller.Core/Vendors/GpuBackends.cs     |  7 +--
+ src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs |  1 +
+ src/SCSKiller.Core/Vendors/MesaLinux.cs       | 20 ++++++--
+ .../Warming/ProtonLaunch.Linux.cs             | 49 +++++++++++++++++++
+ .../Warming/ProtonWarmHost.Linux.cs           |  9 +++-
+ src/SCSKiller.Ui.Models/Fmt.cs                |  2 +-
+ 10 files changed, 149 insertions(+), 31 deletions(-)
+
+diff --git a/proxy/warm_linux.cpp b/proxy/warm_linux.cpp
+index b865f27..5125b4a 100644
+--- a/proxy/warm_linux.cpp
++++ b/proxy/warm_linux.cpp
+@@ -4,10 +4,12 @@
+ // arguments, the protocol and the passes are warm.cpp's, and its other options are taken and change nothing here:
+ //
+ //   scskiller_warm <workdir> <game exe file name> --vulkan [--threads N] --adapter-luid <PCI address, hex>
+-//                  [--stop-file <path>] [--alive-file <path> --alive-turns N] [--out <file>] [--err <file>]
++//                  [--adapter-vendor <vendor id, hex> --adapter-name <name>] [--stop-file <path>] [--alive-file <path> --alive-turns N] [--out <file>] [--err <file>]
+ //
+ // --adapter-luid: the PCI address the app's adapter list gives (GpuBackends.PciAddress), matched among the devices as the
+-// replayer's instance lists them (every layer off), so the replay never runs on another GPU. The stop file, and the alive
++// replayer's instance lists them (every layer off), so the replay never runs on another GPU. A GPU with no PCI address
++// (a SoC's: Adreno under Turnip has no VK_EXT_pci_bus_info) is --adapter-luid 0 with its vendor id and device name, which
++// exactly one device must have. The stop file, and the alive
+ // file once its write time has stayed the same for --alive-turns of the 100 ms turns, stop the replayer through the
+ // patch's SCSKILLER_REPLAY_STOP file (third_party/fossilize): it creates nothing more and exits as when done. A
+ // "stopping" line says so, and the replayer is ended only if it hasn't exited SCSKILLER_WARM_EXIT_S after that.
+@@ -39,6 +41,8 @@
+ struct Opts {
+     int threads = 0;
+     uint64_t luid = 0;
++    uint32_t vendor = 0;
++    std::string name;
+     std::string stop_file, alive_file;
+     int alive_turns = 0;
+     std::set<std::string> skip_keys;  // 20 bytes each: pipelines that crashed or hung this driver in an earlier compile
+@@ -50,6 +54,8 @@ static bool parse(int argc, char** argv, int i, Opts& o) {
+         char* end = nullptr;
+         if (k == "--threads") o.threads = (int)strtol(v.c_str(), &end, 10);
+         else if (k == "--adapter-luid") o.luid = strtoull(v.c_str(), &end, 16);
++        else if (k == "--adapter-vendor") o.vendor = (uint32_t)strtoul(v.c_str(), &end, 16);
++        else if (k == "--adapter-name") o.name = v;
+         else if (k == "--stop-file") o.stop_file = v;
+         else if (k == "--alive-file") o.alive_file = v;
+         else if (k == "--alive-turns") o.alive_turns = (int)strtol(v.c_str(), &end, 10);
+@@ -142,7 +148,8 @@ static std::string pipeline_key(unsigned tag, uint64_t hash) {
+ 
+ // fossilize-replay's --device-index of the device at this PCI address, counted as its instance counts them (the same
+ // loader and environment); -1 when none is. driver: its driver's version and UUID, which a driver update changes.
+-static int vk_device_index(uint64_t pci, std::string* driver = nullptr) {
++// pci 0: the one device of this vendor id and name, a GPU with no PCI address; -1 when none or several are.
++static int vk_device_index(uint64_t pci, std::string* driver = nullptr, uint32_t vendor = 0, const std::string& name = {}) {
+     void* m = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+     auto gpa = m ? (PFN_vkGetInstanceProcAddr)dlsym(m, "vkGetInstanceProcAddr") : nullptr;
+     auto create = gpa ? (PFN_vkCreateInstance)gpa(nullptr, "vkCreateInstance") : nullptr;
+@@ -160,9 +167,24 @@ static int vk_device_index(uint64_t pci, std::string* driver = nullptr) {
+         uint32_t n = 0;
+         std::vector<VkPhysicalDevice> gpus;
+         if (list && base && props && exts && list(inst, &n, nullptr) == VK_SUCCESS && (gpus.resize(n), list(inst, &n, gpus.data())) >= 0)
+-            for (uint32_t i = 0; i < n && found < 0; ++i) {
++            for (uint32_t i = 0; i < n && (found < 0 || !pci); ++i) {
+                 VkPhysicalDeviceProperties p1;
+                 base(gpus[i], &p1);
++                if (!pci) {
++                    if (p1.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || p1.vendorID != vendor || name.empty() || name != p1.deviceName) continue;
++                    if (found >= 0) {  // two of them: which one the game runs on can't be told
++                        found = -1;
++                        break;
++                    }
++                    found = (int)i;
++                    if (driver && p1.apiVersion >= VK_API_VERSION_1_1) {
++                        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
++                        VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
++                        props(gpus[i], &p);
++                        *driver = std::to_string(p.properties.driverVersion) + ":" + std::string((const char*)id.driverUUID, VK_UUID_SIZE);
++                    }
++                    continue;
++                }
+                 uint32_t e = 0;
+                 std::vector<VkExtensionProperties> have;
+                 if (p1.apiVersion < VK_API_VERSION_1_1 || exts(gpus[i], nullptr, &e, nullptr) != VK_SUCCESS) continue;
+@@ -296,10 +318,10 @@ static int vulkan_warm(const Opts& o, const std::string& work, const std::string
+     const std::string faulty_path = flat + "scskiller_faulty.txt";
+     unstage.files.push_back(faulty_path);
+     unsetenv("SCSKILLER_REPLAY_FAULTY");
+-    if (!o.luid) return fail("no adapter given (--adapter-luid)");
++    if (!o.luid && (!o.vendor || o.name.empty())) return fail("no adapter given (--adapter-luid, or --adapter-vendor and --adapter-name)");
+     std::string driver;
+-    const int device = vk_device_index(o.luid, &driver);
+-    if (device < 0) return fail("no Vulkan device is at the adapter's PCI address");
++    const int device = vk_device_index(o.luid, &driver, o.vendor, o.name);
++    if (device < 0) return fail(o.luid ? "no Vulkan device is at the adapter's PCI address" : "not exactly one Vulkan device has the adapter's vendor and name");
+ 
+     using Ids = std::set<std::pair<unsigned, Hash>>;
+     Ids known;  // --skip-keys: never replayed, named again in the done event's crashed
+@@ -384,7 +406,7 @@ static int vulkan_warm(const Opts& o, const std::string& work, const std::string
+         if (!now && !lost && (refusals == refusals_seen || turns - checked < 100)) return false;
+         refusals_seen = refusals, checked = turns;
+         std::string d;
+-        gone = lost || vk_device_index(o.luid, &d) < 0 || d != driver;
++        gone = lost || vk_device_index(o.luid, &d, o.vendor, o.name) < 0 || d != driver;
+         if (gone) close(open(stop_path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644)), stopping = true, stop_turn = turns;
+         return gone;
+     };
+@@ -573,7 +595,7 @@ static int vulkan_warm(const Opts& o, const std::string& work, const std::string
+ static int run(int argc, char** argv, bool vulkan) {
+     Opts o;
+     if (argc < 3 || !parse(argc, argv, 3, o) || o.alive_turns < 0 || (o.alive_turns > 0) == o.alive_file.empty()) {
+-        fputs("usage: scskiller_warm <workdir> <game exe file name> --vulkan [--threads N] --adapter-luid <PCI address, hex>\n"
++        fputs("usage: scskiller_warm <workdir> <game exe file name> --vulkan [--threads N] --adapter-luid <PCI address, hex> [--adapter-vendor <hex> --adapter-name <name>]\n"
+               "                      [--stop-file <path>] [--alive-file <path> --alive-turns N] [--out <file>] [--err <file>]\n", stderr);
+         return fail("bad arguments");
+     }
+diff --git a/src/SCSKiller.Core/App/Format.cs b/src/SCSKiller.Core/App/Format.cs
+index bd3ed46..093cda9 100644
+--- a/src/SCSKiller.Core/App/Format.cs
++++ b/src/SCSKiller.Core/App/Format.cs
+@@ -153,6 +153,7 @@ public static class Format
+         {
+             GpuVendor.Intel when intel => "Intel support is experimental. DirectX 12 games need a recording first.",
+             GpuVendor.Intel => "Intel support is experimental and off. Turn it on in Settings.",
++            GpuVendor.Qualcomm when OperatingSystem.IsLinux() => "Qualcomm Adreno support is experimental: SCSKiller compiles through Mesa's Turnip driver, whose cache it hasn't measured yet.",
+             GpuVendor.Qualcomm => "SCSKiller doesn't compile on Qualcomm GPUs yet: how Qualcomm's driver caches shaders hasn't been measured.",
+             _ => "SCSKiller doesn't compile on this GPU yet: it only knows how NVIDIA and AMD drivers cache shaders.",
+         });
+diff --git a/src/SCSKiller.Core/Games/ProtonScript.Linux.cs b/src/SCSKiller.Core/Games/ProtonScript.Linux.cs
+index 5e499c7..bdf757e 100644
+--- a/src/SCSKiller.Core/Games/ProtonScript.Linux.cs
++++ b/src/SCSKiller.Core/Games/ProtonScript.Linux.cs
+@@ -199,7 +199,8 @@ sealed partial class ProtonScript
+         ["not use_wined3d and not ( \"WINEDLLOVERRIDES\" in g_session . env and \"dxgi=b\" in g_session . env [ \"WINEDLLOVERRIDES\" ] )"] = _ => "True",
+         ["\"disablenvapi\" not in g_session . compat_config or \"forcenvapi\" in g_session . compat_config"] = s => s.Nvapi(),
+         ["( ( \"disablenvapi\" not in g_session . compat_config or \"forcenvapi\" in g_session . compat_config ) and g_proton . host_pe_arch != \"aarch64-windows\" )"] =
+-            s => RuntimeInformation.OSArchitecture == Architecture.X64 ? s.Nvapi() : null,
++            // an ARM64 Proton's arm64 branch sets host_pe_arch to aarch64-windows (Arm64At): no NVAPI, whatever the GPU
++            s => s.Arm64At() != null ? "False" : RuntimeInformation.OSArchitecture is Architecture.X64 or Architecture.Arm64 ? s.Nvapi() : null,
+         ["\"dxvkd3d8\" in g_session . compat_config"] = _ => "False",
+     };
+ 
+@@ -272,9 +273,38 @@ sealed partial class ProtonScript
+     /// spells it: its folder as run, then /.</summary>
+     string? ProtonPath(string name) => Attribute(name) is { } rel ? _proton + "/" + rel : null;
+ 
+-    /// <summary>The path an attribute assignment self.&lt;name&gt; = self.path("...") gives, relative to its object's folder.</summary>
+-    string? Attribute(string name) =>
+-        Regex.Match(_text, $@"self\.{Regex.Escape(name)}[ \t]*=[ \t]*self\.path\([ \t]*([""'])([^""'\n]*)\1[ \t]*\)") is { Success: true } m ? m.Groups[2].Value : null;
++    /// <summary>The path an attribute assignment self.&lt;name&gt; = self.path("...") gives, relative to its object's folder: on
++    /// an ARM64 Proton that runs arm64 here (<see cref="Arm64At"/>) the assignment of its arm64 branch, where it has one
++    /// (default_pfx_dir: files/share/default_pfx_arm64/).</summary>
++    string? Attribute(string name)
++    {
++        var all = Regex.Matches(_text, $@"self\.{Regex.Escape(name)}[ \t]*=[ \t]*self\.path\([ \t]*([""'])([^""'\n]*)\1[ \t]*\)");
++        if (all.Count == 0) return null;
++        if (Arm64At() is { } at && all.FirstOrDefault(m => m.Index > at.Start && m.Index < at.End) is { } arm) return arm.Groups[2].Value;
++        return all[0].Groups[2].Value;
++    }
++
++    /// <summary>The arm64 branch of an ARM64 Proton's Proton.__init__ (Valve's ARM64 builds, Proton-CachyOS and GE's aarch64
++    /// ones), as text bounds, when it runs: this machine is arm64, the build has files/bin-arm64 and PROTON_USE_ARM64 is
++    /// unset or 1 (as a compile's run inherits it). The branch is the if block that sets host_pe_arch to aarch64-windows.</summary>
++    (int Start, int End)? Arm64At()
++    {
++        if (RuntimeInformation.OSArchitecture != Architecture.Arm64 || Environment.GetEnvironmentVariable("PROTON_USE_ARM64") is { } use && use != "1"
++            || !Directory.Exists(Path.Combine(_proton, "files", "bin-arm64"))) return null;
++        var set = Regex.Match(_text, @"^([ \t]+)self\.host_pe_arch[ \t]*=[ \t]*[""']aarch64-windows[""']", RegexOptions.Multiline);
++        if (!set.Success) return null;
++        var cond = Regex.Matches(_text[..set.Index], @"^[ \t]*if\b[^\n]*PROTON_USE_ARM64", RegexOptions.Multiline).LastOrDefault();
++        if (cond == null) return null;
++        // the block: the lines after the if indented as deep as the aarch64 assignment
++        var indent = set.Groups[1].Value;
++        var end = set.Index;
++        foreach (Match line in Regex.Matches(_text[set.Index..], @"^[^\n]*", RegexOptions.Multiline))
++        {
++            if (line.Value.Trim().Length > 0 && !line.Value.StartsWith(indent, StringComparison.Ordinal)) break;
++            end = set.Index + line.Index + line.Length;
++        }
++        return (cond.Index, end);
++    }
+ 
+     /// <summary>migrate_user_paths's moves: the winxp-style path, the vista one and the link that replaces the first.</summary>
+     List<(string Old, string New, string Link)>? Migration()
+diff --git a/src/SCSKiller.Core/Vendors/GpuBackends.Linux.cs b/src/SCSKiller.Core/Vendors/GpuBackends.Linux.cs
+index dab354b..8d92012 100644
+--- a/src/SCSKiller.Core/Vendors/GpuBackends.Linux.cs
++++ b/src/SCSKiller.Core/Vendors/GpuBackends.Linux.cs
+@@ -4,10 +4,9 @@ namespace SCSKiller.Core.Vendors;
+ 
+ public static partial class GpuBackends
+ {
+-    // NVIDIA's own driver (also when Vulkan doesn't name it), and Mesa's RADV, ANV and NVK, without Intel's switch.
++    // NVIDIA's own driver (also when Vulkan doesn't name it), and Mesa's RADV, ANV, NVK and Turnip, without Intel's switch.
+     // The other drivers' caches aren't measured.
+-    public static partial bool HasBackend(DxgiAdapter adapter, bool intel) => NvidiaOwn(adapter) || (adapter.Gpu.Vendor, adapter.Driver) is
+-        (GpuVendor.Amd, MesaLinux.Radv) or (GpuVendor.Intel, MesaLinux.Anv) or (GpuVendor.Nvidia, MesaLinux.Nvk);
++    public static partial bool HasBackend(DxgiAdapter adapter, bool intel) => NvidiaOwn(adapter) || MesaLinux.Ours(adapter.Gpu.Vendor, adapter.Driver);
+ 
+     /// <summary>ANV compiles through Mesa's path as RADV does, with no switch.</summary>
+     public const bool IntelSwitch = false;
+@@ -20,14 +19,14 @@ public static partial class GpuBackends
+         !HasBackend(adapter, intel) ? new UnsupportedVendor(adapter.Gpu, MesaLinux.Refusal(adapter))
+         : NvidiaOwn(adapter) ? new NvidiaLinuxBackend(adapter.Gpu) : new MesaLinuxBackend(adapter.Gpu, driver: adapter.Driver);
+ 
+-    public static partial string? DriverNote(IGpuVendorBackend backend) => backend is MesaLinuxBackend { Driver: MesaLinux.Anv or MesaLinux.Nvk } m
+-        ? $"{m.Gpu.Name} compiles through the Mesa path on Mesa's {(m.Driver == MesaLinux.Anv ? "ANV" : "NVK")} driver, whose cache behaviour SCSKiller hasn't measured" : null;
++    public static partial string? DriverNote(IGpuVendorBackend backend) => backend is MesaLinuxBackend { Driver: MesaLinux.Anv or MesaLinux.Nvk or MesaLinux.Turnip } m
++        ? $"{m.Gpu.Name} compiles through the Mesa path on Mesa's {m.Driver switch { MesaLinux.Anv => "ANV", MesaLinux.Nvk => "NVK", _ => "Turnip" }} driver, whose cache behaviour SCSKiller hasn't measured" : null;
+ 
+     /// <summary>The backend of an adapter whose Vulkan driver isn't known.</summary>
+     public static IGpuVendorBackend For(GpuInfo gpu, bool intel = false) => For(new DxgiAdapter(gpu, 0, 0), intel);
+ 
+     /// <summary>The Vulkan devices but the CPU ones, in Vulkan's order: what Proton's DXGI lists. DriverVersion is the driver's
+-    /// own (<see cref="Wine.FormatDriverVersion"/>), on RADV, ANV and NVK with the driver build's tag (<see cref="MesaVersion"/>),
++    /// own (<see cref="Wine.FormatDriverVersion"/>), on RADV, ANV, NVK and Turnip with the driver build's tag (<see cref="MesaVersion"/>),
+     /// AdapterLuid the PCI address (<see cref="PciAddress"/>, 0 when the driver doesn't say it), DedicatedVideoMemory a discrete
+     /// GPU's largest device-local heap, Driver the VkDriverId (0 when the driver doesn't say it). Vulkan has no subsystem id: 0.</summary>
+     public static unsafe IReadOnlyList<DxgiAdapter> Adapters()
+@@ -79,7 +78,7 @@ public static partial class GpuBackends
+                     var id = has.Contains("VK_KHR_driver_properties") ? DriverIdOf(properties2, device) : 0;
+                     var vendor = Enum.IsDefined(typeof(GpuVendor), (int)vendorId) ? (GpuVendor)vendorId : GpuVendor.Unknown;
+                     var version = Wine.FormatDriverVersion(id == MesaLinux.Nvk ? 0 : vendorId, driver);   // NVK numbers itself as Mesa does
+-                    if (id is MesaLinux.Radv or MesaLinux.Anv or MesaLinux.Nvk) version = MesaVersion(version, new ReadOnlySpan<byte>(props + 276, 16));   // pipelineCacheUUID
++                    if (id is MesaLinux.Radv or MesaLinux.Anv or MesaLinux.Nvk or MesaLinux.Turnip) version = MesaVersion(version, new ReadOnlySpan<byte>(props + 276, 16));   // pipelineCacheUUID
+                     all.Add(new(new GpuInfo(vendor, name, version, luid, vram), deviceId, 0, id));
+                 }
+                 return all;
+diff --git a/src/SCSKiller.Core/Vendors/GpuBackends.cs b/src/SCSKiller.Core/Vendors/GpuBackends.cs
+index bda827e..1f61e86 100644
+--- a/src/SCSKiller.Core/Vendors/GpuBackends.cs
++++ b/src/SCSKiller.Core/Vendors/GpuBackends.cs
+@@ -30,10 +30,11 @@ public static partial class GpuBackends
+             ?? backed.FirstOrDefault(a => (a.Gpu.Vendor, a.DeviceId, a.Gpu.Name) == (c.Vendor, c.DeviceId, c.Name));
+     }
+ 
+-    /// <summary>The adapters SCSKiller compiles for (NVIDIA, AMD, and Intel with <paramref name="intel"/> where it takes
+-    /// <see cref="IntelSwitch"/>, of those this OS has a backend for): what a pick is offered from.</summary>
++    /// <summary>The adapters SCSKiller compiles for (NVIDIA, AMD, Intel with <paramref name="intel"/> where it takes
++    /// <see cref="IntelSwitch"/>, and on Linux Qualcomm where Turnip runs it): what a pick is offered from.</summary>
+     public static IEnumerable<DxgiAdapter> Usable(IReadOnlyList<DxgiAdapter> adapters, bool intel = false) =>
+-        adapters.Where(a => (a.Gpu.Vendor is GpuVendor.Nvidia or GpuVendor.Amd || (intel || !IntelSwitch) && a.Gpu.Vendor == GpuVendor.Intel) && HasBackend(a, intel));
++        adapters.Where(a => (a.Gpu.Vendor is GpuVendor.Nvidia or GpuVendor.Amd || a.Gpu.Vendor == GpuVendor.Qualcomm && OperatingSystem.IsLinux()
++            || (intel || !IntelSwitch) && a.Gpu.Vendor == GpuVendor.Intel) && HasBackend(a, intel));
+ 
+     /// <summary>The vendor whose own driver compiles: none under Mesa, which has no AGS, DxcCache, Aftermath, NVAPI or
+     /// DLSS, whatever GPU it runs.</summary>
+diff --git a/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs b/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
+index 0c334c3..92a5a3d 100644
+--- a/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
++++ b/src/SCSKiller.Core/Vendors/LaunchGpu.Linux.cs
+@@ -137,6 +137,7 @@ public static class LaunchGpu
+                 var f when f.StartsWith("libvulkan_radeon", StringComparison.Ordinal) => MesaLinux.Radv,
+                 var f when f.StartsWith("libvulkan_intel", StringComparison.Ordinal) => MesaLinux.Anv,
+                 var f when f.StartsWith("libvulkan_nouveau", StringComparison.Ordinal) => MesaLinux.Nvk,
++                var f when f.StartsWith("libvulkan_freedreno", StringComparison.Ordinal) => MesaLinux.Turnip,
+                 var f when f.StartsWith("libvulkan_lvp", StringComparison.Ordinal) => MesaLinux.Llvmpipe,
+                 var f when f.StartsWith("libGLX_nvidia", StringComparison.Ordinal) || f.StartsWith("libnvidia-vulkan", StringComparison.Ordinal) => MesaLinux.NvidiaProprietary,
+                 var f when f.StartsWith("amdvlk", StringComparison.Ordinal) => MesaLinux.AmdOpenSource,
+diff --git a/src/SCSKiller.Core/Vendors/MesaLinux.cs b/src/SCSKiller.Core/Vendors/MesaLinux.cs
+index 2d9a00d..ceba9cb 100644
+--- a/src/SCSKiller.Core/Vendors/MesaLinux.cs
++++ b/src/SCSKiller.Core/Vendors/MesaLinux.cs
+@@ -3,11 +3,13 @@ using SCSKiller.Core.Games;
+ 
+ namespace SCSKiller.Core.Vendors;
+ 
+-/// <summary>Mesa's Vulkan drivers on Linux, RADV (AMD), ANV (Intel) and NVK (NVIDIA), as Proton runs the games and the warm on them. Mesa
++/// <summary>Mesa's Vulkan drivers on Linux, RADV (AMD), ANV (Intel), NVK (NVIDIA) and Turnip (Qualcomm Adreno), as Proton runs the games and the warm on them. Mesa
+ /// keys its disk cache on what it compiles and the driver's build, never on a process or an app name (Steam's pre-cache
+ /// relies on it): a warm that writes the folder the game reads is found by the game, so the warm and the game take the same variables
+-/// (<see cref="CacheEnvironment"/>). The folder is the one Steam gives the game (<see cref="SteamCache"/>). ANV and NVK take
+-/// RADV's path with their cache behaviour unmeasured (<see cref="GpuBackends.DriverNote"/>).</summary>
++/// (<see cref="CacheEnvironment"/>). The folder is the one Steam gives the game (<see cref="SteamCache"/>). ANV, NVK and Turnip
++/// take RADV's path with their cache behaviour unmeasured (<see cref="GpuBackends.DriverNote"/>): Turnip shares Mesa's
++/// disk cache (src/util/disk_cache.c) with RADV, and on arm64 Proton's ARM64 builds run the game's and the warm's Vulkan
++/// natively on it.</summary>
+ public static class MesaLinux
+ {
+     public const string Profile = "mesa-linux-1";
+@@ -23,10 +25,15 @@ public static class MesaLinux
+     public static bool Is(VendorCaps caps) => caps.Profile == Profile;
+ 
+     /// <summary>VkDriverId values (VkPhysicalDeviceDriverProperties::driverID).</summary>
+-    public const uint AmdProprietary = 1, AmdOpenSource = 2, Radv = 3, NvidiaProprietary = 4, Anv = 6, Llvmpipe = 13, Nvk = 24;
++    public const uint AmdProprietary = 1, AmdOpenSource = 2, Radv = 3, NvidiaProprietary = 4, Anv = 6, QualcommProprietary = 8, Llvmpipe = 13,
++        Turnip = 18, Nvk = 24;
++
++    /// <summary>The Mesa drivers SCSKiller compiles on, as their vendor's GPUs run them.</summary>
++    public static bool Ours(GpuVendor vendor, uint driver) =>
++        (vendor, driver) is (GpuVendor.Amd, Radv) or (GpuVendor.Intel, Anv) or (GpuVendor.Nvidia, Nvk) or (GpuVendor.Qualcomm, Turnip);
+ 
+     /// <summary>Why SCSKiller doesn't compile on <paramref name="a"/>'s Vulkan driver, for the Library's notice; null for RADV,
+-    /// ANV, NVK and NVIDIA's own driver (also when Vulkan doesn't name NVIDIA's), and for an unknown vendor, whose notice says it.</summary>
++    /// ANV, NVK, Turnip and NVIDIA's own driver (also when Vulkan doesn't name NVIDIA's), and for an unknown vendor, whose notice says it.</summary>
+     public static string? Refusal(DxgiAdapter a) => (a.Gpu.Vendor, a.Driver) switch
+     {
+         (_, Llvmpipe) => "SCSKiller doesn't compile on a software renderer.",
+@@ -36,6 +43,9 @@ public static class MesaLinux
+         (GpuVendor.Amd, 0) or (GpuVendor.Intel, 0) => "SCSKiller can't tell which Vulkan driver runs this GPU, so it doesn't compile on it.",
+         (GpuVendor.Amd, not Radv) => "SCSKiller compiles on AMD GPUs with Mesa's RADV driver only.",
+         (GpuVendor.Intel, not Anv) => "SCSKiller compiles on Intel GPUs with Mesa's ANV driver only.",
++        (GpuVendor.Qualcomm, QualcommProprietary) => "SCSKiller compiles on Qualcomm Adreno GPUs with Mesa's Turnip driver, not with Qualcomm's own Vulkan driver.",
++        (GpuVendor.Qualcomm, 0) => "SCSKiller can't tell which Vulkan driver runs this GPU, so it doesn't compile on it.",
++        (GpuVendor.Qualcomm, not Turnip) => "SCSKiller compiles on Qualcomm Adreno GPUs with Mesa's Turnip driver only.",
+         _ => null,
+     };
+ 
+diff --git a/src/SCSKiller.Core/Warming/ProtonLaunch.Linux.cs b/src/SCSKiller.Core/Warming/ProtonLaunch.Linux.cs
+index d81a37f..001e100 100644
+--- a/src/SCSKiller.Core/Warming/ProtonLaunch.Linux.cs
++++ b/src/SCSKiller.Core/Warming/ProtonLaunch.Linux.cs
+@@ -130,6 +130,7 @@ static class ProtonLaunch
+         var env = new Dictionary<string, string>(StringComparer.Ordinal);
+         foreach (var (k, v) in inherited)
+             if (!Dropped(k)) env[k] = v;
++        WithSessionDisplay(env);
+         env["DXVK_LOG_PATH"] = "none";
+         env["DXVK_LOG_LEVEL"] = "info";   // Proton's default is none: the devices DXVK found or skipped reach the launcher's output
+         env["PROTON_LOG_DIR"] = work;   // PROTON_LOG writes to the home folder otherwise
+@@ -148,6 +149,53 @@ static class ProtonLaunch
+         return env;
+     }
+ 
++    /// <summary>The display variables of the graphical session, for a warm started without one (the idle and driver-update
++    /// compiles' timer, a compile over SSH): Wine with no display can deadlock at its start (Proton 11's win32u: its Vulkan
++    /// init loads the display driver, whose GPU list waits on that same init, measured on ARM64 Proton), and the game always
++    /// runs with the session's. Taken from the systemd user manager, where a desktop session puts them, else from
++    /// gamescope's $XDG_RUNTIME_DIR/gamescope-environment (gamescope-session-plus, a handheld's game mode, puts none in the
++    /// manager), read at each warm: the session can change between them. Added only on arm64 (where the deadlock was
++    /// measured; elsewhere the warm keeps the environment it had), when <paramref name="env"/> has neither DISPLAY nor
++    /// WAYLAND_DISPLAY, and only what the session names; nothing without a graphical session.</summary>
++    internal static void WithSessionDisplay(Dictionary<string, string> env)
++    {
++        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.Arm64) return;
++        if (env.ContainsKey("DISPLAY") || env.ContainsKey("WAYLAND_DISPLAY")) return;
++        foreach (var (k, v) in SessionDisplay(env.GetValueOrDefault("XDG_RUNTIME_DIR")))
++            if (k is "DISPLAY" or "WAYLAND_DISPLAY" or "XAUTHORITY" or "XDG_SESSION_TYPE" || !env.ContainsKey(k)) env[k] = v;
++    }
++
++    static readonly string[] DisplayNames = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_RUNTIME_DIR"];
++
++    static List<(string Name, string Value)> SessionDisplay(string? runtimeDir)
++    {
++        static Dictionary<string, string> Parse(string text) => text.Split('\n').Select(l => l.Trim().Split('=', 2)).Where(kv => kv.Length == 2 && kv[0].Length > 0)
++            .GroupBy(kv => kv[0]).ToDictionary(g => g.Key, g => g.Last()[1], StringComparer.Ordinal);
++        static bool Shows(Dictionary<string, string> v) => v.GetValueOrDefault("DISPLAY") is { Length: > 0 } || v.GetValueOrDefault("WAYLAND_DISPLAY") is { Length: > 0 };
++        try
++        {
++            using var p = Process.Start(new ProcessStartInfo("systemctl", ["--user", "show-environment"])
++                { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
++            if (p != null)
++            {
++                var read = p.StandardOutput.ReadToEndAsync();
++                if (!p.WaitForExit(3000)) { try { p.Kill(); } catch (InvalidOperationException) { } }
++                else if (p.ExitCode == 0 && Parse(read.Result) is var manager && Shows(manager))
++                    return [.. DisplayNames.Where(manager.ContainsKey).Select(k => (k, manager[k]))];
++            }
++        }
++        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { }
++        try
++        {
++            var dir = runtimeDir is { Length: > 0 } r ? r : $"/run/user/{App.Libc.UserId}";
++            var file = Path.Combine(dir, "gamescope-environment");
++            if (File.Exists(file) && Parse(File.ReadAllText(file)) is var gamescope && Shows(gamescope))
++                return [.. DisplayNames.Where(gamescope.ContainsKey).Select(k => (k, gamescope[k])), ("XDG_RUNTIME_DIR", dir)];
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
++        return [];
++    }
++
+     /// <summary>A Wine warm's environment, in a launcher's prefix <paramref name="prefix"/> (<see cref="LauncherPrefix"/>):
+     /// <paramref name="inherited"/> without what <see cref="Dropped"/> names or another prefix's, then WINEPREFIX, the prefix's
+     /// vkd3d-proton as d3d12 (native first, as Proton and Lutris set it), the warm's cache variables, the picked GPU by name,
+@@ -158,6 +206,7 @@ static class ProtonLaunch
+         var env = new Dictionary<string, string>(StringComparer.Ordinal);
+         foreach (var (k, v) in inherited)
+             if (!Dropped(k) && k is not ("WINEPREFIX" or "WINEARCH" or "WINELOADER" or "WINESERVER" or "WINEDEBUG")) env[k] = v;
++        WithSessionDisplay(env);
+         env["DXVK_LOG_PATH"] = "none";
+         env["DXVK_LOG_LEVEL"] = "info";   // Proton's default is none: the devices DXVK found or skipped reach the launcher's output
+         env["WINEDEBUG"] = "-all";
+diff --git a/src/SCSKiller.Core/Warming/ProtonWarmHost.Linux.cs b/src/SCSKiller.Core/Warming/ProtonWarmHost.Linux.cs
+index baf3beb..243b4a2 100644
+--- a/src/SCSKiller.Core/Warming/ProtonWarmHost.Linux.cs
++++ b/src/SCSKiller.Core/Warming/ProtonWarmHost.Linux.cs
+@@ -133,7 +133,7 @@ sealed class ProtonWarmHost : IWarmHost
+         Job = new WarmJob(_work) { Log = log == null ? null : m => log.Report($"{game.Name}: {m}") };
+         _gpuName = gpu.Name;
+         _launchGpu = launchGpu ?? [];
+-        _mesa = mesa ?? gpu.Vendor is GpuVendor.Amd or GpuVendor.Intel;
++        _mesa = mesa ?? gpu.Vendor is GpuVendor.Amd or GpuVendor.Intel or GpuVendor.Qualcomm;
+         _cache = cache?.ToList() ?? (_mesa
+             ? MesaLinux.CacheEnvironment(gameDir, game, steamRoot: ctx?.SteamRoot)
+             : Wine.CacheEnvironment(Wine.CacheRoot(gameDir), Path.GetFileName(game.ExePath), cacheCap ?? NvidiaLinux.CacheSize).Warm);
+@@ -201,7 +201,12 @@ sealed class ProtonWarmHost : IWarmHost
+     public IReadOnlyList<string> StopArgs => ["--stop-file", WarmPath(_flatpak == null ? _stop : Path.Combine(FlatpakExchange.PathOf(_dataDir, _next), FlatpakExchange.StopName))];
+ 
+     // under Proton the GPU goes by name in the environment, the native warm takes its PCI address
+-    public IReadOnlyList<string> AdapterArgs(GpuInfo gpu) => _ctx == null && _wine == null ? ["--adapter-luid", gpu.AdapterLuid.ToString("X16")] : [];
++    // on arm64 a GPU with no PCI address (an SoC's, Adreno): its vendor and name, which the native warm matches among the
++    // devices instead; elsewhere the PCI address alone, as before
++    public IReadOnlyList<string> AdapterArgs(GpuInfo gpu) => _ctx != null || _wine != null ? []
++        : gpu.AdapterLuid != 0 || System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.Arm64
++            ? ["--adapter-luid", gpu.AdapterLuid.ToString("X16")]
++            : ["--adapter-luid", 0L.ToString("X16"), "--adapter-vendor", ((uint)gpu.Vendor).ToString("X4"), "--adapter-name", gpu.Name];
+ 
+     /// <summary>The warm's "no GPU adapter" with a DXVK device filter the prefix's registry sets named: Wine's registry
+     /// environment overrides the one the warm starts with, and DXVK's DXGI lists no device that fails it.
+diff --git a/src/SCSKiller.Ui.Models/Fmt.cs b/src/SCSKiller.Ui.Models/Fmt.cs
+index 4eecd73..f6e862a 100644
+--- a/src/SCSKiller.Ui.Models/Fmt.cs
++++ b/src/SCSKiller.Ui.Models/Fmt.cs
+@@ -24,7 +24,7 @@ public static class Fmt
+     public static string KeptSize(KeptCache k) => $"{Format.Bytes(k.Bytes)} · " + (k.Frees > 0 ? $"frees {Format.Bytes(k.Frees)}" : "takes no extra space");
+     public static string Vendor(GpuVendor v) => v switch
+     {
+-        GpuVendor.Nvidia => "NVIDIA", GpuVendor.Amd => "AMD", GpuVendor.Intel => "Intel", _ => "GPU",
++        GpuVendor.Nvidia => "NVIDIA", GpuVendor.Amd => "AMD", GpuVendor.Intel => "Intel", GpuVendor.Qualcomm when OperatingSystem.IsLinux() => "Qualcomm", _ => "GPU",
+     };
+     public static string Engine(EngineInfo? e) => e is null ? "Unknown engine" : Format.Engine(e, e.Family == "Unreal" ? "UE" : null) + Guessed(e);
+     public static string Guessed(EngineInfo e) => e.VersionGuessed ? " (guessed)" : "";

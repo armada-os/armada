@@ -11,7 +11,7 @@ import {
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
+import { eraseShaderCaches, getCompatMappedAppids, getShaderCachesSize, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { useModalView } from "../components/useModalView";
@@ -49,6 +49,10 @@ import {
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
 import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
+
+function formatSize(bytes: number): string {
+  return bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
 
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
@@ -645,6 +649,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const [coresDraft, setCoresDraft] = useState<string | null>(null);
   const [gsCoresDraft, setGsCoresDraft] = useState<string | null>(null);
   const [reapplyStatus, setReapplyStatus] = useState("");
+  const [cacheSize, setCacheSize] = useState<number | null>(null);
   const [switchingDefault, setSwitchingDefault] = useState(false);
   const [retryDefault, setRetryDefault] = useState<string | null>(null);
   const [perGameTools, setPerGameTools] = useState<CompatTool[]>(initialPolicy?.tools || []);
@@ -1265,6 +1270,35 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       />,
     );
   };
+  const refreshCacheSize = () => {
+    getShaderCachesSize(editingDefault ? undefined : game!.appid).then(setCacheSize, () => setCacheSize(null));
+  };
+  const eraseCaches = async () => {
+    setReapplyStatus(t("compatibility.erasingShaderCaches"));
+    try {
+      const result = await eraseShaderCaches(editingDefault ? undefined : game!.appid);
+      setReapplyStatus(result.reason === "compiling"
+        ? t("compatibility.eraseShaderCachesCompiling")
+        : result.reason
+          ? t("compatibility.eraseShaderCachesRunning")
+          : t("compatibility.shaderCachesErased", { size: formatSize(result.freed) }));
+    } catch (error) {
+      setReapplyStatus(t("compatibility.eraseShaderCachesError", { error: String(error) }));
+    }
+    refreshCacheSize();
+  };
+  const confirmEraseCaches = () => {
+    showArmadaModal(
+      <ArmadaConfirmModal
+        title={t("compatibility.eraseShaderCaches")}
+        description={t(editingDefault ? "compatibility.eraseShaderCachesAllDescription" : "compatibility.eraseShaderCachesDescription")}
+        confirmText={t("compatibility.eraseShaderCaches")}
+        cancelText={t("common.cancel")}
+        closeBeforeConfirm
+        onConfirm={() => { void eraseCaches(); }}
+      />,
+    );
+  };
   const cpuControls = (
     <>
       <SelectEdit label={t("compatibility.gameCpuCores")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
@@ -1350,6 +1384,22 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           value={!!advancedValues.gamescopeVulkanRealtime}
           disabled={advancedSaving}
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
+        />
+      ) : null}
+      <ToggleRow
+        label={t("compatibility.precompileShaders")}
+        description={t("compatibility.precompileShadersDescription")}
+        value={!!advancedValues.precompileShaders}
+        disabled={advancedSaving}
+        onChange={(enabled) => patchAdvanced({ precompileShaders: enabled })}
+      />
+      {editingDefault ? (
+        <ToggleRow
+          label={t("compatibility.backgroundShaders")}
+          description={t("compatibility.backgroundShadersDescription")}
+          value={!!advancedValues.backgroundShaders}
+          disabled={advancedSaving}
+          onChange={(enabled) => patchAdvanced({ backgroundShaders: enabled })}
         />
       ) : null}
     </>
@@ -1440,6 +1490,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
             <ToggleRow key={thunk.module} label={translateLabel(thunk.label)} value={thunks[thunk.module] !== false} disabled={advancedSaving} onChange={(value) => setThunk(thunk.module, value)} />
           ))}
         </DialogControlsSection>
+        <DialogControlsSection>
+          <DialogControlsSectionHeader>{t("compatibility.shaderCaches")}</DialogControlsSectionHeader>
+          <ButtonRow layout="below" bottomSeparator="none" disabled={advancedSaving} onClick={confirmEraseCaches}>
+            {cacheSize === null
+              ? t("compatibility.eraseShaderCaches")
+              : t("compatibility.eraseShaderCachesSized", { size: formatSize(cacheSize) })}
+          </ButtonRow>
+        </DialogControlsSection>
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>
       <ArmadaDialogFooter>
@@ -1472,6 +1530,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setGsCoresDraft(null);
     setAdvancedError("");
     setReapplyStatus("");
+    setCacheSize(null);
+    refreshCacheSize();
     advancedModal.current = showArmadaModal(advancedView, undefined, {
       fnOnClose: () => {
         advancedModal.current = null;

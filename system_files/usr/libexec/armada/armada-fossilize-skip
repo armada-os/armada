@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+# FOSSILIZE_REPLAY_WRAPPER: Steam runs this in place of fossilize_replay. A game Armada
+# compiles has Steam's replay reported done at once; any other game, one SCSKiller
+# cannot compile or gave up on, one whose launch uses a Mesa cache Armada cannot compile
+# into, or any error, runs Steam's replayer.
+import mmap
+import os
+import re
+import struct
+import sys
+
+sys.path.insert(0, os.environ.get("ARMADA_LIB", "/usr/lib/armada"))
+
+# Fossilize's SharedControlBlock (fossilize_external_replayer_control_block.hpp).
+BLOCK_MAGIC = 0x19BCDE1D
+SUCCESSFUL_GRAPHICS = 12
+TOTAL_GRAPHICS = 84
+PROGRESS_STARTED = 108
+PROGRESS_COMPLETE = 112
+STATIC_TOTAL_GRAPHICS = 116
+BLOCK_MINIMUM = 128
+
+
+def option(args, name):
+    if name in args[:-1] and args[args.index(name) + 1].isdigit():
+        return int(args[args.index(name) + 1])
+    return None
+
+
+def handled(args):
+    """True when Armada compiles the game: precompile is on, SCSKiller is there, its
+    launch uses a Mesa cache Armada can compile into, and the game is not one it could
+    not compile or gave up on."""
+    import armada_game_tweaks
+    import armada_shader_config as config
+    import armada_shader_state as state
+    appid = next((m.group(1) for arg in args if (m := re.search(r"/shadercache/(\d+)/", arg))), None)
+    if appid is None or not os.access(config.scskiller(), os.X_OK):
+        return False
+    if armada_game_tweaks.merged_settings(armada_game_tweaks.load(), appid).get(config.SETTING) is not True:
+        return False
+    home = os.path.expanduser("~")
+    if state.foreign_cache(home, appid):
+        return False
+    stamp = state.read_stamp(home, appid)
+    return not (stamp and stamp.outcome in (state.CANNOT, state.FAILED))
+
+
+def complete(fd):
+    with mmap.mmap(fd, os.fstat(fd).st_size) as block:
+        if len(block) < BLOCK_MINIMUM or struct.unpack_from("<I", block, 0)[0] != BLOCK_MAGIC:
+            raise ValueError("unknown control block")
+        for offset in (STATIC_TOTAL_GRAPHICS, TOTAL_GRAPHICS, SUCCESSFUL_GRAPHICS,
+                       PROGRESS_STARTED, PROGRESS_COMPLETE):
+            struct.pack_into("<I", block, offset, 1)
+
+
+def main():
+    args = sys.argv[1:]
+    try:
+        shmem = option(args, "--shmem-fd")
+        if shmem is not None and handled(args):
+            complete(shmem)
+            return
+    except Exception as error:
+        print(f"armada-fossilize-skip: {error}", file=sys.stderr)
+    original = os.environ.pop("FOSSILIZE_REPLAY_WRAPPER_ORIGINAL_APP", "")
+    os.environ.pop("FOSSILIZE_REPLAY_WRAPPER", None)
+    if not os.path.isabs(original):
+        sys.exit("armada-fossilize-skip: Steam named no replayer to run")
+    os.execv(original, [original, *args])
+
+
+if __name__ == "__main__":
+    main()

@@ -19,6 +19,14 @@ export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
 export const getInstalledGames = () => call<[], InstalledGame[]>("get_installed_games");
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
 export const getStartupInstalledGames = shareStartupRead(getInstalledGames);
+export const getShaderCompileProgress = () =>
+  call<[], { appid: string; done: number; total: number } | null>("get_shader_compile_progress");
+export const skipShaderCompile = (appid: string) => call<[string], boolean>("skip_shader_compile", appid);
+export const eraseShaderCaches = (appid?: string) =>
+  call<[string | null], { freed: number; reason: "running" | "compiling" | null }>("erase_shader_caches", appid ?? null);
+export const getShaderCachesSize = (appid?: string) => call<[string | null], number | null>("get_shader_caches_size", appid ?? null);
+export const stopShaderCompile = (appid: string) => call<[string], boolean>("stop_shader_compile", appid);
+export const expectShaderCompile = (appid: string) => call<[string], boolean>("expect_shader_compile", appid);
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
 export const savePowerProfile = (id: string, profile: PowerProfile) => call<[string, PowerProfile], FullConfig>("save_power_profile", id, profile);
 export const saveTweaks = (data: Tweaks, baseline: Tweaks) =>

@@ -31,6 +31,7 @@ ARG MESA_ANDROID_REF
 ARG LEPTON_REF
 ARG MESA_X86_REF
 ARG EXTEST_REF
+ARG SCSKILLER_REF
 ARG QCOM_VA_DRIVER_REF
 ARG ARMADA_AURORA_REF
 ARG ARMADA_SPLASH_REF
@@ -94,6 +95,8 @@ FROM ${LEPTON_REF} AS lepton
 FROM ${MESA_X86_REF} AS mesa-x86
 
 FROM ${EXTEST_REF} AS extest
+
+FROM ${SCSKILLER_REF} AS scskiller
 
 FROM ${QCOM_VA_DRIVER_REF} AS qcom-va-driver
 
@@ -169,6 +172,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=lepton,source=/rpms,target=/packages/lepton \
     --mount=type=bind,from=mesa-x86,source=/,target=/packages/mesa-x86 \
     --mount=type=bind,from=extest,source=/,target=/packages/extest \
+    --mount=type=bind,from=scskiller,source=/,target=/packages/scskiller \
     --mount=type=bind,from=qcom-va-driver,source=/rpms,target=/packages/qcom-va-driver \
     --mount=type=bind,from=armada-splash,source=/rpms,target=/packages/armada-splash \
     --mount=type=bind,from=armada-logos,source=/rpms,target=/packages/armada-logos \

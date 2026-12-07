@@ -1,0 +1,9 @@
+[Unit]
+Description=Armada shader compile service socket
+
+[Socket]
+ListenStream=%t/armada-shaderd.sock
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

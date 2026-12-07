@@ -1,0 +1,737 @@
+From 8fc39c8294eb45d9c8e361f04f92a4a93d94b393 Mon Sep 17 00:00:00 2001
+From: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+Date: Tue, 10 Nov 2026 23:52:17 -0800
+Subject: [PATCH] Linux: native arm64 (aarch64) build
+
+The Linux build scripts build for the machine's CPU (SCSK_ARCH overrides
+it), and x86-64 is built as before:
+- build/linux-layer.sh: the layer, the Vulkan warm and the replayer in
+  the Steam Runtime's sniper arm64 SDK (its own pin), glibc 2.30 at most,
+  into proxy/build-linux-arm64. The sources build unchanged.
+- build/publish-linux.sh, check-linux-package.sh, pack-linux.sh: the
+  linux-arm64 package, checked as aarch64 ELF, packed as
+  SCSKiller-aarch64.AppImage with SHA256SUMS-linux-arm64.txt, so both
+  builds share a release.
+- CI: a linux-arm64 job on GitHub's hosted ubuntu-24.04-arm runner beside
+  the linux job, and the release draft takes its files.
+
+The arm64 build follows its own update feeds, <channel>-linux-arm64
+(FeedOs.LinuxArm64, which release-sign signs and checks), so it never
+installs the x86-64 package and an x86-64 client never takes an arm64
+one. Codecs: OodleUE's arm64 build is pinned on arm64 Linux; Zlib-ng.NET
+has no arm64 libz-ng.so, so zlib decodes in managed code there. Windows
+and macOS keep their codecs as they are.
+
+Tested natively on arm64 (Apple silicon, Docker): the layer builds,
+`selftest_linux vkrec` passes on lavapipe, the package builds, checks and
+packs, and the AppImage's --cli --version is the tag's. On an AYN Odin 3
+(Snapdragon 8 Elite, Armada): vkrec passes on Turnip, the arm64 Oodle
+loads, and the AppImage runs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Abdullah Hamed <16909576+indiesaudi@users.noreply.github.com>
+---
+ .github/workflows/build.yml             | 60 +++++++++++++++++++++++++
+ .github/workflows/release.yml           | 15 ++++++-
+ .gitignore                              |  1 +
+ build/check-linux-package.sh            | 27 +++++++----
+ build/ci-linux-package.sh               | 17 ++++---
+ build/keyscan/allow.txt                 |  1 +
+ build/linux-layer.sh                    | 22 ++++++---
+ build/pack-linux.sh                     | 36 ++++++++++-----
+ build/publish-linux.sh                  | 35 +++++++++------
+ src/SCSKiller.Cli/Program.cs            |  2 +-
+ src/SCSKiller.Core/App/Codecs.Linux.cs  | 27 ++++++++---
+ src/SCSKiller.Core/App/Codecs.cs        | 17 ++++---
+ src/SCSKiller.Core/App/Updates.Linux.cs |  4 +-
+ src/SCSKiller.Core/App/Updates.cs       | 25 ++++++++---
+ tools/release-sign/Program.cs           | 11 ++---
+ 15 files changed, 228 insertions(+), 72 deletions(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 321f214..57804e0 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -251,6 +251,66 @@ jobs:
+           retention-days: 7
+           if-no-files-found: error
+ 
++  # Public repo: the arm64 Linux package, natively on a hosted arm64 Ubuntu, exactly as the linux job makes the x86-64
++  # one: the same scripts pick the arm64 build from the machine (sniper's arm64 SDK for the layer, linux-arm64 .NET, vpk's
++  # arm64 AppImage, the -linux-arm64 feed). The Windows tools in native/ are the build job's x86-64 ones: Proton runs
++  # them under its x86-64 emulation (FEX) on an arm64 machine.
++  linux-arm64:
++    needs: build
++    if: ${{ !cancelled() && needs.build.result == 'success' && !github.event.repository.private }}
++    runs-on: ubuntu-24.04-arm
++    timeout-minutes: 90
++    env:
++      DOTNET_NOLOGO: 'true'
++      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
++      VERSION: ${{ github.ref_name }}
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
++        with:
++          persist-credentials: false
++
++      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c   # v8.0.1
++        with:
++          name: SCSKiller-native
++          path: dist
++
++      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68   # v6.0.0
++        env:
++          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
++        with:
++          dotnet-version: 10.0.403
++
++      - name: Packages
++        run: |
++          sudo apt-get update -q
++          sudo apt-get install -y -q --no-install-recommends squashfs-tools=1:4.6.1-1build1 desktop-file-utils=0.27-2build1 \
++            libvulkan1 mesa-vulkan-drivers
++          podman --version || docker --version
++
++      - name: Linux layer (sniper arm64 SDK)
++        run: bash build/ci-linux-package.sh --layer
++
++      - name: Linux package
++        env:
++          CI_LINUX_DOTNET: ${{ runner.temp }}/dotnet
++        run: bash build/ci-linux-package.sh --version "$VERSION" --pack --release dist/release-linux-arm64
++
++      - name: AppImage runs
++        run: |
++          d=$(mktemp -d) && cd "$d"
++          "$GITHUB_WORKSPACE/dist/release-linux-arm64/SCSKiller-aarch64.AppImage" --appimage-extract >/dev/null
++          got=$(SCSKILLER_DATA_DIR="$d/data" squashfs-root/AppRun --cli --version)
++          [ "$got" = "${VERSION#v}" ] || { echo "::error::the arm64 AppImage's --cli --version prints '$got', not ${VERSION#v}"; exit 1; }
++          echo "SCSKiller (arm64) --cli --version: $got"
++
++      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a   # v7.0.1
++        with:
++          name: SCSKiller-linux-arm64
++          path: dist/release-linux-arm64/
++          compression-level: 0
++          retention-days: 7
++          if-no-files-found: error
++
+   # macOS: the UI and Core publish for Apple silicon and Intel, then --screenshots renders the design data on the
+   # arm64 app. Private repo only, on the runner SCSK_MAC_RUNNER names, never a hosted one: skipped while it isn't set.
+   mac:
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index ae2fd8c..fc25cae 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -1,6 +1,7 @@
+ # A version tag builds, tests and packages exactly like build.yml, then creates a DRAFT GitHub Release with the
+ # UNSIGNED zip, SHA256SUMS-unsigned.txt, the Linux release (build.yml's vpk pack: in the private repo's runner, in the
+-# artifact with the zip, in the public repo its linux job's SCSKiller-linux) and the CHANGELOG.md section. CI stops there:
++# artifact with the zip, in the public repo its linux job's SCSKiller-linux, and its linux-arm64 job's
++# SCSKiller-linux-arm64) and the CHANGELOG.md section. CI stops there:
+ # the release step (run locally) downloads these bytes, checks them, signs them (cloud HSM: no signing key or
+ # certificate in CI, ever), runs vpk pack for Windows, signs both feeds with the offline key and publishes. Nothing
+ # here publishes, and nothing here signs: the Linux feed goes into the draft unsigned.
+@@ -46,10 +47,17 @@ jobs:
+           name: SCSKiller-linux      # build.yml's linux job: the AppImage, the full package, its feed and sums
+           path: release-linux
+ 
++      - if: ${{ !github.event.repository.private }}
++        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c   # v8.0.1
++        with:
++          name: SCSKiller-linux-arm64   # build.yml's linux-arm64 job: the same, with the arm64 names
++          path: release-linux-arm64
++
+       - name: Check the zip and the Linux release against the sums
+         run: |
+           grep '  SCSKiller.zip$' SHA256SUMS-unsigned.txt | sha256sum -c -
+           (cd release-linux && sha256sum -c --strict SHA256SUMS-linux.txt)
++          if [ -d release-linux-arm64 ]; then (cd release-linux-arm64 && sha256sum -c --strict SHA256SUMS-linux-arm64.txt); fi
+ 
+       # Provenance in Sigstore's public log: stable builds on the public repo only.
+       - if: ${{ !github.event.repository.private }}
+@@ -59,6 +67,8 @@ jobs:
+             SCSKiller.zip
+             release-linux/SCSKiller-x86_64.AppImage
+             release-linux/*-linux-full.nupkg
++            release-linux-arm64/SCSKiller-aarch64.AppImage
++            release-linux-arm64/*-linux-arm64-full.nupkg
+ 
+       - name: Release notes from CHANGELOG.md
+         env:
+@@ -76,5 +86,6 @@ jobs:
+           TAG: ${{ github.ref_name }}
+         run: |
+           pre=(); [[ "$TAG" == *-* ]] && pre=(--prerelease)
+-          gh release create "$TAG" SCSKiller.zip SHA256SUMS-unsigned.txt release-linux/* --draft --verify-tag "${pre[@]}" \
++          arm=(); [ -d release-linux-arm64 ] && arm=(release-linux-arm64/*)
++          gh release create "$TAG" SCSKiller.zip SHA256SUMS-unsigned.txt release-linux/* "${arm[@]}" --draft --verify-tag "${pre[@]}" \
+             --title "SCSKiller $TAG" --notes-file notes.md
+diff --git a/.gitignore b/.gitignore
+index 14e6475..d0cab00 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2,6 +2,7 @@
+ proxy/build/
+ proxy/build-x86/
+ proxy/build-linux/
++proxy/build-linux-arm64/
+ __pycache__/
+ 
+ # game content and third-party binaries: never commit
+diff --git a/build/check-linux-package.sh b/build/check-linux-package.sh
+index f6bed3e..dabb66b 100644
+--- a/build/check-linux-package.sh
++++ b/build/check-linux-package.sh
+@@ -1,8 +1,9 @@
+ #!/usr/bin/env bash
+ # Checks a finished dist/SCSKiller-linux (build/publish-linux.sh) from the outside, as build/ci-linux-package.sh does:
+-#   - every file build/publish-linux.sh's header lists is there, codecs included (a release ships libz-ng.so), and
++#   - every file build/publish-linux.sh's header lists is there, codecs included (an x86-64 release ships libz-ng.so), and
+ #     SCSKiller.Ui, scskiller, native/scskiller_warm and native/fossilize-replay are executable
+-#   - every ELF file in it is 64-bit little-endian x86-64, the Linux native files among them
++#   - every ELF file in it is 64-bit little-endian x86-64 (aarch64 with SCSK_ARCH=aarch64, default this machine's CPU),
++#     the Linux native files among them
+ #   - native/libVkLayer_scskiller.so, scskiller_warm and fossilize-replay need glibc 2.31 at most (readelf's version
+ #     needs): they run inside the Steam Runtime's sniper container
+ #   - a versioned package's native/fossilize-replay has none of the test hooks (SCSK_TEST_HOOKS, 0.0.0-internal builds)
+@@ -15,11 +16,19 @@ dir=${1:-$repo/dist/SCSKiller-linux}
+ [[ -d $dir ]] || die "no folder $dir"
+ command -v python3 >/dev/null || die "python3 is needed"
+ command -v readelf >/dev/null || die "readelf (binutils) is needed"
++# SCSK_ARCH: the CPU the package is for, default this machine's (x86_64 or aarch64); the package's own executables run
++# here, so it takes that CPU or qemu-user's binfmt for it
++case ${SCSK_ARCH:-$(uname -m)} in
++    x86_64 | amd64) arch=x86_64 rid=linux-x64 elf_machine=62 ;;
++    aarch64 | arm64) arch=aarch64 rid=linux-arm64 elf_machine=183 ;;
++    *) die "no Linux package for ${SCSK_ARCH:-$(uname -m)} (SCSK_ARCH: x86_64 or aarch64)" ;;
++esac
++codecs=(); [[ $arch != x86_64 ]] || codecs=(libz-ng.so)   # zlib-ng is pinned for x86-64 alone
+ id=com.BlueHeisenberg.SCSKiller
+ # the replayer's fault injection, which only a 0.0.0-internal build compiles in; the release step reads this line too
+ replay_hooks=(SCSKILLER_REPLAY_CRASH SCSKILLER_REPLAY_HANG SCSKILLER_REPLAY_WAIT)
+ 
+-for f in SCSKiller.Ui scskiller SCSKiller.Ui.deps.json libz-ng.so \
++for f in SCSKiller.Ui scskiller SCSKiller.Ui.deps.json "${codecs[@]}" \
+     native/{scskiller_warm.exe,segheap/scskiller_warm.exe,d3d12.dll,scskiller_ags.dll,amd_ags_x64.dll,fossilize-replay.exe,VkLayer_scskiller.dll} \
+     native/{libVkLayer_scskiller.so,VkLayer_scskiller.json,scskiller_warm,fossilize-replay} \
+     "share/applications/$id.desktop" "share/icons/hicolor/256x256/apps/$id.png" "share/icons/hicolor/512x512/apps/$id.png" \
+@@ -29,9 +38,9 @@ done
+ for f in SCSKiller.Ui scskiller native/scskiller_warm native/fossilize-replay; do [[ -x $dir/$f ]] || die "$f must be executable"; done
+ echo "the files publish-linux.sh lists are there"
+ 
+-python3 -I - "$dir" native/{libVkLayer_scskiller.so,scskiller_warm,fossilize-replay} <<'PY'
++python3 -I - "$dir" "$elf_machine" "$arch" native/{libVkLayer_scskiller.so,scskiller_warm,fossilize-replay} <<'PY'
+ import os, struct, sys
+-top, need, elf, bad = sys.argv[1], set(sys.argv[2:]), 0, []
++top, machine, arch, need, elf, bad = sys.argv[1], int(sys.argv[2]), sys.argv[3], set(sys.argv[4:]), 0, []
+ for root, _, files in os.walk(top):
+     for name in files:
+         path = os.path.join(root, name)
+@@ -40,12 +49,12 @@ for root, _, files in os.walk(top):
+         if h[:4] != b'\x7fELF': continue
+         elf += 1
+         need.discard(os.path.relpath(path, top))
+-        # e_ident[EI_CLASS] 2 = 64-bit, [EI_DATA] 1 = little-endian, e_machine 62 = x86-64
+-        if len(h) < 20 or h[4] != 2 or h[5] != 1 or struct.unpack_from('<H', h, 18)[0] != 62:
++        # e_ident[EI_CLASS] 2 = 64-bit, [EI_DATA] 1 = little-endian, e_machine 62 = x86-64, 183 = aarch64
++        if len(h) < 20 or h[4] != 2 or h[5] != 1 or struct.unpack_from('<H', h, 18)[0] != machine:
+             bad.append(os.path.relpath(path, top))
+ if need: sys.exit('check-linux-package: not ELF: ' + ', '.join(sorted(need)))
+-if bad: sys.exit('check-linux-package: not x86-64 ELF: ' + ', '.join(sorted(bad)))
+-print(f'{elf} ELF files, all x86-64')
++if bad: sys.exit(f'check-linux-package: not {arch} ELF: ' + ', '.join(sorted(bad)))
++print(f'{elf} ELF files, all {arch}')
+ PY
+ 
+ for f in native/{libVkLayer_scskiller.so,scskiller_warm,fossilize-replay}; do
+diff --git a/build/ci-linux-package.sh b/build/ci-linux-package.sh
+index 1799832..7acb3f7 100644
+--- a/build/ci-linux-package.sh
++++ b/build/ci-linux-package.sh
+@@ -13,6 +13,8 @@
+ #   --release  a release tag's build: the pack's release files go into <dir> (new or empty), and NuGet restores into
+ #              folders of its own, as build.yml's Windows steps do for a tag
+ # CI_LINUX_LOCK, CI_LINUX_LOCK_WAIT (seconds) and CI_LINUX_DOTNET replace the lock file, its wait and the SDK folder.
++# On an arm64 machine (or SCSK_ARCH=aarch64) everything is the arm64 build: the layer in proxy/build-linux-arm64, the
++# linux-arm64 package and its release files (build/pack-linux.sh's arm64 names).
+ set -euo pipefail
+ die() { echo "ci-linux-package: $*" >&2; exit 1; }
+ 
+@@ -24,6 +26,11 @@ lock=${CI_LINUX_LOCK:-/var/lock/scskiller-linux-build} lock_wait=${CI_LINUX_LOCK
+ export SCSK_MAKE_JOBS=16
+ 
+ src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
++case ${SCSK_ARCH:-$(uname -m)} in
++    x86_64 | amd64) export SCSK_ARCH=x86_64; layer_dir=$src/proxy/build-linux ;;
++    aarch64 | arm64) export SCSK_ARCH=aarch64; layer_dir=$src/proxy/build-linux-arm64 ;;
++    *) die "no Linux build for ${SCSK_ARCH:-$(uname -m)}" ;;
++esac
+ args=("$@") version=() layer_only= pack= release=
+ while (($#)); do
+     case $1 in
+@@ -37,7 +44,7 @@ done
+ 
+ if [[ -z $layer_only ]]; then
+     [[ -d $src/dist/SCSKiller/native && -f $src/dist/SHA256SUMS-unsigned.txt ]] || die "no Windows publish in $src/dist"
+-    [[ -d $src/proxy/build-linux ]] || die "no Linux layer build in $src/proxy/build-linux"
++    [[ -d $layer_dir ]] || die "no Linux layer build in $layer_dir"
+     [[ -x $dotnet_dir/dotnet ]] || die "no $dotnet_dir/dotnet: the package is built with the .NET SDK $sdk_version there"
+     [[ -f $dotnet_dir/shared/Microsoft.NETCore.App/$runtime_version/libcoreclr.so ]] || die "$dotnet_dir has no .NET runtime $runtime_version"
+     export PATH=$dotnet_dir:$PATH DOTNET_ROOT=$dotnet_dir DOTNET=$dotnet_dir/dotnet
+@@ -58,8 +65,8 @@ if [[ -z ${CI_LINUX_LOCKED-} ]]; then
+ fi
+ 
+ if [[ -n $layer_only ]]; then
+-    sh "$src/build/linux-layer.sh" "$src/proxy/build-linux"
+-    "$src/proxy/build-linux/selftest_linux" vkrec
++    sh "$src/build/linux-layer.sh" "$layer_dir"
++    "$layer_dir/selftest_linux" vkrec
+     exit
+ fi
+ 
+@@ -73,11 +80,11 @@ if [[ -n $release ]]; then export NUGET_PACKAGES=$work/nuget/packages NUGET_HTTP
+ git -c safe.directory="$src" clone -q --no-checkout "$src" "$work/repo"
+ git -C "$work/repo" checkout -q --detach "$(git -c safe.directory="$src" -C "$src" rev-parse HEAD)"
+ 
+-layer=$src/proxy/build-linux
++layer=$layer_dir
+ if ((${#version[@]})); then
+     layer=$work/layer
+     # the tests' build fetched Fossilize's sources already: the configure checks their SHA-256 again
+-    if [[ -d $src/proxy/build-linux/fossilize-archives ]]; then mkdir -p "$layer" && cp -r "$src/proxy/build-linux/fossilize-archives" "$layer/"; fi
++    if [[ -d $layer_dir/fossilize-archives ]]; then mkdir -p "$layer" && cp -r "$layer_dir/fossilize-archives" "$layer/"; fi
+     SCSK_VERSION=${version[1]#v} sh "$work/repo/build/linux-layer.sh" "$layer"
+ fi
+ bash "$work/repo/build/publish-linux.sh" --windows "$src/dist/SCSKiller/native" --sums "$src/dist/SHA256SUMS-unsigned.txt" \
+diff --git a/build/keyscan/allow.txt b/build/keyscan/allow.txt
+index 0250d0a..d1a9dd4 100644
+--- a/build/keyscan/allow.txt
++++ b/build/keyscan/allow.txt
+@@ -99,3 +99,4 @@ ee1bcfc11e41ce583e41ac55605a2e49dad0a86f80885e330de0dee3af3dd2cc System.IO.Hashi
+ 501e4f476b5c5d742ab5526561490a19ef5f752bec30e7c5b172d05897a98932 System.Private.CoreLib.dll System.Globalization.CalendricalCalculationsHelper::get_Coefficients1700to1799
+ ff33a43dfbe14a8ab670fb9e94f5825c63dfea1b7dc870b763d4bbdb321158f0 SCSKiller.Core.dll SCSKiller.Core.App.Codecs::.cctor liboodle-data-shared.so pinned download hash
+ c3f120c3e9819eb99d0e56dba5611bc9f37e7da3d0a6fafd7d4cd368379ae873 SCSKiller.Core.dll SCSKiller.Core.App.Codecs::.cctor libz-ng.so pinned download hash
++a9eb31f711f9d5be878da2ade91d455a33f4ec5de155b7cddf0d21be80ebed42 SCSKiller.Core.dll SCSKiller.Core.App.Codecs::.cctor liboodle-data-shared.so pinned download hash (OodleUE gcc-arm64-release)
+diff --git a/build/linux-layer.sh b/build/linux-layer.sh
+index b186177..cc5e82b 100644
+--- a/build/linux-layer.sh
++++ b/build/linux-layer.sh
+@@ -2,17 +2,29 @@
+ # libVkLayer_scskiller.so and selftest_linux, and the Vulkan warm's scskiller_warm and fossilize-replay, built in the Steam
+ # Runtime's sniper SDK (glibc 2.31): the layer loads into games inside pressure-vessel's containers and on older
+ # distributions, so it fails here when one of them needs a newer glibc.
+-# Usage: [SCSK_VERSION=X.Y.Z[-pre]] [SCSK_MAKE_JOBS=N] build/linux-layer.sh [output folder]   (default proxy/build-linux;
+-# podman or docker, make on every CPU)
++# Usage: [SCSK_VERSION=X.Y.Z[-pre]] [SCSK_MAKE_JOBS=N] [SCSK_ARCH=x86_64|aarch64] build/linux-layer.sh [output folder]
++# (default proxy/build-linux, proxy/build-linux-arm64 for aarch64; podman or docker, make on every CPU)
+ # SCSK_VERSION as publish.ps1 stamps the Windows build: the default 0.0.0-internal.0 keeps the replayer's test hooks.
++# SCSK_ARCH: the CPU the files are for, default the machine's own. aarch64 builds in sniper's arm64 SDK (same glibc 2.31);
++# on an x86-64 machine that takes qemu-user's binfmt (slow), an arm64 machine runs it natively.
+ set -eu
+-image=registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:9ae8083ee9ae6298361a62f289e62f0a2b0779d23fc8c276304157f0c06010c5
++arch=${SCSK_ARCH:-$(uname -m)}
++case $arch in
++  x86_64 | amd64)
++    arch=x86_64 platform= dir=build-linux
++    image=registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:9ae8083ee9ae6298361a62f289e62f0a2b0779d23fc8c276304157f0c06010c5 ;;
++  aarch64 | arm64)
++    arch=aarch64 platform=linux/arm64 dir=build-linux-arm64
++    # 3.0.20260507.232682
++    image=registry.gitlab.steamos.cloud/steamrt/sniper/sdk/arm64@sha256:966ad3ef70751b98253f031d22c5b75798ceb9c49612b0a3489fc5f8f58858fc ;;
++  *) echo "linux-layer: no Steam Runtime SDK for $arch (SCSK_ARCH: x86_64 or aarch64)" >&2; exit 1 ;;
++esac
+ src=$(cd "$(dirname "$0")/.." && pwd)
+-out=${1:-$src/proxy/build-linux}
++out=${1:-$src/proxy/$dir}
+ mkdir -p "$out"
+ out=$(cd "$out" && pwd)
+ engine=$(command -v podman || command -v docker)
+-"$engine" run --rm -e SCSK_VERSION="${SCSK_VERSION:-0.0.0-internal.0}" -e SCSK_MAKE_JOBS="${SCSK_MAKE_JOBS:-}" -v "$src:/src:ro" -v "$out:/build" -w /build "$image" \
++"$engine" run --rm ${platform:+--platform "$platform"} -e SCSK_VERSION="${SCSK_VERSION:-0.0.0-internal.0}" -e SCSK_MAKE_JOBS="${SCSK_MAKE_JOBS:-}" -v "$src:/src:ro" -v "$out:/build" -w /build "$image" \
+   sh -c 'CC=gcc-14 CXX=g++-14 cmake -S /src/proxy -B . -DCMAKE_BUILD_TYPE=Release -DSCSK_VERSION="$SCSK_VERSION" && make -j"${SCSK_MAKE_JOBS:-$(nproc)}" VkLayer_scskiller selftest_linux scskiller_warm fossilize-replay'
+ for f in libVkLayer_scskiller.so scskiller_warm fossilize-replay; do
+   dump=$(objdump -T "$out/$f")
+diff --git a/build/pack-linux.sh b/build/pack-linux.sh
+index 5aaca91..324c4b3 100644
+--- a/build/pack-linux.sh
++++ b/build/pack-linux.sh
+@@ -7,6 +7,9 @@
+ #   SCSKiller.App-<version>-<channel>-linux-full.nupkg   the update package
+ #   releases.<channel>-linux.json                        its feed: vpk channel <channel>-linux, the Linux client's
+ #   SHA256SUMS-linux.txt                                 the three files' SHA-256, sha256sum format
++# The arm64 package (SCSK_ARCH=aarch64, default this machine's CPU) has its own names, so both go into one release:
++# SCSKiller-aarch64.AppImage, -<channel>-linux-arm64-full.nupkg, releases.<channel>-linux-arm64.json (the arm64 client's
++# feed: UpdateChannels.Signed) and SHA256SUMS-linux-arm64.txt.
+ # No delta package: the app installs full packages only.
+ # The version is the package's own (scskiller --version); --version (a leading v is dropped) must be the same. Its
+ # pre-release label is the channel: none = stable, beta, alpha, internal.
+@@ -37,6 +40,15 @@ while (($#)); do
+     esac
+ done
+ [[ $(uname -s) == Linux ]] || die "runs on Linux: the AppImage takes the package's file modes, which only a Linux folder keeps"
++# SCSK_ARCH: the CPU the package is for, default this machine's (x86_64 or aarch64); the package's own executables run
++# here, so it takes that CPU or qemu-user's binfmt for it
++case ${SCSK_ARCH:-$(uname -m)} in
++    x86_64 | amd64) arch=x86_64 rid=linux-x64 elf_machine=62 ;;
++    aarch64 | arm64) arch=aarch64 rid=linux-arm64 elf_machine=183 ;;
++    *) die "no Linux package for ${SCSK_ARCH:-$(uname -m)} (SCSK_ARCH: x86_64 or aarch64)" ;;
++esac
++if [[ $arch == x86_64 ]]; then os=linux sums=SHA256SUMS-linux.txt; else os=linux-arm64 sums=SHA256SUMS-linux-arm64.txt; fi
++appimage=SCSKiller-$arch.AppImage
+ [[ -n $out ]] || { usage >&2; die "--out is required"; }
+ [[ ! -e $out || -d $out && -z $(ls -A "$out") ]] || die "$out isn't a new or empty folder"
+ [[ -d $dir ]] || die "no package folder $dir"
+@@ -57,13 +69,13 @@ label=${BASH_REMATCH[2]}
+ [[ -z $version || ${version#v} == "$own" ]] || die "the package is version $own, not ${version#v}"
+ channel=${label:-stable}
+ [[ $channel =~ ^(stable|beta|alpha|internal)$ ]] || die "pre-release label '$label' isn't a channel (beta, alpha, internal)"
+-pkg=SCSKiller.App-$own-$channel-linux-full.nupkg
+-feed=releases.$channel-linux.json
+-echo "version $own, channel $channel-linux"
++pkg=SCSKiller.App-$own-$channel-$os-full.nupkg
++feed=releases.$channel-$os.json
++echo "version $own, channel $channel-$os, $rid"
+ 
+ # 2. vpk, into a folder of its own: it lists every package it finds in its output folder in the feed
+ "$vpk" --skip-updates pack --packId SCSKiller.App --packVersion "$own" --packDir "$dir" --mainExe SCSKiller.Ui \
+-    --packTitle SCSKiller --packAuthors "The SCSKiller authors" --channel "$channel-linux" --runtime linux-x64 \
++    --packTitle SCSKiller --packAuthors "The SCSKiller authors" --channel "$channel-$os" --runtime "$rid" \
+     --outputDir "$tmp/vpk" --icon "$icon"
+ 
+ # 3. what vpk wrote: one AppImage, the package, and a feed that lists exactly that package as built
+@@ -73,9 +85,9 @@ images=("$tmp"/vpk/*.AppImage)
+ [[ -f $tmp/vpk/$pkg ]] || die "vpk wrote no $pkg (did its naming change?)"
+ [[ -f $tmp/vpk/$feed ]] || die "vpk wrote no $feed"
+ check() {
+-python3 -I - "$tmp/vpk/$feed" "$tmp/vpk/$pkg" "$own" "${images[0]}" <<'PY'
++python3 -I - "$tmp/vpk/$feed" "$tmp/vpk/$pkg" "$own" "${images[0]}" "$elf_machine" "$arch" <<'PY'
+ import hashlib, json, os, struct, sys
+-feed, pkg, version, image = sys.argv[1:]
++feed, pkg, version, image, machine, arch = sys.argv[1:]
+ name, data = os.path.basename(pkg), open(pkg, 'rb').read()
+ try: assets = json.load(open(feed, encoding='utf-8-sig'))['Assets']
+ except (ValueError, KeyError, TypeError): sys.exit(f'pack-linux: {os.path.basename(feed)} is no feed')
+@@ -87,9 +99,9 @@ got = {k: str(a.get(k)).lower() if k == 'SHA256' else a.get(k) for k in want}
+ if got != want or a.get('Type') not in ('Full', 1):
+     sys.exit(f'pack-linux: {os.path.basename(feed)} lists {name} otherwise than vpk built it')
+ h = open(image, 'rb').read(20)
+-# a type 2 AppImage is an x86-64 ELF executable with 'AI', 2 in e_ident's padding (offset 8)
+-if len(h) < 20 or h[:4] != b'\x7fELF' or h[4] != 2 or h[5] != 1 or h[8:11] != b'AI\x02' or struct.unpack_from('<H', h, 18)[0] != 62:
+-    sys.exit(f'pack-linux: {os.path.basename(image)} is no x86-64 AppImage')
++# a type 2 AppImage is an ELF executable for its CPU with 'AI', 2 in e_ident's padding (offset 8)
++if len(h) < 20 or h[:4] != b'\x7fELF' or h[4] != 2 or h[5] != 1 or h[8:11] != b'AI\x02' or struct.unpack_from('<H', h, 18)[0] != int(machine):
++    sys.exit(f'pack-linux: {os.path.basename(image)} is no {arch} AppImage')
+ PY
+ }
+ check
+@@ -186,7 +198,7 @@ check
+ 
+ # 5. the release files and their sums
+ mkdir -p "$out"
+-install -m 755 "${images[0]}" "$out/SCSKiller-x86_64.AppImage"
++install -m 755 "${images[0]}" "$out/$appimage"
+ install -m 644 "$tmp/vpk/$pkg" "$tmp/vpk/$feed" "$out/"
+-(cd "$out" && sha256sum SCSKiller-x86_64.AppImage "$pkg" "$feed" > SHA256SUMS-linux.txt)
+-echo "$out: SCSKiller-x86_64.AppImage ($(du -m "$out/SCSKiller-x86_64.AppImage" | cut -f1) MB), $pkg, $feed, SHA256SUMS-linux.txt"
++(cd "$out" && sha256sum "$appimage" "$pkg" "$feed" > "$sums")
++echo "$out: $appimage ($(du -m "$out/$appimage" | cut -f1) MB), $pkg, $feed, $sums"
+diff --git a/build/publish-linux.sh b/build/publish-linux.sh
+index 17b39ca..345df14 100644
+--- a/build/publish-linux.sh
++++ b/build/publish-linux.sh
+@@ -1,11 +1,11 @@
+ #!/usr/bin/env bash
+ # Builds dist/SCSKiller-linux/, the folder the Linux packages (AppImage, Flatpak) are made from. Runs on Linux.
+ #
+-#   SCSKiller.Ui              the app (Avalonia), self-contained .NET for linux-x64
++#   SCSKiller.Ui              the app (Avalonia), self-contained .NET for linux-x64 (linux-arm64: SCSK_ARCH=aarch64)
+ #   scskiller                 the command line on the app's runtime: every file they both publish is byte-identical, so it
+ #                             shares them (a cli/ folder of its own would add a second runtime)
+-#   libz-ng.so                the pinned zlib-ng, seeding each user's codecs folder; no Oodle (not redistributed, the app
+-#                             downloads it on first use)
++#   libz-ng.so                the pinned zlib-ng, seeding each user's codecs folder (x86-64 only: none is pinned for
++#                             arm64); no Oodle (not redistributed, the app downloads it on first use)
+ #   native/                   the Windows tools that run under Proton, from the Windows build (build/publish.ps1's
+ #                             SCSKiller.zip, or its native folder), checked against its SHA-256 sums and its version first
+ #                             + the Linux builds (--linux-native, the layer build's output folder): the Vulkan recorder
+@@ -30,7 +30,7 @@ usage: build/publish-linux.sh --windows <SCSKiller.zip | native dir> --sums <SHA
+   --windows        the Windows build's SCSKiller.zip, or its extracted SCSKiller/native folder
+   --sums           its SHA256SUMS (sha256sum format, paths relative to dist/: SCSKiller.zip, SCSKiller/native/...)
+   --linux-native   the Linux build's output folder (proxy/build-linux): libVkLayer_scskiller.so, VkLayer_scskiller.json,
+-                   scskiller_warm and fossilize-replay, x86-64 ELF needing glibc 2.31 at most
++                   scskiller_warm and fossilize-replay, ELF for the package's CPU needing glibc 2.31 at most
+   --no-linux-native  without any of them (no Vulkan recording or warm on Linux then)
+   --codec-cache    where the pinned codecs are kept between builds (default ~/.local/share/SCSKiller-build/codecs)
+   --no-codecs      ship no codec: the app downloads zlib-ng on first use
+@@ -56,6 +56,15 @@ while (($#)); do
+     esac
+ done
+ [[ $(uname -s) == Linux ]] || die "runs on Linux (build/publish.ps1 builds the Windows package)"
++# SCSK_ARCH: the CPU the package is for, default this machine's (x86_64 or aarch64); the package's own executables run
++# here, so it takes that CPU or qemu-user's binfmt for it
++case ${SCSK_ARCH:-$(uname -m)} in
++    x86_64 | amd64) arch=x86_64 rid=linux-x64 elf_machine=62 ;;
++    aarch64 | arm64) arch=aarch64 rid=linux-arm64 elf_machine=183 ;;
++    *) die "no Linux package for ${SCSK_ARCH:-$(uname -m)} (SCSK_ARCH: x86_64 or aarch64)" ;;
++esac
++# zlib-ng is pinned for x86-64 alone (Codecs.Linux.cs)
++[[ $arch == x86_64 ]] || no_codecs=1
+ [[ -n $windows && -n $sums ]] || { usage >&2; die "--windows and --sums are required"; }
+ [[ -f $sums ]] || die "no sums file $sums"
+ if [[ -n $linux_native && -n $no_linux_native ]] || [[ -z $linux_native && -z $no_linux_native ]]; then
+@@ -79,7 +88,7 @@ if [[ -n $version ]]; then
+     version_args=("-p:Version=$version" "-p:IncludeSourceRevisionInInformationalVersion=false")
+ fi
+ stamp=${version:-0.0.0-internal.0}
+-echo "version: ${version:-0.0.0-internal.0 (dev)}"
++echo "version: ${version:-0.0.0-internal.0 (dev)}, $rid"
+ 
+ dotnet=${DOTNET:-dotnet}
+ if ! command -v "$dotnet" >/dev/null && [[ -x $HOME/.dotnet/dotnet ]]; then dotnet=$HOME/.dotnet/dotnet; fi   # a per-user SDK
+@@ -121,11 +130,11 @@ def product_version(path):
+     while j < len(d) and d[j:j + 2] != b'\0\0': j += 2
+     print(d[i:j].decode('utf-16-le', 'replace'))
+ 
+-def linux_binary(path):
+-    # the layer loads into games inside the Steam Runtime's container (sniper: glibc 2.31)
++def linux_binary(path, machine):
++    # the layer loads into games inside the Steam Runtime's container (sniper: glibc 2.31); machine: e_machine, 62 x86-64, 183 aarch64
+     d = open(path, 'rb').read()
+-    if len(d) < 20 or d[:4] != b'\x7fELF' or d[4] != 2 or d[5] != 1 or struct.unpack_from('<H', d, 18)[0] != 0x3E:
+-        sys.exit(f'publish-linux: {os.path.basename(path)} is not an x86-64 ELF file')
++    if len(d) < 20 or d[:4] != b'\x7fELF' or d[4] != 2 or d[5] != 1 or struct.unpack_from('<H', d, 18)[0] != int(machine):
++        sys.exit(f'publish-linux: {os.path.basename(path)} is not a 64-bit ELF file for e_machine {machine}')
+     need = max(((int(a), int(b)) for a, b in re.findall(rb'GLIBC_(\d+)\.(\d+)', d)), default=(0, 0))
+     if need > (2, 31): sys.exit(f'publish-linux: {os.path.basename(path)} needs glibc {need[0]}.{need[1]}, newer than 2.31')
+ 
+@@ -263,7 +272,7 @@ if [[ -n $linux_native ]]; then
+         [[ -f $linux_native/$f ]] || die "$linux_native has no $f"
+         cp "$linux_native/$f" "$tmp/linux/$f"
+     done
+-    for f in libVkLayer_scskiller.so scskiller_warm fossilize-replay; do py linux-binary "$tmp/linux/$f"; done
++    for f in libVkLayer_scskiller.so scskiller_warm fossilize-replay; do py linux-binary "$tmp/linux/$f" "$elf_machine"; done
+     py layer-manifest "$tmp/linux/VkLayer_scskiller.json"
+     chmod 755 "$tmp/linux/scskiller_warm" "$tmp/linux/fossilize-replay"
+ fi
+@@ -272,7 +281,7 @@ echo "native: ${#natives[@]} Windows files match $sums, ${#linux_natives[@]} Lin
+ # 2. app + CLI (no debug symbols: they embed the checkout path); the CLI joins the app's folder only where every file
+ #    the two share is the same
+ rm -rf "$out"
+-common=(-c "$configuration" -f net10.0 -r linux-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false "${version_args[@]}")
++common=(-c "$configuration" -f net10.0 -r "$rid" --self-contained true -p:DebugType=None -p:DebugSymbols=false "${version_args[@]}")
+ "$dotnet" publish "$repo/src/SCSKiller.Ui/SCSKiller.Ui.csproj" -o "$out" "${common[@]}"
+ # .NET up to 10.0.12 keeps its named mutexes in /tmp, which a sandbox (bwrap, Flatpak) shows as another user's: every lock
+ # would count as held
+@@ -307,7 +316,7 @@ row="| .NET runtime (self-contained) |"
+ sed "s/^$row [^|]* |/$row $runtime |/" "$repo/THIRD-PARTY-NOTICES.md" >"$out/THIRD-PARTY-NOTICES.md"
+ grep -qF "$row $runtime |" "$out/THIRD-PARTY-NOTICES.md" || die "THIRD-PARTY-NOTICES.md has no '$row' row to put .NET $runtime in"
+ chmod 644 "$out/THIRD-PARTY-NOTICES.md"
+-install -D -m 644 "$nuget/microsoft.netcore.app.runtime.linux-x64/$runtime/THIRD-PARTY-NOTICES.TXT" "$out/notices/dotnet-THIRD-PARTY-NOTICES.txt"
++install -D -m 644 "$nuget/microsoft.netcore.app.runtime.$rid/$runtime/THIRD-PARTY-NOTICES.TXT" "$out/notices/dotnet-THIRD-PARTY-NOTICES.txt"
+ for p in SkiaSharp HarfBuzzSharp; do
+     dir=$(py package-path "$out/SCSKiller.Ui.deps.json" "$p.NativeAssets.Linux")
+     install -m 644 "$nuget/$dir/THIRD-PARTY-NOTICES.txt" "$out/notices/$p-THIRD-PARTY-NOTICES.txt"
+@@ -353,4 +362,4 @@ reported=$(SCSKILLER_DATA_DIR=$tmp/data "$out/scskiller" --version)
+ "$dotnet" run --project "$repo/tools/keyscan" -c Release "${version_args[@]}" -- --known "$repo/build/keyscan/known-keys.txt" \
+     --allow "$repo/build/keyscan/allow.txt" "$out" || die "tools/keyscan: a game key or an unreviewed key-shaped constant in dist/SCSKiller-linux"
+ 
+-echo "dist/SCSKiller-linux: $(du -sm "$out" | cut -f1) MB, version $stamp"
++echo "dist/SCSKiller-linux: $(du -sm "$out" | cut -f1) MB, version $stamp, $rid"
+diff --git a/src/SCSKiller.Cli/Program.cs b/src/SCSKiller.Cli/Program.cs
+index 38b13fa..e8ea3a0 100644
+--- a/src/SCSKiller.Cli/Program.cs
++++ b/src/SCSKiller.Cli/Program.cs
+@@ -926,7 +926,7 @@ static int FetchCodecs(string dir)
+     try
+     {
+         Console.WriteLine(Codecs.Ensure(OodleHelper.OodleFileName, Codecs.DownloadOodle, dir));
+-        Console.WriteLine(Codecs.Ensure(ZlibHelper.DllName, Codecs.DownloadZlib, dir));
++        if (Codecs.NativeZlib) Console.WriteLine(Codecs.Ensure(ZlibHelper.DllName, Codecs.DownloadZlib, dir));   // none pinned for arm64
+         return 0;
+     }
+     catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return Fail(e.Message); }
+diff --git a/src/SCSKiller.Core/App/Codecs.Linux.cs b/src/SCSKiller.Core/App/Codecs.Linux.cs
+index 6b9a29d..67756bf 100644
+--- a/src/SCSKiller.Core/App/Codecs.Linux.cs
++++ b/src/SCSKiller.Core/App/Codecs.Linux.cs
+@@ -1,17 +1,30 @@
++using System.Runtime.InteropServices;
+ using CUE4Parse.Compression;
+ 
+ namespace SCSKiller.Core.App;
+ 
+ public static partial class Codecs
+ {
+-    public static readonly IReadOnlyDictionary<string, string> Pinned = new Dictionary<string, string>
+-    {
+-        ["liboodle-data-shared.so"] = "f21d70299bbe873f63e8aef778b30f4dee6dec1fc09140c185caf1f8d153f771",   // OodleUE 2026-06-04-1357, gcc-x64-release
+-        ["libz-ng.so"] = "583a6e04521b0406e2940f4ec61353f03bcf244c10f54038c352f300ab7bbb19",                // Zlib-ng.NET 1.0.0
+-    };
++    /// <summary>An arm64 Linux process (this file is macOS's too, which keeps the x86-64 table and no native Oodle).</summary>
++    internal static readonly bool LinuxArm64 = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+ 
+-    public const string OodleUrl = "https://github.com/WorkingRobot/OodleUE/releases/download/2026-06-04-1357/gcc-x64-release.zip";
+-    // not CUE4Parse's ZlibHelper.DOWNLOAD_URL, which is always the Windows DLL
++    /// <summary>The builds for this process's CPU. arm64 Linux: Oodle alone, Zlib-ng.NET publishes no arm64 libz-ng.so (zlib
++    /// decodes in managed code there).</summary>
++    public static readonly IReadOnlyDictionary<string, string> Pinned = LinuxArm64
++        ? new Dictionary<string, string>
++        {
++            ["liboodle-data-shared.so"] = "0fc48fdf23704ed185ab4294c4b503cc6c1e932bd70f5d20235e44a18ce5e8ab",   // OodleUE 2026-06-04-1357, gcc-arm64-release (glibc 2.38)
++        }
++        : new Dictionary<string, string>
++        {
++            ["liboodle-data-shared.so"] = "f21d70299bbe873f63e8aef778b30f4dee6dec1fc09140c185caf1f8d153f771",   // OodleUE 2026-06-04-1357, gcc-x64-release
++            ["libz-ng.so"] = "583a6e04521b0406e2940f4ec61353f03bcf244c10f54038c352f300ab7bbb19",                // Zlib-ng.NET 1.0.0
++        };
++
++    public static readonly string OodleUrl = LinuxArm64
++        ? "https://github.com/WorkingRobot/OodleUE/releases/download/2026-06-04-1357/gcc-arm64-release.zip"
++        : "https://github.com/WorkingRobot/OodleUE/releases/download/2026-06-04-1357/gcc-x64-release.zip";
++    // not CUE4Parse's ZlibHelper.DOWNLOAD_URL, which is always the Windows DLL; x86-64 only (NativeZlib)
+     public const string ZlibUrl = "https://github.com/NotOfficer/Zlib-ng.NET/releases/download/1.0.0/libz-ng.so.gz";
+ 
+     static string OodleZipEntry => "lib/" + OodleHelper.OodleFileName;
+diff --git a/src/SCSKiller.Core/App/Codecs.cs b/src/SCSKiller.Core/App/Codecs.cs
+index 9b32ad3..4ddb84a 100644
+--- a/src/SCSKiller.Core/App/Codecs.cs
++++ b/src/SCSKiller.Core/App/Codecs.cs
+@@ -17,9 +17,15 @@ public static partial class Codecs
+     internal static string? DirOverride;
+     static readonly Lock Gate = new();
+ 
+-    /// <summary>The pinned Oodle build runs AVX2, BMI2 and MOVBE code with no CPU check, which kills the process on a CPU
+-    /// without them. Without it CUE4Parse decodes Oodle data in managed code.</summary>
+-    public static bool NativeOodle => Avx2.IsSupported && Bmi2.X64.IsSupported;
++    /// <summary>The pinned x86-64 Oodle build runs AVX2, BMI2 and MOVBE code with no CPU check, which kills the process on a
++    /// CPU without them; an arm64 Linux process takes the arm64 build pinned for it. Without it CUE4Parse decodes Oodle data
++    /// in managed code.</summary>
++    public static bool NativeOodle => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
++        ? Pinned.ContainsKey(OodleHelper.OodleFileName)
++        : Avx2.IsSupported && Bmi2.X64.IsSupported;
++
++    /// <summary>A zlib-ng build is pinned for this OS and CPU (none for arm64): without one CUE4Parse decodes zlib in managed code.</summary>
++    public static bool NativeZlib => Pinned.ContainsKey(ZlibHelper.DllName);
+ 
+     public const string NoNativeOodle = "This CPU lacks AVX2 and BMI2, which the Oodle codec needs.";
+ 
+@@ -44,7 +50,8 @@ public static partial class Codecs
+     // the system proxy: CUE4Parse's own download client bypasses it
+     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = 256 << 20 };
+ 
+-    /// <summary>Loads Oodle (only where <see cref="NativeOodle"/>), and zlib-ng with <paramref name="zlib"/>; a no-op once
++    /// <summary>Loads Oodle (only where <see cref="NativeOodle"/>), and zlib-ng with <paramref name="zlib"/> (only where
++    /// <see cref="NativeZlib"/>); a no-op once
+     /// loaded. Never throws: without a codec CUE4Parse decodes in managed code. Two readers may start at once (the lock:
+     /// they'd race on the same download).</summary>
+     public static void Load(bool zlib = true)
+@@ -52,7 +59,7 @@ public static partial class Codecs
+         lock (Gate)
+         {
+             if (NativeOodle && OodleHelper.Instance == null) TryLoad(OodleHelper.OodleFileName, DownloadOodle, p => OodleHelper.Initialize(p), Log);
+-            if (zlib && ZlibHelper.Instance == null) TryLoad(ZlibHelper.DllName, DownloadZlib, p => ZlibHelper.Initialize(p), Log);
++            if (zlib && NativeZlib && ZlibHelper.Instance == null) TryLoad(ZlibHelper.DllName, DownloadZlib, p => ZlibHelper.Initialize(p), Log);
+         }
+     }
+ 
+diff --git a/src/SCSKiller.Core/App/Updates.Linux.cs b/src/SCSKiller.Core/App/Updates.Linux.cs
+index 23a742b..750dbde 100644
+--- a/src/SCSKiller.Core/App/Updates.Linux.cs
++++ b/src/SCSKiller.Core/App/Updates.Linux.cs
+@@ -1,6 +1,8 @@
++using System.Runtime.InteropServices;
++
+ namespace SCSKiller.Core.App;
+ 
+ public static partial class UpdateChannels
+ {
+-    public static partial FeedOs Os => FeedOs.Linux;
++    public static partial FeedOs Os => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? FeedOs.LinuxArm64 : FeedOs.Linux;
+ }
+diff --git a/src/SCSKiller.Core/App/Updates.cs b/src/SCSKiller.Core/App/Updates.cs
+index 8056e8f..82c8676 100644
+--- a/src/SCSKiller.Core/App/Updates.cs
++++ b/src/SCSKiller.Core/App/Updates.cs
+@@ -59,8 +59,9 @@ public sealed partial record AppVersion(int Major, int Minor, int Patch, string
+     }
+ }
+ 
+-/// <summary>Velopack's feed entries have no OS field, so each OS has feeds and packages of its own (<see cref="UpdateChannels.Signed"/>).</summary>
+-public enum FeedOs { Windows, Linux }
++/// <summary>Velopack's feed entries have no OS field, so each OS has feeds and packages of its own (<see cref="UpdateChannels.Signed"/>).
++/// Linux is x86-64; LinuxArm64 the arm64 build, whose feeds and packages are apart from it (an x86-64 package doesn't run there).</summary>
++public enum FeedOs { Windows, Linux, LinuxArm64 }
+ 
+ /// <summary>Which update feed to follow (§4.1, §4.5 item 5).</summary>
+ public static partial class UpdateChannels
+@@ -75,7 +76,12 @@ public static partial class UpdateChannels
+     /// <summary>The name <paramref name="channel"/>'s feed is signed for on <paramref name="os"/>: the feed file
+     /// (releases.&lt;signed&gt;.json, still under the edge's v1/updates/&lt;channel&gt;/), the signature's channel, the
+     /// replay record and Velopack's channel.</summary>
+-    public static string Signed(string channel, FeedOs os) => os == FeedOs.Linux ? channel + "-linux" : channel;
++    public static string Signed(string channel, FeedOs os) => os switch
++    {
++        FeedOs.Linux => channel + "-linux",
++        FeedOs.LinuxArm64 => channel + "-linux-arm64",
++        _ => channel,
++    };
+ 
+     /// <summary>The channel whose feed is signed as <paramref name="signed"/> on <paramref name="os"/>; null: none.</summary>
+     public static string? Of(string signed, FeedOs os) => All.FirstOrDefault(c => Signed(c, os) == signed);
+@@ -332,9 +338,14 @@ public static class UpdateFeeds
+         : new(PackageHost, $"v1/updates/{v.Channel}/{Uri.EscapeDataString(fileName)}");
+ 
+     /// <summary>Whether a feed's <paramref name="fileName"/> is a package for <paramref name="os"/>. vpk names one
+-    /// &lt;id&gt;-&lt;version&gt;-&lt;vpk channel&gt;-full.nupkg (or -delta): every Linux channel ends in -linux, no Windows one does.</summary>
+-    public static bool PackageFor(FeedOs os, string fileName) =>
+-        (fileName.EndsWith("-linux-full.nupkg", StringComparison.Ordinal) || fileName.EndsWith("-linux-delta.nupkg", StringComparison.Ordinal)) == (os == FeedOs.Linux);
++    /// &lt;id&gt;-&lt;version&gt;-&lt;vpk channel&gt;-full.nupkg (or -delta): every x86-64 Linux channel ends in -linux, every arm64
++    /// one in -linux-arm64, no Windows one in either.</summary>
++    public static bool PackageFor(FeedOs os, string fileName) => OsOf(fileName) == os;
++
++    static FeedOs OsOf(string fileName) =>
++        fileName.EndsWith("-linux-arm64-full.nupkg", StringComparison.Ordinal) || fileName.EndsWith("-linux-arm64-delta.nupkg", StringComparison.Ordinal) ? FeedOs.LinuxArm64
++        : fileName.EndsWith("-linux-full.nupkg", StringComparison.Ordinal) || fileName.EndsWith("-linux-delta.nupkg", StringComparison.Ordinal) ? FeedOs.Linux
++        : FeedOs.Windows;
+ 
+     /// <summary>The first package a signed <paramref name="feed"/> lists that isn't for <paramref name="os"/>; null: none.</summary>
+     public static string? Foreign(FeedOs os, byte[] feed)
+@@ -358,7 +369,7 @@ public static class UpdateFeeds
+     public static string? Unsignable(string signed, byte[] feed)
+     {
+         if (Enum.GetValues<FeedOs>().Where(o => UpdateChannels.Of(signed, o) != null).ToList() is not [var os])
+-            return $"'{signed}' is no channel's feed: {string.Join(", ", UpdateChannels.All)}, with -linux for the Linux one";
++            return $"'{signed}' is no channel's feed: {string.Join(", ", UpdateChannels.All)}, with -linux for the Linux one, -linux-arm64 for the arm64 Linux one";
+         try { return Foreign(os, feed) is { } f ? $"it lists {f}, not a {os} package: the {signed} feed lists only {os} packages" : null; }
+         catch (FeedRejectedException e) { return e.Message; }
+     }
+diff --git a/tools/release-sign/Program.cs b/tools/release-sign/Program.cs
+index 83a8a3e..78f47cd 100644
+--- a/tools/release-sign/Program.cs
++++ b/tools/release-sign/Program.cs
+@@ -12,7 +12,8 @@ using SCSKiller.Core.App;
+ //   verify <releases.<c>.json> [--pub <base64>] [--kid rel-a] [--channel <c>] checks <feed>.sig (no --pub: the pinned keys)
+ //   sign-content <body.json> --name <name> --key <key-file> --kid rules-a     writes <name>.json beside the body
+ //   verify-content <name>.json [--pub <base64>] [--kid rules-a]               checks it (no --pub: the pinned rules keys)
+-// <c> is an update channel, or <channel>-linux for the Linux build's feed (releases.alpha-linux.json signs as alpha-linux).
++// <c> is an update channel, or <channel>-linux for the Linux build's feed (releases.alpha-linux.json signs as alpha-linux),
++// <channel>-linux-arm64 for the arm64 Linux build's.
+ // sign and verify refuse a feed that lists another OS's package (a Windows feed names no -linux- package, a Linux one only those).
+ // The key file must be outside every git work tree. Release keys sign feeds, rules keys sign content: never swap them.
+ 
+@@ -152,10 +153,10 @@ static void OwnOsOnly(string feed, string channel, byte[] bytes)
+ 
+ static string ChannelOf(string feed, string? channel)
+ {
+-    channel ??= Regex.Match(Path.GetFileName(feed), @"^releases\.([a-z]+(?:-linux)?)\.json$").Groups[1].Value;
+-    return UpdateChannels.All.Any(c => channel == c || channel == c + "-linux") ? channel
+-        : throw new ArgumentException($"no channel: name the feed releases.<channel>.json or releases.<channel>-linux.json, or pass --channel"
+-            + $" {string.Join('|', UpdateChannels.All)} (with -linux for the Linux feed)");
++    channel ??= Regex.Match(Path.GetFileName(feed), @"^releases\.([a-z]+(?:-linux(?:-arm64)?)?)\.json$").Groups[1].Value;
++    return UpdateChannels.All.Any(c => channel == c || channel == c + "-linux" || channel == c + "-linux-arm64") ? channel
++        : throw new ArgumentException($"no channel: name the feed releases.<channel>.json, releases.<channel>-linux.json or releases.<channel>-linux-arm64.json, or pass --channel"
++            + $" {string.Join('|', UpdateChannels.All)} (with -linux or -linux-arm64 for a Linux feed)");
+ }
+ 
+ // Fails closed: only git's own "not a git repository" counts as outside.

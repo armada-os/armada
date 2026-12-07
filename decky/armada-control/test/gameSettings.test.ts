@@ -217,7 +217,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/advancedSettings") return advanced;
     if (id === "../lib/steamSettings") return steamSettings;
     if (id === "../backend") return {
-      getCompatMappedAppids: async () => [], getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
+      getCompatMappedAppids: async () => [], getShaderCachesSize: async () => 0, getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
       reapplyPerf: async () => {}, restartGameMode: async () => {},
     };
   }, { window: { SteamClient: { Apps: apps }, setTimeout, clearTimeout }, setTimeout, clearTimeout });
@@ -475,6 +475,37 @@ test("Advanced Restore clears only its own overrides after Save and preserves in
   assert.equal(app.config.tweaks.games["1"].enabled, true);
   assert.equal(app.config.tweaks.global.nice, -1);
   assert.equal(app.modalOpen(), false);
+});
+
+test("shader precompile inherits the global toggle and needs no Game Mode restart", async () => {
+  const app = setup();
+  const open = () => {
+    app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+    app.render();
+  };
+  const toggle = () => app.modalControl("ToggleRow", "compatibility.precompileShaders");
+  const confirms = () => app.modals.filter((modal) => modal.type === "ArmadaConfirmModal").length;
+  open();
+  assert.equal(toggle().props.value, false);
+  toggle().props.onChange(true);
+  app.render();
+  app.modalControl("DialogButton", "common.saveChanges").props.onClick();
+  await app.settle();
+  assert.equal(app.config.tweaks.games["1"].precompileShaders, true);
+  assert.equal(confirms(), 0);
+  app.unmount();
+
+  const inherited = setup({ tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, precompileShaders: true }, games: { "1": { enabled: true } } } });
+  inherited.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  inherited.render();
+  assert.equal(inherited.modalControl("ToggleRow", "compatibility.precompileShaders").props.value, true);
+  inherited.modalControl("ToggleRow", "compatibility.precompileShaders").props.onChange(false);
+  inherited.render();
+  inherited.modalControl("DialogButton", "common.saveChanges").props.onClick();
+  await inherited.settle();
+  assert.equal(inherited.config.tweaks.games["1"].precompileShaders, false);
+  assert.equal(inherited.modals.filter((modal) => modal.type === "ArmadaConfirmModal").length, 0);
+  inherited.unmount();
 });
 
 test("failed Advanced saves retain the draft and retries merge current state without duplicate saves", async () => {

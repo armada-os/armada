@@ -1,5 +1,6 @@
 {
   "global": {
+    "backgroundShaders": false,
     "cores": null,
     "fexProfile": "default",
     "gamescopeCores": null,
@@ -7,6 +8,7 @@
     "gamescopeVulkanRealtime": true,
     "hdr": "game",
     "nice": 0,
+    "precompileShaders": false,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,

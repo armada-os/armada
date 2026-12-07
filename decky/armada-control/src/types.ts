@@ -58,6 +58,8 @@ export interface GameTweak {
   steamResolution?: string;
   hdr?: "game" | "auto" | "off";
   turnipDriver?: string;
+  precompileShaders?: boolean;
+  backgroundShaders?: boolean;
   thunks?: Record<string, boolean>;
   [key: string]: any;
 }

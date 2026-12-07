@@ -1,6 +1,14 @@
+import os
+import socket
+import sys
+import time
 from pathlib import Path
 
-STEAM_ROOT = Path("/var/home/armada/.local/share/Steam")
+sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
+import armada_shaderd_protocol
+
+USER_HOME = Path("/var/home/armada")
+STEAM_ROOT = USER_HOME / ".local/share/Steam"
 STEAM_APPS_DIR = STEAM_ROOT / "steamapps"
 CONFIG_VDF = STEAM_ROOT / "config/config.vdf"
 
@@ -84,6 +92,82 @@ def compat_mapped_appids(tool_name):
         elif len(parts) >= 3:
             pending = parts[1]
     return appids
+
+
+def _socket():
+    return armada_shaderd_protocol.socket_path(USER_HOME.stat().st_uid)
+
+
+def _shaderd(op, appid=None, timeout=10):
+    """The reply of the user's armada-shaderd, or None if it cannot be reached."""
+    message = {"op": op} if appid is None else {"op": op, "appid": str(appid)}
+    return armada_shaderd_protocol.request(message, _socket(), timeout)
+
+
+def shader_compile_progress():
+    return (_shaderd("status") or {}).get("compiling")
+
+
+def watch_shader_compile(emit, stopped, retry_seconds=5):
+    """Calls emit with the launch compile in progress, or None, each time it changes,
+    until stopped() returns True."""
+    while not stopped():
+        try:
+            channel = armada_shaderd_protocol.connect(_socket())
+        except OSError:
+            channel = None
+        if channel:
+            try:
+                channel.send({"op": "watch"})
+                while not stopped():
+                    try:
+                        message = channel.receive(1)
+                    except socket.timeout:
+                        continue
+                    if message is None:
+                        break
+                    emit(message.get("compiling"))
+            except (OSError, ValueError):
+                pass
+            finally:
+                channel.close()
+            emit(None)
+        deadline = time.monotonic() + retry_seconds
+        while not stopped() and time.monotonic() < deadline:
+            time.sleep(0.5)
+
+
+def skip_shader_compile(appid):
+    return bool((_shaderd("skip", appid) or {}).get("ok"))
+
+
+def expect_shader_compile(appid):
+    """True when the game's launch is about to compile; waits until that is known."""
+    return (_shaderd("expect", appid, timeout=60) or {}).get("compile") == "compiling"
+
+
+def stop_shader_compile(appid):
+    return bool((_shaderd("stop", appid) or {}).get("ok"))
+
+
+# Walking or deleting the caches of every game on an SD card takes a while.
+CACHE_SECONDS = 300
+
+
+def shader_caches_size(appid=None):
+    """Bytes erasing would free, or None if the shader service cannot be reached."""
+    return (_shaderd("size", appid, timeout=CACHE_SECONDS) or {}).get("bytes")
+
+
+def erase_shader_caches(appid=None):
+    """{"freed": bytes, "reason": None}, or the reason nothing was erased: "running" while
+    a game runs, "compiling" while a compile runs."""
+    reply = _shaderd("erase", appid, timeout=CACHE_SECONDS)
+    if reply is None:
+        raise RuntimeError("the shader service is not running")
+    if reply.get("ok"):
+        return {"freed": reply.get("freed", 0), "reason": None}
+    return {"freed": 0, "reason": reply.get("reason") or "running"}
 
 
 def installed_games():

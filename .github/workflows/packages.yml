@@ -115,8 +115,10 @@ jobs:
           # sources toolchain.env itself from /src inside the stage.
           source packages/toolchain.env
           source packages/mesa-x86/BASE.env
+          source packages/scskiller/BASE.env
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
+          echo "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" >> "${GITHUB_ENV}"
           owner="${{ github.repository_owner }}"
           echo "CACHE_REPO=ghcr.io/${owner,,}/armada/buildcache/${{ matrix.package }}" >> "${GITHUB_ENV}"
 
@@ -156,6 +158,7 @@ jobs:
             --cache-to "${CACHE_REPO}" \
             --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
             --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
+            --build-arg "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" \
             -t "${REF}" \
             packages/
 

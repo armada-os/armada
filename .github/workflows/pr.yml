@@ -26,6 +26,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  shader-tests:
+    name: Shader service tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Run the tests
+        run: |
+          set -euo pipefail
+          for test_file in tests/armada-shader*-test.py; do
+            echo "Running test: ${test_file}"
+            python3 -B "${test_file}"
+          done
+
   resolve:
     name: Resolve packages
     runs-on: ubuntu-24.04
@@ -125,8 +142,10 @@ jobs:
           set -euo pipefail
           source packages/toolchain.env
           source packages/mesa-x86/BASE.env
+          source packages/scskiller/BASE.env
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
+          echo "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" >> "${GITHUB_ENV}"
 
       - name: Locate buildah cache mounts
         id: cachedir
@@ -156,6 +175,7 @@ jobs:
             --cache-from "${UPSTREAM_CACHE}/${PACKAGE}" \
             --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
             --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
+            --build-arg "SNIPER_SDK_IMAGE=${SNIPER_SDK_IMAGE}" \
             -t "localhost/armada/pkg/${PACKAGE}:${HASH}" \
             packages/
 

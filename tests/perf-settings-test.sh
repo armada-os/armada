@@ -162,8 +162,8 @@ check("global survives where override silent", eff["gamescopeNice"] == -5)
 factory_tweaks = gt.load()
 factory_global = factory_tweaks["global"]
 check("factory declares every displayed default", set(factory_global) == {
-    "hdr", "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
-    "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "wineTopology",
+    "hdr", "backgroundShaders", "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
+    "gamescopeVulkanRealtime", "nice", "precompileShaders", "scheduler", "thunks", "wineTopology",
 })
 check("factory HDR is set by game", factory_global["hdr"] == "game")
 check("factory FEX profile loaded", factory_global["fexProfile"] == "default")
@@ -175,6 +175,8 @@ check("factory gamescope policy loaded",
       factory_global["gamescopeNice"] == -20 and
       factory_global["gamescopeVulkanRealtime"] is True)
 check("factory scheduler loaded", factory_global["scheduler"] is None)
+check("factory shader precompile is off", factory_global["precompileShaders"] is False)
+check("factory background shaders are off", factory_global["backgroundShaders"] is False)
 check("factory thunk defaults loaded",
       set(factory_global["thunks"]) == {"Vulkan", "GL", "drm"} and
       all(factory_global["thunks"].values()))

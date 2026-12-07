@@ -16,6 +16,7 @@ sys.path.insert(0, "/usr/lib/armada")
 import armada_fex_thunks
 import armada_game_tweaks
 import armada_perf
+import armada_shader_launch
 import armada_turnip
 
 
@@ -421,11 +422,20 @@ def main():
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
 
+    game_id = appid()
+    # before anything below changes the environment the compiler inherits
+    try:
+        if flatpak_run_at(args) is None:
+            armada_shader_launch.prepare(
+                armada_game_tweaks.merged_settings(armada_game_tweaks.load(), game_id),
+                game_id, os.environ, os.path.expanduser("~"))
+    except Exception as exc:
+        print(f"armada-game-launch: shader precompile skipped: {exc}", file=sys.stderr)
+
     # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
     # set. Keep Armada's default clean while preserving an explicit user HUD.
     os.environ.setdefault("DXVK_HUD", "none")
 
-    game_id = appid()
     settings = {}
     try:
         contract = load_fex_contract()

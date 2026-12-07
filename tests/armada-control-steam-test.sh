@@ -8,11 +8,13 @@ trap 'rm -rf "$WORK"' EXIT
 
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import importlib.util
+import os
 import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1])
 work = pathlib.Path(sys.argv[2])
+os.environ["ARMADA_GAME_TWEAKS_LIB"] = str(root / "system_files/usr/lib/armada")
 spec = importlib.util.spec_from_file_location(
     "armada_control_steam",
     root / "decky/armada-control/py_modules/armada_control/steam.py",
