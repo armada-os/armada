@@ -1384,7 +1384,8 @@ assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "
 armada_logo = base64.b64decode(icons.app_icon({"iconFile": "armada.svg"}).split(",", 1)[1]).decode()
 assert 'fill="white"' in armada_logo and 'fill="black"' in armada_logo, "the logo is a white tile with a black mark"
 shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
-assert next(a for a in shipped if a["id"] == "armada-proton")["iconFile"] == "armada.svg"
+for armada_id in ("armada-proton", "armada-turnip"):
+    assert next(a for a in shipped if a["id"] == armada_id)["iconFile"] == "armada.svg", armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
