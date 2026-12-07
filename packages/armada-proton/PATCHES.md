@@ -114,3 +114,6 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0023-ntdll-Use-a-fixed-address-for-the-syscall-dispatcher-pointer-on-aarch64.patch`
   source: https://github.com/jareqpl/steam-frame-fixes/blob/e6e9bd2be71d6cbef7f0ca9808967b71dbf06be9/patches/wine/0001-ntdll-arm64-fixed-address-syscall-dispatcher.patch
   notes: World of Warcraft: Forever's native ARM64 client; needs 4K host pages, as Armada kernels use
+- `patches/wine/0024-ntdll-Follow-x64-jumps-to-EC-code-in-the-ARM64EC-call-checker.patch`
+  source: armada
+  notes: Cyberpunk 2077 with Vela: its OptiScaler hooks winevulkan over 0021's fast-forward sequences and faulted when called through the emulator; needs 0021
