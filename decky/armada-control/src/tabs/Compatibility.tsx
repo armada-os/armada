@@ -14,6 +14,7 @@ import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNo
 import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
+import { GameMaintenanceButton } from "../components/GameMaintenance";
 import { useModalView } from "../components/useModalView";
 import { LoadingState } from "../components/LoadingState";
 import type { BackendState } from "../hooks/useBackendState";
@@ -290,7 +291,10 @@ function CurrentGameSection({ game, profile, canCreate, notInstalled, onOpen }: 
 }) {
   const target = `current:${game.appid}`;
   const title = t("gameLibrary.current");
-  return <CurrentGamePanel title={notInstalled ? <LabelWithBadge inline badge={t("gameLibrary.notInstalled")}>{title}</LabelWithBadge> : title}>
+  return <CurrentGamePanel title={<span className="armada-section-title-with-action">
+    {notInstalled ? <LabelWithBadge inline badge={t("gameLibrary.notInstalled")}>{title}</LabelWithBadge> : title}
+    <GameMaintenanceButton game={game} />
+  </span>}>
     <div data-game-target={target}>
       <GameHeading level={3}>
         <GameLabel key={game.appid} game={game} inactive={!notInstalled && profile?.enabled === false} />

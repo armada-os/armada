@@ -2,7 +2,7 @@ import { call } from "@decky/api";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GyroOrientation, InitialConfig, InstalledGame, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, InstalledGame, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
 
 function shareStartupRead<T>(read: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | undefined;
@@ -20,6 +20,10 @@ export const getInstalledGames = () => call<[], InstalledGame[]>("get_installed_
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
 export const getStartupInstalledGames = shareStartupRead(getInstalledGames);
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
+export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);
+export const clearShaderCache = (appid: string) => call<[string], GameMaintenanceState>("clear_shader_cache", appid);
+export const clearFexCache = (appid: string) => call<[string], GameMaintenanceState>("clear_fex_cache", appid);
+export const deleteGamePrefix = (appid: string) => call<[string], GameMaintenanceState>("delete_game_prefix", appid);
 export const savePowerProfile = (id: string, profile: PowerProfile) => call<[string, PowerProfile], FullConfig>("save_power_profile", id, profile);
 export const saveTweaks = (data: Tweaks, baseline: Tweaks) =>
   call<[ConfigPatch[]], { tweaks: Tweaks }>("patch_tweaks", configChanges(baseline, data));
