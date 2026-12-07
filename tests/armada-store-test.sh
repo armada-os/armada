@@ -369,6 +369,7 @@ for bad_tag, bad_url in (("v9", "https://example.invalid"), ("v1", "https://api.
 assert installers.release_list_url("https://api.github.com/repos/o/r/releases/latest")     == "https://api.github.com/repos/o/r/releases?per_page=15"
 assert installers.release_list_url("https://api.github.com/repos/o/r/releases?per_page=10")     == "https://api.github.com/repos/o/r/releases?per_page=10"
 assert installers.release_list_url("https://api.github.com/repos/o/r/releases/42") is None
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/tags/v1") is None
 
 
 def listed(releases, asset, checksum, url="https://example.invalid"):
@@ -395,6 +396,8 @@ got = listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
 assert [r["tag"] for r in got] == ["v3b", "v3", "v1"], got
 assert got[0]["prerelease"] and not got[1]["prerelease"], got
 assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
+# A feed that answers with a single release has nothing to go back to.
+assert listed(more[0], r"^T-v\d\.zip$", None) == []
 
 
 # Rollback through the jobs layer: it needs an installed app with a release
@@ -534,6 +537,15 @@ assert catalog.rollbackable({"install": {"type": "proton", "releases": "https://
 assert not catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42"}})
 assert not catalog.rollbackable({"install": {"type": "appimage", "url": "https://x/a.AppImage", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
 assert not catalog.rollbackable({"install": {"type": "flatpak", "ref": "x"}})
+# A plugin with a fixed folder refuses anything older than what runs.
+assert not catalog.rollbackable({"install": {"type": "deckyplugin", "dir": "p", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert catalog.rollbackable({"install": {"type": "deckyplugin", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+# A name that VDF would need escaped is never written.
+assert installers.vdf_safe("Foo Proton") == "Foo Proton"
+for unsafe in ('Foo "X"', "Foo\\X", "Foo\nX", "", None):
+    assert installers.vdf_safe(unsafe) is None, unsafe
+assert installers.rename_proton_tools({"foo-proton": 'Bad "Name"'}) == []
+assert '"display_name" "Foo Proton"' in (dest / "compatibilitytool.vdf").read_text()
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"

@@ -320,7 +320,7 @@ export function useAppManager(title: string) {
       const label = displayVersion(locale, release.version, release.stamp);
       const date = release.stamp ? new Date(release.stamp) : null;
       const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
-      const text = [label, release.prerelease ? "pre-release" : "", when].filter(Boolean).join("  ");
+      const text = [label, release.prerelease ? t("status.prerelease") : "", when].filter(Boolean).join("  ");
       return (
         <MenuItem
           key={release.tag}

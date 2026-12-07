@@ -11,9 +11,14 @@ import { displayVersion, isActive } from "./updates";
 const GET_COMPAT_TOOLS = "CompatManager.GetCompatTools#1";
 
 type ToolEntry = { name?: string; display_name?: string };
+type Labels = Record<string, string>;
 
-let labels: Record<string, string> = {};
-let wrapped = false;
+// Kept on the transport, so a reloaded plugin replaces the labels instead of
+// wrapping the transport a second time.
+const WRAPPER = Symbol.for("armada.compatToolLabels");
+
+let labels: Labels = {};
+let applied = false;
 
 function webpackRequire(): any {
   let loader: any;
@@ -51,37 +56,49 @@ function invalidateToolList(): void {
   }
 }
 
-function wrapTransport(): boolean {
-  if (wrapped) return true;
+function relabel(tools: unknown, current: Labels): void {
+  if (!Array.isArray(tools)) return;
+  for (const tool of tools as ToolEntry[]) {
+    const label = tool?.name ? current[tool.name] : undefined;
+    if (label) tool.display_name = label;
+  }
+}
+
+function wrapTransport(next: Labels): boolean {
   const target = transport();
   if (!target?.SendMsg) return false;
-  const send = target.SendMsg.bind(target);
-  target.SendMsg = async (name: string, ...rest: unknown[]) => {
-    const response = await send(name, ...rest);
-    const body = name === GET_COMPAT_TOOLS ? response?.Body?.() : undefined;
-    if (typeof body?.toObject === "function") {
-      const toObject = body.toObject.bind(body);
-      body.toObject = (...args: unknown[]) => {
-        const result = toObject(...args);
-        for (const tool of (result?.tools || []) as ToolEntry[]) {
-          const label = tool.name ? labels[tool.name] : undefined;
-          if (label) tool.display_name = label;
-        }
-        return result;
-      };
-    }
-    return response;
-  };
-  wrapped = true;
+  if (!target[WRAPPER]) {
+    const state: { labels: Labels } = { labels: {} };
+    const send = target.SendMsg.bind(target);
+    target.SendMsg = async (name: string, ...rest: unknown[]) => {
+      const response = await send(name, ...rest);
+      const body = name === GET_COMPAT_TOOLS ? response?.Body?.() : undefined;
+      if (typeof body?.toObject === "function") {
+        const toObject = body.toObject.bind(body);
+        body.toObject = (...args: unknown[]) => {
+          const result = toObject(...args);
+          relabel(result?.tools, state.labels);
+          return result;
+        };
+      } else {
+        // Armada Control decodes this reply into plain objects of its own.
+        relabel(body?.tools, state.labels);
+      }
+      return response;
+    };
+    target[WRAPPER] = state;
+  }
+  target[WRAPPER].labels = next;
   return true;
 }
 
 // Tool name to the label Steam's UI should show for it.
-export function setCompatToolLabels(next: Record<string, string>): void {
+export function setCompatToolLabels(next: Labels): void {
   const changed = Object.keys({ ...labels, ...next }).some((key) => labels[key] !== next[key]);
-  if (!changed) return;
+  if (!changed && applied) return;
   labels = next;
-  if (wrapTransport()) invalidateToolList();
+  applied = wrapTransport(next);
+  if (applied) invalidateToolList();
 }
 
 class CompatToolsRequest {

@@ -360,10 +360,11 @@ def all_apps(current=None, state=None):
 
 def rollbackable(app):
     """Whether older releases of the app can be installed: it downloads from a
-    release feed that offers more than one release."""
+    release feed that offers more than one release. A plugin with a fixed
+    folder only ever moves to a newer version."""
     install = app.get("install") or {}
     return (install.get("type") in ("appimage", "deckyplugin", *COMPONENT_TYPES)
-            and bool(install.get("releases")) and not install.get("url")
+            and bool(install.get("releases")) and not install.get("url") and not install.get("dir")
             and installers.release_list_url(install["releases"]) is not None)
 
 

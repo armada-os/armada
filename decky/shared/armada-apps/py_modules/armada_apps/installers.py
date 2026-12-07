@@ -99,16 +99,20 @@ RELEASE_LIST_LIMIT = 15
 def release_list_url(releases_url):
     """The releases feed as a list of releases, or None when the catalog pins
     a single release."""
-    if re.search(r"/releases/\d+$", releases_url):
+    if re.search(r"/releases/(\d+|tags/[^/]+)$", releases_url):
         return None
     if releases_url.endswith("/releases/latest"):
         return releases_url[:-len("/latest")] + "?per_page=" + str(RELEASE_LIST_LIMIT)
     return releases_url
 
 
+def _fetch_json(url):
+    with urllib.request.urlopen(_request(url), timeout=30, context=_ssl_context()) as resp:
+        return json.load(resp)
+
+
 def _fetch_releases(releases_url):
-    with urllib.request.urlopen(_request(releases_url), timeout=30, context=_ssl_context()) as resp:
-        data = json.load(resp)
+    data = _fetch_json(releases_url)
     return [data] if isinstance(data, dict) else data
 
 
@@ -169,9 +173,12 @@ def list_releases(releases_url, asset_pattern, checksum_pattern=None):
         return []
     pattern = re.compile(asset_pattern)
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
+    releases = _fetch_json(feed)
+    if not isinstance(releases, list):
+        return []
     found = []
-    for release in _fetch_releases(feed):
-        if release.get("draft") or not release.get("tag_name"):
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft") or not release.get("tag_name"):
             continue
         asset = _matching_asset(release, pattern, checksum)
         if asset:
@@ -682,10 +689,17 @@ def _proton_payload(tree, names, app_id, path, name=None):
         raise RuntimeError("Release is not a Proton build")
     with open(manifest, encoding="utf-8", errors="replace") as fh:
         found = re.search(r'"display_name"\s+"([^"\n]*)"', fh.read())
-    display = name or (found.group(1) if found else app_id)
+    display = vdf_safe(name) or (found.group(1) if found else app_id)
     with open(manifest, "w", encoding="utf-8") as fh:
         fh.write(PROTON_MANIFEST.format(name=app_id, display=display))
     return folder
+
+
+def vdf_safe(name):
+    """The name if it can sit in a quoted VDF value as is, else None."""
+    if isinstance(name, str) and name and not re.search(r'["\\\r\n]', name):
+        return name
+    return None
 
 
 PROTON_MANIFEST_NAME = "compatibilitytool.vdf"
@@ -776,7 +790,7 @@ def rename_proton_tools(names):
     renamed = []
     try:
         for app_id, display in names.items():
-            if not display or not app_id or "/" in app_id or app_id in (".", ".."):
+            if not vdf_safe(display) or not app_id or "/" in app_id or app_id in (".", ".."):
                 continue
             try:
                 tool_fd = os.open(app_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
