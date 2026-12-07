@@ -606,9 +606,11 @@ def _inside(tree, path):
     return folder
 
 
-def _proton_payload(tree, names, app_id, path):
+def _proton_payload(tree, names, app_id, path, name=None):
     """The tool folder, re-registered under app_id: Steam stores each game's
-    pick by the tool's internal name, and releases put the version in it."""
+    pick by the tool's internal name, and releases put the version in it. A
+    given name replaces the release's display name, which Steam keeps until it
+    restarts."""
     if path:
         folder = _inside(tree, path)
     else:
@@ -622,12 +624,13 @@ def _proton_payload(tree, names, app_id, path):
         raise RuntimeError("Release is not a Proton build")
     with open(manifest, encoding="utf-8", errors="replace") as fh:
         found = re.search(r'"display_name"\s+"([^"\n]*)"', fh.read())
-    display = found.group(1) if found else app_id
+    display = name or (found.group(1) if found else app_id)
     with open(manifest, "w", encoding="utf-8") as fh:
         fh.write(PROTON_MANIFEST.format(name=app_id, display=display))
     return folder
 
 
+PROTON_MANIFEST_NAME = "compatibilitytool.vdf"
 PROTON_MANIFEST = """"compatibilitytools"
 {{
   "compat_tools"
@@ -659,7 +662,7 @@ def _turnip_payload(tree, install):
     return folder
 
 
-def install_component(app_id, install, cancel, on_download, on_extract):
+def install_component(app_id, install, cancel, on_download, on_extract, name=None):
     """A Proton build or Turnip driver, unpacked into its kind's folder under
     the name app_id, so an update replaces it in place."""
     kind = install["type"]
@@ -678,7 +681,7 @@ def install_component(app_id, install, cancel, on_download, on_extract):
         names = _extract_archive(archive, tree, asset_name, cancel, on_extract)
         os.unlink("archive", dir_fd=staging_fd)
         if kind == "proton":
-            payload = _proton_payload(tree, names, app_id, install.get("path"))
+            payload = _proton_payload(tree, names, app_id, install.get("path"), name)
         else:
             payload = _turnip_payload(tree, install)
         os.mkdir("out", dir_fd=staging_fd)
@@ -700,6 +703,45 @@ def install_component(app_id, install, cancel, on_download, on_extract):
                     pass
         else:
             userfs.cleanup_staging(home_fd, staging_name, staging_fd)
+
+
+def rename_proton_tools(names):
+    """Gives installed Proton tools the version-free display name an install
+    now writes, in place: the folder and internal name stay, so Steam's
+    per-game picks survive. names maps app id to display name."""
+    try:
+        root_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS["proton"]))
+    except FileNotFoundError:
+        return []
+    temp = "." + PROTON_MANIFEST_NAME + ".armada"
+    renamed = []
+    try:
+        for app_id, display in names.items():
+            if not display or not app_id or "/" in app_id or app_id in (".", ".."):
+                continue
+            try:
+                tool_fd = os.open(app_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+            except OSError:
+                continue
+            try:
+                manifest_fd = os.open(PROTON_MANIFEST_NAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=tool_fd)
+                with os.fdopen(manifest_fd, encoding="utf-8", errors="surrogateescape") as fh:
+                    text = fh.read()
+                updated, count = re.subn(
+                    r'("display_name"\s+)"[^"\n]*"', lambda m: m.group(1) + '"' + display + '"', text, count=1)
+                if count != 1 or updated == text:
+                    continue
+                with userfs.create_file(tool_fd, temp) as out:
+                    out.write(updated.encode("utf-8", errors="surrogateescape"))
+                userfs.rename(tool_fd, temp, tool_fd, PROTON_MANIFEST_NAME)
+                renamed.append(app_id)
+            except OSError:
+                userfs.unlink(tool_fd, temp)
+            finally:
+                os.close(tool_fd)
+    finally:
+        os.close(root_fd)
+    return renamed
 
 
 def remove_component(kind, app_id):

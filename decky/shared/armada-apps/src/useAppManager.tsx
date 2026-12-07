@@ -3,6 +3,7 @@ import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
+import { registeredCompatTools, syncCompatToolLabels } from "./lib/compatTools";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -158,8 +159,18 @@ export function useAppManager(title: string) {
       } else if (job.phase === "done") {
         finished = true;
         if (job.action !== "uninstall") {
-          // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
+          if (app.installType === "proton") {
+            // Steam registers a tool only at startup, so an update of one it
+            // already lists needs no restart.
+            registeredCompatTools()
+              .then((tools) => tools.has(app.id))
+              .catch(() => false)
+              .then((registered) => {
+                toast(app.name, registered ? t("common.installed") : t("notifications.restartSteamToUse"));
+              });
+          } else {
+            toast(app.name, t("common.installed"));
+          }
         } else {
           toast(app.name, t("common.uninstalled"));
         }
@@ -169,6 +180,10 @@ export function useAppManager(title: string) {
     // A retired app is listed only while something of it is installed.
     if (finished) refreshCatalog().catch(() => {});
   }, [status, catalog, toast]);
+
+  useEffect(() => {
+    if (catalog && status) syncCompatToolLabels(catalog, status);
+  }, [catalog, status]);
 
   // Decky reloads a plugin only through its own update path; this is that
   // path's route. It is internal to Decky, and the image installs Decky's
