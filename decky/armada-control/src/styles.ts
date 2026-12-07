@@ -47,6 +47,9 @@ const nativeSection = nativeSelector("PanelSection");
 export const styles = `
       .armada-section-divider { border-block-start: ${theme.separatorWidth} solid ${theme.separator}; padding-block-start: ${theme.spaceLarge}; }
       .armada-notice-text .armada-icon { display: inline-block; vertical-align: text-bottom; margin-inline-end: ${theme.spaceMedium}; }
+      .armada-section-title-with-action { display: flex; align-items: center; justify-content: space-between; gap: ${theme.spaceMedium}; }
+      .armada-section-title-with-action > .armada-compact-button.DialogButton { flex: none; width: auto; min-width: 0; display: flex; padding: 4px; margin-block: -4px; }
+      .armada-section-title-with-action > .armada-compact-button.DialogButton:not(.gpfocus, :hover, :active) { background: transparent; color: inherit; }
       .armada-game-list { display: flex; flex-direction: column; gap: ${theme.spaceMedium}; margin-block-start: ${theme.spaceMedium}; }
       :is(.armada-control-tabs, .armada-control-dialog) .armada-game-list .armada-game-list-button { display: flex; width: 100%; box-sizing: border-box; justify-content: flex-start; align-items: center; text-align: start; padding: ${theme.spaceMedium} ${theme.spaceLarge}; }
       .armada-game-picker-body { margin-block-start: ${theme.spaceLarge}; }

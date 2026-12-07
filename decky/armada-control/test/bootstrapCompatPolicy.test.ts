@@ -22,6 +22,7 @@ function bootstrap(api: ReturnType<typeof setup>["api"], installed: Promise<any[
     if (id === "./lib/steamProfileLocalization") return { registerSteamProfileLocalization: () => () => {} };
     if (id === "./lib/lockWatcher") return { registerLockWatcher: () => () => {} };
     if (id === "./lib/lowPowerDownloads") return { registerLowPowerDownloadEntry: () => () => {} };
+    if (id === "./lib/gameSettingsShortcut") return { registerGameSettingsShortcut: () => () => {} };
     if (id === "./lib/protonPolicy") return protonPolicy;
     if (id === "./lib/gameSettingsQueue") return settingsQueue;
   }, { window: {

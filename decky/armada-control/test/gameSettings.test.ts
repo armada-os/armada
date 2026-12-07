@@ -199,6 +199,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../components/ArmadaModalRoot") return { ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaModalRoot: "ArmadaModalRoot", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
     if (id === "../components/useModalView") return modalView;
     if (id === "../components/LoadingState") return { LoadingState: "LoadingState" };
+    if (id === "../components/GameMaintenance") return { GameMaintenanceButton: "GameMaintenanceButton" };
     if (id === "../hooks/useBackendState") return { useBackendState: useInitialState };
     if (id === "../i18n") return {
       t: (key: string, values?: Record<string, string>) => values ? `${key}:${Object.values(values).join(":")}` : key,
@@ -574,9 +575,9 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   const currentSection = () => app.elements().find((node) => node.type === "PanelSection" && containsText(node.props.title, "gameLibrary.current"));
   const assertNotInstalled = () => {
     const section = currentSection();
-    assert.equal(section?.props.title.type, "LabelWithBadge");
-    assert.equal(section?.props.title.props.badge, "gameLibrary.notInstalled");
-    assert.equal(section?.props.title.props.inline, true);
+    const label = section?.props.title.props.children.find((node: any) => node?.type === "LabelWithBadge");
+    assert.equal(label?.props.badge, "gameLibrary.notInstalled");
+    assert.equal(label?.props.inline, true);
     assert.ok(!allElements(section).some((node) => node.type === "ButtonRow"));
   };
   const action = (label: string, game: (typeof games)[number]) => {
