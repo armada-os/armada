@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Sun, 6 Dec 2026 22:07:05 -0300
+Subject: [PATCH] vkd3d: Enable fair scheduling for UE5 Nanite persistent
+ culling.
+
+Nanite's NodeAndClusterCull runs as persistent threads: workgroups
+spin on a work queue that other workgroups fill, so it needs forward
+progress between concurrently running workgroups. Without the fair
+scheduling hint, Turnip on Adreno 830 does not enable round-robin wave
+scheduling for it, the spinning waves starve the producers, and the GPU
+hangs at the first Nanite scene (Jusant). r.Nanite.PersistentThreadsCulling=0
+or TU_DEBUG=computeroundrobin avoid the hang.
+
+Add ENABLE_FAIR_SCHEDULING for the NodeAndClusterCull entry point to
+the generic Unreal Engine shipping executable entry, as is already done
+for RE Engine's persistent cluster culling.
+---
+ libs/vkd3d/vkd3d_proton_app_workarounds.json | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/libs/vkd3d/vkd3d_proton_app_workarounds.json b/libs/vkd3d/vkd3d_proton_app_workarounds.json
+index 0761689..3b718ed 100644
+--- a/libs/vkd3d/vkd3d_proton_app_workarounds.json
++++ b/libs/vkd3d/vkd3d_proton_app_workarounds.json
+@@ -729,7 +729,9 @@
+     },
+     {
+       "shaderQuirks" : {
+-        "perEntryQuirks" : {},
++        "perEntryQuirks" : {
++          "NodeAndClusterCull" : [ "ENABLE_FAIR_SCHEDULING" ]
++        },
+         "perHashQuirks" : {
+           "08a323ee81c1e393" : [ "FORCE_EXPLICIT_LOD_IN_CONTROL_FLOW" ],
+           "75dcbd76ee898815" : [ "FORCE_EXPLICIT_LOD_IN_CONTROL_FLOW" ],
