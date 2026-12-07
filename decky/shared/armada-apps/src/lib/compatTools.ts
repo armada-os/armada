@@ -95,7 +95,9 @@ function wrapTransport(next: Labels): boolean {
 // Tool name to the label Steam's UI should show for it.
 export function setCompatToolLabels(next: Labels): void {
   const changed = Object.keys({ ...labels, ...next }).some((key) => labels[key] !== next[key]);
-  if (!changed && applied) return;
+  // Every plugin built on this module syncs; one with no Proton tools must
+  // not clear the labels of the one that has them.
+  if (!changed && (applied || !Object.keys(next).length)) return;
   labels = next;
   applied = wrapTransport(next);
   if (applied) invalidateToolList();
