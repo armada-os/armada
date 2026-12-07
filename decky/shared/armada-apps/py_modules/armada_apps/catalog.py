@@ -48,8 +48,6 @@ INSTALL_FIELDS = {
 CONFLICT_FIELDS = {"flatpak": {"type", "ref"}, "appimage": {"type", "filename"}}
 # Where retired apps go when their own section is gone.
 OTHER_CATEGORY = "other"
-CATEGORY_LANGUAGES = ("en", "zh-CN")
-
 # No ":" so catalog ids can never collide with "android:" and "android-local:".
 APP_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 # One path component the Store creates or reads: no separators, no "." or "..".
@@ -212,9 +210,9 @@ def category_problem(category):
     if category["id"] == OTHER_CATEGORY:
         return "reserved id"
     name = category.get("name")
+    # Any language key passes, so a catalog adding one does not hide the section.
     if not (_str(name, True) or (isinstance(name, dict) and _str(name.get("en"), True)
-                                 and all(key in CATEGORY_LANGUAGES and _str(text, True)
-                                         for key, text in name.items()))):
+                                 and all(_str(text, True) for text in name.values()))):
         return "bad name"
     if category.get("icon") is not None and icons.name_problem(category["icon"]):
         return "bad icon"

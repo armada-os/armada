@@ -34,10 +34,14 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Categories: every one shown here. A name in a language the UI lacks is
+# ignored, but English is required and no name may be empty.
 categories = doc["categories"]
 for category in categories:
     assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:
