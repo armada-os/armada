@@ -1362,21 +1362,25 @@ for plugin in ("armada-store", "armada-emulation"):
     for category in doc["categories"]:
         assert icons.name_problem(category["icon"]) is None, category
         assert (folder / "icons" / category["icon"]).is_file(), category["icon"]
-    # An app's icon is a URL or a file in the same folder.
+    # An app's icon is a URL; iconFile names a file in the same folder.
     for listed in doc["apps"]:
-        if icons.name_problem(listed.get("icon")) is None:
-            assert (folder / "icons" / listed["icon"]).is_file(), listed["id"]
+        assert icons.name_problem(listed.get("icon")) is not None, listed["id"]
+        if "iconFile" in listed:
+            assert (folder / "icons" / listed["iconFile"]).is_file(), listed["id"]
 assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,")
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
-assert icons.app_icon("layout-grid.svg") == icons.data_uri("layout-grid.svg") != ""
-assert icons.app_icon("https://x/y.png") == "https://x/y.png"
-assert icons.app_icon("nothing.svg") == "" and icons.app_icon("") == "" and icons.app_icon(None) == ""
-armada_logo = base64.b64decode(icons.app_icon("armada.svg").split(",", 1)[1]).decode()
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "nothing.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "../x.svg"}) == "" and icons.app_icon({}) == ""
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, {"c"}) == "bad iconFile"
+armada_logo = base64.b64decode(icons.app_icon({"iconFile": "armada.svg"}).split(",", 1)[1]).decode()
 assert 'fill="white"' in armada_logo and 'fill="black"' in armada_logo, "the logo is a white tile with a black mark"
 shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
-assert next(a for a in shipped if a["id"] == "armada-proton")["icon"] == "armada.svg"
+assert next(a for a in shipped if a["id"] == "armada-proton")["iconFile"] == "armada.svg"
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1421,7 +1425,7 @@ assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
 (remote / "icons" / "tile.svg").write_bytes(svg("M4 4"))
 asked.clear()
 rc.fetch = lambda base, rel, limit, etag=None: (asked.append(rel), real_fetch(base, rel, limit, etag))[1]
-publish([entry("a", icon="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
+publish([entry("a", iconFile="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
 rc.fetch = real_fetch
 assert "icons/tile.svg" in asked and not [r for r in asked if "example.org" in r or r.endswith("x.png")], asked
 assert icons.load("tile.svg") == svg("M4 4")

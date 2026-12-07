@@ -237,6 +237,8 @@ def entry_problem(app, categories=None, removal=False):
     for key in ("summary", "note"):
         if app.get(key) is not None and not _str(app.get(key)):
             return "bad " + key
+    if app.get("iconFile") is not None and icons.name_problem(app["iconFile"]):
+        return "bad iconFile"
     if app.get("desktopOnly") is not None and not isinstance(app["desktopOnly"], bool):
         return "bad desktopOnly"
     template = app.get("controllerTemplate")
@@ -622,7 +624,7 @@ def catalog_payload():
             "name": app.get("name") or "",
             "summary": app.get("summary") or "",
             "category": category,
-            "icon": icons.app_icon(app.get("icon")),
+            "icon": icons.app_icon(app),
             "note": app.get("note") or "",
             "installType": install.get("type") or "",
             "imported": install.get("type") in profile.kinds and bool(install.get("path")),

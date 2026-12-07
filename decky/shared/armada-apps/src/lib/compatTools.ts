@@ -81,7 +81,7 @@ function wrapTransport(next: Labels): boolean {
           return result;
         };
       } else {
-        // Armada Control decodes this reply into plain objects of its own.
+        // A caller's own response class decodes the tools into plain objects.
         relabel(body?.tools, state.labels);
       }
       return response;

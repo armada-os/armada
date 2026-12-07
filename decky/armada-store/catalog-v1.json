@@ -262,7 +262,8 @@
       "name": "Armada Proton",
       "summary": "Proton Experimental with Armada's ARM64 fixes",
       "category": "proton",
-      "icon": "armada.svg",
+      "icon": "",
+      "iconFile": "armada.svg",
       "install": {
         "type": "proton",
         "releases": "https://api.github.com/repos/armada-os/armada-proton/releases/latest",
