@@ -106,6 +106,12 @@ class PowerProfilesTest(unittest.TestCase):
                  if path == powerd.OBJECT_PATH and args[0] == powerd.IFACE_PROFILE]
         self.assertEqual(steam, [{"PerformanceProfile": "Battery Saver"}])
 
+    def test_plasma_switch_does_not_depend_on_profile_labels(self):
+        self.daemon.profile_labels = {"eco": "Same", "balanced": "Same", "performance": "Same"}
+        self.daemon.handle_ppd_set_property(None, ":1.5", powerd.PPD_PATH, powerd.PPD_NAME,
+                                            "ActiveProfile", GLib.Variant("s", "performance"))
+        self.assertEqual((self.daemon.profile, self.saved_profile()), ("performance", "performance"))
+
     def test_unknown_plasma_profile_is_rejected(self):
         ok = self.daemon.handle_ppd_set_property(None, ":1.5", powerd.PPD_PATH, powerd.PPD_NAME,
                                                  "ActiveProfile", GLib.Variant("s", "eco"))

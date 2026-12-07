@@ -29,8 +29,7 @@ LOGIN1_NAME = "org.freedesktop.login1"
 LOGIN1_PATH = "/org/freedesktop/login1"
 LOGIN1_IFACE = "org.freedesktop.login1.Manager"
 LOGIN1_SEAT_PATH = "/org/freedesktop/login1/seat/seat0"
-# Graphical seat sessions with this desktop are Game Mode, including Plasma nested
-# in it; any other graphical seat session is Desktop Mode.
+# Any other graphical seat session, including Armada's unnamed Plasma one, is Desktop Mode.
 GAME_MODE_DESKTOPS = {"gamescope"}
 MODES = ("game", "desktop")
 PROFILES = ["eco", "balanced", "performance"]
@@ -1082,18 +1081,22 @@ class ArmadaPower:
             return GLib.Variant("u", self.read_temp())
         raise KeyError(prop)
 
+    def select_profile(self, profile):
+        if profile not in PROFILES:
+            raise ValueError(profile)
+        self.release_all_holds()
+        self.profile = profile
+        self.mode_profiles[self.mode] = profile
+        self.apply_profile()
+        self.save_state()
+        self.emit_properties({"Profile": GLib.Variant("s", self.label_for(self.profile))})
+
     def set_property(self, prop, value):
         changed = {}
         if prop == "Profile":
-            profile = self.profile_for_label(value.get_string())
-            if profile not in PROFILES:
-                raise ValueError(value.get_string())
-            self.release_all_holds()
-            self.profile = profile
-            self.mode_profiles[self.mode] = profile
-            self.apply_profile()
-            changed["Profile"] = GLib.Variant("s", self.label_for(self.profile))
-        elif prop == "GpuPerformanceLevel":
+            self.select_profile(self.profile_for_label(value.get_string()))
+            return
+        if prop == "GpuPerformanceLevel":
             level = value.get_string()
             if level not in ("auto", "manual"):
                 raise ValueError(level)
@@ -1311,7 +1314,7 @@ class ArmadaPower:
         if prop != "ActiveProfile" or value.get_string() not in PPD_PROFILES:
             return False
         try:
-            self.set_property("Profile", GLib.Variant("s", self.label_for(PPD_PROFILES[value.get_string()])))
+            self.select_profile(PPD_PROFILES[value.get_string()])
             return True
         except Exception as exc:
             print(f"armada-powerd: set {prop} failed: {exc}", file=sys.stderr)
