@@ -3,6 +3,7 @@ import { Button, ButtonItem, Focusable, PanelSection, PanelSectionRow, TextField
 import { useState } from "react";
 import * as backend from "./armada-apps/backend";
 import { addIcon, searchIcon } from "./armada-apps/icons";
+import type { PageFocus } from "./armada-apps/lib/focus";
 import { addToSteam } from "./armada-apps/lib/shortcuts";
 import { AppRows, BackScope, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
@@ -22,6 +23,10 @@ const androidFeeds = [
   { data: "added", label: "android.installedApps" },
 ] as const;
 const androidCache = new Map<string, AndroidPages>();
+// Android pages change inside one view: entering one focuses its first
+// control, and going back focuses what opened it.
+let androidFocus: PageFocus | null = null;
+let androidOpener: string | null = null;
 let androidSearch = { query: "", category: "APPLICATION", pager: new AndroidPages(), loaded: false, busy: false, message: "" };
 
 export function Content() {
@@ -48,6 +53,8 @@ export function Content() {
   const searchAndroid = async (next = false, category = "") => {
     if (androidSearch.busy || (!next && !category && !searchText.trim())) return;
     if (!next) {
+      if (androidScreen === "home") androidOpener = category || "search";
+      if (category) androidFocus = { target: null };
       androidScreen = category ? "category" : "search";
       if (category) {
         androidText = "";
@@ -109,6 +116,7 @@ export function Content() {
   const androidBack = () => {
     if (androidScreen === "home") setView(null);
     else {
+      androidFocus = { target: androidOpener };
       androidScreen = "home";
       androidText = "";
       setSearchText("");
@@ -172,13 +180,17 @@ export function Content() {
     return (
       <div className={fontClass} lang={locale}>
         <style>{styles}</style>
-        <BackScope onBack={androidBack}>
+        <BackScope onBack={androidBack} focusKey={`${androidScreen}:${androidSearch.category}`} takeFocus={() => {
+          const pending = androidFocus ?? manager.takePageFocus();
+          androidFocus = null;
+          return pending;
+        }}>
           <PanelSection>
             <PanelSectionRow><ButtonItem layout="below" onClick={androidBack}>{t("common.back")}</ButtonItem></PanelSectionRow>
           </PanelSection>
           <PanelSection title={androidTitle}>
               <PanelSectionRow>
-                <Focusable className="armada-store-search" noFocusRing
+                <Focusable className="armada-store-search" noFocusRing data-focus-id="search"
                   onSecondaryActionDescription={searchText ? t("android.clearSearch") : undefined}
                   onSecondaryButton={searchText ? (event) => {
                     event.preventDefault();
@@ -215,8 +227,8 @@ export function Content() {
           {androidScreen === "home" && <PanelSection title={t("android.categories")}>
             <PanelSectionRow><div style={{ opacity: 0.65 }}>{t("android.browseByCategory")}</div></PanelSectionRow>
             {androidFeeds.map((feed) => <PanelSectionRow key={feed.data}>
-              <ButtonItem layout="below" disabled={androidSearch.busy}
-                onClick={() => searchAndroid(false, feed.data)}>{t(feed.label)}</ButtonItem>
+              <div data-focus-id={feed.data}><ButtonItem layout="below" disabled={androidSearch.busy}
+                onClick={() => searchAndroid(false, feed.data)}>{t(feed.label)}</ButtonItem></div>
             </PanelSectionRow>)}
           </PanelSection>}
         </BackScope>

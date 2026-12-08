@@ -1,8 +1,9 @@
 import { ButtonItem, DialogButton, Focusable, PanelSection, PanelSectionRow, Router } from "@decky/ui";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { AppRow } from "./components/AppRow";
 import { t } from "./i18n";
 import { backIcon, cancelIcon, updatesIcon } from "./icons";
+import { appFocusId, focusPage, restoreMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { isActive } from "./lib/updates";
 import type { CatalogApp, CatalogCategory } from "./types";
 import { UPDATES_VIEW, type useAppManager } from "./useAppManager";
@@ -32,21 +33,34 @@ export function categoryIcon(category: CatalogCategory): ReactNode {
 export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: CatalogApp[]; detailed?: boolean }) {
   const { jobs, locale, status, updates, openMenu } = manager;
   return <>{apps.map((app) => (
-    <AppRow
-      key={app.id}
+    <div key={app.id} data-focus-id={appFocusId(app.id)}><AppRow
       app={app}
       job={jobs.get(app.id) || null}
       info={status?.installed?.[app.id] || null}
       update={updates[app.id]}
       locale={locale}
       detailed={detailed}
-      onMenu={() => openMenu(app)}
-    />
+      onMenu={() => {
+        returnFocusAfterMenu(app.id);
+        openMenu(app);
+      }}
+    /></div>
   ))}</>;
 }
 
-// B on a subpage goes back a level instead of closing the panel.
-export function BackScope({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+// B on a subpage goes back a level instead of closing the panel. On mount and
+// each new focusKey, a pending page change from takeFocus places focus.
+export function BackScope({ onBack, takeFocus, focusKey, children }: {
+  onBack: () => void;
+  takeFocus: () => PageFocus | null;
+  focusKey?: string;
+  children: ReactNode;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pending = takeFocus();
+    if (pending) focusPage(root.current, pending.target);
+  }, [focusKey]);
   return (
     <Focusable flow-children="column" onCancelActionDescription={t("common.back")}
       onCancelButton={(event) => {
@@ -55,7 +69,7 @@ export function BackScope({ onBack, children }: { onBack: () => void; children: 
         event.stopPropagation();
         onBack();
       }}>
-      {children}
+      <div ref={root} onFocus={() => restoreMenuFocus(root.current)}>{children}</div>
     </Focusable>
   );
 }
@@ -63,7 +77,7 @@ export function BackScope({ onBack, children }: { onBack: () => void; children: 
 // One catalog section: a back button and its apps.
 export function SectionScreen({ manager, category }: { manager: Manager; category: CatalogCategory }) {
   return (
-    <BackScope onBack={() => manager.setView(null)}>
+    <BackScope onBack={() => manager.setView(null)} takeFocus={manager.takePageFocus}>
       <PanelSection title={categoryTitle(category, manager.locale)}>
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => manager.setView(null)}>{t("common.back")}</ButtonItem>
@@ -89,7 +103,7 @@ export function UpdatesScreen({ manager }: { manager: Manager }) {
   const message = updatesMessage(manager);
   const busy = !!running.length;
   return (
-    <BackScope onBack={() => manager.setView(null)}>
+    <BackScope onBack={() => manager.setView(null)} takeFocus={manager.takePageFocus}>
       <PanelSection title={t("updates.title")}>
         <PanelSectionRow>
           <Focusable className="armada-store-toolbar">
@@ -114,9 +128,14 @@ export function UpdatesScreen({ manager }: { manager: Manager }) {
 // The panel's first screen: one row per section, with any active job's
 // progress, then updates and whatever the plugin adds below.
 export function SectionMenu({ manager, title, children }: { manager: Manager; title: string; children?: ReactNode }) {
-  const { catalog, jobs, locale, pendingUpdates, setView, categoryApps } = manager;
+  const { catalog, jobs, locale, pendingUpdates, setView, categoryApps, takePageFocus } = manager;
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pending = takePageFocus();
+    if (pending) focusPage(root.current, pending.target);
+  }, []);
   return (
-    <PanelSection title={title}>
+    <div ref={root}><PanelSection title={title}>
       {catalog?.notice && <PanelSectionRow><div>{catalog.notice}</div></PanelSectionRow>}
       {(catalog?.categories || []).map((category) => {
         const activeJob = categoryApps(category.id)
@@ -125,7 +144,7 @@ export function SectionMenu({ manager, title, children }: { manager: Manager; ti
         const state = activeJob ? (activeJob.percent != null ? `${activeJob.percent}%` : "...") : "";
         return (
           <PanelSectionRow key={category.id}>
-            <ButtonItem layout="below" onClick={() => setView(category.id)}>
+            <div data-focus-id={category.id}><ButtonItem layout="below" onClick={() => setView(category.id)}>
               <div className="armada-store-row">
                 {categoryIcon(category)}
                 <div className="armada-store-row-text">
@@ -133,12 +152,12 @@ export function SectionMenu({ manager, title, children }: { manager: Manager; ti
                 </div>
                 {state && <div className="armada-store-row-state">{state}</div>}
               </div>
-            </ButtonItem>
+            </ButtonItem></div>
           </PanelSectionRow>
         );
       })}
       {!!catalog?.categories.length && <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => setView(UPDATES_VIEW)}>
+        <div data-focus-id={UPDATES_VIEW}><ButtonItem layout="below" onClick={() => setView(UPDATES_VIEW)}>
           <div className="armada-store-row">
             {updatesIcon}
             <div className="armada-store-row-text">
@@ -146,9 +165,9 @@ export function SectionMenu({ manager, title, children }: { manager: Manager; ti
             </div>
             {!!pendingUpdates.length && <div className="armada-store-badge">{pendingUpdates.length}</div>}
           </div>
-        </ButtonItem>
+        </ButtonItem></div>
       </PanelSectionRow>}
       {children}
-    </PanelSection>
+    </PanelSection></div>
   );
 }

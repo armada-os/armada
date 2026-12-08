@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
+import { returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -24,6 +25,15 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
 let rememberedView: string | null = null;
+// Set by a view change and taken by the page it shows; going back targets
+// the row of the view just left.
+let pageFocus: PageFocus | null = null;
+
+function takePageFocus() {
+  const pending = pageFocus;
+  pageFocus = null;
+  return pending;
+}
 let catalogInFlight: Promise<void> | null = null;
 let cachedCatalog: Catalog | null = null;
 let cachedStatus: Status | null = null;
@@ -61,6 +71,7 @@ export function useAppManager(title: string) {
     setCatalogState(next);
   }, []);
   const setView = useCallback((next: string | null) => {
+    if (next !== rememberedView) pageFocus = { target: next === null ? rememberedView : null };
     rememberedView = next;
     keptUpdates.clear();
     setViewState(next);
@@ -331,6 +342,7 @@ export function useAppManager(title: string) {
         </MenuItem>
       );
     });
+    returnFocusAfterMenu(app.id);
     showContextMenu(<Menu label={app.name}>{items}</Menu>);
   };
 
@@ -476,7 +488,7 @@ export function useAppManager(title: string) {
   };
 
   return {
-    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView,
+    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView, takePageFocus,
     run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
     pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };
