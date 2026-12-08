@@ -779,6 +779,33 @@ export async function sweepInstalledGames(games: Array<{ appid: string; nonSteam
   }
 }
 
+// Steam cannot launch a game pinned to a tool it no longer has, installed or not; a profile's own tool waits for its reinstall.
+export async function repairDanglingPins(): Promise<boolean> {
+  if (!autoApplyCompat || handledHistoryLoaded === false) return false;
+  const [pins, tools] = await Promise.all([compatPins(), getProtonTools()]);
+  if (!pins || !tools.length) return false;
+  const queue = Object.entries(pins)
+    .filter(([appid, tool]) => !explicitCompatAppids.has(appid) && !/^steamlinuxruntime/i.test(tool)
+      && !tools.some((candidate) => candidate.id === tool))
+    .map(([appid]) => appid);
+  let changed = false;
+  let next = 0;
+  const worker = async () => {
+    while (next < queue.length) {
+      const appid = queue[next++];
+      await runGameSettingsMutation(async () => {
+        if (!isManagedType(await resolveOverviewType(appid))) return;
+        const state = await resolveCompatState(appid);
+        if (!state || !(await danglingPinTool(appid, state))) return;
+        if (await applyCompatDefaultForRoute(appid, await clearCompatToolAndResolveRoute(appid))) changed = true;
+      }, "background").catch(() => {});
+    }
+  };
+  // Steam routes cleared games slowly when many are cleared at once.
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+  return changed;
+}
+
 export function registerDownloadWatcher(onHandledChange: () => void): () => void {
   const downloads = window.SteamClient?.Downloads;
   if (!downloads?.RegisterForDownloadItems) return () => {};

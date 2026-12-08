@@ -372,3 +372,29 @@ test("a route Steam reports late after clearing a pin is still a Windows route",
   assert.equal(await app.api.resetCompatToolToDefault("1", []), stable);
   assert.deepEqual(app.writes, [[1, ""], [1, stable]]);
 });
+
+test("startup repairs pins to a missing tool, installed or not, except a profile's own tool", async () => {
+  const app = setup();
+  app.game(1, "", 0);
+  app.game(2, "", 0);
+  app.game(3, stable, 250);
+  app.game(4, "", 0);
+  app.clearedTools.set(2, "steamlinuxruntime");
+  app.api.setCompatPinsLoader(async () => ({ "1": "droiddeck-proton", "2": "droiddeck-proton", "3": stable, "4": "droiddeck-proton" }));
+  app.api.configureCompatPolicy(stable, true, [], [stable], { "4": { enabled: true, steamCompatTool: "droiddeck-proton" } });
+  app.api.initializeHandledGames([]);
+  assert.equal(await app.api.repairDanglingPins(), true);
+  assert.deepEqual(app.writes.sort(), [[1, ""], [1, stable], [2, ""]]);
+  app.api.setCompatPinsLoader(null);
+});
+
+test("startup leaves pins to a missing tool alone while Armada does not apply its default", async () => {
+  const app = setup();
+  app.game(1, "", 0);
+  app.api.setCompatPinsLoader(async () => ({ "1": "droiddeck-proton" }));
+  app.api.configureCompatPolicy(stable, false, [], [stable]);
+  app.api.initializeHandledGames([]);
+  assert.equal(await app.api.repairDanglingPins(), false);
+  assert.deepEqual(app.writes, []);
+  app.api.setCompatPinsLoader(null);
+});

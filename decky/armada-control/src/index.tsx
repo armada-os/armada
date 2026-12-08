@@ -11,6 +11,7 @@ import {
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   registerDownloadWatcher,
+  repairDanglingPins,
   setCompatPinsLoader,
   sweepInstalledGames,
 } from "./lib/steamCompat";
@@ -65,6 +66,7 @@ export default definePlugin(() => {
           if (cancelled) return;
           await sweepInstalledGames(games);
           if (cancelled) return;
+          let saved = false;
           if (handled.loaded && startupPolicyUnchanged) {
             const tools = await getProtonTools();
             if (cancelled) return;
@@ -90,12 +92,14 @@ export default definePlugin(() => {
                     saveCompatApplied(appids, explicitTool ? null : effectiveTool, effectiveTool));
                   return true;
                 });
-                if (applied) return;
+                saved = applied;
               } catch (error) {
               }
             }
           }
-          persist();
+          if (cancelled) return;
+          const repaired = await repairDanglingPins();
+          if (!cancelled && (!saved || repaired)) persist();
         })().catch(() => {});
       }, 3000);
     })
