@@ -5,18 +5,16 @@ export interface CompatTool {
 
 const LEGACY_WINDOWS_COMPAT_TOOL = "proton-cachyos-11.0-arm64";
 
-export function factoryDefaultTransition(
+// Moves games from the default Armada last pinned to the one now in effect, e.g. after a tool is removed or returns.
+export function appliedDefaultTransition(
   explicitTool: string | undefined,
   stateLoaded: boolean,
-  previousTool: string,
-  nextTool: string,
+  record: { protonDefault: string; appliedTool?: string },
+  effectiveTool: string,
 ): { oldTool: string; newTool: string } | null {
-  if (explicitTool || !stateLoaded || !nextTool) return null;
-  if (previousTool === nextTool) return null;
-  return {
-    oldTool: previousTool || LEGACY_WINDOWS_COMPAT_TOOL,
-    newTool: nextTool,
-  };
+  if (!stateLoaded || !effectiveTool) return null;
+  const previous = record.appliedTool || explicitTool || record.protonDefault || LEGACY_WINDOWS_COMPAT_TOOL;
+  return previous === effectiveTool ? null : { oldTool: previous, newTool: effectiveTool };
 }
 
 export function defaultWindowsCompatTool(

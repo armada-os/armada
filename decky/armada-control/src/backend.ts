@@ -20,6 +20,7 @@ export const getInstalledGames = () => call<[], InstalledGame[]>("get_installed_
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
 export const getStartupInstalledGames = shareStartupRead(getInstalledGames);
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
+export const getCompatMappings = () => call<[], Record<string, string>>("get_compat_mappings");
 export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);
 export const clearShaderCache = (appid: string) => call<[string], GameMaintenanceState>("clear_shader_cache", appid);
 export const clearFexCache = (appid: string) => call<[string], GameMaintenanceState>("clear_fex_cache", appid);
@@ -28,8 +29,8 @@ export const savePowerProfile = (id: string, profile: PowerProfile) => call<[str
 export const saveTweaks = (data: Tweaks, baseline: Tweaks) =>
   call<[ConfigPatch[]], { tweaks: Tweaks }>("patch_tweaks", configChanges(baseline, data));
 export const getCompatApplied = () => call<[], CompatAppliedState>("get_compat_applied");
-export const saveCompatApplied = (appids: string[], protonDefault: string | null = null) =>
-  call<[string[], string | null], CompatAppliedState>("save_compat_applied", [...appids], protonDefault);
+export const saveCompatApplied = (appids: string[], protonDefault: string | null = null, appliedTool: string | null = null) =>
+  call<[string[], string | null, string | null], CompatAppliedState>("save_compat_applied", [...appids], protonDefault, appliedTool);
 export const setSwipeGesturesEnabled = (enabled: boolean) => call<[boolean], boolean>("set_swipe_gestures_enabled", enabled);
 export const setSshEnabled = (enabled: boolean) => call<[boolean], boolean>("set_ssh_enabled", enabled);
 export const setGyroEnabled = (enabled: boolean) => call<[boolean], boolean>("set_gyro_enabled", enabled);

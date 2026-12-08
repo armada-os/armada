@@ -5,9 +5,11 @@ import * as protonPolicy from "../src/lib/protonPolicy.ts";
 import * as settingsQueue from "../src/lib/gameSettingsQueue.ts";
 import { createSteamFixture as setup, experimental, stable } from "./helpers/steam.ts";
 
-function bootstrap(api: ReturnType<typeof setup>["api"], installed: Promise<any[]>, config: any, previousTool = experimental) {
+function bootstrap(api: ReturnType<typeof setup>["api"], installed: Promise<any[]>, config: any, previousTool = experimental,
+  record: { appliedTool?: string; pins?: Record<string, string> } = {}) {
   const ready = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
   const saved: Array<string | undefined> = [];
+  const applied: Array<string | null | undefined> = [];
   // Run the delayed startup task without waiting on a real timer.
   let start!: () => void;
   loadModule("index.tsx", (id: string) => {
@@ -15,8 +17,13 @@ function bootstrap(api: ReturnType<typeof setup>["api"], installed: Promise<any[
     if (id === "./Content") return { Content: "Content" };
     if (id === "./backend") return {
       getStartupConfig: async () => config, getStartupInstalledGames: () => installed,
-      getCompatApplied: async () => ({ appids: [], protonDefault: previousTool }),
-      saveCompatApplied: async (_appids: string[], defaultTool?: string) => { saved.push(defaultTool); finished.resolve(); },
+      getCompatApplied: async () => ({ appids: [], protonDefault: previousTool, appliedTool: record.appliedTool }),
+      getCompatMappings: async () => record.pins || {},
+      saveCompatApplied: async (_appids: string[], defaultTool?: string, appliedTool?: string | null) => {
+        saved.push(defaultTool);
+        applied.push(appliedTool);
+        finished.resolve();
+      },
     };
     if (id === "./lib/steamCompat") return api;
     if (id === "./lib/steamProfileLocalization") return { registerSteamProfileLocalization: () => () => {} };
@@ -29,7 +36,7 @@ function bootstrap(api: ReturnType<typeof setup>["api"], installed: Promise<any[
     App: { WaitForServicesInitialized: async () => {} },
     setTimeout: (callback: () => void) => { start = callback; ready.resolve(); },
   } });
-  return { ready: ready.promise, finished: finished.promise, saved, start: async () => { await ready.promise; start(); } };
+  return { ready: ready.promise, finished: finished.promise, saved, applied, start: async () => { await ready.promise; start(); } };
 }
 
 test("delayed startup preserves a new Follow Steam choice and untouched saved policies", async () => {
@@ -82,4 +89,38 @@ test("bootstrap checks the revision inside its queue even when a choice changes 
   await blocked;
   await startup.finished;
   assert.deepEqual(startup.saved, [undefined]);
+});
+
+test("startup moves games off a removed saved default and back once it returns", async () => {
+  const { api, game, writes } = setup();
+  const pinned = game(1, "", 0);
+  const fallback = bootstrap(api, Promise.resolve([pinned]), {
+    tweaks: { global: { windowsCompatTool: "removed-proton" }, games: {} }, protonDefaults: [stable],
+  }, stable, { appliedTool: "removed-proton", pins: { "1": "removed-proton" } });
+  await fallback.start();
+  await fallback.finished;
+  assert.deepEqual(writes, [[1, stable]]);
+  assert.deepEqual(fallback.applied, [stable]);
+
+  const restored = setup([experimental, stable, "returned-proton"]);
+  const game2 = restored.game(2, stable, 250);
+  const back = bootstrap(restored.api, Promise.resolve([game2]), {
+    tweaks: { global: { windowsCompatTool: "returned-proton" }, games: {} }, protonDefaults: [stable],
+  }, stable, { appliedTool: stable });
+  await back.start();
+  await back.finished;
+  assert.deepEqual(restored.writes, [[2, "returned-proton"]]);
+  assert.deepEqual(back.applied, ["returned-proton"]);
+});
+
+test("startup retries a default change whose migration did not finish", async () => {
+  const { api, game, writes } = setup();
+  const startup = bootstrap(api, Promise.resolve([game(1, stable, 250)]), {
+    tweaks: { global: { windowsCompatTool: experimental }, games: {} }, protonDefaults: [stable],
+  }, stable, { appliedTool: stable });
+  await startup.start();
+  await startup.finished;
+  assert.deepEqual(writes, [[1, experimental]]);
+  assert.deepEqual(startup.applied, [experimental]);
+  assert.deepEqual(startup.saved, [null]);
 });

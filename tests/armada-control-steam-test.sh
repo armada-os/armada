@@ -161,6 +161,20 @@ assert steam.game_maintenance("700") == {"shaderCache": 0, "fexCache": 0, "prefi
 steam.clear_shader_cache("700")
 steam.clear_fex_cache("700")
 assert (outside / "keep").is_dir() and (outside / "Local/fex-emu").is_dir()
+
+steam.CONFIG_VDF = work / "config.vdf"
+steam.CONFIG_VDF.write_text(
+    '"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+    '\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n'
+    '\t\t\t\t\t"0"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"proton_11"\n\t\t\t\t\t}\n'
+    '\t\t\t\t\t"617290"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"removed-proton"\n\t\t\t\t\t\t"priority"\t\t"250"\n\t\t\t\t\t}\n'
+    '\t\t\t\t\t"620"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"proton_11"\n\t\t\t\t\t}\n'
+    '\t\t\t\t\t"440"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t""\n\t\t\t\t\t}\n'
+    '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n'
+)
+assert steam.compat_mappings() == {"617290": "removed-proton", "620": "proton_11"}
+assert steam.compat_mapped_appids("proton_11") == ["620"]
+assert steam.compat_mapped_appids("") == []
 PYEOF
 
 echo "Armada Control Steam discovery tests passed"

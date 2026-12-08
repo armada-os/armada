@@ -1,7 +1,8 @@
 import { definePlugin } from "@decky/api";
-import { getCompatApplied, getStartupConfig, getStartupInstalledGames, saveCompatApplied } from "./backend";
+import { getCompatApplied, getCompatMappings, getStartupConfig, getStartupInstalledGames, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
 import {
+  FOLLOW_STEAM_COMPAT,
   configureCompatPolicy,
   defaultWindowsCompatTool,
   getProtonTools,
@@ -10,9 +11,10 @@ import {
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   registerDownloadWatcher,
+  setCompatPinsLoader,
   sweepInstalledGames,
 } from "./lib/steamCompat";
-import { factoryDefaultTransition } from "./lib/protonPolicy";
+import { appliedDefaultTransition } from "./lib/protonPolicy";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
 import { registerLockWatcher } from "./lib/lockWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
@@ -25,6 +27,7 @@ export default definePlugin(() => {
   const unregisterLockWatcher = registerLockWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
+  setCompatPinsLoader(getCompatMappings);
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -37,7 +40,7 @@ export default definePlugin(() => {
     })
     .catch(() => {
       initializeHandledGames(null);
-      return { state: { appids: [] as string[], protonDefault: "" }, loaded: false };
+      return { state: { appids: [] as string[], protonDefault: "", appliedTool: "" }, loaded: false };
     });
   Promise.all([getStartupConfig(), getStartupInstalledGames(), handledRequest])
     .then(async ([config, games, handled]) => {
@@ -62,19 +65,20 @@ export default definePlugin(() => {
           if (cancelled) return;
           await sweepInstalledGames(games);
           if (cancelled) return;
-          if (handled.loaded && !explicitTool && startupPolicyUnchanged) {
+          if (handled.loaded && startupPolicyUnchanged) {
             const tools = await getProtonTools();
             if (cancelled) return;
-            const nextTool = defaultWindowsCompatTool(tools, config.protonDefaults);
-            const transition = factoryDefaultTransition(
-              explicitTool, handled.loaded, handled.state.protonDefault, nextTool,
-            );
-            if (transition) {
+            // A removed saved tool falls back to the factory default until it is reinstalled.
+            const effectiveTool = explicitTool === FOLLOW_STEAM_COMPAT
+              || explicitTool && tools.some((tool) => tool.id === explicitTool)
+              ? explicitTool : defaultWindowsCompatTool(tools, config.protonDefaults);
+            const transition = appliedDefaultTransition(explicitTool, handled.loaded, handled.state, effectiveTool);
+            if (effectiveTool && (transition || handled.state.appliedTool !== effectiveTool)) {
               try {
                 const applied = await runGameSettingsMutation(async () => {
                   // Recheck after queued edits, including a choice changed away and back.
                   if (cancelled || getCompatPolicyRevision() !== initialPolicyRevision) return false;
-                  if (transition.oldTool !== transition.newTool) {
+                  if (transition) {
                     await migrateWindowsCompatTool(
                       games.filter((game) => !game.nonSteam).map((game) => game.appid),
                       transition.oldTool,
@@ -82,7 +86,8 @@ export default definePlugin(() => {
                     );
                   }
                   if (cancelled) return false;
-                  await persistCompatHandledGames((appids) => saveCompatApplied(appids, transition.newTool));
+                  await persistCompatHandledGames((appids) =>
+                    saveCompatApplied(appids, explicitTool ? null : effectiveTool, effectiveTool));
                   return true;
                 });
                 if (applied) return;

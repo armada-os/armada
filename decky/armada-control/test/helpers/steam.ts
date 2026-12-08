@@ -15,6 +15,8 @@ export function createSteamFixture(tools = [experimental, stable]) {
   const launchOptionsWrites: string[] = [];
   let staleWrites = false;
   const failedWrites = new Set<number>();
+  // Steam's appDetailsStore keeps an old snapshot after a write; callbacks carry the live state.
+  const staleCache = new Map<number, any>();
   const exports = loadModule("lib/steamCompat.ts", (id: string) => {
     if (id === "./protonPolicy") return protonPolicy;
     if (id === "./compatTools") return compatTools;
@@ -22,9 +24,9 @@ export function createSteamFixture(tools = [experimental, stable]) {
     if (id === "./compatManager") return {
       getCompatManagerTools: async () => { throw new Error("Discovery unavailable"); },
     };
-  }, { window: {
+  }, { Date, window: {
     setTimeout, clearTimeout, setInterval, clearInterval,
-    appDetailsStore: { GetAppDetails: (appid: number) => details.get(appid) },
+    appDetailsStore: { GetAppDetails: (appid: number) => staleCache.get(appid) ?? details.get(appid) },
     appStore: { GetAppOverviewByAppID: (appid: number) => types.get(appid) === null ? null : ({ app_type: types.get(appid) ?? 1 }) },
     SteamClient: {
       Settings: { GetGlobalCompatTools: async () => tools.map((name) => ({ name })) },
@@ -55,7 +57,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
     return { appid: String(appid) };
   }
   return { api: exports as typeof import("../../src/lib/steamCompat.ts"), game, writes, launchWrites, launchOptionsWrites, details,
-    failedWrites,
+    failedWrites, staleCache,
     notifySnapshot: (appid: number, value: any) => { for (const callback of listeners.get(appid) || []) callback(value); },
     lagWrites: () => { staleWrites = true; },
     publish: (appid: number, tool: string, priority: number) => {
