@@ -99,7 +99,7 @@ test("startup moves games off a removed saved default and back once it returns",
   }, stable, { appliedTool: "removed-proton", pins: { "1": "removed-proton" } });
   await fallback.start();
   await fallback.finished;
-  assert.deepEqual(writes, [[1, stable]]);
+  assert.deepEqual(writes, [[1, ""], [1, stable]]);
   assert.deepEqual(fallback.applied, [stable]);
 
   const restored = setup([experimental, stable, "returned-proton"]);

@@ -283,20 +283,23 @@ test("replacing a removed default moves its dangling pins and the fallback's pin
   app.game(8, "", 0);
   app.game(9, stable, 250);
   app.game(10, "", 0);
-  app.api.setCompatPinsLoader(async () => ({ "8": "removed-proton", "9": stable }));
-  app.api.configureCompatPolicy("removed-proton", true, ["8", "9", "10"], [stable]);
-  await app.api.migrateWindowsCompatTool(["8", "9", "10"], ["removed-proton", stable], experimental, ["8"]);
-  assert.deepEqual(app.writes.sort(), [[8, experimental], [9, experimental]]);
+  app.game(11, "", 0);
+  app.clearedTools.set(11, "steamlinuxruntime");
+  app.api.setCompatPinsLoader(async () => ({ "8": "removed-proton", "9": stable, "11": "removed-proton" }));
+  app.api.configureCompatPolicy("removed-proton", true, ["8", "9", "10", "11"], [stable]);
+  await app.api.migrateWindowsCompatTool(["8", "9", "10", "11"], ["removed-proton", stable], experimental, ["8"]);
+  assert.deepEqual(app.writes.sort(), [[11, ""], [8, ""], [8, experimental], [9, experimental]]);
   app.api.setCompatPinsLoader(null);
 });
 
-test("installing a game pinned to a removed tool gives it the default instead of a Linux route", async () => {
+test("installing a game pinned to a removed tool follows Steam's route once the pin is cleared", async () => {
   const app = setup();
-  app.api.setCompatPinsLoader(async () => ({ "10": "removed-proton", "11": "steamlinuxruntime_sniper" }));
+  app.api.setCompatPinsLoader(async () => ({ "10": "removed-proton", "11": "steamlinuxruntime_sniper", "12": "removed-proton" }));
   app.api.configureCompatPolicy(stable, true, [], [stable]);
   app.api.initializeHandledGames([]);
-  await app.api.sweepInstalledGames([app.game(10, "", 0), app.game(11, "", 0)]);
-  assert.deepEqual(app.writes, [[10, stable]]);
+  app.clearedTools.set(12, "steamlinuxruntime");
+  await app.api.sweepInstalledGames([app.game(10, "", 0), app.game(11, "", 0), app.game(12, "", 0)]);
+  assert.deepEqual(app.writes.sort(), [[10, ""], [10, stable], [12, ""]]);
   app.api.setCompatPinsLoader(null);
 });
 
@@ -323,7 +326,7 @@ test("profiles get back the pin Steam lost even when the game was already handle
 
 test("startup restores a handled game's lost pin only while Armada applies its default", async () => {
   for (const [tool, autoApply, expected] of [
-    [stable, true, [[11, stable], [14, stable]]],
+    [stable, true, [[11, stable], [14, ""], [14, stable]]],
     [stable, false, []],
     ["__steam_default__", true, []],
   ] as const) {
@@ -337,4 +340,15 @@ test("startup restores a handled game's lost pin only while Armada applies its d
     assert.deepEqual(app.writes.sort(), expected);
     app.api.setCompatPinsLoader(null);
   }
+});
+
+test("resetting a game pinned to a removed tool follows Steam's route", async () => {
+  const app = setup();
+  app.game(1, "", 0);
+  app.game(2, "", 0);
+  app.clearedTools.set(2, "steamlinuxruntime");
+  app.api.configureCompatPolicy(stable, true, [], [stable]);
+  assert.equal(await app.api.resetCompatToolToDefault("1", ["1", "2"]), stable);
+  assert.equal(await app.api.resetCompatToolToDefault("2", ["1", "2"]), "");
+  assert.deepEqual(app.writes, [[1, ""], [1, stable], [2, ""]]);
 });
