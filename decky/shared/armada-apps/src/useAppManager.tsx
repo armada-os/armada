@@ -1,5 +1,5 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { Menu, MenuGroup, MenuItem, Router, showContextMenu } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
@@ -8,7 +8,7 @@ import { returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
-import type { Catalog, CatalogApp, Job, Status } from "./types";
+import type { Catalog, CatalogApp, Job, Release, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
 import { useLocale } from "./hooks/useLocale";
 
@@ -24,6 +24,25 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
+// The release list loads inside the Rollback submenu, so the app menu stays
+// open instead of closing back to the panel while releases are fetched.
+function ReleaseItems({ load, item, note }: {
+  load: () => Promise<Release[]>;
+  item: (release: Release) => ReactNode;
+  note: (text: string) => ReactNode;
+}) {
+  const [releases, setReleases] = useState<Release[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    load().then((found) => { if (live) setReleases(found); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, []);
+  const text = failed ? t("notifications.couldNotListReleases") : !releases ? t("common.loading")
+    : !releases.length ? t("notifications.noOtherReleases") : null;
+  return text ? <MenuItem disabled>{note(text)}</MenuItem> : <>{releases!.map(item)}</>;
+}
+
 let rememberedView: string | null = null;
 // Set by a view change and taken by the page it shows; going back targets
 // the row of the view just left.
@@ -314,36 +333,20 @@ export function useAppManager(title: string) {
     await backend.uninstallApp(app.id);
   };
 
-  const openRollback = async (app: CatalogApp) => {
-    let releases;
-    try {
-      releases = await backend.listReleases(app.id);
-    } catch (error) {
-      toast(app.name, t("notifications.couldNotListReleases"));
-      return;
-    }
-    if (!releases.length) {
-      toast(app.name, t("notifications.noOtherReleases"));
-      return;
-    }
-    const current = status?.installed?.[app.id]?.version;
-    const items = releases.map((release) => {
-      const label = displayVersion(locale, release.version, release.stamp);
-      const date = release.stamp ? new Date(release.stamp) : null;
-      const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
-      const text = [label, release.prerelease ? t("status.prerelease") : "", when].filter(Boolean).join("  ");
-      return (
-        <MenuItem
-          key={release.tag}
-          disabled={release.version === current}
-          onSelected={() => run(backend.rollbackApp(app.id, release.tag))}
-        >
-          {menuText(text)}
-        </MenuItem>
-      );
-    });
-    returnFocusAfterMenu(app.id);
-    showContextMenu(<Menu label={app.name}>{items}</Menu>);
+  const releaseItem = (app: CatalogApp) => (release: Release) => {
+    const label = displayVersion(locale, release.version, release.stamp);
+    const date = release.stamp ? new Date(release.stamp) : null;
+    const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
+    const text = [label, release.prerelease ? t("status.prerelease") : "", when].filter(Boolean).join("  ");
+    return (
+      <MenuItem
+        key={release.tag}
+        disabled={release.version === status?.installed?.[app.id]?.version}
+        onSelected={() => run(backend.rollbackApp(app.id, release.tag))}
+      >
+        {menuText(text)}
+      </MenuItem>
+    );
   };
 
   const openMenu = (app: CatalogApp) => {
@@ -417,9 +420,9 @@ export function useAppManager(title: string) {
       }
       if (installed && app.rollback && app.canInstall !== false) {
         items.push(
-          <MenuItem key="rollback" onSelected={() => { openRollback(app); }}>
-            {menuText(t("actions.rollback"))}
-          </MenuItem>,
+          <MenuGroup key="rollback" label={t("actions.rollback")}>
+            <ReleaseItems load={() => backend.listReleases(app.id)} item={releaseItem(app)} note={menuText} />
+          </MenuGroup>,
         );
       }
       if (!installed && app.canInstall === false && app.note) {
