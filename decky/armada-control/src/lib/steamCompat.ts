@@ -400,7 +400,7 @@ function waitForAppDetails(
   accepts: (details: any) => boolean,
   timeoutMs = 1000,
   refreshMs = 0,
-  settleEmpty: boolean | number = false,
+  settleEmpty = false,
 ): { promise: Promise<any>; cancel: () => void } {
   let cancel = () => {};
   const promise = new Promise<any>((resolve) => {
@@ -438,7 +438,7 @@ function waitForAppDetails(
       if (!settleEmpty || String(details.strCompatToolName || "")) {
         finish(details);
       } else if (emptyTimer === undefined) {
-        emptyTimer = window.setTimeout(() => finish(details), settleEmpty === true ? 500 : Number(settleEmpty));
+        emptyTimer = window.setTimeout(() => finish(details), 500);
       }
     };
     try {
@@ -456,16 +456,13 @@ function waitForAppDetails(
   return { promise, cancel };
 }
 
-// Steam reports the route of a game whose pin named a removed tool about 1.5 s after the pin is cleared.
-const REMOVED_TOOL_ROUTE_MS = 3000;
-
-async function clearCompatToolAndResolveRoute(appid: string, emptySettleMs = 500): Promise<CompatRoute | null> {
+// Steam always routes an unpinned game, natively to steamlinuxruntime; unset only means the route is still pending.
+async function clearCompatToolAndResolveRoute(appid: string): Promise<CompatRoute | null> {
   const waiter = waitForAppDetails(
     appid,
-    (details) => typeof details.strCompatToolName === "string" && Number(details.nCompatToolPriority || 0) < 250,
-    5000,
+    (details) => !!details.strCompatToolName && Number(details.nCompatToolPriority || 0) < 250,
+    10000,
     250,
-    emptySettleMs,
   );
   try {
     await specifyCompatTool(appid, "");
@@ -476,7 +473,7 @@ async function clearCompatToolAndResolveRoute(appid: string, emptySettleMs = 500
   requestAppDetails(appid);
   const details = await waiter.promise;
   if (!details) return null;
-  return resolveCompatRoute(String(details.strCompatToolName || ""));
+  return resolveCompatRoute(String(details.strCompatToolName));
 }
 
 async function applyCompatDefaultForRoute(appid: string, route: CompatRoute | null): Promise<boolean> {
@@ -568,7 +565,7 @@ async function applyWindowsCompatDefault(appid: string): Promise<boolean> {
   }
   // A pin to a removed tool hides Steam's route until it is cleared; a Linux route stays on Follow Steam.
   const route = await danglingPinTool(appid, state)
-    ? await clearCompatToolAndResolveRoute(appid, REMOVED_TOOL_ROUTE_MS) : await resolveCompatRoute(state.tool);
+    ? await clearCompatToolAndResolveRoute(appid) : await resolveCompatRoute(state.tool);
   return applyCompatDefaultForRoute(appid, route);
 }
 
@@ -680,18 +677,7 @@ export async function migrateWindowsCompatTool(
           }
         } else if (state.priority >= 250) {
           if (!from.includes(state.tool) || state.tool === newTool) continue;
-        } else if (pinned.has(appid)) {
-          if (newTool !== FOLLOW_STEAM_COMPAT) {
-            // Clearing the pin shows Steam's route; a Linux route stays on Follow Steam.
-            const route = await clearCompatToolAndResolveRoute(appid, REMOVED_TOOL_ROUTE_MS);
-            if (route === null) throw new Error("Steam game details are unavailable");
-            if (route === "linux") {
-              markCompatHandled(appid);
-              failedMigrations.delete(appid);
-              continue;
-            }
-          }
-        } else {
+        } else if (!pinned.has(appid)) {
           const lost = from.includes(FOLLOW_STEAM_COMPAT)
             || repairLost && (handledAppids.has(appid) || followsDefault(appid));
           if (!lost || await resolveCompatRoute(state.tool) !== "windows") continue;
@@ -727,9 +713,7 @@ export async function resetCompatToolToDefault(appid: string, pinnedAppids?: str
   if (!tool || pinnedAppids === null) throw new Error("Steam compatibility settings are unavailable");
   const current = await resolveCompatState(appid);
   if (current?.priority && current.priority >= 250 && current.tool === tool) return tool;
-  // Steam reports a pin to a removed tool as unset and only routes the game once it is cleared.
-  const route = await clearCompatToolAndResolveRoute(
-    appid, pinnedAppids?.includes(appid) ? REMOVED_TOOL_ROUTE_MS : undefined);
+  const route = await clearCompatToolAndResolveRoute(appid);
   if (!(await applyCompatDefaultForRoute(appid, route))) throw new Error("Could not apply the global compatibility tool");
   return route === "windows" ? tool : "";
 }

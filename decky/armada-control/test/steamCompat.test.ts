@@ -284,11 +284,10 @@ test("replacing a removed default moves its dangling pins and the fallback's pin
   app.game(9, stable, 250);
   app.game(10, "", 0);
   app.game(11, "", 0);
-  app.clearedTools.set(11, "steamlinuxruntime");
   app.api.setCompatPinsLoader(async () => ({ "8": "removed-proton", "9": stable, "11": "removed-proton" }));
   app.api.configureCompatPolicy("removed-proton", true, ["8", "9", "10", "11"], [stable]);
   await app.api.migrateWindowsCompatTool(["8", "9", "10", "11"], ["removed-proton", stable], experimental, ["8"]);
-  assert.deepEqual(app.writes.sort(), [[11, ""], [8, ""], [8, experimental], [9, experimental]]);
+  assert.deepEqual(app.writes.sort(), [[11, experimental], [8, experimental], [9, experimental]]);
   app.api.setCompatPinsLoader(null);
 });
 
@@ -362,4 +361,14 @@ test("moving from a removed default to Follow Steam clears its pins without a ca
   await app.api.migrateWindowsCompatTool([], "removed-proton", app.api.FOLLOW_STEAM_COMPAT);
   assert.deepEqual(app.writes, [[1, ""]]);
   app.api.setCompatPinsLoader(null);
+});
+
+test("a route Steam reports late after clearing a pin is still a Windows route", async () => {
+  const app = setup();
+  app.game(1, "", 0);
+  app.clearedTools.set(1, "");
+  app.api.configureCompatPolicy(stable, true, [], [stable]);
+  setTimeout(() => app.publish(1, stable, 85), 700);
+  assert.equal(await app.api.resetCompatToolToDefault("1", []), stable);
+  assert.deepEqual(app.writes, [[1, ""], [1, stable]]);
 });
