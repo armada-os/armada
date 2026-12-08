@@ -20,9 +20,6 @@ copies, so each tracks its own Mesa.
 - `patches/0007-freedreno-a722-no-lpac.patch`
   source: armada
   affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
-  source: armada
-  affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
   source: armada
   affects: A722
@@ -38,9 +35,6 @@ copies, so each tracks its own Mesa.
 - `patches/0012-tu-z-mutable-ubwc-copy-format.patch`
   source: armada
   affects: A740
-- `patches/0013-freedreno-a7xx-gen1-no-early-preamble.patch`
-  source: armada
-  affects: A710, A720, A722, A725, A730
 - `patches/0019-tu-ir3-assume-speculatable-loads.patch`
   source: armada
   affects: all GPUs (Turnip only)
@@ -70,3 +64,6 @@ copies, so each tracks its own Mesa.
 - `patches/0025-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
   source: armada
   affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0026-freedreno-a7xx-gen1-no-scalar-predicates.patch`
+  source: armada
+  affects: A722
