@@ -14,10 +14,14 @@ Subject: [PATCH] arm64: dts: qcom: pocket-fit: dedicated sound card and controll
  &mdss_dsi0 {
  	status = "okay";
  	vdda-supply = <&vreg_l3i_1p2>;
-@@ -86,3 +90,42 @@
+@@ -86,3 +90,46 @@
  		status = "okay";
  	};
  };
++
++&fan_pwr {
++	regulator-always-on;
++};
 +
 +&remoteproc_adsp {
 +	firmware-name = "qcom/sm8650/konkr/pf/adsp.mbn",
