@@ -1,0 +1,85 @@
+From bcb2e6e065ce0a72a92d2b9e26f74a6399cfeefd Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 8 Oct 2026 03:39:35 +0900
+Subject: [PATCH 07/16] clk: tegra: dfll: Runtime suspend the DFLL across
+ system suspend
+
+On system suspend, tegra124-cpufreq parks the CPU on PLLP and disables
+the DFLL, whose dfll_disable() drops its runtime PM reference with
+pm_runtime_put_sync(). The PM core holds a runtime PM reference on every
+device from ->prepare() to ->complete(), so that put never runtime
+suspends the DFLL, and the DFLL keeps its references on the ref, soc and
+i2c clocks through system suspend. That is the case on every board and
+has been since the system sleep ops were added.
+
+Force the DFLL through runtime suspend in the late suspend phase, and
+back in the early resume phase. By then tegra_dfll_suspend() has
+returned, so cpufreq has disabled the DFLL and the PM core's reference is
+the only one left: pm_runtime_force_suspend() runs
+tegra_dfll_runtime_suspend(), which drops the DFLL's enable references
+on its three clocks. On resume, pm_runtime_force_resume() re-enables
+runtime PM (and resumes the device only if it has to), after which
+tegra_dfll_resume() takes the device with pm_runtime_get_sync() as
+before. The late/early pair brackets the existing callbacks, so they
+need no change.
+
+Which clocks actually gate depends on their other users. dfll_soc and
+dfll_ref keep the permanent enable the SoC init table takes for them
+(state 1 in the Tegra114/124/210 tables; Tegra114 notes that I2C5
+breaks without it), so they stay on; this patch leaves that alone. The
+i2c clock (I2C5 on Tegra210) has no such reference and gates once its
+I2C bus driver is runtime suspended too. On a Nintendo Switch, read at
+the last syscore suspend callback: CLK_OUT_ENB_H is 0x03008041 without
+this patch and 0x03000041 with it (bit 15, I2C5), while CLK_OUT_ENB_W
+reads 0x480080fc in both (bit 27, the DFLL gate, stays set).
+
+On the Switch, I2C5 being gated matters to the SC7 entry firmware
+hekate loads (sys/l4t/sc7entry.bin, a BPMP binary with no published
+source; hash and disassembly offsets in the cover letter). It writes 0
+to register 0x00 of the MAX77621 at 0x1b on I2C5, which switches the CPU
+rail off, and it enables and resets I2C5 itself only when the
+controller's clock is gated; with the clock on, it reuses the
+controller without resetting it. Measured: battery drain in SC7 with the
+Joy-Cons detached drops from 16-18 mA to 10-12 mA with this patch, the
+same as with the DFLL disabled in DT or with the downstream L4T kernel.
+Inferred, not measured directly: the rail-off write does not take effect
+on the reused controller and the CPU rail stays powered.
+
+The Jetson Nano drives its CPU rail by PWM, so only the clock reference
+release applies there. It resumes with cpufreq back on the DFLL:
+DFLL_CTRL is in closed loop and CCLK_G runs from dfllCPU_out again.
+Tegra114 and Tegra124 also use this driver and were not tested.
+
+Fixes: a99d744d8c9c ("clk: tegra: clk-dfll: Add suspend and resume support")
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 8e06792161c0a3ef69e016d4a0fadced661a4d54)
+---
+ drivers/clk/tegra/clk-tegra124-dfll-fcpu.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/clk/tegra/clk-tegra124-dfll-fcpu.c b/drivers/clk/tegra/clk-tegra124-dfll-fcpu.c
+index 859b08fa4..253cc9e9e 100644
+--- a/drivers/clk/tegra/clk-tegra124-dfll-fcpu.c
++++ b/drivers/clk/tegra/clk-tegra124-dfll-fcpu.c
+@@ -14,6 +14,7 @@
+ #include <linux/init.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
+ #include <soc/tegra/fuse.h>
+ 
+@@ -914,6 +915,8 @@ static const struct dev_pm_ops tegra124_dfll_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(tegra_dfll_runtime_suspend,
+ 			   tegra_dfll_runtime_resume, NULL)
+ 	SET_SYSTEM_SLEEP_PM_OPS(tegra_dfll_suspend, tegra_dfll_resume)
++	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++				     pm_runtime_force_resume)
+ };
+ 
+ static struct platform_driver tegra124_dfll_fcpu_driver = {
+-- 
+2.56.1
+

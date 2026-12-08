@@ -1,0 +1,35 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] arm64: tegra: fric: give Bluetooth its LPO clock
+
+The BCM4356A3 failed its patch download (fc4e -22) and then timed out on
+reset. Describe it as the Erista Switch does on mainline: the 32 kHz LPO
+from the PMC blink output, an active-low BT_WAKE, and no host-wake IRQ.
+---
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+index a0ea342..30430e3 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
++++ b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+@@ -1483,3 +1483,23 @@
+ 		nvidia,sd-ddr200;
+ 	};
+ };
++
++/ {
++	/*
++	 * BCM4356A3 Bluetooth, as on the Erista Switch that runs it on
++	 * mainline: the controller needs its 32 kHz LPO, which comes from the
++	 * PMC blink output (clk_32k_out), and BT_WAKE is active low. No
++	 * host-wake IRQ: hci_bcm then keeps the UART awake rather than relying
++	 * on a low-power handshake this board was never validated with.
++	 */
++	serial@70006300 {
++		bluetooth {
++			device-wakeup-gpios = <&gpio TEGRA_GPIO(H, 3) GPIO_ACTIVE_LOW>;
++			clocks = <&tegra_pmc 3>;	/* TEGRA_PMC_CLK_BLINK */
++			clock-names = "lpo";
++			/delete-property/ interrupt-parent;
++			/delete-property/ interrupts;
++			/delete-property/ interrupt-names;
++		};
++	};
++};

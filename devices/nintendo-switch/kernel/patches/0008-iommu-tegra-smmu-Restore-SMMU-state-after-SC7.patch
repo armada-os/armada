@@ -1,0 +1,404 @@
+From 255378a33387fd9da6ee6f0759c8b3ab84192cc4 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 6 Jul 2026 10:51:37 +0900
+Subject: [PATCH 08/16] iommu/tegra-smmu: Restore SMMU state after SC7
+
+SC7 (LP0) turns VDD_CORE off, and the memory controller, SMMU included,
+is in that domain. The TRM lists every SMMU register the driver programs
+(SMMU_TLB_CONFIG, SMMU_PTC_CONFIG, the PTB RAM and each MC_SMMU_*_ASID
+register) with "should be saved to SDRAM and restored by the OS during
+warm boot". The SMMU driver used to save and restore its registers, but
+that went away when it was reworked on top of the memory controller
+driver, and nothing has done it since. On the two boards tested here,
+Linux's ASID assignments are gone after resume:
+
+  dc, dcb, hc, vic, nvdec, nvjpg   0x8000000N -> 0x00000000
+  gpu (MC_SMMU_GPUB_ASID, 0xaac)   0x80000001 -> 0x80000000
+
+Two separate failures follow. With the enable bit clear, the display
+controllers and the other host1x clients bypass translation, so their
+IOVAs go out as physical addresses. Both boards show a white screen and
+the memory controller reports a continuous flood of
+
+  tegra-mc 70019000.memory-controller: display0a: read @0x02181d80: \
+    EMEM address decode error (EMEM decode error)
+
+The GPUB enable bit is read-only and hardwired to enable (TRM
+MC_SMMU_GPUB_ASID_0), so the GPU keeps translating, but through ASID 0,
+which belonged to host1x in these runs. It can't reload its ACR
+firmware:
+
+  nouveau 57000000.gpu: timeout
+  WARNING: at gm200_flcn_fw_boot+0x160/0x3b0 [nouveau]
+
+The global registers depend on what the secure firmware writes on the
+way out of SC7. With Linux's values of PTC_CONFIG 0x2800003f and
+TLB_CONFIG 0x30000030:
+
+- Jetson Nano with U-Boot as the PSCI firmware, which writes only
+  SMMU_CONFIG: PTC_CONFIG reads its reset value 0x28000f3f. TLB_CONFIG
+  reads back unchanged, which proves little because 0x30000030 is also
+  its reset value. The PTB RAM reads back unchanged.
+- Nintendo Switch with TF-A as BL31: tegra_memctrl_restore_settings()
+  writes PTC_CONFIG 0x2000003f (no request limit) and TLB_CONFIG
+  0x20000010 (no round-robin arbitration, 16 active lines), and the PTB
+  RAM reads back arbitrary contents.
+
+On Tegra210 the client translation-enable registers, like SMMU_CONFIG,
+are TrustZone protected: from the kernel they read all ones and writes
+are dropped, so they are the firmware's business there. They are saved
+and restored anyway, for the SoCs where the driver can program them.
+
+Save the swgroup ASID registers and the client enable bits at suspend
+into arrays allocated at probe. Restore them at resume together with
+the global configuration and the page directory base of each prepared
+address space, which the driver now keeps on a list. The driver already
+tracks pd_dma and attr for each address space, so those are rebuilt
+rather than read back. Saving the registers, rather than tracking attach
+and detach, restores exactly what the hardware held and needs no
+allocation in the attach path. An address space is on the list from its
+first prepare to its last unprepare; that it is never freed in between
+relies on the previous patch.
+
+Do it from the memory controller's noirq callbacks. In dpm_list the MC
+comes after host1x and the GPU, so without fw_devlink, or with
+fw_devlink=permissive, whose SYNC_STATE_ONLY links don't reorder
+dpm_list, a normal-phase MC resume would run after theirs. None of the
+Tegra210 SMMU clients' drivers (host1x and its clients, nouveau) has a
+noirq, late or early callback, and runtime PM is off between
+suspend_late and resume_early, so the restore is complete before any of
+them resumes. That quiescence is also what makes it safe that the
+restore enables the SMMU and invalidates its caches before rewriting
+the PTBs and swgroups. The only other mc ops resume,
+tegra186_mc_resume(), only writes registers and is fine in noirq, but
+Tegra186 and later are untested.
+
+tegra30_mc_ops also covers Tegra30, Tegra114, Tegra124 and Tegra132,
+which are untested. They share the probe-time programming this
+reapplies, and the hooks do nothing when mc->smmu is NULL.
+
+Fixes: 891846516317 ("memory: Add NVIDIA Tegra memory controller support")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 419d74c5d8623dff139b846e593e3a831731635f)
+---
+ drivers/iommu/tegra-smmu.c | 149 ++++++++++++++++++++++++++++++-------
+ drivers/memory/tegra/mc.c  |  26 ++++++-
+ include/soc/tegra/mc.h     |  11 +++
+ 3 files changed, 159 insertions(+), 27 deletions(-)
+
+diff --git a/drivers/iommu/tegra-smmu.c b/drivers/iommu/tegra-smmu.c
+index b5aeeab72..c0d1ea6a5 100644
+--- a/drivers/iommu/tegra-smmu.c
++++ b/drivers/iommu/tegra-smmu.c
+@@ -45,6 +45,11 @@ struct tegra_smmu {
+ 	unsigned long *asids;
+ 	struct mutex lock;
+ 
++	/* Active address spaces and register state saved for SC7 */
++	struct list_head as_list;
++	u32 *swgroup_regs;
++	unsigned long *client_enabled;
++
+ 	struct list_head list;
+ 
+ 	struct dentry *debugfs;
+@@ -66,6 +71,7 @@ struct tegra_smmu_as {
+ 	dma_addr_t pd_dma;
+ 	unsigned id;
+ 	u32 attr;
++	struct list_head list;		/* node in tegra_smmu.as_list */
+ };
+ 
+ static struct tegra_smmu_as *to_smmu_as(struct iommu_domain *dom)
+@@ -435,10 +441,17 @@ static void tegra_smmu_disable(struct tegra_smmu *smmu, unsigned int swgroup,
+ 	}
+ }
+ 
++static void tegra_smmu_write_ptb(struct tegra_smmu *smmu,
++				 struct tegra_smmu_as *as)
++{
++	smmu_writel(smmu, SMMU_PTB_ASID_VALUE(as->id), SMMU_PTB_ASID);
++	smmu_writel(smmu, SMMU_PTB_DATA_VALUE(as->pd_dma, as->attr),
++		    SMMU_PTB_DATA);
++}
++
+ static int tegra_smmu_as_prepare(struct tegra_smmu *smmu,
+ 				 struct tegra_smmu_as *as)
+ {
+-	u32 value;
+ 	int err = 0;
+ 
+ 	mutex_lock(&smmu->lock);
+@@ -468,13 +481,12 @@ static int tegra_smmu_as_prepare(struct tegra_smmu *smmu,
+ 	smmu_flush_ptc(smmu, as->pd_dma, 0);
+ 	smmu_flush_tlb_asid(smmu, as->id);
+ 
+-	smmu_writel(smmu, as->id & 0x7f, SMMU_PTB_ASID);
+-	value = SMMU_PTB_DATA_VALUE(as->pd_dma, as->attr);
+-	smmu_writel(smmu, value, SMMU_PTB_DATA);
++	tegra_smmu_write_ptb(smmu, as);
+ 	smmu_flush(smmu);
+ 
+ 	as->smmu = smmu;
+ 	as->use_count++;
++	list_add_tail(&as->list, &smmu->as_list);
+ 
+ 	mutex_unlock(&smmu->lock);
+ 
+@@ -498,6 +510,8 @@ static void tegra_smmu_as_unprepare(struct tegra_smmu *smmu,
+ 		return;
+ 	}
+ 
++	list_del(&as->list);
++
+ 	tegra_smmu_free_asid(smmu, as->id);
+ 
+ 	dma_unmap_single(smmu->dev, as->pd_dma, SMMU_SIZE_PD, DMA_TO_DEVICE);
+@@ -1121,12 +1135,106 @@ static void tegra_smmu_debugfs_exit(struct tegra_smmu *smmu)
+ 	debugfs_remove_recursive(smmu->debugfs);
+ }
+ 
++/* Program the global SMMU registers (also used to restore state on resume). */
++static void tegra_smmu_setup_regs(struct tegra_smmu *smmu)
++{
++	u32 value;
++
++	value = SMMU_PTC_CONFIG_ENABLE | SMMU_PTC_CONFIG_INDEX_MAP(0x3f);
++
++	if (smmu->soc->supports_request_limit)
++		value |= SMMU_PTC_CONFIG_REQ_LIMIT(8);
++
++	smmu_writel(smmu, value, SMMU_PTC_CONFIG);
++
++	value = SMMU_TLB_CONFIG_HIT_UNDER_MISS |
++		SMMU_TLB_CONFIG_ACTIVE_LINES(smmu);
++
++	if (smmu->soc->supports_round_robin_arbitration)
++		value |= SMMU_TLB_CONFIG_ROUND_ROBIN_ARBITRATION;
++
++	smmu_writel(smmu, value, SMMU_TLB_CONFIG);
++
++	smmu_flush_ptc_all(smmu);
++	smmu_flush_tlb(smmu);
++	smmu_writel(smmu, SMMU_CONFIG_ENABLE, SMMU_CONFIG);
++	smmu_flush(smmu);
++
++	tegra_smmu_ahb_enable();
++}
++
++void tegra_smmu_suspend(struct tegra_smmu *smmu)
++{
++	unsigned int i;
++
++	if (!smmu)
++		return;
++
++	mutex_lock(&smmu->lock);
++
++	for (i = 0; i < smmu->soc->num_swgroups; i++)
++		smmu->swgroup_regs[i] = smmu_readl(smmu,
++						   smmu->soc->swgroups[i].reg);
++
++	for (i = 0; i < smmu->soc->num_clients; i++) {
++		const struct tegra_mc_client *client = &smmu->soc->clients[i];
++		u32 value;
++
++		if (!client->regs.smmu.reg)
++			continue;
++
++		value = smmu_readl(smmu, client->regs.smmu.reg);
++		__assign_bit(i, smmu->client_enabled,
++			     value & BIT(client->regs.smmu.bit));
++	}
++
++	mutex_unlock(&smmu->lock);
++}
++
++void tegra_smmu_resume(struct tegra_smmu *smmu)
++{
++	struct tegra_smmu_as *as;
++	unsigned int i;
++	u32 value;
++
++	if (!smmu)
++		return;
++
++	mutex_lock(&smmu->lock);
++
++	tegra_smmu_setup_regs(smmu);
++
++	list_for_each_entry(as, &smmu->as_list, list)
++		tegra_smmu_write_ptb(smmu, as);
++
++	for (i = 0; i < smmu->soc->num_swgroups; i++)
++		smmu_writel(smmu, smmu->swgroup_regs[i],
++			    smmu->soc->swgroups[i].reg);
++
++	for (i = 0; i < smmu->soc->num_clients; i++) {
++		const struct tegra_mc_client *client = &smmu->soc->clients[i];
++
++		if (!client->regs.smmu.reg)
++			continue;
++
++		value = smmu_readl(smmu, client->regs.smmu.reg);
++		if (test_bit(i, smmu->client_enabled))
++			value |= BIT(client->regs.smmu.bit);
++		else
++			value &= ~BIT(client->regs.smmu.bit);
++		smmu_writel(smmu, value, client->regs.smmu.reg);
++	}
++
++	smmu_flush(smmu);
++
++	mutex_unlock(&smmu->lock);
++}
++
+ struct tegra_smmu *tegra_smmu_probe(struct device *dev,
+ 				    const struct tegra_smmu_soc *soc,
+ 				    struct tegra_mc *mc)
+ {
+ 	struct tegra_smmu *smmu;
+-	u32 value;
+ 	int err;
+ 
+ 	smmu = devm_kzalloc(dev, sizeof(*smmu), GFP_KERNEL);
+@@ -1147,7 +1255,16 @@ struct tegra_smmu *tegra_smmu_probe(struct device *dev,
+ 	if (!smmu->asids)
+ 		return ERR_PTR(-ENOMEM);
+ 
++	smmu->swgroup_regs = devm_kcalloc(dev, soc->num_swgroups,
++					  sizeof(*smmu->swgroup_regs),
++					  GFP_KERNEL);
++	smmu->client_enabled = devm_bitmap_zalloc(dev, soc->num_clients,
++						  GFP_KERNEL);
++	if (!smmu->swgroup_regs || !smmu->client_enabled)
++		return ERR_PTR(-ENOMEM);
++
+ 	INIT_LIST_HEAD(&smmu->groups);
++	INIT_LIST_HEAD(&smmu->as_list);
+ 	mutex_init(&smmu->lock);
+ 
+ 	smmu->regs = mc->regs;
+@@ -1163,27 +1280,7 @@ struct tegra_smmu *tegra_smmu_probe(struct device *dev,
+ 	dev_dbg(dev, "TLB lines: %u, mask: %#lx\n", smmu->soc->num_tlb_lines,
+ 		smmu->tlb_mask);
+ 
+-	value = SMMU_PTC_CONFIG_ENABLE | SMMU_PTC_CONFIG_INDEX_MAP(0x3f);
+-
+-	if (soc->supports_request_limit)
+-		value |= SMMU_PTC_CONFIG_REQ_LIMIT(8);
+-
+-	smmu_writel(smmu, value, SMMU_PTC_CONFIG);
+-
+-	value = SMMU_TLB_CONFIG_HIT_UNDER_MISS |
+-		SMMU_TLB_CONFIG_ACTIVE_LINES(smmu);
+-
+-	if (soc->supports_round_robin_arbitration)
+-		value |= SMMU_TLB_CONFIG_ROUND_ROBIN_ARBITRATION;
+-
+-	smmu_writel(smmu, value, SMMU_TLB_CONFIG);
+-
+-	smmu_flush_ptc_all(smmu);
+-	smmu_flush_tlb(smmu);
+-	smmu_writel(smmu, SMMU_CONFIG_ENABLE, SMMU_CONFIG);
+-	smmu_flush(smmu);
+-
+-	tegra_smmu_ahb_enable();
++	tegra_smmu_setup_regs(smmu);
+ 
+ 	err = iommu_device_sysfs_add(&smmu->iommu, dev, NULL, dev_name(dev));
+ 	if (err)
+diff --git a/drivers/memory/tegra/mc.c b/drivers/memory/tegra/mc.c
+index cbfbd98e9..093b414af 100644
+--- a/drivers/memory/tegra/mc.c
++++ b/drivers/memory/tegra/mc.c
+@@ -561,8 +561,21 @@ int tegra30_mc_probe(struct tegra_mc *mc)
+ 	return 0;
+ }
+ 
++static void tegra30_mc_suspend(struct tegra_mc *mc)
++{
++	tegra_smmu_suspend(mc->smmu);
++}
++
++/* SMMU state does not survive SC7 */
++static void tegra30_mc_resume(struct tegra_mc *mc)
++{
++	tegra_smmu_resume(mc->smmu);
++}
++
+ const struct tegra_mc_ops tegra30_mc_ops = {
+ 	.probe = tegra30_mc_probe,
++	.suspend = tegra30_mc_suspend,
++	.resume = tegra30_mc_resume,
+ };
+ #endif
+ 
+@@ -1061,6 +1074,16 @@ static void tegra_mc_sync_state(struct device *dev)
+ 		icc_sync_state(dev);
+ }
+ 
++static int tegra_mc_suspend(struct device *dev)
++{
++	struct tegra_mc *mc = dev_get_drvdata(dev);
++
++	if (mc->soc->ops && mc->soc->ops->suspend)
++		mc->soc->ops->suspend(mc);
++
++	return 0;
++}
++
+ static int tegra_mc_resume(struct device *dev)
+ {
+ 	struct tegra_mc *mc = dev_get_drvdata(dev);
+@@ -1073,7 +1096,8 @@ static int tegra_mc_resume(struct device *dev)
+ 	return 0;
+ }
+ 
+-static DEFINE_SIMPLE_DEV_PM_OPS(tegra_mc_pm_ops, NULL, tegra_mc_resume);
++static DEFINE_NOIRQ_DEV_PM_OPS(tegra_mc_pm_ops, tegra_mc_suspend,
++			       tegra_mc_resume);
+ 
+ static struct platform_driver tegra_mc_driver = {
+ 	.driver = {
+diff --git a/include/soc/tegra/mc.h b/include/soc/tegra/mc.h
+index 25d465d70..67081f7b1 100644
+--- a/include/soc/tegra/mc.h
++++ b/include/soc/tegra/mc.h
+@@ -103,6 +103,8 @@ struct tegra_smmu *tegra_smmu_probe(struct device *dev,
+ 				    const struct tegra_smmu_soc *soc,
+ 				    struct tegra_mc *mc);
+ void tegra_smmu_remove(struct tegra_smmu *smmu);
++void tegra_smmu_suspend(struct tegra_smmu *smmu);
++void tegra_smmu_resume(struct tegra_smmu *smmu);
+ #else
+ static inline struct tegra_smmu *
+ tegra_smmu_probe(struct device *dev, const struct tegra_smmu_soc *soc,
+@@ -114,6 +116,14 @@ tegra_smmu_probe(struct device *dev, const struct tegra_smmu_soc *soc,
+ static inline void tegra_smmu_remove(struct tegra_smmu *smmu)
+ {
+ }
++
++static inline void tegra_smmu_suspend(struct tegra_smmu *smmu)
++{
++}
++
++static inline void tegra_smmu_resume(struct tegra_smmu *smmu)
++{
++}
+ #endif
+ 
+ struct tegra_mc_reset {
+@@ -164,6 +174,7 @@ struct tegra_mc_ops {
+ 	 */
+ 	int (*probe)(struct tegra_mc *mc);
+ 	void (*remove)(struct tegra_mc *mc);
++	void (*suspend)(struct tegra_mc *mc);
+ 	void (*resume)(struct tegra_mc *mc);
+ 	int (*probe_device)(struct tegra_mc *mc, struct device *dev);
+ };
+-- 
+2.56.1
+

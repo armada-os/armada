@@ -1,0 +1,59 @@
+From b110c9ab994d195ec281adc5dcc996c00e48c72e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 13 Aug 2026 10:51:17 +0900
+Subject: [PATCH 18/19] Bluetooth: btbcm: Add the BCM4356A3 default address
+
+Once its patch RAM image is loaded, the BCM4356A3 (the UART Bluetooth
+half of the Nintendo Switch's BCM4356) reports 43:56:A3:00:1F:AC: the
+part name in the top three bytes and 00:1F:AC below, the same shape as
+the BCM4345C5 and BCM43341B defaults already listed. btbcm_check_bdaddr()
+does not know it, so HCI_QUIRK_INVALID_BDADDR is never set, hci_bcm
+never turns it into HCI_QUIRK_USE_BDADDR_PROPERTY, and local-bd-address
+is ignored: every unit using these images without an individually
+provisioned address comes up on the same one.
+
+The address comes from the patch file, not from the unit. Its first
+record is a Write RAM (0xfc4c) of a BRCMcfgS block that carries the
+bytes ac 1f 00 a3 56 43, and the same record opens both images for this
+part that I have: the one the Switch's own firmware loads (it reports
+itself as CYW4356A3_001.004.009.0062.0064) and the one in switchroot's
+L4T kernel tree (named "BCM4356A3 UART 37.4 MHz wlbga_bu"). Before the
+patch the controller reports AA:AA:AA:AA:AA:AA, BDADDR_BCM43430A1,
+which is already handled.
+
+On a Switch, btmon shows Read BD ADDR returning 43:56:A3:00:1F:AC after
+the download; with this change it is followed by Broadcom Write BD ADDR
+with the local-bd-address value, and Read BD ADDR then returns that.
+Patching the image's config block to 02:22:33:44:55:66 instead leaves
+that address alone and ignores the property, as it should.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit d6319aa12f4a1ea869cd383cce49a5c2ba92b6f9)
+---
+ drivers/bluetooth/btbcm.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+index 065536d4ec..9d57593588 100644
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -30,6 +30,7 @@
+ #define BDADDR_BCM4330B1 (&(bdaddr_t) {{0x00, 0x00, 0x00, 0xb1, 0x30, 0x43}})
+ #define BDADDR_BCM4334B0 (&(bdaddr_t) {{0x00, 0x00, 0x00, 0xb0, 0x34, 0x43}})
+ #define BDADDR_BCM4345C5 (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0xc5, 0x45, 0x43}})
++#define BDADDR_BCM4356A3 (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0xa3, 0x56, 0x43}})
+ #define BDADDR_BCM43341B (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0x1b, 0x34, 0x43}})
+ #define BDADDR_BCM4384B0 (&(bdaddr_t) {{0x93, 0x76, 0x00, 0xb0, 0x84, 0x43}})
+ 
+@@ -131,6 +132,7 @@ int btbcm_check_bdaddr(struct hci_dev *hdev)
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4345C5) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43430A0) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43430A1) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM4356A3) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43341B) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4384B0)) {
+ 		/* Try falling back to BDADDR EFI variable */
+-- 
+2.56.1
+

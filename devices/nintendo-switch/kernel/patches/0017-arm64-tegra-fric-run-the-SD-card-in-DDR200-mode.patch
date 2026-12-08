@@ -1,0 +1,27 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] arm64: tegra: fric: run the SD card in DDR200 mode
+
+The root filesystem is on the SD card. sdhci-tegra in Linux-NX supports
+the vendor DDR200 bus mode (about twice SDR104) behind nvidia,sd-ddr200;
+enable it on SDMMC1. Cards without DDR200 keep running in SDR104.
+---
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+index b9f5bdd..a0ea342 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
++++ b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+@@ -1471,3 +1471,15 @@
+ 		};
+ 	};
+ };
++
++/ {
++	/*
++	 * Run the SD card in the vendor DDR200 bus mode where the card offers
++	 * it (Samsung EVO/PRO, SanDisk Extreme and others): the OS lives on the
++	 * card. The core falls back to SDR104 when the card refuses DDR200 or
++	 * its tuning fails.
++	 */
++	mmc@700b0000 {
++		nvidia,sd-ddr200;
++	};
++};
