@@ -13,19 +13,6 @@
 	qcom,board-id = <0x1001f 0x00>;
 	qcom,msm-id = <0x25b 0x20000>;
 
-	backlight: backlight {
-		compatible = "pwm-backlight";
-		pwms = <&pmk8550_pwm 0 860000>;
-		brightness-levels = <1023 0>;
-		num-interpolated-steps = <1023>;
-		default-brightness-level = <600>;
-		power-supply = <&vph_pwr>;
-		enable-gpios = <&pmk8550_gpios 5 GPIO_ACTIVE_HIGH>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&pwm_backlight_default>;
-		status = "okay";
-	};
-
 	vdd_disp_1v8: vdd-disp-1v8-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vdd_disp_1v8";
@@ -175,8 +162,6 @@
 		avdd-supply = <&vdd_disp_2v8>;
 
 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
-
-		backlight = <&backlight>;
 
 		rotation = <270>;
 
@@ -370,10 +355,6 @@
 		touchscreen-size-y = <1920>;
 		touchscreen-inverted-y;
         };
-};
-
-&pmk8550_pwm {
-	status = "okay";
 };
 
 &remoteproc_adsp {
