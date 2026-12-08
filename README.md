@@ -1,3 +1,8 @@
+> **Nintendo Switch port.** This fork adds the Nintendo Switch (V1, V2,
+> Lite and OLED; tested on the OLED only) to Armada. Start at
+> [devices/nintendo-switch/README.md](devices/nintendo-switch/README.md).
+> It is unofficial and not supported by the Armada project.
+
 <p align="center">
   <a href="https://armadaos.dev/">
     <picture>
