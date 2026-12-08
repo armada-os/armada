@@ -3,6 +3,7 @@ import {
   type CompatTool,
 } from "./protonPolicy";
 import { readCompatTools } from "./compatTools";
+import { isRemovedComponent } from "./removedComponents";
 import { getCompatManagerTools } from "./compatManager";
 import { runGameSettingsMutation } from "./gameSettingsQueue";
 import type { GameTweak } from "../types";
@@ -109,7 +110,9 @@ function followsDefault(appid: string): boolean {
 }
 
 function compatState(appid: string, details: any): CompatState | null {
-  const state = typeof details?.strCompatToolName === "string" ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
+  let state = typeof details?.strCompatToolName === "string" ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
+  // A pin to a tool Armada Store removed this session reads as Steam reports it after a restart.
+  if (state && isRemovedComponent("proton", state.tool)) state = { tool: "", priority: 0 };
   const written = compatWrites.get(appid);
   if (!written) return state;
   const matches = (first: CompatState, second: CompatState) =>
@@ -269,13 +272,23 @@ export function markCompatHandled(appid: string): boolean {
   return handledAppids.size !== size;
 }
 
+function withoutRemovedTools(tools: CompatTool[]): CompatTool[] {
+  return tools.filter((tool) => !isRemovedComponent("proton", tool.id));
+}
+
+export function invalidateProtonTools(): void {
+  protonToolsCache = withoutRemovedTools(protonToolsCache);
+  protonToolsCachedAt = 0;
+  compatPinsCache = null;
+}
+
 export async function getProtonTools(refresh = false): Promise<CompatTool[]> {
   if (!refresh && protonToolsCache.length && Date.now() - protonToolsCachedAt < 5000) return protonToolsCache;
   if (protonToolsRequest) return protonToolsRequest;
   protonToolsRequest = (async () => {
     try {
       // Steam exposes Proton globally; per-app Linux runtimes only appear in available tools.
-      const tools = await readCompatTools(window.SteamClient, getCompatManagerTools);
+      const tools = withoutRemovedTools(await readCompatTools(window.SteamClient, getCompatManagerTools));
       if (tools.length) {
         protonToolsCache = tools;
         protonToolsCachedAt = Date.now();
@@ -293,7 +306,7 @@ export async function getProtonTools(refresh = false): Promise<CompatTool[]> {
 // A game's supported tools per Steam's OS filtering (Proton, plus SLR for a Linux depot); for the per-game picker.
 export async function getAppCompatTools(appid: string): Promise<CompatTool[]> {
   try {
-    return await readCompatTools(window.SteamClient, getCompatManagerTools, Number(appid));
+    return withoutRemovedTools(await readCompatTools(window.SteamClient, getCompatManagerTools, Number(appid)));
   } catch (error) {
     return [];
   }
@@ -390,6 +403,7 @@ async function resolveOverviewType(appid: string): Promise<number | null> {
 
 async function resolveCompatRoute(currentTool: string): Promise<CompatRoute | null> {
   if (!currentTool) return "linux";
+  if (isRemovedComponent("proton", currentTool)) return "windows";
   const protonTools = await getProtonTools();
   if (!protonTools.length) return null;
   return protonTools.some((tool) => tool.id === currentTool) ? "windows" : "linux";

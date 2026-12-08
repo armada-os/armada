@@ -19,8 +19,10 @@ export function createSteamFixture(tools = [experimental, stable]) {
   const staleCache = new Map<number, any>();
   // The route Steam reports once a pin is cleared; a Windows game gets a Proton.
   const clearedTools = new Map<number, string>();
+  const removed = { proton: new Set<string>() };
   const exports = loadModule("lib/steamCompat.ts", (id: string) => {
     if (id === "./protonPolicy") return protonPolicy;
+    if (id === "./removedComponents") return { isRemovedComponent: (kind: "proton", id: string) => removed[kind]?.has(id) };
     if (id === "./compatTools") return compatTools;
     if (id === "./gameSettingsQueue") return settingsQueue;
     if (id === "./compatManager") return {
@@ -59,7 +61,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
     return { appid: String(appid) };
   }
   return { api: exports as typeof import("../../src/lib/steamCompat.ts"), game, writes, launchWrites, launchOptionsWrites, details,
-    failedWrites, staleCache, clearedTools,
+    failedWrites, staleCache, clearedTools, removed,
     notifySnapshot: (appid: number, value: any) => { for (const callback of listeners.get(appid) || []) callback(value); },
     lagWrites: () => { staleWrites = true; },
     publish: (appid: number, tool: string, priority: number) => {

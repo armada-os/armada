@@ -398,3 +398,24 @@ test("startup leaves pins to a missing tool alone while Armada does not apply it
   assert.deepEqual(app.writes, []);
   app.api.setCompatPinsLoader(null);
 });
+
+test("a tool Armada Store removed this session leaves the tool lists and moves its games", async () => {
+  const cachy = "proton-cachyos";
+  const app = setup([experimental, stable, cachy]);
+  app.game(1, stable, 250);
+  app.game(2, cachy, 250);
+  app.game(3, "steamlinuxruntime", 85);
+  app.api.setCompatPinsLoader(async () => ({ "1": stable, "2": cachy }));
+  app.api.configureCompatPolicy(stable, true, ["1", "2", "3"], [stable]);
+  app.api.initializeHandledGames(["1", "2", "3"]);
+  app.removed.proton.add(stable);
+  app.removed.proton.add(cachy);
+  app.api.invalidateProtonTools();
+  assert.deepEqual((await app.api.getProtonTools()).map((tool) => tool.id), [experimental]);
+  assert.equal(JSON.stringify(await app.api.resolveCompatState("1")), JSON.stringify({ tool: "", priority: 0 }));
+  await app.api.migrateWindowsCompatTool(["1", "2", "3"], stable, experimental);
+  assert.deepEqual(app.writes, [[1, experimental]]);
+  assert.equal(await app.api.repairDanglingPins(), true);
+  assert.deepEqual(app.writes, [[1, experimental], [2, ""], [2, experimental]]);
+  app.api.setCompatPinsLoader(null);
+});
