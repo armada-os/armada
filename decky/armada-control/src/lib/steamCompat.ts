@@ -97,6 +97,11 @@ async function danglingPinTool(appid: string, state: CompatState): Promise<strin
   return tool;
 }
 
+// Steam cannot leave a Windows game without a tool, so an unpinned handled game lost Armada's pin.
+function repairsLostPins(): boolean {
+  return autoApplyCompat && handledHistoryLoaded !== false && windowsCompatTool !== FOLLOW_STEAM_COMPAT;
+}
+
 function followsDefault(appid: string): boolean {
   const profile = gameCompatProfiles.get(appid);
   return !!profile && profile.enabled !== false
@@ -544,13 +549,13 @@ export async function resetLaunchOptionsForGame(appid: string, attempts = 3): Pr
   return false;
 }
 
-// A profile that uses the default keeps it: a pin Steam lost is put back even on a handled game.
+// A pin Steam lost is put back even on a handled game, always for a profile that uses the default.
 async function applyWindowsCompatDefault(appid: string): Promise<boolean> {
   const type = await resolveOverviewType(appid);
   if (type === null) return false;
   if (!isManagedType(type)) return true;
   const inherits = followsDefault(appid);
-  if (handledAppids.has(appid) && !inherits) return true;
+  if (handledAppids.has(appid) && !inherits && !repairsLostPins()) return true;
   const state = await resolveCompatState(appid);
   if (!state) return false;
   if (windowsCompatTool === FOLLOW_STEAM_COMPAT || state.priority >= 250
@@ -592,7 +597,7 @@ async function applyGamePolicy(appid: string, nonSteam = false): Promise<boolean
   const type = await resolveOverviewType(appid);
   if (type === null || !(await resolveDetails(appid))) return false;
   // Settling takes up to 500 ms per game, so it happens before the queue rather than serializing the sweep.
-  const settled = nonSteam || !isManagedType(type) || handledAppids.has(appid) && !followsDefault(appid)
+  const settled = nonSteam || !isManagedType(type) || handledAppids.has(appid) && !followsDefault(appid) && !repairsLostPins()
     || explicitCompatAppids.has(appid) || !!(await resolveSettledCompatDetails(appid));
   return runGameSettingsMutation(async () => {
     const wrapped = await applyLaunchWrapperToGame(appid, nonSteam);

@@ -320,3 +320,21 @@ test("profiles get back the pin Steam lost even when the game was already handle
   await app.api.sweepInstalledGames([app.game(13, experimental, 85), app.game(14, stable, 85), app.game(15, stable, 85), app.game(16, stable, 250)]);
   assert.deepEqual(app.writes.sort(), [[13, stable], [14, experimental]]);
 });
+
+test("startup restores a handled game's lost pin only while Armada applies its default", async () => {
+  for (const [tool, autoApply, expected] of [
+    [stable, true, [[11, stable], [14, stable]]],
+    [stable, false, []],
+    ["__steam_default__", true, []],
+  ] as const) {
+    const app = setup();
+    app.api.setCompatPinsLoader(async () => ({ "14": "removed-proton" }));
+    app.api.configureCompatPolicy(tool, autoApply, ["11", "12", "13", "14"], [stable]);
+    app.api.initializeHandledGames(["11", "12", "13", "14"]);
+    await app.api.sweepInstalledGames([
+      app.game(11, experimental, 85), app.game(12, "steamlinuxruntime", 85), app.game(13, experimental, 250), app.game(14, "", 0),
+    ]);
+    assert.deepEqual(app.writes.sort(), expected);
+    app.api.setCompatPinsLoader(null);
+  }
+});
