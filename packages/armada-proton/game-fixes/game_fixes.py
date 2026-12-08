@@ -15,6 +15,7 @@ import os
 import re
 
 import eac
+import prereqs
 
 # What a fix may change. Exact names; nothing that loads code or names a path.
 ENV = frozenset((
@@ -161,7 +162,7 @@ def validate(fix):
     change = fix.get("change")
     if not isinstance(change, dict) or not change:
         raise Invalid("change is missing")
-    unknown = set(change) - {"env", "dll", "args", "fex", "skip_launcher"}
+    unknown = set(change) - {"env", "dll", "args", "fex", "skip_launcher", "install"}
     if unknown:
         raise Invalid("unknown change " + ", ".join(sorted(unknown)))
     for key in ("env", "dll", "fex"):
@@ -191,6 +192,13 @@ def validate(fix):
         # FEX settings are applied later than the rest and can still fail then; on
         # their own, a fix never applies only in part.
         raise Invalid("fex settings go in a fix of their own")
+    if "install" in change:
+        names = change["install"]
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and n in prereqs.PREREQS for n in names):
+            raise Invalid("install must list prerequisites from " + ", ".join(sorted(prereqs.PREREQS)))
+        if len(change) > 1:
+            # Installed later than the rest and can still fail then, like FEX settings.
+            raise Invalid("install goes in a fix of its own")
     if "skip_launcher" in change:
         if not isinstance(change["skip_launcher"], str) or change["skip_launcher"] not in LAUNCHERS:
             raise Invalid("skip_launcher must be one of " + ", ".join(sorted(LAUNCHERS)))
@@ -510,6 +518,7 @@ def summary(fix):
     parts += ["FEX %s=%s" % kv for kv in change.get("fex", {}).items()]
     if "skip_launcher" in change:
         parts.append("skip the %s launcher" % change["skip_launcher"])
+    parts += ["install " + name for name in change.get("install", [])]
     return ", ".join(parts)
 
 
@@ -527,6 +536,11 @@ def merge_fex(config, entries):
         config["AppOverrides"] = {program: {k: v for k, v in settings.items() if k not in names}
                                   for program, settings in config["AppOverrides"].items()}
     return config
+
+
+def installs(entries):
+    names = [n for fix, status, _ in entries if status == "applied" for n in fix["change"].get("install", [])]
+    return list(dict.fromkeys(names))
 
 
 def fex_env(entries):

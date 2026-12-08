@@ -40,7 +40,8 @@ installers and launchers Steam runs under the same app ID.
 Changes: `env` (allowed names are in `game_fixes.py`; null removes),
 `dll` (lower case names; `n`, `b`, `n,b`, `b,n`, `d`, or empty), `args` (added
 unless one of `unless` was given), `fex` (FEX settings by their config name),
-`skip_launcher` (a launcher kind from `LAUNCHERS` in `game_fixes.py`).
+`skip_launcher` (a launcher kind from `LAUNCHERS` in `game_fixes.py`),
+`install` (prerequisites from `PREREQS` in `prereqs.py`).
 FEX settings are applied after everything else, so they go in a fix of their own.
 
 `skip_launcher` starts the program a launcher would start, instead of the launcher.
@@ -60,6 +61,11 @@ broken command line. `PROTON_GAME_FIXES=0` turns fixes off, for one game in its
 launch options or for all. Two fixes that set the same thing differently are both
 left out: the same variable, DLL (`dxgi` and `dxgi.dll` are one), FEX setting or
 option.
+
+`install` installs prerequisites listed in `prereqs.py`, such as the WebView2
+runtime, into the prefix before the game starts. Each launch installs any that
+are missing, and the game starts even if one fails. Downloads are cached in
+`~/.cache/armada-proton/prereqs/`. A fix with `install` can't have other changes.
 
 Steam's log, and the `PROTON_LOG` file when one is written, show
 `Game fix <id>: applied` or why not; for a variable, DLL or `FEX_*` setting the
