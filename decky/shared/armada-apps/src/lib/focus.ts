@@ -19,15 +19,20 @@ export function returnFocusAfterMenu(appId: string) {
   menuReturn = appFocusId(appId);
 }
 
+// Steam picks its own control while handing focus back, and moving focus
+// inside that handoff leaves two controls highlighted, so wait a frame.
 export function restoreMenuFocus(root: HTMLElement | null) {
   if (!menuReturn || !root) return;
-  const saved = root.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(menuReturn)}"]`);
+  const target = menuReturn;
   menuReturn = null;
-  const control = saved?.querySelector<HTMLElement>(FOCUSABLE);
-  if (control && control !== root.ownerDocument.activeElement) {
+  const view = root.ownerDocument.defaultView;
+  view?.requestAnimationFrame(() => view.setTimeout(() => {
+    const saved = root.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(target)}"]`);
+    const control = saved?.querySelector<HTMLElement>(FOCUSABLE);
+    if (!control || control === root.ownerDocument.activeElement) return;
     control.focus({ preventScroll: true });
     control.scrollIntoView({ block: "nearest" });
-  }
+  }));
 }
 
 function scrollParent(element: HTMLElement): HTMLElement | null {
