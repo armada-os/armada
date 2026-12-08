@@ -84,3 +84,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0027-ir3-dp4acc-const-src.patch`
   source: armada
   affects: A740 (a7xx gen2; tested on A740 only)
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)
