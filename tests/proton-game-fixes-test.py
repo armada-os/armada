@@ -14,6 +14,7 @@ HOME = ROOT / "packages/armada-proton/game-fixes"
 FIXES = HOME / "fixes"
 sys.path.insert(0, str(HOME))
 import game_fixes as gf  # noqa: E402
+import prereqs  # noqa: E402
 
 
 def fix(**over):
@@ -68,6 +69,10 @@ class Validate(unittest.TestCase):
             {"change": {"dll": {"dxgi": []}}},
             {"change": {"dll": {"dxgi": None}}},
             {"change": {"env": {"TU_DEBUG": "x"}, "fex": {"Multiblock": "0"}}},
+            {"change": {"install": ["vcrun2019"]}},
+            {"change": {"install": []}},
+            {"change": {"install": "webview2"}},
+            {"change": {"install": ["webview2"], "env": {"TU_DEBUG": "x"}}},
         ]
         for over in bad:
             with self.subTest(over=over), self.assertRaises(gf.Invalid):
@@ -394,6 +399,251 @@ class SkipLauncher(unittest.TestCase):
         self.assertEqual([s for _, s, _ in entries], ["conflict", "conflict"])
 
 
+class Install(unittest.TestCase):
+    def test_validate_and_plan(self):
+        f = fix(change={"install": ["webview2", "webview2"]})
+        launch = FakeLaunch(facts={"game.steam_appid": "100"})
+        plan = gf.plan([f], launch, [])
+        self.assertEqual(gf.installs(plan), ["webview2"])
+        self.assertEqual(gf.summary(f), "install webview2, install webview2")
+        self.assertEqual(gf.apply(plan, {"A": "1"}, []), ({"A": "1"}, []))
+
+    def test_catalog(self):
+        for name, entry in prereqs.PREREQS.items():
+            with self.subTest(name):
+                self.assertTrue(entry["url"].startswith("https://"))
+                self.assertRegex(entry["sha256"], r"\A[0-9a-f]{64}\Z")
+                self.assertIsInstance(entry["size"], int)
+                self.assertGreater(entry["space"], entry["size"])
+                self.assertIn(entry["kind"], ("installer", "file"))
+                if entry["kind"] == "installer":
+                    self.assertTrue(all(isinstance(a, str) for a in entry["args"]))
+                    self.assertFalse(entry["present"].startswith("/") or ".." in entry["present"].split("/"))
+                    continue
+                for dest, spec in entry["files"].items():
+                    self.assertEqual(prereqs._target("/c", dest), "/c/pfx/drive_c/" + dest)
+                    self.assertRegex(spec["sha256"], r"\A[0-9a-f]{64}\Z")
+                    self.assertIsInstance(spec["size"], int)
+                    self.assertIsInstance(spec["member"], str)
+
+
+class Response:
+    def __init__(self, data, status=200, length=True):
+        self.data, self.status = data, status
+        self.headers = {"Content-Length": str(len(data))} if length else {}
+
+    def read(self, n):
+        block, self.data = self.data[:n], self.data[n:]
+        return block
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class Prereqs(unittest.TestCase):
+    PAYLOAD = b"installer" * 1000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.env = {"XDG_CACHE_HOME": str(self.root / "cache")}
+        import hashlib
+        entry = {"kind": "installer", "title": "Test", "url": "https://example.invalid/x.exe",
+                 "size": len(self.PAYLOAD), "sha256": hashlib.sha256(self.PAYLOAD).hexdigest(), "args": ["/s"],
+                 "present": "App/*/app.exe", "space": 1}
+        self.saved = dict(prereqs.PREREQS)
+        prereqs.PREREQS.clear()
+        prereqs.PREREQS["test"] = entry
+        self.entry = entry
+        self.compat = self.root / "compat [1]"
+        (self.compat / "pfx/drive_c").mkdir(parents=True)
+
+    def tearDown(self):
+        prereqs.PREREQS.clear()
+        prereqs.PREREQS.update(self.saved)
+        self.tmp.cleanup()
+
+    def part(self):
+        return pathlib.Path(prereqs.cache_dir(self.env)) / (self.entry["sha256"] + ".exe.part")
+
+    def installs_app(self):
+        app = self.compat / "pfx/drive_c/App/1.0/app.exe"
+        app.parent.mkdir(parents=True, exist_ok=True)
+        app.write_bytes(b"app")
+
+    def run_recorder(self, rc=0, install=True, raise_on=None):
+        runs = []
+
+        def run(argv, timeout=None, **kw):
+            runs.append(argv)
+            if raise_on and raise_on(argv):
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if argv[0] == "wine":
+                if install:
+                    self.installs_app()
+                return type("R", (), {"returncode": rc})()
+            return type("R", (), {"returncode": 0})()
+        return runs, run
+
+    def go(self, run):
+        return prereqs.install(["test", "test"], str(self.compat), self.env, "wine", "wineserver",
+                               fetch=lambda n, e: "/x.exe", run=run)
+
+    def test_fetch_keeps_a_cut_off_download(self):
+        with self.assertRaises(prereqs.Failed):
+            prereqs.fetch("test", self.env, opener=lambda r, timeout: Response(self.PAYLOAD[:2000], length=False))
+        self.assertEqual(self.part().stat().st_size, 2000)
+
+    def test_fetch_finishes_a_complete_part_without_asking(self):
+        self.part().parent.mkdir(parents=True)
+        self.part().write_bytes(self.PAYLOAD)
+        path = prereqs.fetch("test", self.env, opener=lambda r, timeout: self.fail("downloaded again"))
+        self.assertEqual(pathlib.Path(path).read_bytes(), self.PAYLOAD)
+
+    def test_fetch_downloads_once_and_resumes(self):
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request.headers.get("Range"))
+            start = int(request.headers["Range"][6:-1]) if request.headers.get("Range") else 0
+            return Response(self.PAYLOAD[start:], 206 if start else 200)
+        folder = pathlib.Path(prereqs.cache_dir(self.env))
+        folder.mkdir(parents=True)
+        (folder / (self.entry["sha256"] + ".exe.part")).write_bytes(self.PAYLOAD[:100])
+        path = prereqs.fetch("test", self.env, opener=opener)
+        self.assertEqual(pathlib.Path(path).read_bytes(), self.PAYLOAD)
+        self.assertEqual(prereqs.fetch("test", self.env, opener=opener), path)
+        self.assertEqual(calls, ["bytes=100-"])
+
+    def test_fetch_rejects_wrong_data(self):
+        bad = b"x" * len(self.PAYLOAD)
+        with self.assertRaises(prereqs.Failed):
+            prereqs.fetch("test", self.env, opener=lambda r, timeout: Response(bad))
+        folder = pathlib.Path(prereqs.cache_dir(self.env))
+        self.assertEqual([p.name for p in folder.iterdir() if p.name != ".lock"], [])
+        with self.assertRaises(prereqs.Failed):
+            prereqs.fetch("test", self.env, opener=lambda r, timeout: Response(self.PAYLOAD + b"x"))
+        with self.assertRaises(prereqs.Failed):
+            prereqs.fetch("test", self.env, opener=lambda r, timeout: (_ for _ in ()).throw(OSError("offline")))
+
+    def test_fetch_deadline_keeps_the_part(self):
+        ticks = iter([0, 0, 0, prereqs.DOWNLOAD_DEADLINE + 1] + [10 ** 6] * 100)
+        prereqs.CHUNK, chunk = 1000, prereqs.CHUNK
+        try:
+            with self.assertRaises(prereqs.Failed):
+                prereqs.fetch("test", self.env, opener=lambda r, timeout: Response(self.PAYLOAD),
+                              clock=lambda: next(ticks))
+        finally:
+            prereqs.CHUNK = chunk
+        self.assertGreater(self.part().stat().st_size, 0)
+
+    def test_install_once_then_finds_it(self):
+        runs, run = self.run_recorder()
+        self.assertEqual(self.go(run), [("test", "installed")])
+        self.assertEqual(runs, [["wine", "/x.exe", "/s"], ["wineserver", "-w"]])
+        self.assertEqual(self.go(run), [("test", "already installed")])
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(sorted(p.name for p in self.compat.iterdir()), ["armada-prereqs.lock", "pfx"])
+
+    def test_install_counts_a_runtime_from_elsewhere(self):
+        self.installs_app()
+        runs, run = self.run_recorder()
+        self.assertEqual(self.go(run), [("test", "already installed")])
+        self.assertEqual(runs, [])
+
+    def test_install_failures_try_again_next_launch(self):
+        runs, run = self.run_recorder(rc=3, install=False)
+        self.assertEqual(self.go(run), [("test", "not installed: the installer failed with 3")])
+        self.assertEqual(self.go(run), [("test", "not installed: the installer failed with 3")])
+        self.assertEqual(len(runs), 4)
+        runs, run = self.run_recorder(install=False)
+        self.assertEqual(self.go(run), [("test", "not installed: the installer finished, but the prerequisite "
+                                                 "is not there")])
+
+    def test_install_timeout_still_settles(self):
+        runs, run = self.run_recorder(raise_on=lambda argv: argv[:2] == ["wine", "/x.exe"])
+        self.assertEqual(self.go(run), [("test", "not installed: the installer took too long")])
+        self.assertEqual([a[0] if a[0] == "wine" else a[1] for a in runs], ["wine", "-w"])
+
+    def test_install_settles_the_prefix(self):
+        runs, run = self.run_recorder(raise_on=lambda argv: argv == ["wineserver", "-w"])
+        self.assertEqual(self.go(run), [("test", "installed")])
+        self.assertEqual(runs, [["wine", "/x.exe", "/s"], ["wineserver", "-w"], ["wineserver", "-k"]])
+
+
+class FilePrereqs(unittest.TestCase):
+    DLL = b"MZ dll" * 500
+
+    def setUp(self):
+        import hashlib
+        import zipfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.zip = self.root / "pkg.zip"
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("bin/x.dll", self.DLL)
+        self.saved = dict(prereqs.PREREQS)
+        prereqs.PREREQS.clear()
+        prereqs.PREREQS["f"] = {"kind": "file", "title": "F", "url": "https://example.invalid/f.zip",
+                                "size": 1, "sha256": "1" * 64, "space": 1,
+                                "files": {"windows/system32/x.dll": {"member": "bin/x.dll", "size": len(self.DLL),
+                                                                     "sha256": hashlib.sha256(self.DLL).hexdigest()}}}
+        self.compat = self.root / "compat"
+        (self.compat / "pfx").mkdir(parents=True)
+        self.dll = self.compat / "pfx/drive_c/windows/system32/x.dll"
+        self.fetches = 0
+
+    def tearDown(self):
+        prereqs.PREREQS.clear()
+        prereqs.PREREQS.update(self.saved)
+        self.tmp.cleanup()
+
+    def go(self):
+        def fetch(name, env):
+            self.fetches += 1
+            return str(self.zip)
+        return prereqs.install(["f"], str(self.compat), {}, "wine", "wineserver", fetch=fetch,
+                               run=lambda *a, **k: self.fail("ran Wine"))
+
+    def test_places_then_finds_and_restores(self):
+        self.assertEqual(self.go(), [("f", "installed")])
+        self.assertEqual(self.dll.read_bytes(), self.DLL)
+        self.assertEqual(self.go(), [("f", "already installed")])
+        self.assertEqual(self.fetches, 1)
+        self.dll.unlink()
+        self.assertEqual(self.go(), [("f", "installed")])
+        self.assertEqual(self.dll.read_bytes(), self.DLL)
+
+    def test_replaces_a_different_file(self):
+        self.dll.parent.mkdir(parents=True)
+        self.dll.write_bytes(b"older")
+        self.assertEqual(self.go(), [("f", "installed")])
+        self.assertEqual(self.dll.read_bytes(), self.DLL)
+
+    def test_a_bad_member_fails_and_leaves_nothing(self):
+        prereqs.PREREQS["f"]["files"]["windows/system32/x.dll"]["sha256"] = "0" * 64
+        result = self.go()
+        self.assertTrue(result[0][1].startswith("not installed: windows/system32/x.dll does not match"))
+        self.assertEqual(list(self.dll.parent.iterdir()), [])
+
+    def test_wine_gameinput_check(self):
+        dll = self.root / "gameinput.dll"
+        dll.write_bytes(b"MZ GameInputCreate\0")
+        self.assertIsNone(prereqs.hides_gameinput(dll))
+        dll.write_bytes(b"MZ GameInputInitialize\0")
+        self.assertEqual(prereqs.hides_gameinput(dll), "it has GameInputInitialize")
+        dll.write_bytes(b"MZ \xbd\x04\xef\xfe")
+        self.assertEqual(prereqs.hides_gameinput(dll), "it has a version resource")
+
+    def test_bad_destinations(self):
+        for dest in ("../x", "a//b", "/abs", "a/./b"):
+            with self.assertRaises(ValueError):
+                prereqs._target("/c", dest)
+
+
 class Shipped(unittest.TestCase):
     def test_files_are_formatted_alike(self):
         # Two-space indent, one item per line, a final newline: json.dumps(indent=2).
@@ -426,6 +676,14 @@ class Shipped(unittest.TestCase):
             ac6 = FakeLaunch(facts={"game.steam_appid": "1888160", "program.name": "start_protected_game.exe"})
             self.assertEqual([f["id"] for f in fixes if gf._matches(f, ac6) and "skip_launcher" in f["change"]],
                              ["eac-launcher"])
+            frosty = FakeLaunch(facts={"game.steam_appid": "3256890", "program.name": "flexiblefrosty.exe"},
+                                files=["x64/flexiblefrosty.exe", "x64/wv2extmanager.dll",
+                                       "x64/scirra-gameinput-x64.ext.dll"])
+            self.assertEqual(statuses(fixes, frosty), {"construct-webview2": "applied",
+                                                       "construct-gameinput": "applied"})
+            keyboard_only = FakeLaunch(facts={"game.steam_appid": "4798220", "program.name": "flexiblefrosty.exe"},
+                                       files=["x64/flexiblefrosty.exe", "x64/wv2extmanager.dll"])
+            self.assertEqual(statuses(fixes, keyboard_only), {"construct-webview2": "applied"})
 
 
 if __name__ == "__main__":
