@@ -67,3 +67,6 @@ copies, so each tracks its own Mesa.
 - `patches/0026-freedreno-a7xx-gen1-no-scalar-predicates.patch`
   source: armada
   affects: A722
+- `patches/0027-tu-align-2mb-bos-and-keep-sparse-binds-4k.patch`
+  source: armada
+  affects: all GPUs (Turnip; aligns >= 2 MiB non-sparse BOs to 2 MiB for drm/msm SMMU L2 blocks and keeps sparse binds on 4K pages)
