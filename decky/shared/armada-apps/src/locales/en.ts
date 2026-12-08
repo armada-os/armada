@@ -37,6 +37,7 @@ export const en = {
   "notifications.removedFromSteam": "Removed from Steam",
   "notifications.noOtherReleases": "No other releases available",
   "notifications.couldNotListReleases": "Could not load releases",
+  "notifications.restartSteamToUse": "Installed. Restart Steam to use it",
   "restart.title": "Restart Steam",
   "restart.description": "Steam needs to restart before the installed Proton variant can be used. Restart Steam now?",
   "restart.now": "Restart Now",

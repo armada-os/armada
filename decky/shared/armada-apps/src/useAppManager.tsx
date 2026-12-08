@@ -69,6 +69,53 @@ const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
 let restartPromptOpen = false;
+let panelOpen = false;
+const observedJobs = new Map<string, Job>();
+
+function notify(title: string, body?: string) {
+  try {
+    toaster.toast({ title, body });
+  } catch (error) {
+  }
+}
+
+function observeJobs(catalog: Catalog, status: Status) {
+  let finished = false;
+  for (const job of status.jobs) {
+    const previous = observedJobs.get(job.appId);
+    observedJobs.set(job.appId, job);
+    if (!isActive(previous) || isActive(job)) continue;
+    const app = catalog.apps.find((entry) => entry.id === job.appId);
+    if (!app) continue;
+    if (job.phase === "error") {
+      notify(app.name, job.error || t("common.failed"));
+    } else if (job.phase === "done") {
+      finished = true;
+      if (job.action === "uninstall") {
+        notify(app.name, t("common.uninstalled"));
+      } else if (app.installType === "proton") {
+        registeredCompatTools()
+          .then((tools) => tools.has(app.id))
+          .catch(() => false)
+          .then((registered) => {
+            if (registered) notify(app.name, t("common.installed"));
+            else if (panelOpen) promptSteamRestart();
+            else notify(app.name, t("notifications.restartSteamToUse"));
+          });
+      } else {
+        notify(app.name, t("common.installed"));
+      }
+    }
+  }
+  for (const id of observedJobs.keys()) {
+    if (!status.jobs.some((job) => job.appId === id)) observedJobs.delete(id);
+  }
+  return finished;
+}
+
+function observeBackgroundJobs(catalog: Catalog, status: Status) {
+  if (!panelOpen) observeJobs(catalog, status);
+}
 
 function promptSteamRestart() {
   if (restartPromptOpen) return;
@@ -115,7 +162,6 @@ export function useAppManager(title: string) {
     keptUpdates.clear();
     setViewState(next);
   }, []);
-  const prevJobs = useRef(new Map<string, Job>());
   const unmounted = useRef(false);
   const statusInFlight = useRef(false);
   // One fetch at a time, across panel reopenings, so an older reply never lands
@@ -153,6 +199,7 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     unmounted.current = false;
+    panelOpen = true;
     refreshCatalog()
       .catch((error) => {
         if (!unmounted.current) setMessage(String(error));
@@ -162,6 +209,7 @@ export function useAppManager(title: string) {
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
+      panelOpen = false;
       window.clearInterval(timer);
     };
   }, [refreshStatus, refreshCatalog]);
@@ -189,48 +237,14 @@ export function useAppManager(title: string) {
     return () => window.clearTimeout(retry);
   }, [catalogRevision, catalogRetry, refreshCatalog]);
 
-  const toast = useCallback((title: string, body?: string) => {
-    try {
-      toaster.toast({ title, body });
-    } catch (error) {
-    }
-  }, []);
+  const toast = useCallback(notify, []);
 
   useEffect(() => {
-    if (!status || !catalog) return;
-    let finished = false;
-    for (const job of status.jobs) {
-      const prev = prevJobs.current.get(job.appId);
-      if (!isActive(prev) || isActive(job)) continue;
-      const app = catalog.apps.find((entry) => entry.id === job.appId);
-      if (!app) continue;
-      if (job.phase === "error") {
-        toast(app.name, job.error || t("common.failed"));
-      } else if (job.phase === "done") {
-        finished = true;
-        if (job.action !== "uninstall") {
-          if (app.installType === "proton") {
-            // Steam registers a tool only at startup, so an update of one it
-            // already lists needs no restart.
-            registeredCompatTools()
-              .then((tools) => tools.has(app.id))
-              .catch(() => false)
-              .then((registered) => {
-                if (registered) toast(app.name, t("common.installed"));
-                else promptSteamRestart();
-              });
-          } else {
-            toast(app.name, t("common.installed"));
-          }
-        } else {
-          toast(app.name, t("common.uninstalled"));
-        }
-      }
-    }
-    prevJobs.current = new Map(status.jobs.map((job) => [job.appId, job]));
-    // A retired app is listed only while something of it is installed.
+    if (!status || !catalog || status === staleStatus.current) return;
+    const finished = observeJobs(catalog, status);
+    if (status.jobs.some(isActive)) watchCompatToolLabels(observeBackgroundJobs);
     if (finished) refreshCatalog().catch(() => {});
-  }, [status, catalog, toast]);
+  }, [status, catalog]);
 
   useEffect(() => {
     if (catalog && status) syncCompatToolLabels(catalog, status);
@@ -267,12 +281,21 @@ export function useAppManager(title: string) {
     return map;
   }, [status]);
 
-  const run = useCallback((work: Promise<unknown>, onDone?: () => void) => {
+  const run = useCallback((work: Promise<unknown>, onDone?: () => void, trackUpdates = false) => {
     work
-      .then(() => {
+      .then((result) => {
+        if (result && typeof result === "object" && "appId" in result && "phase" in result) {
+          const job = result as Job;
+          if (isActive(job)) observedJobs.set(job.appId, job);
+        }
+        if (trackUpdates && Array.isArray(result)) {
+          for (const appId of result) {
+            observedJobs.set(appId, { appId, action: "install", phase: "queued", percent: null, error: "" });
+          }
+        }
         onDone?.();
         refreshStatus();
-        watchCompatToolLabels();
+        watchCompatToolLabels(observeBackgroundJobs);
       })
       .catch((error) => toast(title, String(error)));
   }, [refreshStatus, toast]);
@@ -503,7 +526,7 @@ export function useAppManager(title: string) {
   const listed = status ? listedUpdates(apps, status, jobs, keptUpdates) : [];
   const startable = status ? startableUpdates(listed, status, jobs, !!Router.MainRunningApp) : [];
   const running = runningUpdates(listed, jobs);
-  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)));
+  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)), undefined, true);
   const cancelAll = () => run(backend.cancelUpdates(running.map((app) => app.id)));
   const checkForUpdates = () => {
     keptUpdates.clear();

@@ -39,6 +39,7 @@ export const ptPT = {
   "notifications.removedFromSteam": "Removido da Steam",
   "notifications.noOtherReleases": "Nenhuma outra versão disponível",
   "notifications.couldNotListReleases": "Não foi possível carregar as versões",
+  "notifications.restartSteamToUse": "Instalado. Reinicie a Steam para utilizar",
   "restart.title": "Reiniciar a Steam",
   "restart.description": "A Steam precisa de ser reiniciada para utilizar a variante do Proton instalada. Reiniciar a Steam agora?",
   "restart.now": "Reiniciar agora",

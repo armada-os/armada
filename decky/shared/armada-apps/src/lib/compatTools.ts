@@ -162,19 +162,28 @@ export function syncCompatToolLabels(catalog: Catalog, status: Status): void {
 }
 
 let watching = false;
+let watchRevision = 0;
 
 // A job can finish after the panel is closed, so the labels follow it here.
-export function watchCompatToolLabels(): void {
+export function watchCompatToolLabels(onStatus?: (catalog: Catalog, status: Status) => void): void {
+  watchRevision++;
   if (watching) return;
   watching = true;
   (async () => {
     try {
-      const catalog = await backend.getCatalog();
-      for (let poll = 0; poll < 600; poll++) {
+      let catalog: Catalog | undefined;
+      while (true) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
-        const status = await backend.getStatus();
-        syncCompatToolLabels(catalog, status);
-        if (!status.jobs.some(isActive)) return;
+        try {
+          catalog ||= await backend.getCatalog();
+          const revision = watchRevision;
+          const status = await backend.getStatus();
+          syncCompatToolLabels(catalog, status);
+          onStatus?.(catalog, status);
+          if (!status.jobs.some(isActive) && revision === watchRevision) return;
+        } catch {
+          // A temporary backend failure should not stop an active job's watcher.
+        }
       }
     } catch {
     } finally {

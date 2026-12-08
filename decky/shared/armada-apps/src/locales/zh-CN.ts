@@ -39,6 +39,7 @@ export const zhCN = {
   "notifications.removedFromSteam": "已从 Steam 移除",
   "notifications.noOtherReleases": "没有其他可用版本",
   "notifications.couldNotListReleases": "无法加载版本列表",
+  "notifications.restartSteamToUse": "已安装，重启 Steam 后可用",
   "restart.title": "重启 Steam",
   "restart.description": "需要重启 Steam 才能使用已安装的 Proton 版本。现在重启 Steam 吗？",
   "restart.now": "立即重启",
