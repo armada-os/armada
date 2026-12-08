@@ -163,29 +163,43 @@ export function syncCompatToolLabels(catalog: Catalog, status: Status): void {
 
 let watching = false;
 let watchRevision = 0;
+let unloaded = false;
+const MAX_FAILURES = 20;
+
+// A reloaded plugin's old module keeps running, so its watcher must end.
+export function stopWatchingCompatTools(): void {
+  unloaded = true;
+}
 
 // A job can finish after the panel is closed, so the labels follow it here.
-export function watchCompatToolLabels(onStatus?: (catalog: Catalog, status: Status) => void): void {
+// onStatus returns true when it needs a catalog fetched after fetchedAt.
+export function watchCompatToolLabels(onStatus?: (catalog: Catalog, status: Status, fetchedAt: number) => boolean): void {
   watchRevision++;
-  if (watching) return;
+  if (watching || unloaded) return;
   watching = true;
   (async () => {
     try {
       let catalog: Catalog | undefined;
-      while (true) {
+      let fetchedAt = 0;
+      let failures = 0;
+      while (!unloaded && failures < MAX_FAILURES) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (unloaded) return;
         try {
-          catalog ||= await backend.getCatalog();
           const revision = watchRevision;
           const status = await backend.getStatus();
+          if (!catalog || catalog.revision !== status.catalogRevision) {
+            fetchedAt = Date.now();
+            catalog = await backend.getCatalog();
+          }
+          failures = 0;
           syncCompatToolLabels(catalog, status);
-          onStatus?.(catalog, status);
-          if (!status.jobs.some(isActive) && revision === watchRevision) return;
+          if (onStatus?.(catalog, status, fetchedAt)) catalog = undefined;
+          if (!status.jobs.some(isActive) && revision === watchRevision && catalog) return;
         } catch {
-          // A temporary backend failure should not stop an active job's watcher.
+          failures++;
         }
       }
-    } catch {
     } finally {
       watching = false;
     }

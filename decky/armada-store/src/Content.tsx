@@ -3,7 +3,7 @@ import { Button, ButtonItem, Focusable, PanelSection, PanelSectionRow, TextField
 import { useState } from "react";
 import * as backend from "./armada-apps/backend";
 import { addIcon, searchIcon } from "./armada-apps/icons";
-import type { PageFocus } from "./armada-apps/lib/focus";
+import { forgetMenuFocus, type PageFocus } from "./armada-apps/lib/focus";
 import { addToSteam } from "./armada-apps/lib/shortcuts";
 import { AppRows, BackScope, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
@@ -55,6 +55,7 @@ export function Content() {
     if (!next) {
       if (androidScreen === "home") androidOpener = category || "search";
       if (category) androidFocus = { target: null };
+      forgetMenuFocus();
       androidScreen = category ? "category" : "search";
       if (category) {
         androidText = "";
@@ -117,6 +118,7 @@ export function Content() {
     if (androidScreen === "home") setView(null);
     else {
       androidFocus = { target: androidOpener };
+      forgetMenuFocus();
       androidScreen = "home";
       androidText = "";
       setSearchText("");

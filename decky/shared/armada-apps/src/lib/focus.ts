@@ -19,6 +19,11 @@ export function returnFocusAfterMenu(appId: string) {
   menuReturn = appFocusId(appId);
 }
 
+// A page change makes a remembered row stale.
+export function forgetMenuFocus() {
+  menuReturn = null;
+}
+
 export function captureModalReturnFocus(): () => void {
   const active = document.activeElement as HTMLElement | null;
   const root = active?.closest<HTMLElement>("[data-armada-focus-root]");

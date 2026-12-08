@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
-import { captureModalReturnFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
+import { captureModalReturnFocus, forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -69,8 +69,15 @@ const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
 let restartPromptOpen = false;
+// Set when a Proton install needing a restart ends while the panel is not
+// shown; the panel asks once it is shown again.
+let restartPending = false;
 let panelOpen = false;
 const observedJobs = new Map<string, Job>();
+// When an ended job's app was first missing from the catalog.
+const missingSince = new Map<string, number>();
+// When the fetch that returned each catalog started.
+const catalogFetchedAt = new WeakMap<Catalog, number>();
 
 function notify(title: string, body?: string) {
   try {
@@ -79,14 +86,26 @@ function notify(title: string, body?: string) {
   }
 }
 
-function observeJobs(catalog: Catalog, status: Status) {
+// Returns whether a job ended, and whether a catalog fetched after fetchedAt
+// is needed: an ended job's app is missing, and is reported once one has it.
+function observeJobs(catalog: Catalog, status: Status, fetchedAt: number) {
   let finished = false;
+  let missing = false;
   for (const job of status.jobs) {
     const previous = observedJobs.get(job.appId);
-    observedJobs.set(job.appId, job);
-    if (!isActive(previous) || isActive(job)) continue;
     const app = catalog.apps.find((entry) => entry.id === job.appId);
-    if (!app) continue;
+    if (!app && isActive(previous) && !isActive(job)) {
+      const since = missingSince.get(job.appId) ?? Date.now();
+      missingSince.set(job.appId, since);
+      // A catalog fetched since then still lacking the app means it never joins.
+      if (fetchedAt <= since) {
+        missing = true;
+        continue;
+      }
+    }
+    missingSince.delete(job.appId);
+    observedJobs.set(job.appId, job);
+    if (!isActive(previous) || isActive(job) || !app) continue;
     if (job.phase === "error") {
       notify(app.name, job.error || t("common.failed"));
     } else if (job.phase === "done") {
@@ -100,21 +119,40 @@ function observeJobs(catalog: Catalog, status: Status) {
           .then((registered) => {
             if (registered) notify(app.name, t("common.installed"));
             else if (panelOpen) promptSteamRestart();
-            else notify(app.name, t("notifications.restartSteamToUse"));
+            else {
+              restartPending = true;
+              notify(app.name, t("notifications.restartSteamToUse"));
+            }
           });
       } else {
         notify(app.name, t("common.installed"));
       }
     }
   }
-  for (const id of observedJobs.keys()) {
-    if (!status.jobs.some((job) => job.appId === id)) observedJobs.delete(id);
+  // An active entry may be a job started after this status was fetched.
+  for (const [id, job] of observedJobs) {
+    if (!isActive(job) && !status.jobs.some((entry) => entry.appId === id)) observedJobs.delete(id);
   }
-  return finished;
+  for (const id of missingSince.keys()) {
+    if (!status.jobs.some((entry) => entry.appId === id)) missingSince.delete(id);
+  }
+  return { finished, missing };
 }
 
-function observeBackgroundJobs(catalog: Catalog, status: Status) {
-  if (!panelOpen) observeJobs(catalog, status);
+function observeBackgroundJobs(catalog: Catalog, status: Status, fetchedAt: number) {
+  return !panelOpen && observeJobs(catalog, status, fetchedAt).missing;
+}
+
+function showPendingRestart() {
+  if (!restartPending) return;
+  restartPending = false;
+  promptSteamRestart();
+}
+
+function restartSteam() {
+  const user = window.SteamClient?.User;
+  if (typeof user?.StartRestart === "function") user.StartRestart(false);
+  else notify(t("restart.title"), t("notifications.restartSteamToUse"));
 }
 
 function promptSteamRestart() {
@@ -127,7 +165,7 @@ function promptSteamRestart() {
       strDescription={t("restart.description")}
       strOKButtonText={t("restart.now")}
       strCancelButtonText={t("restart.later")}
-      onOK={() => window.SteamClient?.User?.StartRestart(false)}
+      onOK={restartSteam}
       onCancel={returnFocus}
     />, undefined, { fnOnClose: () => { restartPromptOpen = false; } });
   } catch (error) {
@@ -157,7 +195,10 @@ export function useAppManager(title: string) {
     setCatalogState(next);
   }, []);
   const setView = useCallback((next: string | null) => {
-    if (next !== rememberedView) pageFocus = { target: next === null ? rememberedView : null };
+    if (next !== rememberedView) {
+      pageFocus = { target: next === null ? rememberedView : null };
+      forgetMenuFocus();
+    }
     rememberedView = next;
     keptUpdates.clear();
     setViewState(next);
@@ -170,9 +211,12 @@ export function useAppManager(title: string) {
     if (!catalogInFlight || fresh) {
       const run: Promise<void> = (catalogInFlight || Promise.resolve())
         .catch(() => {})
-        .then(() => backend.getCatalog())
-        .then((next) => {
-          cachedCatalog = next;
+        .then(() => {
+          const started = Date.now();
+          return backend.getCatalog().then((next) => {
+            cachedCatalog = next;
+            catalogFetchedAt.set(next, started);
+          });
         })
         .finally(() => {
           if (catalogInFlight === run) catalogInFlight = null;
@@ -200,6 +244,7 @@ export function useAppManager(title: string) {
   useEffect(() => {
     unmounted.current = false;
     panelOpen = true;
+    showPendingRestart();
     refreshCatalog()
       .catch((error) => {
         if (!unmounted.current) setMessage(String(error));
@@ -241,9 +286,10 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     if (!status || !catalog || status === staleStatus.current) return;
-    const finished = observeJobs(catalog, status);
+    const { finished, missing } = observeJobs(catalog, status, catalogFetchedAt.get(catalog) ?? 0);
     if (status.jobs.some(isActive)) watchCompatToolLabels(observeBackgroundJobs);
-    if (finished) refreshCatalog().catch(() => {});
+    // Joining a fetch in flight avoids queueing one per status tick.
+    if (finished || missing) refreshCatalog(missing && !catalogInFlight).catch(() => {});
   }, [status, catalog]);
 
   useEffect(() => {

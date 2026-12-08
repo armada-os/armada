@@ -1,12 +1,13 @@
 import { definePlugin } from "@decky/api";
 import { Content } from "./Content";
-import { restoreCompatToolLabels } from "./armada-apps/lib/compatTools";
+import { restoreCompatToolLabels, stopWatchingCompatTools } from "./armada-apps/lib/compatTools";
 
 export default definePlugin(() => {
   restoreCompatToolLabels();
   return {
     name: "Armada Store",
     content: <Content />,
+    onDismount: stopWatchingCompatTools,
     icon: (
       <svg
         xmlns="http://www.w3.org/2000/svg"
