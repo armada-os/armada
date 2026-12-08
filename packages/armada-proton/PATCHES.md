@@ -50,6 +50,8 @@ Patches apply in path order: directories by name, then files by name.
   notes: plugin set from Proton-CachyOS, without adaptivedemux2
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
+- `patches/vkd3d-proton/0002-vkd3d-Enable-fair-scheduling-for-UE5-Nanite-culling.patch`
+  source: armada
 - `patches/wine/0001-kernelbase-Fix-GetNativeSystemInfo-in-an-x86_64-process-on-ARM64.patch`
   source: https://gitlab.winehq.org/wine/wine/-/commit/c5a96a0b6c635995718602ca0d0792833de1f46f
 - `patches/wine/0002-ntdll-Pass-the-right-exception-record-to-the-ARM64EC-exception-hook.patch`
@@ -114,3 +116,9 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0023-ntdll-Use-a-fixed-address-for-the-syscall-dispatcher-pointer-on-aarch64.patch`
   source: https://github.com/jareqpl/steam-frame-fixes/blob/e6e9bd2be71d6cbef7f0ca9808967b71dbf06be9/patches/wine/0001-ntdll-arm64-fixed-address-syscall-dispatcher.patch
   notes: World of Warcraft: Forever's native ARM64 client; needs 4K host pages, as Armada kernels use
+- `patches/wine/0024-ntdll-Follow-x64-jumps-to-EC-code-in-the-ARM64EC-call-checker.patch`
+  source: armada
+  notes: Cyberpunk 2077 with Vela: its OptiScaler hooks winevulkan over 0021's fast-forward sequences and faulted when called through the emulator; needs 0021
+- `patches/wine/0025-ntdll-Redirect-native-exports-of-hybrid-modules-in-x64-processes.patch`
+  source: armada
+  notes: Star Wars Jedi: Fallen Order: EA's Steam launcher started its overlay thread at kernel32's native LoadLibraryW, read from the DLL file, once 0001 reports an AMD64 machine; PROTON_NO_EXPORT_REDIRECT=1 turns it off

@@ -10,6 +10,7 @@ import { useLocale } from "./hooks/useLocale";
 import { t } from "./i18n";
 import { tabIcons } from "./icons";
 import { runningGame, sameGame, viewedGame } from "./lib/games";
+import { onGameSettingsRequest } from "./lib/gameSettingsShortcut";
 import { ArmadaStyles } from "./components/ArmadaStyles";
 import { LoadingState } from "./components/LoadingState";
 import { ConfigSection } from "./components/ConfigSection";
@@ -31,6 +32,13 @@ export function Content() {
   const [tab, setTab] = useState("Compatibility");
   const [gameBack, setGameBack] = useState<(() => void) | null>(null);
   const updateGameBack = useCallback((handler: (() => void) | null) => setGameBack(() => handler), []);
+  const latestGameBack = useRef(gameBack);
+  latestGameBack.current = gameBack;
+  useEffect(() => onGameSettingsRequest((game) => {
+    setTab("Compatibility");
+    latestGameBack.current?.();
+    setConfig((current) => current ? { ...current, selectedGame: null, viewedGame: game } : current);
+  }), []);
   const [config, setConfig] = useState<Config | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const savedTweaksSnapshot = useRef("");

@@ -70,6 +70,15 @@ export interface Tweaks {
 export interface CompatAppliedState {
   appids: string[];
   protonDefault: string;
+  // The default Armada last pinned games to; empty until one is recorded.
+  appliedTool?: string;
+}
+
+export interface GameMaintenanceState {
+  shaderCache: number;
+  fexCache: number;
+  prefix: number;
+  busy: boolean;
 }
 
 export interface InstalledGame {

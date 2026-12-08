@@ -20,9 +20,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0007-freedreno-a722-no-lpac.patch`
   source: armada
   affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
-  source: armada
-  affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
   source: armada
   affects: A722
@@ -84,3 +81,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
   source: armada
   affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0027-ir3-dp4acc-const-src.patch`
+  source: armada
+  affects: A740 (a7xx gen2; tested on A740 only)
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)

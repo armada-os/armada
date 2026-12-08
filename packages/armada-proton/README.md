@@ -18,6 +18,7 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Ratchet & Clank: Rift Apart**: graphics corruption, then a crash.
 - **Slay the Spire 2**: black screen.
 - **Diablo II: Resurrected**: hung at launch, then showed a black screen.
+- **Jusant, RoboCop: Rogue City** and other Unreal Engine 5 games with Nanite: GPU hang at the first Nanite scene on Adreno 830.
 - **Call of Duty: Black Ops III**: failed to start.
 - **Crash Bandicoot N. Sane Trilogy**: crashed.
 - **Monster Hunter Rise, Resident Evil 2** and other RE Engine games with REFramework: crashed.
