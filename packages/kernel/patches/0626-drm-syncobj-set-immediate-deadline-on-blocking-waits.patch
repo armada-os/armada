@@ -1,0 +1,73 @@
+From 9adca130f0122d784b5f6c2c830eb2f3984f8ff8 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Mon, 7 Dec 2026 21:06:13 -0500
+Subject: [PATCH 2/2] drm/syncobj: set immediate fence deadline on blocking
+ waits without one
+
+OpenGL wait paths in drivers such as msm (msm_ioctl_wait_fence and
+msm_gem_cpu_prep) call dma_fence_set_deadline(fence, ktime_get()) so the
+GPU devfreq governor boosts clocks when a CPU thread stalls waiting on
+unfinished GPU work.
+
+Vulkan wait paths (vkWaitForFences and vkWaitSemaphores) use
+DRM_IOCTL_SYNCOBJ_WAIT / DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT, which only
+forward a deadline when DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE is passed.
+Mesa's Vulkan syncobj runtime does not set that flag, leaving serialized
+CPU-GPU Vulkan workloads without deadline boosts and prone to getting
+trapped at low GPU clocks.
+
+When drm_syncobj_array_wait_timeout() is about to sleep in
+schedule_timeout() (non-zero timeout, not WAIT_AVAILABLE, and callback
+registered on an unsignaled fence), set an immediate ktime_get()
+deadline once per fence if no explicit deadline was given, and also
+propagate explicit deadlines to fences attached late via
+WAIT_FOR_SUBMIT.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ drivers/gpu/drm/drm_syncobj.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/drivers/gpu/drm/drm_syncobj.c b/drivers/gpu/drm/drm_syncobj.c
+index c9dbf64c0..b810c374f 100644
+--- a/drivers/gpu/drm/drm_syncobj.c
++++ b/drivers/gpu/drm/drm_syncobj.c
+@@ -218,6 +218,7 @@ struct syncobj_wait_entry {
+ 	struct dma_fence *fence;
+ 	struct dma_fence_cb fence_cb;
+ 	u64    point;
++	bool   deadline_set;
+ };
+ 
+ static void syncobj_wait_syncobj_func(struct drm_syncobj *syncobj,
+@@ -1128,6 +1129,7 @@ static signed long drm_syncobj_array_wait_timeout(struct drm_syncobj **syncobjs,
+ 			fence = entries[i].fence;
+ 			if (!fence)
+ 				continue;
++			entries[i].deadline_set = true;
+ 			dma_fence_set_deadline(fence, *deadline);
+ 		}
+ 	}
+@@ -1171,6 +1173,19 @@ static signed long drm_syncobj_array_wait_timeout(struct drm_syncobj **syncobjs,
+ 			goto done_waiting;
+ 		}
+ 
++		if (!(flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE)) {
++			ktime_t wait_deadline = deadline ? *deadline : ktime_get();
++
++			for (i = 0; i < count; ++i) {
++				if (!entries[i].fence_cb.func ||
++				    entries[i].deadline_set)
++					continue;
++				entries[i].deadline_set = true;
++				dma_fence_set_deadline(entries[i].fence,
++						       wait_deadline);
++			}
++		}
++
+ 		timeout = schedule_timeout(timeout);
+ 	} while (1);
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,79 @@
+From 4a0e8465f4c29cd3c2542f2125eb4dc6c371ae9b Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Mon, 7 Dec 2026 21:06:13 -0500
+Subject: [PATCH 1/2] drm/msm: fix 32-bit fence rollover and stale deadline in
+ msm_fence_set_deadline()
+
+msm_fence_context_alloc() initializes last_fence to 0xffffff00 so 32-bit
+fence seqnos wrap within 256 submits, but leaves next_deadline_fence at 0
+and msm_fence_set_deadline() updates it with unsigned max(). Once a
+deadline is set before rollover, next_deadline_fence latches near
+0xffffffff and never advances past rollover; after rollover,
+msm_fence_completed() treats that stale seqno as already completed and
+deadline_work() stops boosting GPU devfreq for the next ~2^31 submits.
+
+Additionally, when the previous deadline fence completes early,
+next_deadline remained in the future, causing later deadlines on newer
+fences to be ignored until now passed the old deadline.
+
+Initialize next_deadline_fence to last_fence, skip already-completed
+fences, replace completed or rolled-over deadline fences using
+fence_after(), and use READ_ONCE/WRITE_ONCE for the cross-thread read
+in deadline_work().
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ drivers/gpu/drm/msm/msm_fence.c | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_fence.c b/drivers/gpu/drm/msm/msm_fence.c
+index 3dca8e09c..2940bda36 100644
+--- a/drivers/gpu/drm/msm/msm_fence.c
++++ b/drivers/gpu/drm/msm/msm_fence.c
+@@ -32,7 +32,7 @@ static void deadline_work(struct kthread_work *work)
+ 			struct msm_fence_context, deadline_work);
+ 
+ 	/* If deadline fence has already passed, nothing to do: */
+-	if (msm_fence_completed(fctx, fctx->next_deadline_fence))
++	if (msm_fence_completed(fctx, READ_ONCE(fctx->next_deadline_fence)))
+ 		return;
+ 
+ 	msm_devfreq_boost(fctx2gpu(fctx), 2);
+@@ -63,6 +63,7 @@ msm_fence_context_alloc(struct drm_device *dev, volatile uint32_t *fenceptr,
+ 	 */
+ 	fctx->last_fence = 0xffffff00;
+ 	fctx->completed_fence = fctx->last_fence;
++	fctx->next_deadline_fence = fctx->last_fence;
+ 	*fctx->fenceptr = fctx->last_fence;
+ 
+ 	hrtimer_setup(&fctx->deadline_timer, deadline_timer, CLOCK_MONOTONIC, HRTIMER_MODE_ABS);
+@@ -137,13 +138,22 @@ static void msm_fence_set_deadline(struct dma_fence *fence, ktime_t deadline)
+ 	ktime_t now;
+ 
+ 	spin_lock_irqsave(&fctx->spinlock, flags);
++	if (msm_fence_completed(fctx, (uint32_t)fence->seqno)) {
++		spin_unlock_irqrestore(&fctx->spinlock, flags);
++		return;
++	}
++
+ 	now = ktime_get();
+ 
+-	if (ktime_after(now, fctx->next_deadline) ||
+-			ktime_before(deadline, fctx->next_deadline)) {
++	if (msm_fence_completed(fctx, fctx->next_deadline_fence) ||
++	    ktime_after(now, fctx->next_deadline) ||
++	    ktime_before(deadline, fctx->next_deadline)) {
+ 		fctx->next_deadline = deadline;
+-		fctx->next_deadline_fence =
+-			max(fctx->next_deadline_fence, (uint32_t)fence->seqno);
++		if (msm_fence_completed(fctx, fctx->next_deadline_fence) ||
++		    fence_after((uint32_t)fence->seqno,
++				fctx->next_deadline_fence))
++			WRITE_ONCE(fctx->next_deadline_fence,
++				   (uint32_t)fence->seqno);
+ 
+ 		/*
+ 		 * Set timer to trigger boost 3ms before deadline, or
+-- 
+2.56.1
+
