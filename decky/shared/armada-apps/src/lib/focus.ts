@@ -19,6 +19,16 @@ export function returnFocusAfterMenu(appId: string) {
   menuReturn = appFocusId(appId);
 }
 
+export function captureModalReturnFocus(): () => void {
+  const active = document.activeElement as HTMLElement | null;
+  const root = active?.closest<HTMLElement>("[data-armada-focus-root]");
+  const target = active?.closest<HTMLElement>("[data-focus-id]");
+  const id = root && target && root.contains(target) ? target.dataset.focusId : undefined;
+  return () => {
+    if (id) menuReturn = id;
+  };
+}
+
 // Steam picks its own control while handing focus back, and moving focus
 // inside that handoff leaves two controls highlighted, so wait a frame.
 export function restoreMenuFocus(root: HTMLElement | null) {

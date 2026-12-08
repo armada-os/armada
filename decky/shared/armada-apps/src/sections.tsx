@@ -69,7 +69,7 @@ export function BackScope({ onBack, takeFocus, focusKey, children }: {
         event.stopPropagation();
         onBack();
       }}>
-      <div ref={root} onFocus={() => restoreMenuFocus(root.current)}>{children}</div>
+      <div ref={root} data-armada-focus-root onFocus={() => restoreMenuFocus(root.current)}>{children}</div>
     </Focusable>
   );
 }
@@ -135,7 +135,7 @@ export function SectionMenu({ manager, title, children }: { manager: Manager; ti
     if (pending) focusPage(root.current, pending.target);
   }, []);
   return (
-    <div ref={root}><PanelSection title={title}>
+    <div ref={root} data-armada-focus-root onFocus={() => restoreMenuFocus(root.current)}><PanelSection title={title}>
       {catalog?.notice && <PanelSectionRow><div>{catalog.notice}</div></PanelSectionRow>}
       {(catalog?.categories || []).map((category) => {
         const activeJob = categoryApps(category.id)

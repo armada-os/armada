@@ -1,10 +1,10 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuGroup, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { ConfirmModal, Menu, MenuGroup, MenuItem, Router, showContextMenu, showModal } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
-import { returnFocusAfterMenu, type PageFocus } from "./lib/focus";
+import { captureModalReturnFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -68,6 +68,26 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+let restartPromptOpen = false;
+
+function promptSteamRestart() {
+  if (restartPromptOpen) return;
+  restartPromptOpen = true;
+  const returnFocus = captureModalReturnFocus();
+  try {
+    showModal(<ConfirmModal
+      strTitle={t("restart.title")}
+      strDescription={t("restart.description")}
+      strOKButtonText={t("restart.now")}
+      strCancelButtonText={t("restart.later")}
+      onOK={() => window.SteamClient?.User?.StartRestart(false)}
+      onCancel={returnFocus}
+    />, undefined, { fnOnClose: () => { restartPromptOpen = false; } });
+  } catch (error) {
+    restartPromptOpen = false;
+    throw error;
+  }
+}
 
 export function useAppManager(title: string) {
   const locale = useLocale();
@@ -196,7 +216,8 @@ export function useAppManager(title: string) {
               .then((tools) => tools.has(app.id))
               .catch(() => false)
               .then((registered) => {
-                toast(app.name, registered ? t("common.installed") : t("notifications.restartSteamToUse"));
+                if (registered) toast(app.name, t("common.installed"));
+                else promptSteamRestart();
               });
           } else {
             toast(app.name, t("common.installed"));
