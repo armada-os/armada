@@ -12,6 +12,7 @@ const code = ts.transpileModule(functions.map((node) => node.getText(file)).join
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText;
 const notifications = [];
+const flags = [];
 let prompts = 0;
 let registered = false;
 const context = vm.createContext({
@@ -20,6 +21,7 @@ const context = vm.createContext({
   notify: (...args) => notifications.push(args),
   registeredCompatTools: async () => new Set(registered ? ["proton"] : []),
   promptSteamRestart: () => { prompts++; },
+  flagComponent: (...args) => flags.push(args),
   t: (key) => key,
 });
 vm.runInContext(code, context);
@@ -64,6 +66,15 @@ assert.equal(notifications.length, before + 1);
 context.observeJobs(catalog, { jobs: [] });
 assert.equal(context.observedJobs.has("proton"), false);
 
+// A finished Proton job flags the tool for Armada Control: removed on uninstall, back on install.
+assert.deepEqual(flags.at(-1), ["proton", "proton", false]);
+const uninstall = (phase) => ({ jobs: [{ appId: "proton", action: "uninstall", phase }] });
+context.observeJobs(catalog, uninstall("removing"));
+context.observeJobs(catalog, uninstall("done"));
+assert.deepEqual(flags.at(-1), ["proton", "proton", true]);
+assert.deepEqual(notifications.at(-1), ["Proton", "common.uninstalled"]);
+const flagged = flags.length;
+
 // An app the catalog does not list yet is reported once a fresher one has it.
 const android = (phase) => ({ jobs: [{ appId: "android:app", action: "install", phase }] });
 const later = () => Date.now() + 1000;
@@ -76,6 +87,7 @@ assert.equal(result.missing, false);
 assert.equal(result.finished, true);
 assert.deepEqual(notifications.at(-1), ["Android App", "common.installed"]);
 assert.equal(context.missingSince.size, 0);
+assert.equal(flags.length, flagged);
 
 // A catalog fetched after the job ended that still lacks the app ends the wait.
 const count = notifications.length;
@@ -90,4 +102,4 @@ context.observeJobs(catalog, android("installing"), 0);
 assert.equal(context.observeBackgroundJobs(catalog, android("done"), 0), true);
 context.panelOpen = true;
 assert.equal(context.observeBackgroundJobs(catalog, android("done"), 0), false);
-console.log("job notification tests passed: closed panel, open panel, registered tool, deduplication, late jobs and late or missing catalog entries");
+console.log("job notification tests passed: closed panel, open panel, registered tool, deduplication, late jobs, late or missing catalog entries and removed tool flags");

@@ -6,6 +6,7 @@ import * as backend from "./backend";
 import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
 import { captureModalReturnFocus, forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
+import { flagComponent } from "./lib/removedComponents";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Release, Status } from "./types";
@@ -110,6 +111,9 @@ function observeJobs(catalog: Catalog, status: Status, fetchedAt: number) {
       notify(app.name, job.error || t("common.failed"));
     } else if (job.phase === "done") {
       finished = true;
+      if (app.installType === "proton" || app.installType === "turnip") {
+        flagComponent(app.installType, app.id, job.action === "uninstall");
+      }
       if (job.action === "uninstall") {
         notify(app.name, t("common.uninstalled"));
       } else if (app.installType === "proton") {
