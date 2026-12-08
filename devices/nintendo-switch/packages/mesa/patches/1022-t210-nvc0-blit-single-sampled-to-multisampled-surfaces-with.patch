@@ -1,0 +1,41 @@
+From 2139fb77efbc25d04da0f6b311a19ed7223b1d23 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 22 Oct 2026 22:47:24 +0900
+Subject: [PATCH] nvc0: blit single-sampled to multisampled surfaces with the
+ 3D engine
+
+The 2D engine addresses a multisampled surface in sample space, so a
+blit from a single-sampled source into one is a 2x or 4x horizontal
+(and 1x or 2x vertical) upscale even when the boxes are the same size.
+The engine places the source half a texel off for upscales, the reason
+nvc0_blit() already sends every scaled blit to the 3D path, but this
+one is not caught because the boxes match: each pixel ends up holding
+samples from its right and lower neighbours. Writing a 4-sample RGBA8
+surface this way and resolving it gives pixel (0,0) the average of
+texels (0..1, 0..1).
+
+Route it through the 3D engine, which writes the fragment to every
+covered sample.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_surface.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index cebfaa1d718e..5e4c9cbaac32 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -1712,6 +1712,8 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
+    if (info->src.resource->nr_samples == 8 &&
+        info->dst.resource->nr_samples <= 1)
+       eng3d = true;
++   if (info->dst.resource->nr_samples > MAX2(info->src.resource->nr_samples, 1))
++      eng3d = true;
+ #if 0
+    /* FIXME: can't make this work with eng2d anymore, at least not on nv50 */
+    if (info->src.resource->nr_samples > 1 ||
+-- 
+GitLab
+

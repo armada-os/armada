@@ -1,0 +1,11 @@
+# Joy-Cons on the rails, or a Lite's controls: armada-switch-joycon-procon
+# reads them and presents one Pro Controller, so the raw devices stay hidden
+# from Steam and games.
+# Before 70-uaccess, which grants seat access to joysticks.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Nintendo Switch * Joy-Con Serial|Nintendo Switch Lite Gamepad*", \
+  ENV{ID_INPUT_JOYSTICK}="", ENV{LIBINPUT_IGNORE_DEVICE}="1", MODE="0600"
+# A Joy-Con put back on its rail drops its Bluetooth link.
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="Nintendo Switch Left Joy-Con Serial", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="armada-switch-joycon-rail@L.service"
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="Nintendo Switch Right Joy-Con Serial", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="armada-switch-joycon-rail@R.service"

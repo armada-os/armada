@@ -1,0 +1,49 @@
+Nintendo Switch power key and a faster wake
+
+--- a/usr/libexec/armada/suspend-dispatch
++++ b/usr/libexec/armada/suspend-dispatch
+@@ -11,7 +11,8 @@
+     exec "$fake_suspend" sleep
+ fi
+ 
+-if [[ "$mode" != "s2idle" ]]; then
++# deep: Tegra210 SC7 (the Nintendo Switch), through bl31's PSCI SYSTEM_SUSPEND.
++if [[ "$mode" != "s2idle" && "$mode" != "deep" ]]; then
+     echo "suspend-dispatch: invalid sleep mode $mode; using fake suspend" >&2
+     exec "$fake_suspend" sleep
+ fi
+--- a/usr/libexec/armada/fake-suspend
++++ b/usr/libexec/armada/fake-suspend
+@@ -147,7 +147,8 @@
+     for dev in /dev/input/event*; do
+         [[ -e "$dev" ]] || continue
+         name="$(cat "/sys/class/input/$(basename "$dev")/device/name" 2>/dev/null)" || continue
+-        case "$name" in *pwrkey*|*[Pp]ower\ [Bb]utton*) echo "$dev"; return 0 ;; esac
++        # max77620_onoff: the Nintendo Switch's PMIC power key.
++        case "$name" in *pwrkey*|*[Pp]ower\ [Bb]utton*|max77620_onoff) echo "$dev"; return 0 ;; esac
+     done
+     return 1
+ }
+@@ -288,14 +289,18 @@
+     [[ -f "$STATE_FLAG" ]] || return 0
+     log "leaving fake suspend"
+     resume_runtime_pm
+-    timeout 10 /usr/bin/armada-power resume || log "armada-power resume timed out"
+-    # Radio suspend disabled until we can improve resume speed (currently takes 30+ seconds)
+-    # resume_radios
++    # Thaw first (gamescope runs in app.slice and cannot wake the panel while
++    # frozen), then screen and input, so the wake press shows at once: a second
++    # press on a still-dark screen would start another sleep. armada-power
++    # (a Python client) runs last: with the CPU still capped it takes seconds.
+     unfreeze_processes
++    display_on
+     unblock_input
+     unmute_audio
+     lights_on
+-    display_on
++    timeout 10 /usr/bin/armada-power resume || log "armada-power resume timed out"
++    # Radio suspend disabled until we can improve resume speed (currently takes 30+ seconds)
++    # resume_radios
+     rm -f "$STATE_FLAG"
+     rm -rf "$SAVE_DIR"
+ }

@@ -1,0 +1,47 @@
+From 035c15d183a03c92d9b59cc86deb54c4d9ba361c Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:12:41 +0900
+Subject: [PATCH] nv50/ir/nir: implement unpack_32_2x16_split_x/y
+
+Since 609c46cf239 ("nir/lower_alu_width: emit f2f32 for unpack_half_2x16"),
+lower_unpack_half_2x16 turns unpackHalf2x16() into unpack_32_2x16 plus two
+f2f32 of 16-bit values, and nir_lower_pack splits the unpack into
+unpack_32_2x16_split_x/y. The converter had no case for those: debug
+builds assert, release builds drop the instruction, and on GM20B the
+program then traps with ILLEGAL_INSTR_ENCODING. dEQP-GLES3.functional.
+shaders.builtin_functions.pack_unpack.unpackhalf2x16_{vertex,fragment}
+failed that way.
+
+A 16-bit value lives in the low half of a 32-bit register here, which is
+what the F16 source of the conversion that follows reads.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/codegen/nv50_ir_from_nir.cpp       | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+index 7f28e0db2c26..28496df0c0b0 100644
+--- a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
++++ b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+@@ -2770,6 +2770,16 @@ Converter::visit(nir_alu_instr *insn)
+       mkOp3(OP_INSBF, TYPE_U32, newDefs[0], tmpH, mkImm(0x1010), tmpL);
+       break;
+    }
++   case nir_op_unpack_32_2x16_split_x: {
++      LValues &newDefs = convert(&insn->def);
++      mkOp2(OP_AND, TYPE_U32, newDefs[0], getSrc(&insn->src[0]), mkImm(0xffff));
++      break;
++   }
++   case nir_op_unpack_32_2x16_split_y: {
++      LValues &newDefs = convert(&insn->def);
++      mkOp2(OP_SHR, TYPE_U32, newDefs[0], getSrc(&insn->src[0]), mkImm(16));
++      break;
++   }
+    case nir_op_unpack_64_2x32: {
+       LValues &newDefs = convert(&insn->def);
+       mkOp1(OP_SPLIT, dType, newDefs[0], getSrc(&insn->src[0]))->setDef(1, newDefs[1]);
+-- 
+GitLab
+

@@ -1,0 +1,97 @@
+From a5c68eae8597b81494e2ffee24a5646b9274c756 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 25 Sep 2026 00:50:31 +0900
+Subject: [PATCH] vulkan/wsi/wayland: ask the driver whether it can present on
+ the compositor's device
+
+The wayland WSI decides same_gpu by comparing the compositor's dma-buf
+feedback main_device against the Vulkan device's own render/primary node.
+On SoCs where display and rendering are separate DRM devices (kmsro-style:
+tegra-drm + nouveau, vc4 + v3d, rockchip + panfrost, ...) the compositor
+typically reports the display device, so same_gpu is false and every frame
+goes through the PRIME buffer blit into a linear buffer, even though the
+render GPU's tiled images are importable there.
+
+The X11 (DRI3) and display WSIs already ask wsi_device::can_present_on_device
+for exactly this, and SoC drivers override it for that reason. Do the same
+here: when the dev_t does not match, open the main device and ask the driver.
+
+On Jetson Nano (GM20B, NVK, sway on tegra-drm), with the matching NVK change,
+vkmark fullscreen 1920x1080 goes from a ~4.8 ms/frame floor (Score 188, every
+scene ~200 fps) to Score 1091.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+
+[Armada: ported to Mesa 26.3, which also has the dmabuf-feedback v6 sampling-device path]
+---
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index 8a1e86f..67b070e 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -68,6 +68,10 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#ifdef HAVE_LIBDRM
++#include <fcntl.h>
++#include <xf86drm.h>
++#endif
+ 
+ struct wsi_wayland;
+ 
+@@ -1615,6 +1619,33 @@ wsi_wl_display_finish(struct wsi_wl_display *display)
+       wl_event_queue_destroy(display->queue);
+ }
+ 
++/* The compositor's main device differs from ours: ask the driver, as the X11
++ * and display WSIs do, whether it can still present there directly. */
++static bool
++wsi_wl_can_present_on_dev(struct wsi_device *wsi, dev_t dev)
++{
++#ifdef HAVE_LIBDRM
++   drmDevicePtr device;
++   if (drmGetDeviceFromDevId(dev, 0, &device) != 0)
++      return false;
++
++   int fd = -1;
++   if (device->available_nodes & (1 << DRM_NODE_RENDER))
++      fd = open(device->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);
++   else if (device->available_nodes & (1 << DRM_NODE_PRIMARY))
++      fd = open(device->nodes[DRM_NODE_PRIMARY], O_RDWR | O_CLOEXEC);
++   drmFreeDevice(&device);
++   if (fd < 0)
++      return false;
++
++   bool match = wsi->can_present_on_device(wsi->pdevice, fd);
++   close(fd);
++   return match;
++#else
++   return false;
++#endif
++}
++
+ static VkResult
+ wsi_wl_display_init(struct wsi_wayland *wsi_wl,
+                     struct wsi_wl_display *display,
+@@ -1718,6 +1749,9 @@ wsi_wl_display_init(struct wsi_wayland *wsi_wl,
+                      break;
+                   }
+                }
++               if (!display->same_gpu && display->display_device_dev)
++                  display->same_gpu = wsi_wl_can_present_on_dev(wsi_wl->wsi,
++                                                                display->display_device_dev);
+             } else {
+                display->same_gpu =
+                   (wsi_wl->wsi->drm_info.hasRender &&
+@@ -1725,7 +1759,8 @@ wsi_wl_display_init(struct wsi_wayland *wsi_wl,
+                   minor(display->dmabuf_feedback.main_device) == wsi_wl->wsi->drm_info.renderMinor) ||
+                   (wsi_wl->wsi->drm_info.hasPrimary &&
+                   major(display->dmabuf_feedback.main_device) == wsi_wl->wsi->drm_info.primaryMajor &&
+-                  minor(display->dmabuf_feedback.main_device) == wsi_wl->wsi->drm_info.primaryMinor);
++                  minor(display->dmabuf_feedback.main_device) == wsi_wl->wsi->drm_info.primaryMinor) ||
++                  wsi_wl_can_present_on_dev(wsi_wl->wsi, display->dmabuf_feedback.main_device);
+                display->display_device_dev = display->dmabuf_feedback.main_device;
+             }
+          }

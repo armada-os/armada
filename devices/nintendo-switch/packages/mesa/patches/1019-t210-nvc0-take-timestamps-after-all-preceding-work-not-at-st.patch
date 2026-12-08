@@ -1,0 +1,55 @@
+From 967e474f164b45cd3684f0372d2276bdf802fcbf Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 28 Sep 2026 18:55:32 +0900
+Subject: [PATCH] nvc0: take timestamps after all preceding work, not at
+ streaming output
+
+PIPE_QUERY_TIMESTAMP and PIPE_QUERY_TIME_ELAPSED were written with
+SET_REPORT_SEMAPHORE_D = 0x00005002: REPORT_ONLY at pipeline location
+STREAMING_OUTPUT, released after the preceding reads.  The timestamp is
+therefore taken as soon as the earlier work has left the geometry stage,
+while its fragment shading and ROP work may still be queued, and GL wants it
+taken once all previous commands are complete.
+
+Measured on a Jetson Nano with darkplaces putting a glQueryCounter between
+its render phases (Xonotic 1080p): the fill-bound world pass was reported at
+about its vertex cost and its fragment backlog was billed to the player
+models drawn after it, which then read 4x slower than the same phase under
+NVIDIA's driver.  Taking the report at location ALL after the preceding
+writes, as NVK does for its timestamps (0x0000f012), puts the world pass at
+12.06 ms and the models at 0.74 ms (NVIDIA: 10.29 and 0.65), and the phases
+add up to the frame time.
+
+The report layout does not change, so the result code is untouched.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
+index 5a3d06111caa..c97eb14ab8aa 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
+@@ -201,7 +201,7 @@ nvc0_hw_begin_query(struct nvc0_context *nvc0, struct nvc0_query *q)
+       nvc0_hw_query_get(push, q, 0x10, 0x0f005002);
+       break;
+    case PIPE_QUERY_TIME_ELAPSED:
+-      nvc0_hw_query_get(push, q, 0x10, 0x00005002);
++      nvc0_hw_query_get(push, q, 0x10, 0x0000f012);
+       break;
+    case PIPE_QUERY_PIPELINE_STATISTICS:
+       nvc0_hw_query_get(push, q, 0xc0 + 0x00, 0x00801002); /* VFETCH, VERTICES */
+@@ -271,7 +271,7 @@ nvc0_hw_end_query(struct nvc0_context *nvc0, struct nvc0_query *q)
+       break;
+    case PIPE_QUERY_TIMESTAMP:
+    case PIPE_QUERY_TIME_ELAPSED:
+-      nvc0_hw_query_get(push, q, 0, 0x00005002);
++      nvc0_hw_query_get(push, q, 0, 0x0000f012);
+       break;
+    case PIPE_QUERY_GPU_FINISHED:
+       nvc0_hw_query_get(push, q, 0, 0x1000f010);
+-- 
+GitLab
+

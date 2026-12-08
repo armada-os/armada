@@ -1,0 +1,274 @@
+From 1b307a7795db64493c73f8cd0482623d63360faf Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 7 Sep 2026 15:39:36 +0900
+Subject: [PATCH] nouveau: recycle buffer objects in the winsys
+
+nouveau_bo_new() went straight to DRM_NOUVEAU_GEM_NEW and nouveau_bo_del()
+straight to GEM_CLOSE, so every short-lived buffer object cost a create and
+a close, with an mmap/munmap pair around them.  Nothing was ever reused.
+
+A kprobe on nouveau_gem_ioctl_new reading the request struct shows what that
+means for WebRender.  Tegra X1 (GM20B, 1.785 GHz A57), Firefox playing a
+WebGL game at 61 fps, Renderer thread, 8 s:
+
+  size      domain       calls   per frame
+    32 B    VRAM|GART      460       0.94
+   128 B    VRAM|GART      460       0.94
+  16 KiB    VRAM|GART      460       0.94
+ 128 KiB    GART            42       0.09
+
+It allocates a 32-byte, a 128-byte and a 16 KiB object every frame and frees
+all three, at 108 us per GEM_NEW:
+
+  nouveau_gem_ioctl_new    1409 calls   152.4 ms   1.91% of a core
+  drm_gem_handle_delete    1073 calls    46.7 ms   0.58%
+
+Keep a bounded free list on the device instead, keyed on the exact (size,
+flags, align) the caller asked for.  Exact, not bo->size: the kernel rounds
+that up to a page, so a 32-byte and a 4096-byte request both come back as
+4096 and matching on it would hand either out for the other -- and would
+never match a 32-byte request against its own recycled object.
+
+Evict from the front when the list is full rather than refusing to insert.
+A refusing insert fills the array once with one-off sizes -- a texture
+upload staging buffer, say -- and locks the per-frame repeat offenders out
+of it permanently, which measured as no change at all.
+
+Do not hand back a mapped object, even though keeping the mapping would save
+the mmap and munmap as well.  Driver code treats "unmapped" as "nobody has
+touched this yet":
+
+  nvc0_miptree_transfer_map(), nvc0_transfer.c
+     if (tx->rect[1].bo->map) { *ptransfer = &tx->base; return ...->bo->map; }
+     ret = BO_MAP(nvc0->base.screen, tx->rect[1].bo, flags, ...);
+
+That early return is unreachable while a fresh bo never has a map.  Making
+it live skips the GEM_CPU_PREP in BO_MAP, so the CPU refills a staging
+buffer whose previous m2mf copy has not retired; a piglit-style two-context
+readback test failed 72 of 80 draws, all zeros.  Unmapping on insert keeps
+the invariant.
+
+With the mapping gone, reuse needs no idle check of its own: every path that
+lets the CPU touch the object goes through nouveau_bo_map() ->
+nouveau_bo_wait() -> GEM_CPU_PREP, and GPU use is ordered by the fences the
+kernel attaches in validate_list().  Recycling sets nvbo->access to
+NOUVEAU_BO_WR so the early-out in nouveau_bo_wait() cannot skip that ioctl
+on the strength of a flag inherited from the object's previous life.
+
+After, same measurement:
+
+  nouveau_gem_ioctl_new      40 calls     9.8 ms   0.12% of a core
+  drm_gem_handle_delete      42 calls     4.75 ms  0.06%
+
+-2.31% of a core, 97% of the calls gone.  Whole-thread, on a steady title
+screen at 61 fps, Renderer goes from 20.4% of a core (n=7, 20.0-20.8) to
+17.2% (n=4, 16.9-17.5); the ranges do not overlap.
+
+Bounded by construction at 64 entries and 8 MiB.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/winsys/nouveau/drm/nouveau.c | 124 +++++++++++++++++++++++
+ 1 file changed, 124 insertions(+)
+
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index 11ff4685bf77..9c47664241da 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -317,17 +317,28 @@ nouveau_object_mclass(struct nouveau_object *obj, const struct nouveau_mclass *m
+    return -ENODEV;
+ }
+ 
++/* bounded free list of recycled buffer objects, see nouveau_bo_cache_get() */
++#define NOUVEAU_BO_CACHE_ENTRIES 64
++#define NOUVEAU_BO_CACHE_MAX_SIZE (1 << 20)
++#define NOUVEAU_BO_CACHE_MAX_BYTES (8 << 20)
++
+ struct nouveau_device_priv {
+    struct nouveau_device base;
+    simple_mtx_t lock;
+    struct list_head bo_list;
+    int gart_limit_percent;
+    int vram_limit_percent;
++   simple_mtx_t bo_cache_lock;
++   struct nouveau_bo *bo_cache[NOUVEAU_BO_CACHE_ENTRIES];
++   unsigned bo_cache_nr;
++   uint64_t bo_cache_bytes;
+ 
+    /* written by every ordered submit, so that the kernel orders them */
+    struct nouveau_bo *order_bo;
+ };
+ 
++static void nouveau_bo_cache_fini(struct nouveau_device_priv *nvdev);
++
+ static inline struct nouveau_device_priv *
+ nouveau_device(struct nouveau_device *dev)
+ {
+@@ -475,6 +486,7 @@ nouveau_device_new(struct nouveau_object *parent, struct nouveau_device **pdev)
+    nvdev->base.gart_limit = (nvdev->base.gart_size * nvdev->gart_limit_percent) / 100;
+ 
+    simple_mtx_init(&nvdev->lock, mtx_plain);
++   simple_mtx_init(&nvdev->bo_cache_lock, mtx_plain);
+    list_inithead(&nvdev->bo_list);
+ done:
+    if (ret)
+@@ -503,6 +515,8 @@ nouveau_device_del(struct nouveau_device **pdev)
+       return;
+ 
+    nouveau_bo_ref(NULL, &nvdev->order_bo);
++   nouveau_bo_cache_fini(nvdev);
++   simple_mtx_destroy(&nvdev->bo_cache_lock);
+    simple_mtx_destroy(&nvdev->lock);
+    free(nvdev);
+    *pdev = NULL;
+@@ -565,6 +579,11 @@ struct nouveau_bo_priv {
+    uint64_t map_handle;
+    uint32_t name;
+    uint32_t access;
++   /* what nouveau_bo_new() was asked for; not bo->size, which is page-rounded */
++   uint64_t alloc_size;
++   uint32_t alloc_flags;
++   uint32_t alloc_align;
++   bool cacheable;
+ };
+ 
+ static inline struct nouveau_bo_priv *
+@@ -671,15 +690,112 @@ nouveau_bo_wrap_locked(struct nouveau_device *dev, uint32_t handle,
+    return -ENOMEM;
+ }
+ 
++static bool
++nouveau_bo_cache_get(struct nouveau_device_priv *nvdev, uint32_t flags,
++                     uint32_t align, uint64_t size, union nouveau_bo_config *config,
++                     struct nouveau_bo **pbo)
++{
++   struct nouveau_bo *bo = NULL;
++
++   if (config || size > NOUVEAU_BO_CACHE_MAX_SIZE)
++      return false;
++
++   simple_mtx_lock(&nvdev->bo_cache_lock);
++   for (unsigned i = 0; i < nvdev->bo_cache_nr; i++) {
++      struct nouveau_bo_priv *nvbo = nouveau_bo(nvdev->bo_cache[i]);
++
++      if (nvbo->alloc_flags != flags || nvbo->alloc_align != align ||
++          nvbo->alloc_size != size)
++         continue;
++
++      bo = nvdev->bo_cache[i];
++      nvdev->bo_cache[i] = nvdev->bo_cache[--nvdev->bo_cache_nr];
++      nvdev->bo_cache_bytes -= bo->size;
++      break;
++   }
++   simple_mtx_unlock(&nvdev->bo_cache_lock);
++
++   if (!bo)
++      return false;
++
++   /* the previous life's access flags must not short-circuit the first
++    * nouveau_bo_wait() on the recycled object */
++   p_atomic_set(&nouveau_bo(bo)->refcnt, 1);
++   nouveau_bo(bo)->access = NOUVEAU_BO_WR;
++
++   *pbo = bo;
++   return true;
++}
++
++static bool
++nouveau_bo_cache_put(struct nouveau_device_priv *nvdev, struct nouveau_bo *bo)
++{
++   struct nouveau_drm *drm = nouveau_drm(&nvdev->base.object);
++   struct nouveau_bo_priv *nvbo = nouveau_bo(bo);
++   bool kept = false;
++
++   /* named or imported objects are shared, and live on nvdev->bo_list */
++   if (!nvbo->cacheable || nvbo->name || nvbo->head.next)
++      return false;
++
++   simple_mtx_lock(&nvdev->bo_cache_lock);
++
++   /* evict from the front rather than refuse the insert */
++   while (nvdev->bo_cache_nr &&
++          (nvdev->bo_cache_nr >= NOUVEAU_BO_CACHE_ENTRIES ||
++           nvdev->bo_cache_bytes + bo->size > NOUVEAU_BO_CACHE_MAX_BYTES)) {
++      struct nouveau_bo *old = nvdev->bo_cache[0];
++      memmove(&nvdev->bo_cache[0], &nvdev->bo_cache[1],
++              (nvdev->bo_cache_nr - 1) * sizeof(nvdev->bo_cache[0]));
++      nvdev->bo_cache_nr--;
++      nvdev->bo_cache_bytes -= old->size;
++      drmCloseBufferHandle(drm->fd, old->handle);
++      free(nouveau_bo(old));
++   }
++
++   if (nvdev->bo_cache_nr < NOUVEAU_BO_CACHE_ENTRIES &&
++       nvdev->bo_cache_bytes + bo->size <= NOUVEAU_BO_CACHE_MAX_BYTES) {
++      if (bo->map) {
++         os_munmap(bo->map, bo->size);
++         bo->map = NULL;
++      }
++      nvdev->bo_cache[nvdev->bo_cache_nr++] = bo;
++      nvdev->bo_cache_bytes += bo->size;
++      kept = true;
++   }
++   simple_mtx_unlock(&nvdev->bo_cache_lock);
++
++   return kept;
++}
++
++static void
++nouveau_bo_cache_fini(struct nouveau_device_priv *nvdev)
++{
++   struct nouveau_drm *drm = nouveau_drm(&nvdev->base.object);
++
++   simple_mtx_lock(&nvdev->bo_cache_lock);
++   while (nvdev->bo_cache_nr) {
++      struct nouveau_bo *bo = nvdev->bo_cache[--nvdev->bo_cache_nr];
++      drmCloseBufferHandle(drm->fd, bo->handle);
++      free(nouveau_bo(bo));
++   }
++   nvdev->bo_cache_bytes = 0;
++   simple_mtx_unlock(&nvdev->bo_cache_lock);
++}
++
+ int
+ nouveau_bo_new(struct nouveau_device *dev, uint32_t flags, uint32_t align, uint64_t size,
+                union nouveau_bo_config *config, struct nouveau_bo **pbo)
+ {
+    struct nouveau_drm *drm = nouveau_drm(&dev->object);
++   struct nouveau_device_priv *nvdev = nouveau_device(dev);
+    struct drm_nouveau_gem_new req = {};
+    struct drm_nouveau_gem_info *info = &req.info;
+    int ret;
+ 
++   if (nouveau_bo_cache_get(nvdev, flags, align, size, config, pbo))
++      return 0;
++
+    struct nouveau_bo_priv *nvbo = calloc(1, sizeof(*nvbo));
+    if (!nvbo)
+       return -ENOMEM;
+@@ -729,6 +845,11 @@ nouveau_bo_new(struct nouveau_device *dev, uint32_t flags, uint32_t align, uint6
+ 
+    bo_info(bo, info);
+ 
++   nvbo->alloc_size = size;
++   nvbo->alloc_flags = flags;
++   nvbo->alloc_align = align;
++   nvbo->cacheable = !config && size <= NOUVEAU_BO_CACHE_MAX_SIZE;
++
+    *pbo = bo;
+    return 0;
+ }
+@@ -740,6 +861,9 @@ nouveau_bo_del(struct nouveau_bo *bo)
+    struct nouveau_device_priv *nvdev = nouveau_device(bo->device);
+    struct nouveau_bo_priv *nvbo = nouveau_bo(bo);
+ 
++   if (nouveau_bo_cache_put(nvdev, bo))
++      return;
++
+    if (nvbo->head.next) {
+       simple_mtx_lock(&nvdev->lock);
+       if (p_atomic_read(&nvbo->refcnt) == 0) {
+-- 
+GitLab
+

@@ -1,0 +1,86 @@
+From d171140186ba3cd8ae7f317b5eb9bec34bd8dcc7 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:49:33 +0900
+Subject: [PATCH] nv50,nvc0: clamp a negative 3D blit destination before the
+ scissor
+
+The 3D blit path scissors to the destination box, intersected with the
+blit's scissor when there is one. pipe_scissor_state is unsigned, so
+MAX2(dst.box.y, scissor.miny) compared as unsigned and kept a negative box
+coordinate, and a negative minimum, ORed into SCISSOR_{HORIZ,VERT},
+overwrote the maximum in the upper half with ones. The scissor came out
+empty and the blit drew nothing.
+
+A destination box starts below zero whenever the state tracker flips a
+blit into a window-system framebuffer whose top is past the drawable, as
+in dEQP-GLES3.functional.fbo.blit.default_framebuffer.*_out_of_bounds_
+blit_to_default: all 16 cases that take the 3D path failed with an empty
+destination.
+
+Compare as signed and clamp the minimum to zero. Raise the maximum to at
+least the minimum as well: a box wholly above or left of the resource
+(an empty intersection) has a negative maximum too, which would land in
+the register as a large unsigned bound and let the blit draw over the
+whole target. It now packs as an empty [min, min) interval.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nv50/nv50_surface.c | 15 ++++++++++-----
+ src/gallium/drivers/nouveau/nvc0/nvc0_surface.c | 13 +++++++++----
+ 2 files changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_surface.c b/src/gallium/drivers/nouveau/nv50/nv50_surface.c
+index 1c1e73758f16..c9f3d278baf4 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_surface.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_surface.c
+@@ -1439,11 +1439,16 @@ nv50_blit_3d(struct nv50_context *nv50, const struct pipe_blit_info *info)
+    miny = info->dst.box.y;
+    maxy = info->dst.box.y + info->dst.box.height;
+    if (info->scissor_enable) {
+-      minx = MAX2(minx, info->scissor.minx);
+-      maxx = MIN2(maxx, info->scissor.maxx);
+-      miny = MAX2(miny, info->scissor.miny);
+-      maxy = MIN2(maxy, info->scissor.maxy);
+-   }
++      minx = MAX2(minx, (int32_t)info->scissor.minx);
++      maxx = MIN2(maxx, (int32_t)info->scissor.maxx);
++      miny = MAX2(miny, (int32_t)info->scissor.miny);
++      maxy = MIN2(maxy, (int32_t)info->scissor.maxy);
++   }
++   /* no negative bound may reach the register, and an empty box stays empty */
++   minx = MAX2(minx, 0);
++   miny = MAX2(miny, 0);
++   maxx = MAX2(maxx, minx);
++   maxy = MAX2(maxy, miny);
+    BEGIN_NV04(push, NV50_3D(SCISSOR_HORIZ(0)), 2);
+    PUSH_DATA (push, (maxx << 16) | minx);
+    PUSH_DATA (push, (maxy << 16) | miny);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index 2609a9a85e5f..cebfaa1d718e 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -1344,11 +1344,16 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    miny = info->dst.box.y;
+    maxy = info->dst.box.y + info->dst.box.height;
+    if (info->scissor_enable) {
+-      minx = MAX2(minx, info->scissor.minx);
+-      maxx = MIN2(maxx, info->scissor.maxx);
+-      miny = MAX2(miny, info->scissor.miny);
+-      maxy = MIN2(maxy, info->scissor.maxy);
++      minx = MAX2(minx, (int32_t)info->scissor.minx);
++      maxx = MIN2(maxx, (int32_t)info->scissor.maxx);
++      miny = MAX2(miny, (int32_t)info->scissor.miny);
++      maxy = MIN2(maxy, (int32_t)info->scissor.maxy);
+    }
++   /* no negative bound may reach the register, and an empty box stays empty */
++   minx = MAX2(minx, 0);
++   miny = MAX2(miny, 0);
++   maxx = MAX2(maxx, minx);
++   maxy = MAX2(maxy, miny);
+    BEGIN_NVC0(push, NVC0_3D(SCISSOR_HORIZ(0)), 2);
+    PUSH_DATA (push, (maxx << 16) | minx);
+    PUSH_DATA (push, (maxy << 16) | miny);
+-- 
+GitLab
+

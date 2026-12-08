@@ -1,0 +1,55 @@
+From 34b13bd93307706b0d7de6be8ea248121e9d8401 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 16 Sep 2026 23:01:30 +0900
+Subject: [PATCH] tegra: only ask for a modifier when the resource can be
+ shared
+
+tegra_screen_resource_create() routes every resource through
+resource_create_with_modifiers().  A modifier describes a layout that can
+be handed to another device, so nvc0_miptree_select_best_modifier() picks
+deliberately from the uncompressed kinds
+(nvc0_mt_choose_storage_type(..., false)), and that decision then applies
+to FBOs, depth buffers and textures that never leave the driver.
+
+The result is that nothing rendered through the tegra wrapper -- which is
+what GL_RENDERER: tegra means on a Tegra X1 -- has ever been compressed,
+including depth, where the kind is picked for the ROP and not for sharing.
+
+Use the plain resource_create() path unless the resource is bound for
+scanout or sharing, in which case the modifier is what the importer needs
+and the uncompressed kind is correct.
+
+glmark2 2023.01 off-screen on a Jetson Nano: 1501 -> 1927.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_screen.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index 50689ef54973..bc1438afcbec 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -195,9 +195,15 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+    if (template->bind & PIPE_BIND_SCANOUT)
+       modifier = DRM_FORMAT_MOD_LINEAR;
+ 
+-   resource->gpu = screen->gpu->resource_create_with_modifiers(screen->gpu,
+-                                                               &tmpl,
+-                                                               &modifier, 1);
++   /* A modifier describes a layout that can be shared, which rules out
++    * compression. Only ask for one when the resource can leave the driver.
++    */
++   if (template->bind & (PIPE_BIND_SCANOUT | PIPE_BIND_SHARED))
++      resource->gpu = screen->gpu->resource_create_with_modifiers(screen->gpu,
++                                                                  &tmpl,
++                                                                  &modifier, 1);
++   else
++      resource->gpu = screen->gpu->resource_create(screen->gpu, &tmpl);
+    if (!resource->gpu)
+       goto free;
+ 
+-- 
+GitLab
+

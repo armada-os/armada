@@ -1,0 +1,92 @@
+From a0975077e24e8104a7c9fa7ce0ac9b48290f0ad6 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 24 Aug 2026 08:21:07 +0000
+Subject: [PATCH] nouveau: apply the plane offset of an imported dma-buf
+
+A multi-planar dma-buf is usually one object with each plane at its own
+offset: every V4L2 M2M video decoder that exports NV12 or P010 lays its
+capture buffers out that way, and so does the AVDRMFrameDescriptor
+FFmpeg builds from one.  The importer presents each plane as a separate
+winsys_handle carrying the same FD and that plane's offset.
+
+nv50_miptree_from_handle() handed the whole handle to
+nouveau_screen_bo_from_handle(), which rejects any non-zero offset
+outright, and then took the miptree address from the BO alone.  So
+importing such a frame failed at the first plane past luma and the
+frame never reached the screen - mpv presenting V4L2 decoder buffers
+through dmabuf-wayland on sway showed black.
+
+The offset is not a property of the BO: the same object backs every
+plane, and it is the plane resource that begins part way into it.  So
+keep the BO import offset-free, leaving that guard meaningful for the
+importers that really cannot honour an offset, and add the offset where
+it belongs, to the miptree address.  nvc0 imports through this same
+function and is fixed with it.
+
+Record it as the resource's offset into the BO too, as nv84_video.c
+does for its second plane.  A direct CPU mapping of a linear staging
+resource adds that offset rather than deriving it from the address,
+and would otherwise read and write the plane before.
+nv50_miptree_get_handle() returns it as well, so exporting the plane
+- and the DRI offset query, which goes through the same hook - names
+the bytes the resource really starts at instead of the BO's start.
+Resources nouveau allocates itself keep a zero offset.
+
+Tested by presenting NV12 and P010 V4L2 request-API decoder buffers
+through dmabuf-wayland on a GM20B (Tegra X1), and with a GBM test on
+the same GPU that imports a linear BO at a non-zero offset, reads and
+writes it, checks the bytes before the plane are untouched, exports it
+and reimports it at the offset it reports, with a zero-offset control;
+once through the staged transfer path and once with the import forced
+to PIPE_USAGE_STAGING to take the direct mapping.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nv50/nv50_miptree.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_miptree.c b/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
+index bcd6e6a5327c..f9c2074bb32c 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
+@@ -191,6 +191,7 @@ nv50_miptree_get_handle(struct pipe_screen *pscreen,
+       return false;
+ 
+    stride = mt->level[0].pitch;
++   whandle->offset = mt->base.offset;
+ 
+    return nouveau_screen_bo_get_handle(pscreen,
+                                        mt->base.bo,
+@@ -403,6 +404,7 @@ nv50_miptree_from_handle(struct pipe_screen *pscreen,
+ {
+    struct nv50_miptree *mt;
+    unsigned stride;
++   struct winsys_handle handle;
+ 
+    /* only supports 2D, non-mipmapped textures for the moment */
+    if ((templ->target != PIPE_TEXTURE_2D &&
+@@ -416,13 +418,18 @@ nv50_miptree_from_handle(struct pipe_screen *pscreen,
+    if (!mt)
+       return NULL;
+ 
+-   mt->base.bo = nouveau_screen_bo_from_handle(pscreen, whandle, &stride);
++   /* The BO import itself has no offset; it belongs to the plane resource. */
++   handle = *whandle;
++   handle.offset = 0;
++   mt->base.bo = nouveau_screen_bo_from_handle(pscreen, &handle, &stride);
+    if (mt->base.bo == NULL) {
+       FREE(mt);
+       return NULL;
+    }
+    mt->base.domain = mt->base.bo->flags & NOUVEAU_BO_APER;
+-   mt->base.address = mt->base.bo->offset;
++   /* Imported dma-buf planes can begin at a non-zero BO offset. */
++   mt->base.offset = whandle->offset;
++   mt->base.address = mt->base.bo->offset + whandle->offset;
+ 
+    mt->base.base = *templ;
+    pipe_reference_init(&mt->base.base.reference, 1);
+-- 
+GitLab
+

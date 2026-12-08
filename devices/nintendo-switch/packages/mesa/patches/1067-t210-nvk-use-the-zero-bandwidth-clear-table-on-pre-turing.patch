@@ -1,0 +1,620 @@
+From 065834680a2279f8e69eef840320937d0b139d14 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sun, 20 Sep 2026 19:56:25 +0900
+Subject: [PATCH] nvk: use the zero-bandwidth clear table on pre-Turing
+
+Pre-Turing ROPs clear a compressed surface by writing compression state
+instead of pixels, but only when the clear value is one of the 15 in the
+GPU-global ZBC table. NVK never populated it, so every clear paid full
+DRAM bandwidth even after compression was enabled on GM20B.
+
+The kernel exposes the table through the FERMI_A NVIF methods, which
+nouveau_ws now wraps (the winsys had no NVIF mthd path, only object
+alloc, and mesa's copy of nvif/ lacked cl9097.h).
+
+The table is shared by every process and nouveau has no way to free an
+entry, so an application that clears to a different colour every frame
+must not be allowed to consume it: a value is only added once it has been
+cleared with twice in a row. NVK_DEBUG=no_zbc disables the whole thing, and
+it is only used where NVK compresses (has_compression, which pre-Turing means
+GM20B): an entry is worth nothing to an uncompressed surface. Command buffers
+are recorded from several threads, so the table, its counts and its full
+flags are only read and written under the device's ZBC mutex.
+
+An entry is the format and the raw SET_COLOR_CLEAR_VALUE the ROP
+compares against. The kernel derives the pattern a cleared tile reads
+back as (version 1 of the methods; it refuses version 0, which took the
+pattern from the caller), so NVK does not send one, and it refuses a
+value that is not finite, which NVK therefore skips rather than taking
+the refusal for a full table. Only the formats the kernel derives are
+used, and for depth only D32_SFLOAT. Any failure, including a kernel
+that cannot reach the methods at all, reads as a full table: NVK then
+clears without ZBC.
+
+On GM20B, before single-sample 32bpp colour moved to C32_2CRA: vkmark
+3142 -> 4325 (1.38x), cube 1.99x, vertex 1.85x, shading 1.31x, texture
+1.29x. After it, with the kernel deriving the pattern: 5074 -> 5423,
+cube 1.16x, vertex 1.10x, shading 1.05-1.08x. vkmark's default `clear`
+scene cycles its clear colour every frame by design and correctly gets
+nothing. CTS caselist-fraction100 (26,972 cases) was byte-identical to
+the control with an earlier version that computed the pattern in NVK.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/drm/nvif/cl9097.h                 |  64 +++++++
+ src/nouveau/vulkan/meson.build                |   1 +
+ src/nouveau/vulkan/nvk_cmd_clear.c            | 169 ++++++++++++++++++
+ src/nouveau/vulkan/nvk_debug.h                |   3 +
+ src/nouveau/vulkan/nvk_device.c               |   4 +
+ src/nouveau/vulkan/nvk_device.h               |  24 +++
+ src/nouveau/vulkan/nvk_instance.c             |   1 +
+ .../vulkan/nvkmd/nouveau/nvkmd_nouveau_ctx.c  |  19 ++
+ src/nouveau/vulkan/nvkmd/nvkmd.h              |  20 +++
+ src/nouveau/winsys/nouveau_context.c          |  64 +++++++
+ src/nouveau/winsys/nouveau_context.h          |   5 +
+ 11 files changed, 374 insertions(+)
+ create mode 100644 src/nouveau/drm/nvif/cl9097.h
+
+diff --git a/src/nouveau/drm/nvif/cl9097.h b/src/nouveau/drm/nvif/cl9097.h
+new file mode 100644
+index 000000000000..e3f4e6da71c1
+--- /dev/null
++++ b/src/nouveau/drm/nvif/cl9097.h
+@@ -0,0 +1,64 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef __NVIF_CL9097_H__
++#define __NVIF_CL9097_H__
++
++#define FERMI_A_ZBC_COLOR                                                  0x00
++#define FERMI_A_ZBC_DEPTH                                                  0x01
++
++struct fermi_a_zbc_color_v0 {
++	__u8  version;
++#define FERMI_A_ZBC_COLOR_V0_FMT_ZERO                                      0x01
++#define FERMI_A_ZBC_COLOR_V0_FMT_UNORM_ONE                                 0x02
++#define FERMI_A_ZBC_COLOR_V0_FMT_RF32_GF32_BF32_AF32                       0x04
++#define FERMI_A_ZBC_COLOR_V0_FMT_R16_G16_B16_A16                           0x08
++#define FERMI_A_ZBC_COLOR_V0_FMT_RN16_GN16_BN16_AN16                       0x0c
++#define FERMI_A_ZBC_COLOR_V0_FMT_RS16_GS16_BS16_AS16                       0x10
++#define FERMI_A_ZBC_COLOR_V0_FMT_RU16_GU16_BU16_AU16                       0x14
++#define FERMI_A_ZBC_COLOR_V0_FMT_RF16_GF16_BF16_AF16                       0x16
++#define FERMI_A_ZBC_COLOR_V0_FMT_A8R8G8B8                                  0x18
++#define FERMI_A_ZBC_COLOR_V0_FMT_A8RL8GL8BL8                               0x1c
++#define FERMI_A_ZBC_COLOR_V0_FMT_A2B10G10R10                               0x20
++#define FERMI_A_ZBC_COLOR_V0_FMT_AU2BU10GU10RU10                           0x24
++#define FERMI_A_ZBC_COLOR_V0_FMT_A8B8G8R8                                  0x28
++#define FERMI_A_ZBC_COLOR_V0_FMT_A8BL8GL8RL8                               0x2c
++#define FERMI_A_ZBC_COLOR_V0_FMT_AN8BN8GN8RN8                              0x30
++#define FERMI_A_ZBC_COLOR_V0_FMT_AS8BS8GS8RS8                              0x34
++#define FERMI_A_ZBC_COLOR_V0_FMT_AU8BU8GU8RU8                              0x38
++#define FERMI_A_ZBC_COLOR_V0_FMT_A2R10G10B10                               0x3c
++#define FERMI_A_ZBC_COLOR_V0_FMT_BF10GF11RF11                              0x40
++	__u8  format;
++	__u8  index;
++	__u8  pad03[5];
++	__u32 ds[4];
++	__u32 l2[4];
++};
++
++struct fermi_a_zbc_depth_v0 {
++	__u8  version;
++#define FERMI_A_ZBC_DEPTH_V0_FMT_FP32                                      0x01
++	__u8  format;
++	__u8  index;
++	__u8  pad03[5];
++	__u32 ds;
++	__u32 l2;
++};
++
++/* v1: the kernel derives l2 from format and ds; v0 is refused */
++struct fermi_a_zbc_color_v1 {
++	__u8  version;
++	__u8  format;	/* FERMI_A_ZBC_COLOR_V0_FMT_* */
++	__u8  index;	/* out */
++	__u8  pad03[5];
++	__u32 ds[4];
++	__u32 l2[4];	/* out */
++};
++
++struct fermi_a_zbc_depth_v1 {
++	__u8  version;
++	__u8  format;	/* FERMI_A_ZBC_DEPTH_V0_FMT_* */
++	__u8  index;	/* out */
++	__u8  pad03[5];
++	__u32 ds;
++	__u32 l2;	/* out */
++};
++#endif
+diff --git a/src/nouveau/vulkan/meson.build b/src/nouveau/vulkan/meson.build
+index 029ecbd0663f..6c7ea3cd7954 100644
+--- a/src/nouveau/vulkan/meson.build
++++ b/src/nouveau/vulkan/meson.build
+@@ -178,6 +178,7 @@ nvk_include_directories = [
+   fs.relative_to(meson.project_build_root(), meson.current_source_dir()),
+   inc_include,
+   inc_src,
++  inc_nouveau_drm,
+ ]
+ 
+ nvk_bindings_rs_gen = rust.bindgen(
+diff --git a/src/nouveau/vulkan/nvk_cmd_clear.c b/src/nouveau/vulkan/nvk_cmd_clear.c
+index 8dc925506987..3b806e644a77 100644
+--- a/src/nouveau/vulkan/nvk_cmd_clear.c
++++ b/src/nouveau/vulkan/nvk_cmd_clear.c
+@@ -12,11 +12,169 @@
+ #include "nvk_mme.h"
+ #include "nvk_physical_device.h"
+ 
++#include "nvk_queue.h"
++#include "nvkmd/nvkmd.h"
++
++#include "util/format/u_format.h"
+ #include "vk_format.h"
+ 
++#include "nvif/cl9097.h"
+ #include "nv_push_cl9097.h"
+ #include "drf.h"
+ 
++/* Zero-bandwidth clear: the table is GPU-global and entries are never freed,
++ * so a value is only added once it has been cleared with twice in a row.
++ */
++
++static bool
++nvk_zbc_color_format(enum pipe_format format, uint8_t *fmt_out)
++{
++   switch (format) {
++   case PIPE_FORMAT_R8G8B8A8_UNORM:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A8B8G8R8;
++      return true;
++   case PIPE_FORMAT_R8G8B8A8_SRGB:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A8BL8GL8RL8;
++      return true;
++   case PIPE_FORMAT_B8G8R8A8_UNORM:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A8R8G8B8;
++      return true;
++   case PIPE_FORMAT_B8G8R8A8_SRGB:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A8RL8GL8BL8;
++      return true;
++   case PIPE_FORMAT_R10G10B10A2_UNORM:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A2B10G10R10;
++      return true;
++   case PIPE_FORMAT_B10G10R10A2_UNORM:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_A2R10G10B10;
++      return true;
++   case PIPE_FORMAT_R11G11B10_FLOAT:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_BF10GF11RF11;
++      return true;
++   case PIPE_FORMAT_R16G16B16A16_FLOAT:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_RF16_GF16_BF16_AF16;
++      return true;
++   case PIPE_FORMAT_R32G32B32A32_FLOAT:
++      *fmt_out = FERMI_A_ZBC_COLOR_V0_FMT_RF32_GF32_BF32_AF32;
++      return true;
++   default:
++      return false;
++   }
++}
++
++static struct nvkmd_ctx *
++nvk_device_3d_ctx(struct nvk_device *dev)
++{
++   vk_foreach_queue(vk_queue, &dev->vk) {
++      struct nvk_queue *queue = container_of(vk_queue, struct nvk_queue, vk);
++
++      if (queue->engines & NVKMD_ENGINE_3D)
++         return queue->exec_ctx;
++   }
++
++   return NULL;
++}
++
++static void
++nvk_zbc_add_color(struct nvk_device *dev, VkFormat vk_format,
++                  const VkClearColorValue *color)
++{
++   const struct nvk_physical_device *pdev = nvk_device_physical(dev);
++   struct nvk_zbc_table *zbc = &dev->zbc;
++   struct nvk_zbc_color entry = { };
++
++   if (!pdev->nvkmd->kmd_info.has_compression ||
++       !nvk_compression_needs_big_pages(pdev) ||
++       (pdev->debug_flags & NVK_DEBUG_NO_ZBC))
++      return;
++
++   const enum pipe_format p_format = nvk_format_to_pipe_format(vk_format);
++   if (p_format == PIPE_FORMAT_NONE ||
++       !nvk_zbc_color_format(p_format, &entry.format))
++      return;
++
++   /* the kernel refuses these, which would read as a full table */
++   for (unsigned i = 0; i < 4; i++) {
++      if (!isfinite(color->float32[i]))
++         return;
++   }
++
++   memcpy(entry.ds, color->uint32, sizeof(entry.ds));
++
++   simple_mtx_lock(&zbc->mutex);
++
++   if (zbc->colors_full)
++      goto unlock;
++
++   for (uint32_t i = 0; i < zbc->color_count; i++) {
++      if (!memcmp(&zbc->colors[i], &entry, sizeof(entry)))
++         goto unlock;
++   }
++
++   if (memcmp(&zbc->color_seen, &entry, sizeof(entry))) {
++      zbc->color_seen = entry;
++      goto unlock;
++   }
++
++   struct nvkmd_ctx *ctx = nvk_device_3d_ctx(dev);
++   if (ctx == NULL || !nvkmd_ctx_set_zbc_color(ctx, entry.format, entry.ds)) {
++      zbc->colors_full = true;
++      goto unlock;
++   }
++
++   assert(zbc->color_count < NVK_ZBC_MAX_ENTRIES);
++   zbc->colors[zbc->color_count++] = entry;
++   zbc->colors_full = zbc->color_count == NVK_ZBC_MAX_ENTRIES;
++
++unlock:
++   simple_mtx_unlock(&zbc->mutex);
++}
++
++static void
++nvk_zbc_add_depth(struct nvk_device *dev, VkFormat vk_format, float depth)
++{
++   const struct nvk_physical_device *pdev = nvk_device_physical(dev);
++   struct nvk_zbc_table *zbc = &dev->zbc;
++   const uint32_t entry = fui(depth);
++
++   if (vk_format != VK_FORMAT_D32_SFLOAT || !isfinite(depth))
++      return;
++
++   if (!pdev->nvkmd->kmd_info.has_compression ||
++       !nvk_compression_needs_big_pages(pdev) ||
++       (pdev->debug_flags & NVK_DEBUG_NO_ZBC))
++      return;
++
++   simple_mtx_lock(&zbc->mutex);
++
++   if (zbc->depths_full)
++      goto unlock;
++
++   for (uint32_t i = 0; i < zbc->depth_count; i++) {
++      if (zbc->depths[i] == entry)
++         goto unlock;
++   }
++
++   if (!zbc->depth_seen_valid || zbc->depth_seen != entry) {
++      zbc->depth_seen = entry;
++      zbc->depth_seen_valid = true;
++      goto unlock;
++   }
++
++   struct nvkmd_ctx *ctx = nvk_device_3d_ctx(dev);
++   if (ctx == NULL || !nvkmd_ctx_set_zbc_depth(ctx, entry)) {
++      zbc->depths_full = true;
++      goto unlock;
++   }
++
++   assert(zbc->depth_count < NVK_ZBC_MAX_ENTRIES);
++   zbc->depths[zbc->depth_count++] = entry;
++   zbc->depths_full = zbc->depth_count == NVK_ZBC_MAX_ENTRIES;
++
++unlock:
++   simple_mtx_unlock(&zbc->mutex);
++}
++
+ void
+ nvk_mme_clear(struct mme_builder *b)
+ {
+@@ -151,6 +309,8 @@ nvk_CmdClearAttachments(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(nvk_cmd_buffer, cmd, commandBuffer);
+    const struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   struct nvk_device *dev = nvk_cmd_buffer_device(cmd);
++   const struct nvk_rendering_state *render = &cmd->state.gfx.render;
+ 
+    struct nv_push *p = nvk_cmd_buffer_push(cmd, 4 + attachmentCount * 4);
+ 
+@@ -175,6 +335,8 @@ nvk_CmdClearAttachments(VkCommandBuffer commandBuffer,
+       if (pAttachments[i].aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+          P_IMMD(p, NV9097, SET_Z_CLEAR_VALUE,
+                 fui(pAttachments[i].clearValue.depthStencil.depth));
++         nvk_zbc_add_depth(dev, render->depth_att.vk_format,
++                           pAttachments[i].clearValue.depthStencil.depth);
+          clear_depth = true;
+       }
+ 
+@@ -193,6 +355,13 @@ nvk_CmdClearAttachments(VkCommandBuffer commandBuffer,
+          continue;
+ 
+       VkClearColorValue color = pAttachments[i].clearValue.color;
++
++      if (pAttachments[i].colorAttachment < render->color_att_count) {
++         nvk_zbc_add_color(dev,
++            render->color_att[pAttachments[i].colorAttachment].vk_format,
++            &color);
++      }
++
+       p = nvk_cmd_buffer_push(cmd, 5);
+ 
+       P_MTHD(p, NV9097, SET_COLOR_CLEAR_VALUE(0));
+diff --git a/src/nouveau/vulkan/nvk_debug.h b/src/nouveau/vulkan/nvk_debug.h
+index bb1d00e52b0b..cc2fa0eff84c 100644
+--- a/src/nouveau/vulkan/nvk_debug.h
++++ b/src/nouveau/vulkan/nvk_debug.h
+@@ -45,6 +45,9 @@ enum nvk_debug {
+ 
+    /* Disable image compression */
+    NVK_DEBUG_NO_COMPRESSION = 1ull << 9,
++
++   /* Do not add clear values to the zero-bandwidth clear table */
++   NVK_DEBUG_NO_ZBC = 1ull << 10,
+ };
+ 
+ enum nvk_experimental {
+diff --git a/src/nouveau/vulkan/nvk_device.c b/src/nouveau/vulkan/nvk_device.c
+index 40decf9b119e..163cc0783175 100644
+--- a/src/nouveau/vulkan/nvk_device.c
++++ b/src/nouveau/vulkan/nvk_device.c
+@@ -356,6 +356,8 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
+       }
+ 
+       nvk_slm_area_init(&dev->slm);
++      memset(&dev->zbc, 0, sizeof(dev->zbc));
++      simple_mtx_init(&dev->zbc.mutex, mtx_plain);
+ 
+       if (pdev->info.cls_eng3d >= FERMI_A &&
+           pdev->info.cls_eng3d < MAXWELL_A) {
+@@ -411,6 +413,7 @@ fail_queues:
+    if (dev->vab_memory)
+       nvkmd_mem_unref(dev->vab_memory);
+ fail_slm:
++   simple_mtx_destroy(&dev->zbc.mutex);
+    nvk_slm_area_finish(&dev->slm);
+    if (pdev->info.cls_eng3d < MAXWELL_B)
+       nvk_heap_finish(dev, &dev->qmd_heap);
+@@ -470,6 +473,7 @@ nvk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+       /* Idle the upload queue before we tear down heaps */
+       nvk_upload_queue_sync(dev, &dev->upload);
+ 
++      simple_mtx_destroy(&dev->zbc.mutex);
+       nvk_slm_area_finish(&dev->slm);
+       if (pdev->info.cls_eng3d < MAXWELL_B)
+          nvk_heap_finish(dev, &dev->qmd_heap);
+diff --git a/src/nouveau/vulkan/nvk_device.h b/src/nouveau/vulkan/nvk_device.h
+index 5359e663adbe..d01954ecebe9 100644
+--- a/src/nouveau/vulkan/nvk_device.h
++++ b/src/nouveau/vulkan/nvk_device.h
+@@ -43,6 +43,29 @@ nvk_slm_area_get_mem_ref(struct nvk_slm_area *area,
+                          uint32_t *bytes_per_warp_out,
+                          uint32_t *bytes_per_mp_out);
+ 
++/* Zero-bandwidth clear table, see nvk_cmd_clear.c */
++#define NVK_ZBC_MAX_ENTRIES 16
++
++struct nvk_zbc_color {
++   uint8_t format;
++   uint32_t ds[4];
++};
++
++struct nvk_zbc_table {
++   simple_mtx_t mutex;
++
++   struct nvk_zbc_color colors[NVK_ZBC_MAX_ENTRIES];
++   uint32_t color_count;
++   struct nvk_zbc_color color_seen;
++   bool colors_full;
++
++   uint32_t depths[NVK_ZBC_MAX_ENTRIES];
++   uint32_t depth_count;
++   uint32_t depth_seen;
++   bool depth_seen_valid;
++   bool depths_full;
++};
++
+ struct nvk_device {
+    struct vk_device vk;
+ 
+@@ -59,6 +82,7 @@ struct nvk_device {
+    struct nvk_heap event_heap;
+    struct nvk_heap qmd_heap;
+    struct nvk_slm_area slm;
++   struct nvk_zbc_table zbc;
+    struct nvkmd_mem *vab_memory;
+ 
+    struct u_printf_ctx printf;
+diff --git a/src/nouveau/vulkan/nvk_instance.c b/src/nouveau/vulkan/nvk_instance.c
+index ce217ce2a2f5..2065443f02d6 100644
+--- a/src/nouveau/vulkan/nvk_instance.c
++++ b/src/nouveau/vulkan/nvk_instance.c
+@@ -93,6 +93,7 @@ nvk_init_debug_flags(struct nvk_instance *instance)
+       { "gart", NVK_DEBUG_FORCE_GART },
+       { "coherent", NVK_DEBUG_FORCE_COHERENT },
+       { "no_compression", NVK_DEBUG_NO_COMPRESSION },
++      { "no_zbc", NVK_DEBUG_NO_ZBC },
+       { NULL, 0 },
+    };
+ 
+diff --git a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_ctx.c b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_ctx.c
+index d830ca621aad..6d44dfd59073 100644
+--- a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_ctx.c
++++ b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_ctx.c
+@@ -282,6 +282,23 @@ nvkmd_nouveau_exec_ctx_sync(struct nvkmd_ctx *_ctx,
+    return VK_SUCCESS;
+ }
+ 
++static bool
++nvkmd_nouveau_exec_ctx_set_zbc_color(struct nvkmd_ctx *_ctx, uint8_t format,
++                                     const uint32_t ds[4])
++{
++   struct nvkmd_nouveau_exec_ctx *ctx = nvkmd_nouveau_exec_ctx(_ctx);
++
++   return nouveau_ws_context_zbc_color(ctx->ws_ctx, format, ds) == 0;
++}
++
++static bool
++nvkmd_nouveau_exec_ctx_set_zbc_depth(struct nvkmd_ctx *_ctx, uint32_t depth)
++{
++   struct nvkmd_nouveau_exec_ctx *ctx = nvkmd_nouveau_exec_ctx(_ctx);
++
++   return nouveau_ws_context_zbc_depth(ctx->ws_ctx, depth) == 0;
++}
++
+ const struct nvkmd_ctx_ops nvkmd_nouveau_exec_ctx_ops = {
+    .destroy = nvkmd_nouveau_exec_ctx_destroy,
+    .wait = nvkmd_nouveau_exec_ctx_wait,
+@@ -289,6 +306,8 @@ const struct nvkmd_ctx_ops nvkmd_nouveau_exec_ctx_ops = {
+    .signal = nvkmd_nouveau_exec_ctx_signal,
+    .flush = nvkmd_nouveau_exec_ctx_flush,
+    .sync = nvkmd_nouveau_exec_ctx_sync,
++   .set_zbc_color = nvkmd_nouveau_exec_ctx_set_zbc_color,
++   .set_zbc_depth = nvkmd_nouveau_exec_ctx_set_zbc_depth,
+ };
+ 
+ static VkResult
+diff --git a/src/nouveau/vulkan/nvkmd/nvkmd.h b/src/nouveau/vulkan/nvkmd/nvkmd.h
+index 06f602f85644..d281c2633545 100644
+--- a/src/nouveau/vulkan/nvkmd/nvkmd.h
++++ b/src/nouveau/vulkan/nvkmd/nvkmd.h
+@@ -348,6 +348,11 @@ struct nvkmd_ctx_ops {
+    /* Implies flush() */
+    VkResult (*sync)(struct nvkmd_ctx *ctx,
+                     struct vk_object_base *log_obj);
++
++   /* Add to the GPU-global ZBC table; false if full or unsupported */
++   bool (*set_zbc_color)(struct nvkmd_ctx *ctx, uint8_t format,
++                         const uint32_t ds[4]);
++   bool (*set_zbc_depth)(struct nvkmd_ctx *ctx, uint32_t depth);
+ };
+ 
+ struct nvkmd_ctx {
+@@ -624,4 +629,19 @@ nvkmd_ctx_sync(struct nvkmd_ctx *ctx,
+    return ctx->ops->sync(ctx, log_obj);
+ }
+ 
++static inline bool
++nvkmd_ctx_set_zbc_color(struct nvkmd_ctx *ctx, uint8_t format,
++                        const uint32_t ds[4])
++{
++   return ctx->ops->set_zbc_color &&
++          ctx->ops->set_zbc_color(ctx, format, ds);
++}
++
++static inline bool
++nvkmd_ctx_set_zbc_depth(struct nvkmd_ctx *ctx, uint32_t depth)
++{
++   return ctx->ops->set_zbc_depth &&
++          ctx->ops->set_zbc_depth(ctx, depth);
++}
++
+ #endif /* NVKMD_H */
+diff --git a/src/nouveau/winsys/nouveau_context.c b/src/nouveau/winsys/nouveau_context.c
+index 00551d9f05c1..cb79127d7e07 100644
+--- a/src/nouveau/winsys/nouveau_context.c
++++ b/src/nouveau/winsys/nouveau_context.c
+@@ -3,9 +3,11 @@
+ #include "nouveau_device.h"
+ 
+ #include "drm-uapi/nouveau_drm.h"
++#include "nvif/cl9097.h"
+ #include "nvif/ioctl.h"
+ 
+ #include <errno.h>
++#include <string.h>
+ #include <xf86drm.h>
+ 
+ static void
+@@ -112,6 +114,68 @@ nouveau_ws_subchan_alloc(int fd, int channel, uint32_t handle, uint16_t oclass,
+    return drmCommandWrite(fd, DRM_NOUVEAU_NVIF, &args, sizeof(args));
+ }
+ 
++int
++nouveau_ws_context_zbc_color(struct nouveau_ws_context *ctx, uint8_t format,
++                             const uint32_t ds[4])
++{
++   struct {
++      struct nvif_ioctl_v0 ioctl;
++      struct nvif_ioctl_mthd_v0 mthd;
++      struct fermi_a_zbc_color_v1 zbc;
++   } args = {
++      .ioctl = {
++         .object = (uintptr_t)&ctx->eng3d,
++         .owner = NVIF_IOCTL_V0_OWNER_ANY,
++         .route = 0x00,
++         .type = NVIF_IOCTL_V0_MTHD,
++         .version = 0,
++      },
++      .mthd = {
++         .method = FERMI_A_ZBC_COLOR,
++         .version = 0,
++      },
++      .zbc = {
++         .version = 1,
++         .format = format,
++      },
++   };
++
++   memcpy(args.zbc.ds, ds, sizeof(args.zbc.ds));
++
++   return drmCommandWriteRead(ctx->dev->fd, DRM_NOUVEAU_NVIF,
++                              &args, sizeof(args));
++}
++
++int
++nouveau_ws_context_zbc_depth(struct nouveau_ws_context *ctx, uint32_t depth)
++{
++   struct {
++      struct nvif_ioctl_v0 ioctl;
++      struct nvif_ioctl_mthd_v0 mthd;
++      struct fermi_a_zbc_depth_v1 zbc;
++   } args = {
++      .ioctl = {
++         .object = (uintptr_t)&ctx->eng3d,
++         .owner = NVIF_IOCTL_V0_OWNER_ANY,
++         .route = 0x00,
++         .type = NVIF_IOCTL_V0_MTHD,
++         .version = 0,
++      },
++      .mthd = {
++         .method = FERMI_A_ZBC_DEPTH,
++         .version = 0,
++      },
++      .zbc = {
++         .version = 1,
++         .format = FERMI_A_ZBC_DEPTH_V0_FMT_FP32,
++         .ds = depth,
++      },
++   };
++
++   return drmCommandWriteRead(ctx->dev->fd, DRM_NOUVEAU_NVIF,
++                              &args, sizeof(args));
++}
++
+ static void
+ nouveau_ws_channel_dealloc(int fd, int channel)
+ {
+diff --git a/src/nouveau/winsys/nouveau_context.h b/src/nouveau/winsys/nouveau_context.h
+index 58373d422241..ed360683ec2e 100644
+--- a/src/nouveau/winsys/nouveau_context.h
++++ b/src/nouveau/winsys/nouveau_context.h
+@@ -43,6 +43,11 @@ struct nouveau_ws_context {
+    struct nouveau_ws_object vdec;
+ };
+ 
++/* the kernel derives each entry's L2 pattern from format and ds */
++int nouveau_ws_context_zbc_color(struct nouveau_ws_context *, uint8_t format,
++                                 const uint32_t ds[4]);
++int nouveau_ws_context_zbc_depth(struct nouveau_ws_context *, uint32_t depth);
++
+ int nouveau_ws_context_create(struct nouveau_ws_device *,
+                               enum nouveau_ws_engines engines,
+                               struct nouveau_ws_context **out);
+-- 
+GitLab
+

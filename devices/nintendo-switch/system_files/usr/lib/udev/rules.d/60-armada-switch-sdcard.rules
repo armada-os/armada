@@ -1,0 +1,5 @@
+# The OS runs from the SD card. BFQ keeps reads for the UI and games ahead of
+# background writes (Steam downloads, shader caches), and a larger read-ahead
+# suits the card's sequential-friendly flash.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTRS{type}=="SD", \
+  ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="1024"

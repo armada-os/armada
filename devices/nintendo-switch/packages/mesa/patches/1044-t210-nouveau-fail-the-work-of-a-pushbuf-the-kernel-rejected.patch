@@ -1,0 +1,334 @@
+From f843827ab788abae2ca418299e08ad56825909f2 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 21 Oct 2026 16:33:06 +0900
+Subject: [PATCH] nouveau: fail the work of a pushbuf the kernel rejected
+
+When the kernel rejects a submit, its commands never run, but the
+callers were not told: pushbuf_flush() replaced the submit's error with
+the result of its kref cleanup, nouveau_pushbuf_kick() dropped it,
+nouveau_bo_wait() went on to wait after a failed kick and PUSH_KICK()
+only asserted.  The fence emitted into the rejected batch then counted
+as signalled as soon as any later fence did, so a map or a fence wait
+on the discarded work reported success.
+
+Keep the first error through flush and kick, and keep it as the
+pushbuf's: the batches after it would rely on state the GPU never got,
+so they are discarded as well, and nvc0 reports the context as guilty
+of a reset.  A bo that discarded work would have written is lost until
+a later submit writes it, and waiting for it fails with -EIO.  The fence
+of discarded work retires as lost whatever the GPU's sequence says:
+waits on it and the maps behind it fail, later fences still signal, and
+fence_finish() returns instead of making a caller wait forever - the
+reset status tells what happened.
+
+Tested on a Nintendo Switch (Tegra X1) with a pipe-level rig: a batch
+writing a private buffer, a private texture and two exported textures
+is rejected in the submit ioctl.  Before, the kick returned 0, the
+texture mapped with its old contents and no reset was reported; now the
+kick returns the error, both maps fail at once, fence_finish() returns
+in 0.1 ms, the context reports a guilty reset, and a second context's
+work and fences are unaffected.
+
+Assisted-by: LLM
+---
+ src/gallium/drivers/nouveau/nouveau_fence.c   | 28 +++++-----
+ src/gallium/drivers/nouveau/nouveau_fence.h   |  1 +
+ src/gallium/drivers/nouveau/nouveau_screen.c  |  8 ++-
+ src/gallium/drivers/nouveau/nouveau_winsys.h  |  4 +-
+ .../drivers/nouveau/nvc0/nvc0_context.c       |  4 +-
+ src/gallium/winsys/nouveau/drm/nouveau.c      | 52 +++++++++++++++----
+ src/gallium/winsys/nouveau/drm/nouveau.h      |  2 +
+ 7 files changed, 71 insertions(+), 28 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.c b/src/gallium/drivers/nouveau/nouveau_fence.c
+index a584518291a7..a3111dbf49f2 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.c
++++ b/src/gallium/drivers/nouveau/nouveau_fence.c
+@@ -169,21 +169,21 @@ _nouveau_fence_update(struct nouveau_screen *screen, bool flushed)
+    if (unlikely(screen->disable_fences))
+       sequence = screen->fence.sequence;
+ 
+-   if (fence_list->sequence_ack == sequence)
+-      return;
+-   fence_list->sequence_ack = sequence;
++   next = fence_list->head;
++   while ((fence = next)) {
++      /* the fence of discarded work retires as lost, whatever the sequence */
++      fence->lost = nouveau_bo_is_lost(fence->bo);
++      if (!fence->lost && fence_list->sequence_ack == sequence)
++         break;
+ 
+-   for (fence = fence_list->head; fence; fence = next) {
+       next = fence->next;
+-      sequence = fence->sequence;
++      if (!fence->lost)
++         fence_list->sequence_ack = fence->sequence;
+ 
+       fence->state = NOUVEAU_FENCE_STATE_SIGNALLED;
+ 
+       nouveau_fence_trigger_work(fence);
+       _nouveau_fence_ref(NULL, &fence);
+-
+-      if (sequence == fence_list->sequence_ack)
+-         break;
+    }
+    fence_list->head = next;
+    if (!next)
+@@ -205,13 +205,12 @@ _nouveau_fence_signalled(struct nouveau_fence *fence)
+ 
+    simple_mtx_assert_locked(&screen->fence.lock);
+ 
+-   if (fence->state == NOUVEAU_FENCE_STATE_SIGNALLED)
+-      return true;
+-
+-   if (fence->state >= NOUVEAU_FENCE_STATE_EMITTED)
++   if (fence->state < NOUVEAU_FENCE_STATE_SIGNALLED &&
++       fence->state >= NOUVEAU_FENCE_STATE_EMITTED)
+       _nouveau_fence_update(screen, false);
+ 
+-   return fence->state == NOUVEAU_FENCE_STATE_SIGNALLED;
++   /* the work of a lost fence never ran: not signalled, though retired */
++   return fence->state == NOUVEAU_FENCE_STATE_SIGNALLED && !fence->lost;
+ }
+ 
+ static bool
+@@ -263,6 +262,7 @@ _nouveau_fence_wait(struct nouveau_fence *fence, struct util_debug_callback *deb
+    if (!nouveau_fence_kick(fence))
+       return false;
+ 
++   /* signalled, or retired with its discarded work */
+    if (fence->state < NOUVEAU_FENCE_STATE_SIGNALLED) {
+       NOUVEAU_DRV_STAT(screen, any_non_kernel_fence_sync_count, 1);
+       int ret = nouveau_bo_wait(fence->bo, NOUVEAU_BO_RDWR, screen->client);
+@@ -283,7 +283,7 @@ _nouveau_fence_wait(struct nouveau_fence *fence, struct util_debug_callback *deb
+                             (os_time_get_nano() - start) / 1000000.f);
+    }
+ 
+-   return true;
++   return !fence->lost;
+ }
+ 
+ bool
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.h b/src/gallium/drivers/nouveau/nouveau_fence.h
+index 784d2bd6144b..a6b950c323c8 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.h
++++ b/src/gallium/drivers/nouveau/nouveau_fence.h
+@@ -29,6 +29,7 @@ struct nouveau_fence {
+    int state;
+    int ref;
+    uint32_t sequence;
++   bool lost; /* its pushbuf was rejected, so it never signals */
+    uint32_t work_count;
+    struct list_head work;
+ };
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
+index ac62e295a276..5d71621a0fab 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.c
++++ b/src/gallium/drivers/nouveau/nouveau_screen.c
+@@ -93,10 +93,14 @@ nouveau_screen_fence_finish(struct pipe_screen *screen,
+                             struct pipe_fence_handle *pfence,
+                             uint64_t timeout)
+ {
++   struct nouveau_fence *fence = nouveau_fence(pfence);
++
++   /* The fence of discarded work retires too, so that no one waits for it
++    * forever: the context reports the loss, see get_device_reset_status. */
+    if (!timeout)
+-      return nouveau_fence_signalled(nouveau_fence(pfence));
++      return nouveau_fence_signalled(fence) || fence->lost;
+ 
+-   return nouveau_fence_wait(nouveau_fence(pfence), NULL);
++   return nouveau_fence_wait(fence, NULL) || fence->lost;
+ }
+ 
+ 
+diff --git a/src/gallium/drivers/nouveau/nouveau_winsys.h b/src/gallium/drivers/nouveau/nouveau_winsys.h
+index cad8dc3e6201..6070d3d08457 100644
+--- a/src/gallium/drivers/nouveau/nouveau_winsys.h
++++ b/src/gallium/drivers/nouveau/nouveau_winsys.h
+@@ -94,8 +94,8 @@ PUSH_KICK(struct nouveau_pushbuf *push)
+ {
+    struct nouveau_pushbuf_priv *ppush = push->user_priv;
+    simple_mtx_lock(&ppush->screen->fence.lock);
+-   int ASSERTED ret = nouveau_pushbuf_kick(push);
+-   assert(!ret);
++   /* a rejected submit is kept as the pushbuf's error, see nouveau_pushbuf_error() */
++   nouveau_pushbuf_kick(push);
+    simple_mtx_unlock(&ppush->screen->fence.lock);
+ }
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index e27ade8ba7a8..8b2cb3a68090 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -190,10 +190,12 @@ nvc0_emit_string_marker(struct pipe_context *pipe, const char *str, int len)
+    }
+ }
+ 
++/* a rejected submit discards the context's work, see nouveau_pushbuf_error() */
+ static enum pipe_reset_status
+ nvc0_get_device_reset_status(struct pipe_context *pipe)
+ {
+-   return PIPE_NO_RESET;
++   return nouveau_pushbuf_error(nvc0_context(pipe)->base.pushbuf) ?
++          PIPE_GUILTY_CONTEXT_RESET : PIPE_NO_RESET;
+ }
+ 
+ static void
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index ca0d13f4468d..3feb4454539e 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -584,6 +584,8 @@ struct nouveau_bo_priv {
+    uint32_t alloc_flags;
+    uint32_t alloc_align;
+    bool cacheable;
++   /* written by a pushbuf the kernel rejected: undefined until written again */
++   bool lost;
+ };
+ 
+ static inline struct nouveau_bo_priv *
+@@ -722,6 +724,7 @@ nouveau_bo_cache_get(struct nouveau_device_priv *nvdev, uint32_t flags,
+     * nouveau_bo_wait() on the recycled object */
+    p_atomic_set(&nouveau_bo(bo)->refcnt, 1);
+    nouveau_bo(bo)->access = NOUVEAU_BO_WR;
++   nouveau_bo(bo)->lost = false;
+ 
+    *pbo = bo;
+    return true;
+@@ -1036,6 +1039,12 @@ cli_kref_set(struct nouveau_client *client, struct nouveau_bo *bo,
+    return 0;
+ }
+ 
++bool
++nouveau_bo_is_lost(struct nouveau_bo *bo)
++{
++   return nouveau_bo(bo)->lost;
++}
++
+ int
+ nouveau_bo_wait(struct nouveau_bo *bo, uint32_t access, struct nouveau_client *client)
+ {
+@@ -1049,8 +1058,13 @@ nouveau_bo_wait(struct nouveau_bo *bo, uint32_t access, struct nouveau_client *c
+       return 0;
+ 
+    push = cli_push_get(client, bo);
+-   if (push)
+-      nouveau_pushbuf_kick(push);
++   if (push) {
++      ret = nouveau_pushbuf_kick(push);
++      if (ret)
++         return ret;
++   }
++   if (nvbo->lost)
++      return -EIO;
+ 
+    if (!nvbo->head.next && !(nvbo->access & NOUVEAU_BO_WR) && !(access & NOUVEAU_BO_WR))
+       return 0;
+@@ -1211,6 +1225,7 @@ struct nouveau_pushbuf_priv {
+    int bo_next;
+    int bo_nr;
+    bool ordered;
++   int error; /* of the first rejected submit: every later one fails too */
+    struct nouveau_bo *bos[];
+ };
+ 
+@@ -1300,7 +1315,8 @@ pushbuf_submit(struct nouveau_pushbuf *push, struct nouveau_object *chan)
+ 
+    nouveau_pushbuf_data(push, NULL, 0, 0);
+ 
+-   while (krec && krec->nr_push) {
++   ret = nvpb->error;
++   while (!ret && krec && krec->nr_push) {
+       req.channel = channel;
+       req.nr_buffers = krec->nr_buffer;
+       req.buffers = (uint64_t)(unsigned long)krec->buffer;
+@@ -1343,6 +1359,7 @@ pushbuf_submit(struct nouveau_pushbuf *push, struct nouveau_object *chan)
+       if (ret) {
+          err("kernel rejected pushbuf: %s\n", strerror(-ret));
+          pushbuf_dump(dev, krec, krec_id++, channel);
++         nvpb->error = ret;
+          break;
+       }
+ 
+@@ -1360,8 +1377,10 @@ pushbuf_submit(struct nouveau_pushbuf *push, struct nouveau_object *chan)
+             bo->offset = info->offset;
+          }
+ 
+-         if (kref->write_domains)
++         if (kref->write_domains) {
+             nouveau_bo(bo)->access |= NOUVEAU_BO_WR;
++            nouveau_bo(bo)->lost = false;
++         }
+          if (kref->read_domains)
+             nouveau_bo(bo)->access |= NOUVEAU_BO_RD;
+       }
+@@ -1369,6 +1388,14 @@ pushbuf_submit(struct nouveau_pushbuf *push, struct nouveau_object *chan)
+       krec = krec->next;
+    }
+ 
++   /* the work of the rejected and every later krec is discarded */
++   for (; ret && krec && krec->nr_push; krec = krec->next) {
++      for (i = 0; i < krec->nr_buffer; i++) {
++         if (krec->buffer[i].write_domains)
++            nouveau_bo((void *)(uintptr_t)krec->buffer[i].user_priv)->lost = true;
++      }
++   }
++
+    return ret;
+ }
+ 
+@@ -1389,9 +1416,9 @@ pushbuf_flush(struct nouveau_pushbuf *push)
+    kref = krec->buffer;
+    for (i = 0; i < krec->nr_buffer; i++, kref++) {
+       struct nouveau_bo *bo = (void *)(unsigned long)kref->user_priv;
+-      ret = cli_kref_set(push->client, bo, NULL, NULL);
+-      if (ret)
+-         return ret;
++      int err = cli_kref_set(push->client, bo, NULL, NULL);
++      if (err)
++         return ret ? ret : err;
+       nouveau_bo_ref(NULL, &bo);
+    }
+ 
+@@ -1865,8 +1892,15 @@ nouveau_pushbuf_order(struct nouveau_pushbuf *push)
+ int
+ nouveau_pushbuf_kick(struct nouveau_pushbuf *push)
+ {
+-   pushbuf_flush(push);
+-   return pushbuf_validate(push, false);
++   int ret = pushbuf_flush(push);
++   int err = pushbuf_validate(push, false);
++   return ret ? ret : err;
++}
++
++int
++nouveau_pushbuf_error(struct nouveau_pushbuf *push)
++{
++   return nouveau_pushbuf(push)->error;
+ }
+ 
+ int
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.h b/src/gallium/winsys/nouveau/drm/nouveau.h
+index 0f4df9a83e33..c0c1f44a28e9 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.h
++++ b/src/gallium/winsys/nouveau/drm/nouveau.h
+@@ -187,6 +187,7 @@ int nouveau_bo_prime_handle_ref(struct nouveau_device *, int prime_fd, struct no
+ void nouveau_bo_ref(struct nouveau_bo *, struct nouveau_bo **);
+ int nouveau_bo_set_prime(struct nouveau_bo *, int *prime_fd);
+ int nouveau_bo_wait(struct nouveau_bo *, uint32_t access, struct nouveau_client *);
++bool nouveau_bo_is_lost(struct nouveau_bo *);
+ int nouveau_bo_wrap(struct nouveau_device *, uint32_t handle, struct nouveau_bo **);
+ 
+ int nouveau_bufctx_new(struct nouveau_client *, int bins, struct nouveau_bufctx **);
+@@ -207,6 +208,7 @@ void nouveau_pushbuf_data(struct nouveau_pushbuf *, struct nouveau_bo *, uint64_
+                           uint64_t length);
+ int nouveau_pushbuf_order(struct nouveau_pushbuf *);
+ int nouveau_pushbuf_kick(struct nouveau_pushbuf *);
++int nouveau_pushbuf_error(struct nouveau_pushbuf *);
+ int nouveau_pushbuf_refn(struct nouveau_pushbuf *, struct nouveau_pushbuf_refn *, int nr);
+ void nouveau_pushbuf_reloc(struct nouveau_pushbuf *, struct nouveau_bo *, uint32_t data,
+                            uint32_t flags, uint32_t vor, uint32_t tor);
+-- 
+GitLab
+

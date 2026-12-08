@@ -1,0 +1,10 @@
+#!/usr/bin/bash
+# A Joy-Con slid back onto its rail keeps its Bluetooth link, so Steam would
+# see it twice (rail and Bluetooth). Drop the Bluetooth link of that side.
+side=$1
+for info in /var/lib/bluetooth/*/*/info; do
+    [[ -f $info ]] && grep -qx "Name=Joy-Con (${side})" "$info" || continue
+    mac=${info%/info}; mac=${mac##*/}
+    bluetoothctl --timeout 5 disconnect "$mac" >/dev/null 2>&1
+done
+exit 0

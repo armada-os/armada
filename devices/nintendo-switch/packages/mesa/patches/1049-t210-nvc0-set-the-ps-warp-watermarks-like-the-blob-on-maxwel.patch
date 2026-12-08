@@ -1,0 +1,39 @@
+From 093530c6eadcf8a7164ae62faa956b0cc544c21f Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 30 Sep 2026 18:08:39 +0900
+Subject: [PATCH] nvc0: set the PS warp watermarks like the blob on Maxwell
+
+The blob programs SET_PS_WARP_WATERMARKS (0x1450) to LOW 8 HIGH 0x80 on
+GM20B; nvc0 leaves the hardware default. A HIGH above 0x80 behaves like
+the default, so the default admits more pixel warps than the texture
+pipe can keep fed. The value never changes, so set it once at screen
+creation (emitting it per fragment program bind, as the blob does,
+measures the same).
+
+Jetson Nano, GPU 921.6 MHz: a texture-only fragment replay 0.335 -> 0.270
+ms/Mpx (L4T 0.286); Xonotic 1080p timedemo, normal preset, +0.85%; the
+same with fullbright world +5.2%.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_screen.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index 8856743f64b1..fbf7b507c69c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -1093,6 +1093,9 @@ nvc0_screen_init_context(struct nvc0_context *nvc0)
+    if (nvc0_screen_has_tiled_cache(screen)) {
+       BEGIN_NVC0(push, SUBC_3D(0x0f60), 1);
+       PUSH_DATA (push, 1);
++      /* SET_PS_WARP_WATERMARKS, the blob's LOW 8 HIGH 0x80 */
++      BEGIN_NVC0(push, SUBC_3D(0x1450), 1);
++      PUSH_DATA (push, 0x00800008);
+    }
+ 
+    BEGIN_NVC0(push, NVC0_3D(CSAA_ENABLE), 1);
+-- 
+GitLab
+

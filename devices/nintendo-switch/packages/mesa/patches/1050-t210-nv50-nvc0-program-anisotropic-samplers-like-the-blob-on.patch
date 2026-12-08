@@ -1,0 +1,68 @@
+From b5d92d2c4b7ddf944d199a7c9b8418bc0ad9a778 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 28 Sep 2026 23:39:18 +0900
+Subject: [PATCH] nv50,nvc0: program anisotropic samplers like the blob on
+ GM20B
+
+NVIDIA's L4T GL driver (32.7.6, GM20B) programs two sampler fields
+differently from nouveau once anisotropic filtering is on, read from the
+TSC words in a capture of its GL pushbuffers:
+
+ - TRILIN_OPT, which narrows the band of fractional LODs that get a
+   second mip level: nv50_sampler_state_create() uses 4 for 2x, 6 for
+   4x-8x and none for 12x and 16x; the blob matches that up to 6x and
+   programs 8 from 8x on.
+ - MIP_LOD_BIAS: the blob adds a negative bias on top of the
+   application's, -0.164 for 2-3x, -0.211 for 4-6x and -0.25 for 8x and
+   above. nouveau adds none.
+
+Match both on GM20B, the only GPU these values were read from; other
+GPUs keep the current encoding. The two fields then equal the blob's for
+1x..16x samplers, on top of any application bias.
+
+That changes the image, not only the speed. An oblique floor with a
+mip-coded texture on the Switch (GM20B), against the current encoding:
+at 2x-8x the mean sampled LOD drops by 0.16-0.21 levels (sharper); at 12x
+and 16x it moves by less than 0.02, but the share of pixels fetched from
+a single mip level rises from 0.13-0.41 to 0.59-0.71. An application
+bias of -1 or +1 still moves it by about a level; 1x is unchanged. The
+rendered output was not compared with the blob's.
+
+Xonotic sets gl_texture_anisotropy 8 for every preset. Jetson Nano
+(GM20B), CPU 1479 MHz / GPU 921.6 MHz / EMC 1600 MHz pinned, Xonotic
+1080p little-bot-orchestra, two interleaved runs each: TRILIN_OPT 8
+normal 142.9-143.0 -> 144.7 fps, ultra 56.12-56.14 -> 57.10 fps; the
+LOD bias another +0.9% on the normal preset.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nv50/nv50_state.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_state.c b/src/gallium/drivers/nouveau/nv50/nv50_state.c
+index 510e8e18aca2..14dd6e54e216 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_state.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_state.c
+@@ -564,7 +564,17 @@ nv50_sampler_state_create(struct pipe_context *pipe,
+       so->tsc[0] |= (nvgl_comparison_op(cso->compare_func) & 0x7) << 10;
+    }
+ 
+-   f[0] = CLAMP(cso->lod_bias, -16.0f, 15.0f);
++   f[0] = cso->lod_bias;
++   /* GM20B: the blob's trilinear optimization and bias for anisotropy */
++   if (nouveau_screen(pipe->screen)->device->chipset == 0x12b &&
++       cso->max_anisotropy >= 2) {
++      if (cso->max_anisotropy >= 8) {
++         so->tsc[1] &= ~G80_TSC_1_TRILIN_OPT__MASK;
++         so->tsc[1] |= 8 << G80_TSC_1_TRILIN_OPT__SHIFT;
++      }
++      f[0] -= (cso->max_anisotropy >= 8 ? 64 : cso->max_anisotropy >= 4 ? 54 : 42) / 256.0f;
++   }
++   f[0] = CLAMP(f[0], -16.0f, 15.0f);
+    so->tsc[1] |= ((int)(f[0] * 256.0f) & 0x1fff) << 12;
+ 
+    f[0] = CLAMP(cso->min_lod, 0.0f, 15.0f);
+-- 
+GitLab
+

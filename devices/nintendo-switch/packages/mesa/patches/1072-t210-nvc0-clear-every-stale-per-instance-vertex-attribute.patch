@@ -1,0 +1,68 @@
+From e304f82977ee6209b9067665ae62e81145bb42d0 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 23 Oct 2026 21:33:22 +0900
+Subject: [PATCH] nvc0: clear every stale per-instance vertex attribute
+
+nvc0_vertex_arrays_validate() rewrites the per-instance flags of the
+first n vertex attributes when they change, with
+n = MAX2(num_elements, state.num_vtxelts). That misses a flag set above
+state.num_vtxelts, and the translate path leaves one there: it clears
+only the flags of attributes 0 and 1 (the only buffers it uses) and then
+lowers state.num_vtxelts to its own element count.
+
+So after a draw with per-instance attributes 1 and 2, a draw that needs
+vertex conversion, and a draw with a single plain attribute, the third
+draw calls MACRO_VERTEX_ARRAY_PER_INSTANCE with n = 1 and records the
+mask as 0, while attribute 2 stays per-instance in hardware. Every later
+draw with three or more attributes and no instancing then fetches
+attribute 2 from instance 0 for all vertices, until a draw makes
+attribute 2 per-instance again.
+
+dEQP-GLES31 from VK-GL-CTS main (d18e4c685, mustpass order) runs
+draw_indirect.instancing.draw_elements_indirect_grid_5x5,
+draw_indirect.random.18 and draw_indirect.random.19 in that sequence;
+afterwards 735 cases fail on Jetson Nano and the Nintendo Switch
+(GM20B), e.g. every fma() vertex/geometry/fragment case returns c
+because b reads b[0]. The four cases above alone reproduce it.
+
+Rewrite the flags up to the highest one set as well. nvc0_blit_3d()
+computes the same count as MAX2(2, state.num_vtxelts) and has the same
+hole; fix it the same way.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_surface.c | 2 +-
+ src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c     | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index f4ab3c28f68e..6ebf4e50971c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -1395,7 +1395,7 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    PUSH_DATAh(push, vtxbuf + length - 1);
+    PUSH_DATA (push, vtxbuf + length - 1);
+ 
+-   n = MAX2(2, nvc0->state.num_vtxelts);
++   n = MAX3(2, nvc0->state.num_vtxelts, util_last_bit(nvc0->state.instance_elts));
+ 
+    BEGIN_NVC0(push, NVC0_3D(VERTEX_ATTRIB_FORMAT(0)), n);
+    PUSH_DATA (push, NVC0_3D_VERTEX_ATTRIB_FORMAT_TYPE_FLOAT |
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+index 285d9d7414cf..3ca917cb1b93 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+@@ -515,7 +515,8 @@ nvc0_vertex_arrays_validate(struct nvc0_context *nvc0)
+       (vbo_mode != nvc0->state.vbo_mode);
+ 
+    if (update_vertex) {
+-      const unsigned n = MAX2(vertex->num_elements, nvc0->state.num_vtxelts);
++      const unsigned n = MAX3(vertex->num_elements, nvc0->state.num_vtxelts,
++                              util_last_bit(nvc0->state.instance_elts));
+ 
+       nvc0->state.constant_vbos = const_vbos;
+       nvc0->state.constant_elts = 0;
+-- 
+GitLab
+

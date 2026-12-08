@@ -1,0 +1,72 @@
+#!/usr/bin/bash
+# Every 10 s (journal every 60 s), write this boot's logs to <FAT>/switchroot/armada/logs/ (debug entry only).
+# /proc/mounts check: the initramfs has no mountpoint(1).
+ismnt() { while read -r _d _p _r; do [ "$_p" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+m=/run/armada-switch-fat
+mkdir -p "$m"
+# The SD-card extension loader may already hold the FAT read-only (one vfat
+# superblock): make that mount writable and log through it.
+for ro in /run/armada-switch/fat-early /run/armada-switch/fat; do
+    ismnt "$ro" || continue
+    mount -o remount,rw "$ro" 2>/dev/null
+    mount --bind "$ro" "$m" 2>/dev/null && break
+done
+for i in $(seq 1 60); do
+    ismnt "$m" && break
+    dev=$(blkid -t TYPE=vfat -o device 2>/dev/null | head -1)
+    [[ -n $dev ]] && mount -t vfat -o rw,flush "$dev" "$m" 2>/dev/null && break
+    sleep 1
+done
+ismnt "$m" || exit 1
+out="$m/switchroot/armada/logs"
+mkdir -p "$out"
+# The previous boot's kernel console, kept in RAM by ramoops: shows how a
+# hang (e.g. in suspend) ended before the forced power-off.
+if compgen -G "/sys/fs/pstore/*" >/dev/null; then
+    rm -rf "$out/pstore-prev"; mkdir -p "$out/pstore-prev"
+    cp /sys/fs/pstore/* "$out/pstore-prev/" 2>/dev/null
+fi
+# Lowest CPU and I/O priority: the logger shares the SD card with the system.
+renice -n 19 $$ >/dev/null 2>&1; ionice -c 3 -p $$ >/dev/null 2>&1
+n=0
+dump() {
+    # The full journal is large: every sixth round (60 s), state every 10 s.
+    if (( n++ % 6 == 0 )); then
+        journalctl -b -o short-monotonic --no-pager > "$out/.journal.tmp" 2>&1; mv -f "$out/.journal.tmp" "$out/journal.log"
+        dmesg -T > "$out/.dmesg.tmp" 2>&1; mv -f "$out/.dmesg.tmp" "$out/dmesg.log"
+    fi
+    { date; uname -a; cat /proc/cmdline; echo; systemctl --failed --no-pager
+      echo; coredumpctl list --no-pager 2>&1 | tail -40
+      echo; echo "== UDC"; ls -la /sys/class/udc 2>&1; for u in /sys/class/udc/*; do echo "$u state=$(cat $u/state 2>/dev/null)"; done
+      echo "== typec"; ls /sys/class/typec 2>&1; for p in /sys/class/typec/port*; do echo "$p data_role=$(cat $p/data_role 2>/dev/null) power_role=$(cat $p/power_role 2>/dev/null)"; done
+      echo "== lsmod"; lsmod | head -80
+      echo "== drm"; ls /sys/class/drm /dev/dri 2>&1; cat /sys/kernel/debug/dri/*/name 2>/dev/null
+      echo "== cpu"; cat /proc/cpuinfo | grep -m3 -E "Features|CPU part"; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null | tr "\n" " "
+      echo; echo "== thermal"; for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp) cdev-state: $(cat $z/cdev*/cur_state 2>/dev/null | tr "\n" " ")"; done
+      echo "== fan"; for h in /sys/class/hwmon/hwmon*; do [[ -e $h/pwm1 ]] && echo "$h $(cat $h/name) pwm1=$(cat $h/pwm1) enable=$(cat $h/pwm1_enable 2>/dev/null) rpm=$(cat $h/fan1_input 2>/dev/null)"; done
+      echo "== sleep"; cat /sys/power/mem_sleep /sys/power/state 2>&1; grep -l enabled /sys/devices/platform/*/power/wakeup /sys/devices/platform/*/*/power/wakeup 2>/dev/null | head -20
+      echo "== audio"; cat /proc/asound/cards; for c in /proc/asound/card*; do cat $c/id; done; XDG_RUNTIME_DIR=/run/user/1000 runuser -u armada -- wpctl status 2>&1 | head -40
+      echo "== ucm"; alsaucm -c hw:0 list _verbs 2>&1 | head; alsaucm -c hw:0 list _devices/HiFi 2>&1 | head; amixer -c 0 scontrols 2>&1 | head -60
+      echo "== input"; grep -E "^N:|^H:" /proc/bus/input/devices; busctl --system tree org.shadowblip.InputPlumber 2>&1 | head -30
+      echo "== wifi"; nmcli -f GENERAL.STATE,GENERAL.CONNECTION device show wlp1s0 2>&1; grep -h -E "^(key-mgmt|pmf)=" /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null
+      echo "== boot"; cat "$out/boot.log" 2>/dev/null
+      echo "== suspend"; for f in /sys/power/suspend_stats/*; do echo "${f##*/}=$(cat $f)"; done 2>/dev/null | tr "\n" " "; echo; for w in /sys/class/wakeup/*/device; do echo "wake: $(readlink -f $w 2>/dev/null)"; done | sort -u
+      echo "== clocks"; p=/sys/devices/system/cpu/cpufreq/policy0; echo "cpu gov=$(cat $p/scaling_governor) cur=$(cat $p/scaling_cur_freq) min=$(cat $p/scaling_min_freq) max=$(cat $p/scaling_max_freq) avail=$(cat $p/scaling_available_frequencies 2>/dev/null)"
+      for d in /sys/class/devfreq/*; do echo "$d gov=$(cat $d/governor) cur=$(cat $d/cur_freq) min=$(cat $d/min_freq) max=$(cat $d/max_freq) avail=$(cat $d/available_frequencies)"; done 2>/dev/null
+      cat /sys/kernel/debug/clk/emc/clk_rate /sys/kernel/debug/clk/gpu/clk_rate 2>/dev/null | tr "\n" " "; echo; busctl get-property org.armada.Power /org/armada/Power com.steampowered.SteamOSManager1.PerformanceProfile1 PerformanceProfile 2>&1
+      echo "== device"; /usr/libexec/armada/device-env 2>/dev/null | grep -E "DEVICE_ID|SOC_CLASS|SUSPEND_MODE"
+      echo "== iio"; for d in /sys/bus/iio/devices/iio:device*; do echo "$d $(cat $d/name 2>/dev/null) $(cat $d/in_illuminance_input $d/in_illuminance_raw 2>/dev/null | tr "\n" " ")"; done; ls -l /dev/iio:* /sys/kernel/config/iio/triggers/hrtimer 2>&1; for b in /sys/class/backlight/*; do echo "$b $(cat $b/brightness)/$(cat $b/max_brightness)"; done; systemctl is-active armada-switch-auto-brightness armada-switch-bluetooth bluetooth 2>&1 | tr "\n" " "; echo; btmgmt info 2>&1 | head -6
+      echo; echo "== mem"; free -m; grep -E "^(some|full)" /proc/pressure/* 2>/dev/null; cat /proc/loadavg
+      echo "== perf"; cat /sys/devices/system/cpu/cpufreq/policy0/stats/time_in_state 2>/dev/null | tr "\n" " "; echo; cat /sys/class/devfreq/*.gpu/trans_stat 2>/dev/null | tail -3
+      echo "== mglru"; cat /sys/kernel/mm/lru_gen/enabled /sys/kernel/mm/lru_gen/min_ttl_ms 2>&1 | tr "\n" " "; echo
+      echo "== disk I/O by process (MB read, MB written since start)"; for p in /proc/[0-9]*; do read -r _ r < <(grep ^read_bytes "$p/io" 2>/dev/null); read -r _ w < <(grep ^write_bytes "$p/io" 2>/dev/null); [[ -n $r ]] && echo "$(( (r + w) >> 20 )) $(( r >> 20 )) $(( w >> 20 )) $(tr -d "\0" < "$p/comm" 2>/dev/null)"; done 2>/dev/null | sort -rn | head -15
+      echo "== blocked on I/O"; ps -eo stat,comm | awk '$1 ~ /^D/' | sort | uniq -c | sort -rn | head
+      echo "== top (10 s window)"; top -b -d 10 -n 2 -w 200 -o %CPU 2>/dev/null | awk '/^top -/{n++} n==2' | head -32
+      echo "== ps by memory"; ps -eo rss,pcpu,etime,args --sort=-rss | head -70 | cut -c1-160
+    } > "$out/.state.tmp" 2>&1; mv -f "$out/.state.tmp" "$out/state.log"
+    sync -f "$out/state.log"
+}
+# Asked once: each systemd-analyze call walks every unit in PID 1.
+( until systemctl is-active -q graphical.target; do sleep 2; done; sleep 20
+  { systemd-analyze time; systemd-analyze blame --no-pager | head -25; systemd-analyze critical-chain --no-pager | head -30; } > "$out/boot.log" 2>&1 ) &
+while :; do dump; sleep 10; done

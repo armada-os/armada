@@ -1,0 +1,73 @@
+From 84c2dbd6f4ac7e02a73d1b51954cb58e71d45359 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 25 Sep 2026 12:22:52 +0900
+Subject: [PATCH] nouveau: wait instead of copying the whole buffer for a busy
+ write map
+
+When a slab-suballocated GART buffer is mapped for writing without any
+discard flag while the GPU still reads it, nouveau_buffer_transfer_map()
+allocates a staging area, copies the entire mapped range into it through
+the CPU and hands that out, so that the map does not stall.  Buffers that
+own their bo already take the opposite path: BO_MAP() waits for the GPU.
+The copy only exists because a bo-level wait would also wait for the
+slab's other tenants, and nouveau_buffer_sync() on the resource's own
+fence does not have that problem.
+
+The copy is proportional to the mapping, not to what the application
+writes, and it reads through a CPU mapping of GPU-visible memory, which
+is write-combined (uncached) wherever the kernel does not snoop, e.g. on
+Tegra and whenever VM_BIND is in use.  glmark2's buffer scene maps a
+1.15 MB vertex buffer with glMapBuffer(GL_WRITE_ONLY) every frame, and
+on a Tegra X1 that readback was 54% of the process's CPU time at about
+0.7 GB/s.
+
+Wait on the resource's fence instead, as the non-slab path, iris and
+radeonsi do, and return the direct mapping.  DONTBLOCK maps get NULL as
+they already did when the GPU was writing the buffer.  If the wait
+fails, nothing says the GPU is done reading, so return NULL then too
+rather than the live mapping.
+
+glmark2 2023.01 off-screen 1920x1080 on a Jetson Nano, buffer scene
+update-method=map: interleave=true 329 -> 825 fps, interleave=false
+274 -> 560 fps; update-method=subdata unchanged.  dEQP GLES2/3 buffer,
+GLES3 transform_feedback, GLES31 draw_indirect and ssbo: identical
+results before and after.  With a failing fence wait injected, a write
+map of a busy slab buffer returns NULL and frees its transfer (100000
+maps, RSS flat); without the check it returned the mapping and the write
+showed up in the draw issued before the map.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_buffer.c | 15 +++------------
+ 1 file changed, 3 insertions(+), 12 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
+index 7e79d72cefe7..8fc0a684eb40 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.c
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c
+@@ -500,18 +500,9 @@ nouveau_buffer_transfer_map(struct pipe_context *pipe,
+          nouveau_transfer_staging(nv, tx, true);
+          map = tx->map;
+       } else
+-      if (nouveau_buffer_busy(buf, PIPE_MAP_READ)) {
+-         if (usage & PIPE_MAP_DONTBLOCK)
+-            map = NULL;
+-         else
+-            nouveau_buffer_sync(nv, buf, usage & PIPE_MAP_READ_WRITE);
+-      } else {
+-         /* It is expected that the returned buffer be a representation of the
+-          * data in question, so we must copy it over from the buffer. */
+-         nouveau_transfer_staging(nv, tx, true);
+-         if (tx->map)
+-            memcpy(tx->map, map, box->width);
+-         map = tx->map;
++      if ((usage & PIPE_MAP_DONTBLOCK) ||
++          !nouveau_buffer_sync(nv, buf, usage & PIPE_MAP_READ_WRITE)) {
++         map = NULL;
+       }
+    }
+    if (!map)
+-- 
+GitLab
+

@@ -1,0 +1,136 @@
+From 640fc5e7b5143cff684b985fac48ee3fbe876d73 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 21 Oct 2026 08:27:20 +0900
+Subject: [PATCH] nouveau/winsys: let pushbufs on different channels run in
+ submission order
+
+Every gallium nouveau context of a screen records into its own pushbuf,
+but all of them submit to the one channel of the screen, so the GPU runs
+the submissions in the order they were made.  nvc0 is about to give each
+context a channel of its own, and some things depend on that order: the
+screen's fence list keeps one sequence number for all contexts and reads
+it back from one location, the contexts share scratch memory such as the
+shader local memory, and clients share textures between contexts with
+nothing more than a flush in between.
+
+Let a pushbuf opt in to that order with nouveau_pushbuf_order().  Every
+ordered submit writes one buffer of the device, and the kernel's implicit
+synchronisation orders the writers across channels.  Pushbufs that don't
+opt in, video decoding for instance, run as before.
+
+That buffer gathers the fences of every channel that submitted to it.
+Before "drm/nouveau: clear the channel of a fence signalled from
+enable_signaling", the kernel can follow such a fence to its channel
+after the channel is freed and oops in nouveau_fence_sync(), so a user
+of the order keeps its channels until the device goes away, as the
+single channel of a screen always was.
+
+Assisted-by: LLM
+---
+ src/gallium/winsys/nouveau/drm/nouveau.c | 42 +++++++++++++++++++++++-
+ src/gallium/winsys/nouveau/drm/nouveau.h |  1 +
+ 2 files changed, 42 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index e05067f5911b..06d488504592 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -323,6 +323,9 @@ struct nouveau_device_priv {
+    struct list_head bo_list;
+    int gart_limit_percent;
+    int vram_limit_percent;
++
++   /* written by every ordered submit, so that the kernel orders them */
++   struct nouveau_bo *order_bo;
+ };
+ 
+ static inline struct nouveau_device_priv *
+@@ -499,6 +502,7 @@ nouveau_device_del(struct nouveau_device **pdev)
+    if (!nvdev)
+       return;
+ 
++   nouveau_bo_ref(NULL, &nvdev->order_bo);
+    simple_mtx_destroy(&nvdev->lock);
+    free(nvdev);
+    *pdev = NULL;
+@@ -1079,6 +1083,7 @@ struct nouveau_pushbuf_priv {
+    uint32_t *bgn;
+    int bo_next;
+    int bo_nr;
++   bool ordered;
+    struct nouveau_bo *bos[];
+ };
+ 
+@@ -1186,6 +1191,22 @@ pushbuf_submit(struct nouveau_pushbuf *push, struct nouveau_object *chan)
+       if (dbg_on(0))
+          pushbuf_dump(dev, krec, krec_id++, channel);
+ 
++      /* written by every ordered submit, see nouveau_pushbuf_order() */
++      if (nvpb->ordered) {
++         struct nouveau_bo *obo = nouveau_device(dev)->order_bo;
++
++         krec->buffer[req.nr_buffers++] = (struct drm_nouveau_gem_pushbuf_bo) {
++            .user_priv = (uintptr_t)obo,
++            .handle = obo->handle,
++            .valid_domains = NOUVEAU_GEM_DOMAIN_GART,
++            .write_domains = NOUVEAU_GEM_DOMAIN_GART,
++            .presumed = {
++               .valid = 1,
++               .domain = NOUVEAU_GEM_DOMAIN_GART,
++               .offset = obo->offset,
++            },
++         };
++      }
+       ret = drmCommandWriteRead(drm->fd, DRM_NOUVEAU_GEM_PUSHBUF, &req, sizeof(req));
+       nvpb->suffix0 = req.suffix0;
+       nvpb->suffix1 = req.suffix1;
+@@ -1374,7 +1395,8 @@ pushbuf_kref(struct nouveau_pushbuf *push, struct nouveau_bo *bo, uint32_t flags
+       kref->write_domains |= domains_wr;
+       kref->read_domains  |= domains_rd;
+    } else {
+-      if (krec->nr_buffer == NOUVEAU_GEM_MAX_BUFFERS ||
++      /* one is left for nouveau_pushbuf_order()'s bo */
++      if (krec->nr_buffer == NOUVEAU_GEM_MAX_BUFFERS - 1 ||
+           !pushbuf_kref_fits(push, bo, &domains))
+          return NULL;
+ 
+@@ -1690,6 +1712,24 @@ nouveau_pushbuf_data(struct nouveau_pushbuf *push, struct nouveau_bo *bo, uint64
+    }
+ }
+ 
++/* Submits of all ordered pushbufs on the device run in the order they were
++ * made, as if they shared one channel. */
++int
++nouveau_pushbuf_order(struct nouveau_pushbuf *push)
++{
++   struct nouveau_device_priv *nvdev = nouveau_device(push->client->device);
++   int ret = 0;
++
++   /* the kernel orders the writers of a bo across channels */
++   simple_mtx_lock(&nvdev->lock);
++   if (!nvdev->order_bo)
++      ret = nouveau_bo_new(&nvdev->base, NOUVEAU_BO_GART, 0, 4096, NULL, &nvdev->order_bo);
++   simple_mtx_unlock(&nvdev->lock);
++   if (!ret)
++      nouveau_pushbuf(push)->ordered = true;
++   return ret;
++}
++
+ int
+ nouveau_pushbuf_kick(struct nouveau_pushbuf *push)
+ {
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.h b/src/gallium/winsys/nouveau/drm/nouveau.h
+index 2a5c54f51494..c205fceb32ac 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.h
++++ b/src/gallium/winsys/nouveau/drm/nouveau.h
+@@ -204,6 +204,7 @@ struct nouveau_bufctx *
+ nouveau_pushbuf_bufctx(struct nouveau_pushbuf *, struct nouveau_bufctx *);
+ void nouveau_pushbuf_data(struct nouveau_pushbuf *, struct nouveau_bo *, uint64_t offset,
+                           uint64_t length);
++int nouveau_pushbuf_order(struct nouveau_pushbuf *);
+ int nouveau_pushbuf_kick(struct nouveau_pushbuf *);
+ int nouveau_pushbuf_refn(struct nouveau_pushbuf *, struct nouveau_pushbuf_refn *, int nr);
+ void nouveau_pushbuf_reloc(struct nouveau_pushbuf *, struct nouveau_bo *, uint32_t data,
+-- 
+GitLab
+

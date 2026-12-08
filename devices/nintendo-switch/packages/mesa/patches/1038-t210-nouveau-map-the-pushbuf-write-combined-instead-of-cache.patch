@@ -1,0 +1,54 @@
+From 5dc52c43bbf7bf7676ba90af72ed6a6ff342aa0f Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 7 Sep 2026 15:38:54 +0900
+Subject: [PATCH] nouveau: map the pushbuf write-combined instead of cached
+
+nouveau_pushbuf_new() allocates four 512 KiB GART buffer objects per
+context and maps them writable. The kernel cannot know which bytes of a
+CPU-mapped buffer userspace touched, so nouveau_bo_validate() cleans the
+D-cache for the whole object on every submit that references it. On a
+cache-coherent GART that writeback is free; on Tegra it is not.
+
+Measured on a Tegra X1 (GM20B, 1.785 GHz A57) with a kretprobe on
+__dma_sync_single_for_device, bucketed by size, over 10000 draws:
+
+  size    calls    total    per call
+  2^19    12166   308.0ms    25.3us   <- the 512 KiB pushbuf, 1.2x per draw
+  2^12    12126    38.7ms     3.2us
+  2^6      1447    15.3ms    10.6us
+
+84% of all cache maintenance, and 47% of the whole benchmark CPU time,
+was spent writing back a 512 KiB command buffer that carried a few
+hundred bytes of new commands.
+
+The pushbuf is write-only streaming memory -- the CPU appends to it and
+never reads it back; only the debug-flag-guarded pushbuf_dump() does.
+That is exactly what a write-combined mapping is for, and nouveau already
+maps pushbufs write-combined when an AGP bridge is present. Requesting
+NOUVEAU_BO_COHERENT makes the kernel choose ttm_write_combined and take
+the early return in nouveau_bo_sync_for_device(), so the writeback
+disappears rather than being made cheaper.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/winsys/nouveau/drm/nouveau.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index 06d488504592..11ff4685bf77 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -1616,7 +1616,8 @@ nouveau_pushbuf_new(struct nouveau_client *client, struct nouveau_object *chan,
+       push->flags |= NOUVEAU_BO_VRAM;
+       nvpb->type   = NOUVEAU_BO_VRAM;
+    }
+-   nvpb->type |= NOUVEAU_BO_MAP;
++   /* write-only streaming memory, never read back except by pushbuf_dump() */
++   nvpb->type |= NOUVEAU_BO_MAP | NOUVEAU_BO_COHERENT;
+ 
+    for (nvpb->bo_nr = 0; nvpb->bo_nr < nr; nvpb->bo_nr++) {
+       ret = nouveau_bo_new(client->device, nvpb->type, 0, size, NULL, &nvpb->bos[nvpb->bo_nr]);
+-- 
+GitLab
+

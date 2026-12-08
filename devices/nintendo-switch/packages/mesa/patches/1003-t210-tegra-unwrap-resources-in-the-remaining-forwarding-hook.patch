@@ -1,0 +1,129 @@
+From d8052de6de7d9ef1d28cc29d1afb7acbea8814ec Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 7 Sep 2026 15:37:03 +0900
+Subject: [PATCH] tegra: unwrap resources in the remaining forwarding hooks
+
+Six hooks handed the GPU driver tegra's own wrapper objects, and have
+done so since the driver was introduced.  Every other resource-carrying
+hook in the driver already copies the state and unwraps it first.
+
+  - get_query_result_resource() forwarded a struct tegra_resource, which
+    nvc0_hw_get_query_result_resource() reads as an nv04_resource and
+    passes to nouveau_pushbuf_refn()
+  - create_texture_handle() forwarded a struct tegra_sampler_view; the
+    resulting bindless handle referenced garbage and took the next draw
+    down in nvc0_state_validate_3d()
+  - create_image_handle() forwarded a pipe_image_view whose resource is
+    a struct tegra_resource, read as an nv50_miptree by
+    gm107_create_texture_view()
+  - launch_grid() forwarded pipe_grid_info::indirect and
+    ::indirect_draw_count unwrapped
+  - set_shader_buffers() and set_shader_images() forwarded their state
+    verbatim
+
+All of them segfault; the first four were reproduced on a Jetson Nano
+with GL_ARB_query_buffer_object, GL_ARB_bindless_texture and
+glDispatchComputeIndirect, each of which passes on a direct nouveau
+context on the same machine.
+
+pipe_grid_info::globals is left alone: it is only ever populated by the
+OpenCL frontend, which cannot select this driver.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c | 39 ++++++++++++++++++++---
+ 1 file changed, 34 insertions(+), 5 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index 21c12e33827f..3989845dec5f 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -163,7 +163,8 @@ tegra_get_query_result_resource(struct pipe_context *pcontext,
+    struct tegra_context *context = to_tegra_context(pcontext);
+ 
+    context->gpu->get_query_result_resource(context->gpu, query, flags,
+-                                           result_type, index, resource,
++                                           result_type, index,
++                                           tegra_resource_unwrap(resource),
+                                            offset);
+ }
+ 
+@@ -607,6 +608,16 @@ tegra_set_shader_buffers(struct pipe_context *pcontext, mesa_shader_stage shader
+                          unsigned writable_bitmask)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
++   struct pipe_shader_buffer buf[PIPE_MAX_SHADER_BUFFERS];
++
++   if (buffers) {
++      memcpy(buf, buffers, count * sizeof(*buf));
++
++      for (unsigned i = 0; i < count; i++)
++         buf[i].buffer = tegra_resource_unwrap(buf[i].buffer);
++
++      buffers = buf;
++   }
+ 
+    context->gpu->set_shader_buffers(context->gpu, shader, start, count,
+                                     buffers, writable_bitmask);
+@@ -619,6 +630,16 @@ tegra_set_shader_images(struct pipe_context *pcontext, mesa_shader_stage shader,
+                         const struct pipe_image_view *images)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
++   struct pipe_image_view img[PIPE_MAX_SHADER_IMAGES];
++
++   if (images) {
++      memcpy(img, images, count * sizeof(*img));
++
++      for (unsigned i = 0; i < count; i++)
++         img[i].resource = tegra_resource_unwrap(img[i].resource);
++
++      images = img;
++   }
+ 
+    context->gpu->set_shader_images(context->gpu, shader, start, count,
+                                    unbind_num_trailing_slots, images);
+@@ -1044,10 +1065,13 @@ tegra_launch_grid(struct pipe_context *pcontext,
+                   const struct pipe_grid_info *info)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
++   struct pipe_grid_info grid = *info;
+ 
+-   /* XXX unwrap info->indirect? */
++   /* XXX unwrap grid.globals, only ever set by the OpenCL frontend */
++   grid.indirect = tegra_resource_unwrap(info->indirect);
++   grid.indirect_draw_count = tegra_resource_unwrap(info->indirect_draw_count);
+ 
+-   context->gpu->launch_grid(context->gpu, info);
++   context->gpu->launch_grid(context->gpu, &grid);
+ }
+ 
+ static void
+@@ -1146,7 +1170,9 @@ tegra_create_texture_handle(struct pipe_context *pcontext,
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
+ 
+-   return context->gpu->create_texture_handle(context->gpu, view, state);
++   return context->gpu->create_texture_handle(context->gpu,
++                                              tegra_sampler_view_unwrap(view),
++                                              state);
+ }
+ 
+ static void tegra_delete_texture_handle(struct pipe_context *pcontext,
+@@ -1169,8 +1195,11 @@ static uint64_t tegra_create_image_handle(struct pipe_context *pcontext,
+                                           const struct pipe_image_view *image)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
++   struct pipe_image_view img = *image;
++
++   img.resource = tegra_resource_unwrap(image->resource);
+ 
+-   return context->gpu->create_image_handle(context->gpu, image);
++   return context->gpu->create_image_handle(context->gpu, &img);
+ }
+ 
+ static void tegra_delete_image_handle(struct pipe_context *pcontext,
+-- 
+GitLab
+

@@ -1,0 +1,10 @@
+[Unit]
+Description=Armada Switch debug: log the initrd and install the logger
+ConditionKernelCommandLine=armada.debug
+DefaultDependencies=no
+After=ostree-prepare-root.service initrd-root-fs.target
+Before=initrd-switch-root.target initrd-cleanup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/armada-switch-debug/initrd-step

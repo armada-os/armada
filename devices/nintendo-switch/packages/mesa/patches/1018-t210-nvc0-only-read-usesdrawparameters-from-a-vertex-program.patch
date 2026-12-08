@@ -1,0 +1,42 @@
+From dc7d29189cba078600d5303081530ecc49a2f2ba Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 14:13:55 +0900
+Subject: [PATCH] nvc0: only read usesDrawParameters from a vertex program
+
+nvc0_program_translate() copied info_out.prop.vp.usesDrawParameters for
+every shader type. prop is a union, and for a geometry program that bool
+aliases gp.outputPrim, so the load read MESA_PRIM_TRIANGLE_STRIP (5) as a
+bool. clang then used the same register for the output primitive switch in
+nvc0_gp_gen_header() with the value it may assume a bool has, 1, so a
+triangle-strip geometry shader reached the header generator as
+MESA_PRIM_LINES: debug builds hit the assert, release builds produced a
+header with no output primitive. Whether this happens depends on register
+allocation, which is why it came and went with unrelated changes.
+
+dEQP-GLES31.functional.geometry_shading.*, primitive_bounding_box.*,
+tessellation_geometry_interaction.* and shaders.linkage.es31.geometry.*
+failed that way on GM20B, several hundred cases; they all pass now.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_program.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_program.c b/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
+index 8851503ccb97..cc926f0ac9ef 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
+@@ -683,7 +683,8 @@ nvc0_program_translate(struct nvc0_program *prog, uint16_t chipset,
+    prog->num_barriers = info_out.numBarriers;
+ 
+    prog->vp.need_vertex_id = info_out.io.vertexId < PIPE_MAX_SHADER_INPUTS;
+-   prog->vp.need_draw_parameters = info_out.prop.vp.usesDrawParameters;
++   if (prog->type == MESA_SHADER_VERTEX)
++      prog->vp.need_draw_parameters = info_out.prop.vp.usesDrawParameters;
+ 
+    if (info_out.io.edgeFlagOut < PIPE_MAX_ATTRIBS)
+       info_out.out[info_out.io.edgeFlagOut].mask = 0; /* for headergen */
+-- 
+GitLab
+

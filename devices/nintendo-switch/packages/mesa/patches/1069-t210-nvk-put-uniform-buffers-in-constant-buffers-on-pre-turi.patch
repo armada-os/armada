@@ -1,0 +1,140 @@
+From 4230f91dfc75b2a0e3dc43a3f9c1cba33400d826 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 21 Sep 2026 18:00:47 +0900
+Subject: [PATCH] nvk: put uniform buffers in constant buffers on pre-Turing
+
+build_cbuf_map() promotes every kind of cbuf except one: a UBO reached
+through a descriptor is skipped on pre-Turing, under a comment saying that
+the indirect bind it would need "requires splitting the pushbuf and pushing
+bits of the descriptor set" and is "probably more overhead than it's worth".
+That was never measured, and it costs a global memory load per warp for every
+std140 block in every shader - on a Jetson Nano, 0.1ms of a 0.35ms frame for
+a shader whose only uniform is two floats.
+
+Drop the skip.  The bind path it was avoiding already exists in
+nvk_cmd_flush_gfx_cbufs(), and most of its cost can be avoided as well:
+nvk_descriptor_set keeps a CPU map, so nvk_cmd_buffer_get_cbuf_addr() can
+read the UBO descriptor at record time and take the direct
+SET_CONSTANT_BUFFER_SELECTOR path with no pushbuf split at all.  That is only
+valid while the descriptor cannot change after recording, so the compiler
+side stops promoting a binding flagged UPDATE_AFTER_BIND,
+UPDATE_UNUSED_WHILE_PENDING or PARTIALLY_BOUND, and stops promoting
+descriptor-buffer layouts outright since that memory belongs to the
+application and may legally change until submit.  Both conditions are
+pre-Turing only; Turing+ keeps reading the descriptor late through
+NVK_MME_BIND_CBUF_DESC.
+
+vkmark on a Jetson Nano, Score 4904 -> 5132 (nvgpu on the same silicon scores
+4984): effect2d edge 1890 -> 2326, which is past nvgpu's 2188; effect2d blur
+646 -> 783; shading phong 3224 -> 3823; cel 3398 -> 3685; cube 10053 ->
+10669; vertex device-local 6699 -> 6875.  No scene regresses.
+
+vkoverhead geomean over 130 tests is 0.999 and the median 0.997.  What does
+regress is rebinding UBOs between draws, which now costs six pushbuf dwords
+per UBO per draw: draw_12ubo_change 0.56x and draw_1ubo_change 0.86x.  That
+is inherent to using hardware constant buffers.  Without the record-time read
+and the descriptor-buffer exclusion it is far worse - draw_ubo_db_change
+0.25x, draw_12ubo_change 0.30x, geomean 0.966.
+
+CTS caselist-fraction100 (26,972 cases) is byte-identical per case to the
+control, but only with the preceding OpDSetP encoding fix: this is what makes
+that arm reachable.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/vulkan/nvk_cmd_buffer.c           | 37 ++++++++++++++-----
+ .../vulkan/nvk_nir_lower_descriptors.c        | 20 ++++++----
+ 2 files changed, 39 insertions(+), 18 deletions(-)
+
+diff --git a/src/nouveau/vulkan/nvk_cmd_buffer.c b/src/nouveau/vulkan/nvk_cmd_buffer.c
+index 9c9bd33c4c4d..47b1f15f4f5b 100644
+--- a/src/nouveau/vulkan/nvk_cmd_buffer.c
++++ b/src/nouveau/vulkan/nvk_cmd_buffer.c
+@@ -1369,18 +1369,35 @@ nvk_cmd_buffer_get_cbuf_addr(struct nvk_cmd_buffer *cmd,
+    }
+ 
+    case NVK_CBUF_TYPE_UBO_DESC: {
+-      if (desc->sets[cbuf->desc_set].type != NVK_DESCRIPTOR_SET_TYPE_PUSH)
+-         return false;
++      const struct nvk_descriptor_set_binding *b = &desc->sets[cbuf->desc_set];
++
++      if (b->type == NVK_DESCRIPTOR_SET_TYPE_PUSH) {
++         struct nvk_push_descriptor_set *push = b->push;
++         if (push == NULL)
++            return false;
++
++         assert(cbuf->desc_offset < NVK_PUSH_DESCRIPTOR_SET_SIZE);
++         union nvk_buffer_descriptor desc;
++         memcpy(&desc, &push->data[cbuf->desc_offset], sizeof(desc));
++         *addr_out = nvk_ubo_descriptor_addr(pdev, desc);
++         return true;
++      }
+ 
+-      struct nvk_push_descriptor_set *push = desc->sets[cbuf->desc_set].push;
+-      if (push == NULL)
+-         return false;
++      /* Pre-Turing the compiler only promotes a UBO whose descriptor is
++       * final once recorded, so read it here and skip the indirect bind.
++       */
++      if (pdev->info.cls_eng3d < TURING_A &&
++          b->type == NVK_DESCRIPTOR_SET_TYPE_SET && b->set != NULL &&
++          b->set->map != NULL &&
++          cbuf->desc_offset + sizeof(union nvk_buffer_descriptor) <=
++             b->set->size_B) {
++         union nvk_buffer_descriptor desc;
++         memcpy(&desc, (char *)b->set->map + cbuf->desc_offset, sizeof(desc));
++         *addr_out = nvk_ubo_descriptor_addr(pdev, desc);
++         return true;
++      }
+ 
+-      assert(cbuf->desc_offset < NVK_PUSH_DESCRIPTOR_SET_SIZE);
+-      union nvk_buffer_descriptor desc;
+-      memcpy(&desc, &push->data[cbuf->desc_offset], sizeof(desc));
+-      *addr_out = nvk_ubo_descriptor_addr(pdev, desc);
+-      return true;
++      return false;
+    }
+ 
+    default:
+diff --git a/src/nouveau/vulkan/nvk_nir_lower_descriptors.c b/src/nouveau/vulkan/nvk_nir_lower_descriptors.c
+index 00b1f30fc412..15aa7ec38844 100644
+--- a/src/nouveau/vulkan/nvk_nir_lower_descriptors.c
++++ b/src/nouveau/vulkan/nvk_nir_lower_descriptors.c
+@@ -294,6 +294,18 @@ ubo_deref_to_cbuf(nir_deref_instr *deref,
+    switch (binding_layout->type) {
+    case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: {
++      /* Pre-Turing nvk_cmd_buffer_get_cbuf_addr() reads the descriptor at
++       * record time, so only promote one that cannot change after that.
++       */
++      if (ctx->dev_info->cls_eng3d < TURING_A &&
++          ((binding_layout->flags &
++            (VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
++             VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT |
++             VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT)) ||
++           (ctx->set_layouts[set]->flags &
++            VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT)))
++         return invalid;
++
+       *offset_out = 0;
+       *start_out = offset;
+       *end_out = offset + range;
+@@ -459,14 +471,6 @@ build_cbuf_map(nir_shader *nir, struct lower_descriptors_ctx *ctx)
+           cbufs[i].key.type == NVK_CBUF_TYPE_UBO_DESC)
+          continue;
+ 
+-      /* Prior to Turing, indirect cbufs require splitting the pushbuf and
+-       * pushing bits of the descriptor set.  Doing this every draw call is
+-       * probably more overhead than it's worth.
+-       */
+-      if (ctx->dev_info->cls_eng3d < TURING_A &&
+-          cbufs[i].key.type == NVK_CBUF_TYPE_UBO_DESC)
+-         continue;
+-
+       ctx->cbuf_map->cbufs[ctx->cbuf_map->cbuf_count++] = cbufs[i].key;
+    }
+ 
+-- 
+GitLab
+

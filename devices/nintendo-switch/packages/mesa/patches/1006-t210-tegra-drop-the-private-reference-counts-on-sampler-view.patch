@@ -1,0 +1,158 @@
+From 7a9c09056dda11cd166c18e9a12b35b41c62948b Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 4 Sep 2026 22:21:23 +0900
+Subject: [PATCH] tegra: drop the private reference counts on sampler views and
+ resources
+
+tegra_create_sampler_view() pre-pays 100000000 references on the GPU
+sampler view it wraps and remembers them in view->refcount, and
+tegra_sampler_view_destroy() gives the same number back before dropping
+its own reference.  On its own that is a no-op.
+
+tegra_set_sampler_views() then spends one of those pre-paid references
+every time a view is bound, on the theory that the reference the GPU
+driver takes for the binding comes out of tegra's pre-payment.  It does
+not: nouveau takes its own reference in set_sampler_views() and releases
+it again when the view is unbound, so the count returns to where it was
+while view->refcount stays one lower.
+
+So after a view has been bound B times and unbound again, destroying it
+refunds 100000000 - B references but 100000000 were pre-paid, and the
+GPU sampler view is left with B references it will never lose.  It is
+never destroyed, so it never drops its reference on the GPU resource,
+and for an imported dma-buf that pins the exporter's buffer for the
+lifetime of the screen.
+
+A compositor is the worst case: it imports a client dma-buf, samples it
+once per frame and destroys the texture when the client replaces the
+buffer, so every buffer of every frame is retained.  sway compositing a
+1280x690 video window on a Jetson-class Tegra grew by ~11 GB per hour of
+playback and gave none of it back until it exited.  Reduced to a loop of
+gbm_bo_create -> eglCreateImageKHR -> glEGLImageTargetTexture2DOES ->
+draw -> destroy, 200 iterations retained 760 MB with the draw and
+nothing without it, which is the B >= 1 condition above.
+
+Nothing needs the hack.  tegra_create_sampler_view() holds one ordinary
+reference on the GPU view for as long as its wrapper lives, and nouveau
+holds its own for as long as the view is bound, so the view outlives
+both and is destroyed when the last one goes away.
+
+tegra_screen_resource_create() does the same for resources, minus the
+bug: nothing between it and tegra_screen_resource_destroy() ever spends
+one of the pre-paid references, so the two cancel exactly - and only on
+the resource_create() path at that, since resource_from_handle() and
+resource_create_with_modifiers() leave the calloc()ed zero in place and
+refund nothing.
+
+Drop both, so that a wrapped object is held by exactly the reference the
+wrapper owns and released when the wrapper is destroyed.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c  | 20 +-------------------
+ src/gallium/drivers/tegra/tegra_context.h  |  1 -
+ src/gallium/drivers/tegra/tegra_resource.h |  1 -
+ src/gallium/drivers/tegra/tegra_screen.c   |  6 ------
+ 4 files changed, 1 insertion(+), 27 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index 63d7d191bfa6..c59052ba3cf2 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -559,22 +559,10 @@ tegra_set_sampler_views(struct pipe_context *pcontext, mesa_shader_stage shader,
+ {
+    struct pipe_sampler_view *views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
+    struct tegra_context *context = to_tegra_context(pcontext);
+-   struct tegra_sampler_view *view;
+    unsigned i;
+ 
+-   for (i = 0; i < num_views; i++) {
+-      /* adjust private reference count */
+-      view = to_tegra_sampler_view(pviews[i]);
+-      if (view) {
+-         view->refcount--;
+-         if (!view->refcount) {
+-            view->refcount = 100000000;
+-            p_atomic_add(&view->gpu->reference.count, view->refcount);
+-         }
+-      }
+-
++   for (i = 0; i < num_views; i++)
+       views[i] = tegra_sampler_view_unwrap(pviews[i]);
+-   }
+ 
+    context->gpu->set_sampler_views(context->gpu, shader, start_slot,
+                                    num_views, unbind_num_trailing_slots,
+@@ -886,10 +874,6 @@ tegra_create_sampler_view(struct pipe_context *pcontext,
+    view->gpu = context->gpu->create_sampler_view(context->gpu, resource->gpu,
+                                                  template);
+ 
+-   /* use private reference count */
+-   view->gpu->reference.count += 100000000;
+-   view->refcount = 100000000;
+-
+    return &view->base;
+ }
+ 
+@@ -900,8 +884,6 @@ tegra_sampler_view_destroy(struct pipe_context *pcontext,
+    struct tegra_sampler_view *view = to_tegra_sampler_view(pview);
+ 
+    pipe_resource_reference(&view->base.texture, NULL);
+-   /* adjust private reference count */
+-   p_atomic_add(&view->gpu->reference.count, -view->refcount);
+    pipe_sampler_view_reference(&view->gpu, NULL);
+    free(view);
+ }
+diff --git a/src/gallium/drivers/tegra/tegra_context.h b/src/gallium/drivers/tegra/tegra_context.h
+index c2d8eb33ca55..4869b0913a6f 100644
+--- a/src/gallium/drivers/tegra/tegra_context.h
++++ b/src/gallium/drivers/tegra/tegra_context.h
+@@ -47,7 +47,6 @@ tegra_screen_context_create(struct pipe_screen *pscreen, void *priv,
+ struct tegra_sampler_view {
+    struct pipe_sampler_view base;
+    struct pipe_sampler_view *gpu;
+-   unsigned int refcount;
+ };
+ 
+ static inline struct tegra_sampler_view *
+diff --git a/src/gallium/drivers/tegra/tegra_resource.h b/src/gallium/drivers/tegra/tegra_resource.h
+index 2d54150ac97f..b20984acbaef 100644
+--- a/src/gallium/drivers/tegra/tegra_resource.h
++++ b/src/gallium/drivers/tegra/tegra_resource.h
+@@ -31,7 +31,6 @@ struct winsys_handle;
+ struct tegra_resource {
+    struct pipe_resource base;
+    struct pipe_resource *gpu;
+-   unsigned int refcount;
+ 
+    uint64_t modifier;
+    uint32_t stride;
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index dd37733d66a1..5c08bc0fe510 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -208,10 +208,6 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+    pipe_reference_init(&resource->base.reference, 1);
+    resource->base.screen = &screen->base;
+ 
+-   /* use private reference count for wrapped resources */
+-   resource->gpu->reference.count += 100000000;
+-   resource->refcount = 100000000;
+-
+    return &resource->base;
+ 
+ destroy:
+@@ -319,8 +315,6 @@ tegra_screen_resource_destroy(struct pipe_screen *pscreen,
+ {
+    struct tegra_resource *resource = to_tegra_resource(presource);
+ 
+-   /* adjust private reference count */
+-   p_atomic_add(&resource->gpu->reference.count, -resource->refcount);
+    pipe_resource_reference(&resource->gpu, NULL);
+    free(resource);
+ }
+-- 
+GitLab
+

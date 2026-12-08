@@ -1,0 +1,132 @@
+#!/usr/bin/bash
+# Stage the default ostree deployment's boot files on hekate's FAT32 partition:
+#   switchroot/armada/{uImage,initramfs,nx-plat.dtimg,boot.scr,bl31.bin,bl33.bin}
+#   bootloader/ini/L4T-armada.ini   (mainline=1; carries ostree=<deployment> and
+#                                    Armada's kernel args to boot.scr)
+# The Switch's counterpart of armada-boot-update (which writes ABL's /KERNEL).
+#
+#   boot-update [--sysroot DIR] [--fat DIR]
+set -euo pipefail
+
+sysroot=/
+fat=
+while (($#)); do
+    case "$1" in
+        --sysroot) sysroot=$2; shift 2 ;;
+        --fat) fat=$2; shift 2 ;;
+        *) echo "usage: $0 [--sysroot DIR] [--fat DIR]" >&2; exit 2 ;;
+    esac
+done
+sysroot=${sysroot%/}
+
+# The default deployment's BLS entry carries the highest "version".
+entry=
+best=-1
+for f in "${sysroot}"/boot/loader/entries/*.conf; do
+    [[ -f $f ]] || continue
+    v=$(sed -n 's/^version //p' "$f" | head -1)
+    if [[ $v =~ ^[0-9]+$ ]] && ((v > best)); then best=$v; entry=$f; fi
+done
+[[ -n $entry ]] || { echo "boot-update: no BLS entries under ${sysroot}/boot" >&2; exit 1; }
+
+initrd=$(sed -n 's/^initrd //p' "$entry" | head -1)
+options=$(sed -n 's/^options //p' "$entry" | head -1)
+ostree_arg=$(grep -o 'ostree=[^ ]*' <<<"$options" | head -1)
+[[ -n $ostree_arg ]] || { echo "boot-update: no ostree= karg in $entry" >&2; exit 1; }
+root_uuid=$(grep -oE 'root=UUID=[^ ]+' <<<"$options" | head -1 | cut -d= -f3)
+deploy="${sysroot}${ostree_arg#ostree=}"
+bootfiles="${deploy}/usr/lib/armada-switch/boot"
+[[ -d $bootfiles ]] || { echo "boot-update: ${bootfiles} missing" >&2; exit 1; }
+# BLS paths are relative to the partition holding /boot (here: the root fs).
+initrd_path="${sysroot}/boot${initrd}"
+[[ -f $initrd_path ]] || initrd_path="${sysroot}${initrd}"
+
+# Armada's kernel args from the entry; boot.scr sets root=/rootfstype=/rw itself.
+extra=$(tr ' ' '\n' <<<"$options" | grep -vE '^(root=|rw$|ro$|ostree=|$)' | tr '\n' ' ' || true)
+# SD cards run discards (erase) slowly and stall all other I/O meanwhile.
+extra=$(sed -E 's/(rootflags=[^ ]*compress=[^ ,]*)/\1,nodiscard/' <<<"$extra")
+fstype=$(findmnt -rn -o FSTYPE --target "${sysroot}" 2>/dev/null | head -1 || true)
+[[ -n $fstype ]] || fstype=btrfs
+# boot.scr builds root=/dev/${rootdev}; by-uuid survives SD/eMMC enumeration order.
+rootdev=mmcblk0p2
+[[ -n $root_uuid ]] && rootdev="disk/by-uuid/${root_uuid}"
+
+mounted=
+if [[ -z $fat ]]; then
+    fat=$(findmnt -rn -S LABEL=SWITCH\ SD -o TARGET 2>/dev/null | head -1 || true)
+    [[ -n $fat ]] || fat=$(findmnt -rn -S /dev/mmcblk0p1 -o TARGET | head -1 || true)
+    if [[ -z $fat ]]; then
+        fat=$(mktemp -d /run/armada-switch-fat.XXXXXX)
+        mount -t vfat -o rw,noatime,flush /dev/mmcblk0p1 "$fat"
+        mounted=$fat
+    fi
+fi
+# The SD-card extension loader keeps the FAT mounted read-only.
+remounted=
+if [[ -z $mounted ]] && findmnt -rn -o OPTIONS -T "$fat" | grep -q '^ro\b'; then
+    mount -o remount,rw "$fat"
+    remounted=$fat
+fi
+# Back to read-only afterwards: a FAT left writable is corrupted by the next
+# hard reset. The debug entry keeps it writable for its logs.
+cleanup() {
+    [[ -n $mounted ]] && { sync; umount "$mounted"; rmdir "$mounted"; }
+    [[ -n $remounted ]] && ! grep -qw armada.debug /proc/cmdline &&
+        { sync; mount -o remount,ro "$remounted"; }
+    return 0
+}
+trap cleanup EXIT
+
+stamp_want=$( { cat "$entry"; cat "${bootfiles}"/*.commit 2>/dev/null; } | sha256sum | cut -c1-16)
+dest="${fat}/switchroot/armada"
+if [[ -f "${dest}/.armada-boot.id" && $(cat "${dest}/.armada-boot.id") == "$stamp_want" \
+      && -f "${fat}/bootloader/ini/L4T-armada.ini" ]]; then
+    echo "boot-update: FAT boot files already match $(basename "$entry")"
+    exit 0
+fi
+
+mkdir -p "$dest" "${fat}/bootloader/ini"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"; cleanup' EXIT
+# U-Boot's bootm wants a legacy-wrapped ramdisk, like switchroot's own initramfs.
+mkimage -A arm64 -O linux -T ramdisk -C none -n "armada-initramfs" -d "$initrd_path" "${tmp}/initramfs" >/dev/null
+for f in uImage nx-plat.dtimg boot.scr bl31.bin bl33.bin; do
+    cp "${bootfiles}/${f}" "${tmp}/${f}"
+done
+
+# Copy-then-rename keeps a half-written file from ever being the one hekate loads.
+for f in "${tmp}"/*; do
+    n=$(basename "$f")
+    cp "$f" "${dest}/.${n}.new"
+    mv -f "${dest}/.${n}.new" "${dest}/${n}"
+done
+
+common() {
+    echo "l4t=1"
+    echo "mainline=1"
+    echo "boot_prefixes=/switchroot/armada/"
+    echo "r2p_action=self"
+    echo "id=SWR-ARM"
+    echo "rootdev=${rootdev}"
+    echo "rootfstype=${fstype}"
+}
+{
+    # Normal: no logging beyond errors, no audit trail, no soft-lockup
+    # watchdog: nothing running that only debugging needs.
+    echo "[Armada]"
+    common
+    echo "bootargs_extra=${ostree_arg} ${extra}audit=0 nowatchdog rd.udev.log_level=3 systemd.show_status=false"
+    echo
+    # Debug: kernel and systemd messages on screen, logs saved to the FAT
+    # partition (switchroot/armada/logs). Debug flags go first: hekate and
+    # U-Boot cut long lines short.
+    echo "[Armada (debug logs)]"
+    common
+    echo "fbconsole=0"
+    echo "bootargs_extra=armada.debug ${ostree_arg} ${extra}plymouth.enable=0 systemd.show_status=1 loglevel=7"
+} > "${tmp}/L4T-armada.ini"
+cp "${tmp}/L4T-armada.ini" "${fat}/bootloader/ini/.L4T-armada.ini.new"
+mv -f "${fat}/bootloader/ini/.L4T-armada.ini.new" "${fat}/bootloader/ini/L4T-armada.ini"
+printf '%s' "$stamp_want" > "${dest}/.armada-boot.id"
+sync
+echo "boot-update: staged $(basename "$entry") (${ostree_arg}, root ${rootdev} ${fstype}) to ${fat}"

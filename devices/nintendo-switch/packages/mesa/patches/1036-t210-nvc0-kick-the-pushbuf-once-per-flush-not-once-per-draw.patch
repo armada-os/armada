@@ -1,0 +1,179 @@
+From 71a9b1782b33038a00778f35b35b3ed3c4f1cf45 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 16 Sep 2026 23:02:02 +0900
+Subject: [PATCH] nvc0: kick the pushbuf once per flush, not once per draw or
+ clear
+
+nvc0_draw_vbo() and nvc0_clear() end in an unconditional PUSH_KICK(), so
+one GL draw or clear is one submit ioctl.  That is invisible while frames
+are GPU-bound and dominant when they are not: on a Tegra X1 the submit
+costs roughly 12 us fixed plus 3.4 us per referenced buffer object, and
+glmark2 scenes built from many small draws spend a whole core inside it,
+70-86% of that in the kernel.
+
+Let the draws accumulate.  A flush submits them, and nvc0_flush() is
+called at the end of every frame, so the only thing lost is the overlap
+between the GPU running draw N and the CPU building draw N+1.  Keeping
+the very first draw after each flush unbatched buys that back: the GPU
+has work while the rest of the frame is assembled.  Without that
+exception a one-draw-per-frame scene regresses 20%, because the GPU then
+sits idle through the frame's bookkeeping; with it, such scenes behave
+exactly as before.
+
+Each context has a channel of its own, so no context can run on state
+another one only recorded, and the previous commit keeps storage that
+another context's unsubmitted commands use from being recycled.  What
+does change is when another context's writes to the same storage land:
+before, a draw was submitted when it was recorded and ran before any
+later write; now an in-place write, such as an upload to a VRAM buffer
+or a map of a buffer the kernel synchronises, can run before the draws a
+context has not flushed yet.  GL leaves that order open until the change
+is known to be complete and the drawing context binds the object again
+(OpenGL 4.6 and OpenGL ES 3.2, sections 5.3.1 and 5.3.3).
+
+A draw now switches to the kick_notify that keeps the current fence
+before it validates, as launches do, not partway through
+nvc0_draw_single_vbo().  A pushbuf that filled in between, at the draw
+parameters or the seamless cube map setting, emitted the fence
+validation had just given the draw's buffers and moved the draw under a
+new one that they never got; the index buffer and the bindless
+residents, which the draw unbinds at its end, never got it at all.  With
+a kick after every draw that new fence went out at once.  Batched, the
+use would be unprotected until the flush, and another context could
+recycle the storage after the first fence signals.  A kick during
+validation now keeps the fence every buffer of the draw carries, so the
+guarantee holds: a buffer's fence covers the submission its use lands
+in.
+
+Measured on the first revision of this commit: glmark2 2023.01
+off-screen on a Jetson Nano, draw kick alone: ideas 197 -> 1189, desktop
+shadow 689 -> 1993, pulsar 4146 -> 5491, score 4172 -> 4304.  Every
+other scene moved by less than 0.6% in either direction.
+
+On the same revision, dropping the clear kick as well took the clear's
+own submit out of every glmark2 frame.  Nintendo Switch (T210), CPU 1785
+MHz / GPU 921.6 MHz pinned, glmark2 --off-screen 1280x720, nine scenes,
+three runs each, clear kick kept -> dropped: Score 2194/2194/2159 ->
+2791/2783/2788, pulsar 2177 -> 2899, shadow 1456 -> 2292, desktop shadow
+1268 -> 1362, build 3196 -> 4481 (medians), no scene slower.
+
+Several contexts now batch as well.  Jetson Nano, release builds of this
+series, CPU 1479 MHz / GPU 921.6 MHz pinned, GEM_PUSHBUF, 200 small
+indexed draws and a flush per frame, three runs each, total frames/s
+without this series -> with it: one thread 172.9-174.3 -> 2200-2223, two
+threads with a context each 149.9-152.8 -> 2278-2321, four threads
+148.2-152.4 -> 2378-2442.  glmark2 --off-screen 1280x720 on the same two
+trees: 1823/1846/1842 -> 2107/2129/2128.  Against the series before its
+review revisions changed the buffer fencing, one thread runs as fast:
+2188-2315 -> 2195-2342 in eight interleaved runs each.  A -O2 -g build
+had shown it 6% slower at an equal instruction count; the release build
+does not.
+
+Jetson Nano, debug builds with a pushbuf kick forced in front of the
+first indexed draw of each batch, a second context deleting the index
+buffers that draw used: without the earlier switch, 50 of 50 releases
+lacked the fence the draw had been submitted under, with it 50 of 50
+carried it.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.c | 1 +
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.h | 1 +
+ src/gallium/drivers/nouveau/nvc0/nvc0_surface.c | 7 ++-----
+ src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c     | 9 ++++++---
+ 4 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index 8774ac2e0845..19e8d58dbf27 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -88,6 +88,7 @@ nvc0_flush(struct pipe_context *pipe,
+                         nvc0->base.screen);
+ 
+    PUSH_KICK(nvc0->base.pushbuf); /* fencing handled in kick_notify */
++   nvc0->draw_kicked = false;
+ 
+    nouveau_context_update_frame_stats(&nvc0->base);
+ }
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+index fa7e7151ffac..937d9a00ef40 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+@@ -303,6 +303,7 @@ struct nvc0_context {
+    uint8_t patch_vertices;
+ 
+    bool vbo_push_hint;
++   bool draw_kicked; /* a draw was submitted since the last flush */
+ 
+    uint8_t tfbbuf_dirty;
+    struct pipe_stream_output_target *tfbbuf[4];
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index 7f744f911df1..6bf00bc1e7ba 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -707,7 +707,7 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+ 
+    /* don't need NEW_BLEND, COLOR_MASK doesn't affect CLEAR_BUFFERS */
+    if (!nvc0_state_validate_3d(nvc0, NVC0_NEW_3D_FRAMEBUFFER))
+-      goto out;
++      return;
+ 
+    if (scissor_state) {
+       uint32_t minx = scissor_state->minx;
+@@ -715,7 +715,7 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+       uint32_t miny = scissor_state->miny;
+       uint32_t maxy = MIN2(fb->height, scissor_state->maxy);
+       if (maxx <= minx || maxy <= miny)
+-         goto out;
++         return;
+ 
+       BEGIN_NVC0(push, NVC0_3D(SCREEN_SCISSOR_HORIZ), 2);
+       PUSH_DATA (push, minx | (maxx - minx) << 16);
+@@ -786,9 +786,6 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+       PUSH_DATA (push, fb->width << 16);
+       PUSH_DATA (push, fb->height << 16);
+    }
+-
+-out:
+-   PUSH_KICK(push);
+ }
+ 
+ static void
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+index 2f4b35d33548..0801cb081182 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+@@ -963,8 +963,6 @@ nvc0_draw_single_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+                  nvc0->seamless_cube_map ? NVC0_3D_TEX_MISC_SEAMLESS_CUBE_MAP : 0);
+    }
+ 
+-   nvc0->base.kick_notify = nvc0_same_fence_kick_notify;
+-
+    for (s = 0; s < 5 && !nvc0->cb_dirty; ++s) {
+       if (nvc0->constbuf_coherent[s])
+          nvc0->cb_dirty = true;
+@@ -1167,6 +1165,7 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+    BCTX_REFN_bo(nvc0->bufctx_3d, 3D_TEXT, vram_domain | NOUVEAU_BO_RD,
+                 nvc0->text);
+ 
++   nvc0->base.kick_notify = nvc0_same_fence_kick_notify;
+    nvc0_state_validate_3d(nvc0, ~0);
+ 
+    for (unsigned i = 0; i < num_draws; i++) {
+@@ -1176,7 +1175,11 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+          drawid++;
+    }
+ 
+-   PUSH_KICK(push);
++   /* only the first draw after a flush goes out on its own */
++   if (!nvc0->draw_kicked) {
++      nvc0->draw_kicked = true;
++      PUSH_KICK(push);
++   }
+ 
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+ 
+-- 
+GitLab
+

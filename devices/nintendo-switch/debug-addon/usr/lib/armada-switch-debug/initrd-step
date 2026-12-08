@@ -1,0 +1,42 @@
+#!/usr/bin/sh
+# initrd: note we ran (with dmesg) on the FAT partition, then install the
+# post-boot logger into the deployment's /etc. Errors land in the FAT log too.
+# /proc/mounts check: the initramfs has no mountpoint(1).
+ismnt() { while read -r _d _p _r; do [ "$_p" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+m=/run/armada-switch-fat
+mkdir -p "$m"
+# fat-early holds the FAT read-only (one vfat superblock): reuse it, writable.
+for ro in /run/armada-switch/fat-early /run/armada-switch/fat; do
+    ismnt "$ro" || continue
+    mount -o remount,rw "$ro" 2>/dev/null
+    mount --bind "$ro" "$m" 2>/dev/null && break
+done
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    ismnt "$m" && break
+    for d in /dev/mmcblk0p1 /dev/mmcblk1p1; do
+        [ -b "$d" ] && mount -t vfat -o rw,flush "$d" "$m" 2>/dev/null && break 2
+    done
+    sleep 1
+done
+out="$m/switchroot/armada/logs"
+mkdir -p "$out" 2>/dev/null
+{
+    echo "initrd-step $(date) uptime=$(cut -d' ' -f1 /proc/uptime)"
+    cat /proc/cmdline
+    ls -la /sysroot /sysroot/etc 2>&1 | head -20
+    e=/sysroot/etc/systemd/system
+    mkdir -p "$e/sysinit.target.wants" /sysroot/etc/armada-switch &&
+    cp /usr/lib/armada-switch-debug/armada-switch-debuglog.service "$e/" &&
+    cp /usr/lib/armada-switch-debug/debuglog /sysroot/etc/armada-switch/debuglog &&
+    chmod 0755 /sysroot/etc/armada-switch/debuglog &&
+    mkdir -p /sysroot/etc/systemd/system-sleep &&
+    cp /usr/lib/armada-switch-debug/sleep-hook /sysroot/etc/systemd/system-sleep/armada-switch-debug &&
+    chmod 0755 /sysroot/etc/systemd/system-sleep/armada-switch-debug &&
+    ln -sf ../armada-switch-debuglog.service "$e/sysinit.target.wants/armada-switch-debuglog.service" &&
+    echo "logger installed into /sysroot/etc"
+    echo "== initrd journal"; journalctl -b -o short-monotonic --no-pager 2>&1 | tail -400
+} > "$out/initrd.log" 2>&1
+dmesg > "$out/initrd-dmesg.log" 2>&1
+command -v sync >/dev/null && sync
+umount "$m" 2>/dev/null
+exit 0

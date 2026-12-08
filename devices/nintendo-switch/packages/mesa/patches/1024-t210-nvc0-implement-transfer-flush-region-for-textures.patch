@@ -1,0 +1,154 @@
+From 8cf10901f0bfacae0cc80f42fe27fd5a0c18caac Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 23 Oct 2026 10:02:52 +0900
+Subject: [PATCH] nvc0: implement transfer_flush_region for textures
+
+nvc0 installs nouveau_buffer_transfer_flush_region() for every resource.
+On a texture transfer it reads an nvc0_transfer as a nouveau_transfer, so
+it never copies anything to the texture, and the texture unmap writes the
+whole box back even when the map asked for PIPE_MAP_FLUSH_EXPLICIT, which
+Gallium defines as "not automatically flushed on write or unmap".
+
+Dispatch flushes on the resource target. For a texture mapped through a
+staging buffer, copy the flushed box, relative to the mapped box, to the
+texture, and skip the writeback on unmap of an explicit-flush map. A direct
+map writes the texture itself and needs nothing.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/nvc0/nvc0_resource.c      | 13 +++-
+ .../drivers/nouveau/nvc0/nvc0_resource.h      |  4 ++
+ .../drivers/nouveau/nvc0/nvc0_transfer.c      | 60 +++++++++++++++----
+ 3 files changed, 66 insertions(+), 11 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_resource.c b/src/gallium/drivers/nouveau/nvc0/nvc0_resource.c
+index 98339c09928f..406f079a67cd 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_resource.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_resource.c
+@@ -149,12 +149,23 @@ nvc0_resource_from_user_memory(struct pipe_screen *pipe,
+    return nouveau_buffer_create_from_user(pipe, templ, user_memory);
+ }
+ 
++static void
++nvc0_transfer_flush_region(struct pipe_context *pipe,
++                           struct pipe_transfer *transfer,
++                           const struct pipe_box *box)
++{
++   if (transfer->resource->target == PIPE_BUFFER)
++      nouveau_buffer_transfer_flush_region(pipe, transfer, box);
++   else
++      nvc0_miptree_transfer_flush_region(pipe, transfer, box);
++}
++
+ void
+ nvc0_init_resource_functions(struct pipe_context *pcontext)
+ {
+    pcontext->buffer_map = nouveau_buffer_transfer_map;
+    pcontext->texture_map = nvc0_miptree_transfer_map;
+-   pcontext->transfer_flush_region = nouveau_buffer_transfer_flush_region;
++   pcontext->transfer_flush_region = nvc0_transfer_flush_region;
+    pcontext->buffer_unmap = nouveau_buffer_transfer_unmap;
+    pcontext->texture_unmap = nvc0_miptree_transfer_unmap;
+    pcontext->buffer_subdata = u_default_buffer_subdata;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_resource.h b/src/gallium/drivers/nouveau/nvc0/nvc0_resource.h
+index 247c3aafc26b..74c47b4cd6c7 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_resource.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_resource.h
+@@ -84,5 +84,9 @@ nvc0_miptree_transfer_map(struct pipe_context *pctx,
+ void
+ nvc0_miptree_transfer_unmap(struct pipe_context *pcontext,
+                             struct pipe_transfer *ptx);
++void
++nvc0_miptree_transfer_flush_region(struct pipe_context *pctx,
++                                   struct pipe_transfer *ptx,
++                                   const struct pipe_box *box);
+ 
+ #endif
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_transfer.c b/src/gallium/drivers/nouveau/nvc0/nvc0_transfer.c
+index 7a2531e68e17..3670bebb217b 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_transfer.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_transfer.c
+@@ -492,14 +492,57 @@ nvc0_miptree_transfer_map(struct pipe_context *pctx,
+    return tx->rect[1].bo->map;
+ }
+ 
++/* Copy a box of the staging map, relative to the mapped box, to the texture. */
++static void
++nvc0_miptree_transfer_write(struct nvc0_context *nvc0,
++                            const struct nvc0_transfer *tx,
++                            const struct pipe_box *box)
++{
++   struct nv50_miptree *mt = nv50_miptree(tx->base.resource);
++   const enum pipe_format format = tx->base.resource->format;
++   const unsigned nx = util_format_get_nblocksx(format, box->width) << mt->ms_x;
++   const unsigned ny = util_format_get_nblocksy(format, box->height) << mt->ms_y;
++   struct nv50_m2mf_rect dst = tx->rect[0];
++   struct nv50_m2mf_rect src = tx->rect[1];
++   int i;
++
++   src.x = util_format_get_nblocksx(format, box->x) << mt->ms_x;
++   src.y = util_format_get_nblocksy(format, box->y) << mt->ms_y;
++   src.base += box->z * tx->base.layer_stride;
++   dst.x += src.x;
++   dst.y += src.y;
++   if (mt->layout_3d)
++      dst.z += box->z;
++   else
++      dst.base += box->z * mt->layer_stride;
++
++   for (i = 0; i < box->depth; ++i) {
++      nvc0->m2mf_copy_rect(nvc0, &dst, &src, nx, ny);
++      if (mt->layout_3d)
++         dst.z++;
++      else
++         dst.base += mt->layer_stride;
++      src.base += tx->base.layer_stride;
++   }
++}
++
++void
++nvc0_miptree_transfer_flush_region(struct pipe_context *pctx,
++                                   struct pipe_transfer *transfer,
++                                   const struct pipe_box *box)
++{
++   struct nvc0_transfer *tx = (struct nvc0_transfer *)transfer;
++
++   if (!(tx->base.usage & PIPE_MAP_DIRECTLY))
++      nvc0_miptree_transfer_write(nvc0_context(pctx), tx, box);
++}
++
+ void
+ nvc0_miptree_transfer_unmap(struct pipe_context *pctx,
+                             struct pipe_transfer *transfer)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pctx);
+    struct nvc0_transfer *tx = (struct nvc0_transfer *)transfer;
+-   struct nv50_miptree *mt = nv50_miptree(tx->base.resource);
+-   unsigned i;
+ 
+    if (tx->base.usage & PIPE_MAP_DIRECTLY) {
+       pipe_resource_reference(&transfer->resource, NULL);
+@@ -509,14 +552,11 @@ nvc0_miptree_transfer_unmap(struct pipe_context *pctx,
+    }
+ 
+    if (tx->base.usage & PIPE_MAP_WRITE) {
+-      for (i = 0; i < tx->nlayers; ++i) {
+-         nvc0->m2mf_copy_rect(nvc0, &tx->rect[0], &tx->rect[1],
+-                              tx->nblocksx, tx->nblocksy);
+-         if (mt->layout_3d)
+-            tx->rect[0].z++;
+-         else
+-            tx->rect[0].base += mt->layer_stride;
+-         tx->rect[1].base += tx->nblocksy * tx->base.stride;
++      if (!(tx->base.usage & PIPE_MAP_FLUSH_EXPLICIT)) {
++         struct pipe_box box = { .width = tx->base.box.width,
++                                 .height = tx->base.box.height,
++                                 .depth = tx->base.box.depth };
++         nvc0_miptree_transfer_write(nvc0, tx, &box);
+       }
+       NOUVEAU_DRV_STAT(&nvc0->screen->base, tex_transfers_wr, 1);
+ 
+-- 
+GitLab
+

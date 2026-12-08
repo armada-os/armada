@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for WPA3-only Wi-Fi profiles the Switch's Wi-Fi cannot use
+
+[Path]
+PathChanged=/etc/NetworkManager/system-connections
+PathChanged=/run/NetworkManager/system-connections
+
+[Install]
+WantedBy=multi-user.target

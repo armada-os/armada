@@ -1,0 +1,22 @@
+# Armada for the Nintendo Switch: V1 (2017), V2 (2019), Lite and OLED.
+# Upstream Armada, unchanged, plus only what the Switch needs to boot it:
+# switchroot's mainline Linux-NX kernel, Switch firmware and hekate/U-Boot glue.
+#   kernel/build-kernel.sh and kernel/build-uboot.sh fill kernel/out/ first.
+ARG ARMADA_IMAGE=ghcr.io/armada-os/armada:testing
+
+# Switch helpers in C, built against the same Armada image they run on.
+FROM ${ARMADA_IMAGE} AS tools
+COPY src/ /src/
+RUN dnf5 -y install gcc kernel-headers && \
+    gcc -O2 -Wall -Wextra -std=gnu11 -o /joycon-procon /src/joycon-procon/joycon-procon.c -lm
+
+FROM ${ARMADA_IMAGE}
+COPY --from=tools /joycon-procon /tmp/switch/bin/joycon-procon
+COPY kernel/out/ /tmp/switch/kernel/
+COPY kernel/mkdtimg.py boot.txt bl31.bin build.sh /tmp/switch/
+COPY armada-patches/ /tmp/switch/armada-patches/
+COPY system_files/ /tmp/switch/system_files/
+COPY debug-addon/ /tmp/switch/debug-addon/
+COPY rpms/ /tmp/switch/rpms/
+RUN /tmp/switch/build.sh && rm -rf /tmp/switch
+RUN bootc container lint
