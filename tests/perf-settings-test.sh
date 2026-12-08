@@ -435,6 +435,12 @@ try:
                   "user:../turnip/Banners.Turnip-1", "user:"):
         check(f"turnip {value!r} falls back to the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
+    fallback_tweaks = {"global": {"turnipDriver": "devel"}}
+    for value, resolved in (("user:missing", "devel"), ("no-lib", "devel"),
+                            ("user:Banners.Turnip-1", "user:Banners.Turnip-1"), ("stable", "stable")):
+        picked = {"turnipDriver": value}
+        launch.fall_back_to_default_turnip(picked, fallback_tweaks)
+        check(f"per-game turnip {value!r} resolves to {resolved!r}", picked["turnipDriver"] == resolved)
     # --- Flatpak launches: the driver goes in as `flatpak run` options
     check("flatpak run options go after flatpak's own options and run",
           [launch.flatpak_run_at(cmd) for cmd in (

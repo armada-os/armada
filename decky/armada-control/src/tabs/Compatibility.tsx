@@ -1163,8 +1163,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   ];
   const ownTurnip = (editingDefault ? tweaks.global : gameSettings).turnipDriver;
   const knownTurnip = (id: unknown) => turnipDrivers.some((driver) => driver.id === id);
-  // A saved driver that is no longer installed launches on Stable, so show Stable.
-  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault || ownTurnip ? "stable" : "";
+  // An uninstalled per-game driver launches on the default driver, and an uninstalled default on Stable.
+  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault ? "stable" : "";
   const thunks: Record<string, boolean> = advancedValues.thunks || {};
   const setThunk = (module: string, on: boolean) => patchAdvanced((current) => ({ thunks: { ...(current.thunks ?? tweaksRef.current.global.thunks), [module]: on } }));
 
