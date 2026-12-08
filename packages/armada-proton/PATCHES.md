@@ -119,3 +119,6 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0024-ntdll-Follow-x64-jumps-to-EC-code-in-the-ARM64EC-call-checker.patch`
   source: armada
   notes: Cyberpunk 2077 with Vela: its OptiScaler hooks winevulkan over 0021's fast-forward sequences and faulted when called through the emulator; needs 0021
+- `patches/wine/0025-ntdll-Redirect-native-exports-of-hybrid-modules-in-x64-processes.patch`
+  source: armada
+  notes: Star Wars Jedi: Fallen Order: EA's Steam launcher started its overlay thread at kernel32's native LoadLibraryW, read from the DLL file, once 0001 reports an AMD64 machine; PROTON_NO_EXPORT_REDIRECT=1 turns it off
