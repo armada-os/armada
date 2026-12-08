@@ -17,6 +17,15 @@ part_mib=${PART_MIB:-2044}
 rm -rf "${rel}"
 mkdir -p "${rel}"
 split -b "${part_mib}M" -d -a 2 "${in}/rootfs.img" "${rel}/l4t."
-(cd "${in}/sd" && python3 -m zipfile -c "${rel}/armada-switch-sd-files.zip" bootloader switchroot)
+zipfile="${rel}/armada-switch-sd-files.zip"
+if command -v zip >/dev/null; then
+    (cd "${in}/sd" && zip -qr "${zipfile}" bootloader switchroot)
+elif command -v python3 >/dev/null; then
+    (cd "${in}/sd" && python3 -m zipfile -c "${zipfile}" bootloader switchroot)
+elif command -v bsdtar >/dev/null; then
+    (cd "${in}/sd" && bsdtar -a -cf "${zipfile}" bootloader switchroot)
+else
+    echo "needs zip, python3 or bsdtar" >&2; exit 1
+fi
 (cd "${rel}" && sha256sum l4t.* armada-switch-sd-files.zip > SHA256SUMS)
 ls -l "${rel}"
