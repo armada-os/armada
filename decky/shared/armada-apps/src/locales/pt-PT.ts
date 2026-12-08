@@ -34,7 +34,7 @@ export const ptPT = {
   "actions.uninstall": "Desinstalar",
   "actions.rollback": "Reverter",
   "status.prerelease": "pré-lançamento",
-  "actions.addNonSteamGame": "Adicionar jogo externo à Steam",
+  "actions.addNonSteamGame": "Adicionar Jogo Não Steam",
   "notifications.addedToSteam": "Adicionado à Steam",
   "notifications.removedFromSteam": "Removido da Steam",
   "notifications.noOtherReleases": "Nenhuma outra versão disponível",
