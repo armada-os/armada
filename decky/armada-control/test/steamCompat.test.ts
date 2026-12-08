@@ -352,3 +352,14 @@ test("resetting a game pinned to a removed tool follows Steam's route", async ()
   assert.equal(await app.api.resetCompatToolToDefault("2", ["1", "2"]), "");
   assert.deepEqual(app.writes, [[1, ""], [1, stable], [2, ""]]);
 });
+
+test("moving from a removed default to Follow Steam clears its pins without a caller's list", async () => {
+  const app = setup();
+  app.game(1, "", 0);
+  app.game(2, stable, 250);
+  app.api.setCompatPinsLoader(async () => ({ "1": "removed-proton", "2": stable }));
+  app.api.configureCompatPolicy("removed-proton", true, ["1", "2"], [stable]);
+  await app.api.migrateWindowsCompatTool([], "removed-proton", app.api.FOLLOW_STEAM_COMPAT);
+  assert.deepEqual(app.writes, [[1, ""]]);
+  app.api.setCompatPinsLoader(null);
+});

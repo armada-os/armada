@@ -624,8 +624,7 @@ async function applyGamePolicyWithRetries(appid: string, onHandledChange: () => 
   }
 }
 
-// Steam reports an unresolvable tool as unset, so a pin to a removed source matches nothing;
-// pinnedAppids and Steam's saved pins carry those games.
+// Steam reports a pin to a removed tool as unset; pinnedAppids and Steam's saved pins carry those games.
 export async function migrateWindowsCompatTool(
   appids: string[],
   oldTools: string | string[],
@@ -646,8 +645,9 @@ export async function migrateWindowsCompatTool(
   if (changed) {
     // Pins outlive an uninstall, and a queued download is pinned before it installs.
     const pins = await compatPins();
-    const missing = (tool: string) => tool !== FOLLOW_STEAM_COMPAT && protonTools.length > 0
-      && !protonTools.some((candidate) => candidate.id === tool);
+    const known = pins && Object.keys(pins).length && !protonTools.length ? await getProtonTools() : protonTools;
+    const missing = (tool: string) => tool !== FOLLOW_STEAM_COMPAT && known.length > 0
+      && !known.some((candidate) => candidate.id === tool);
     for (const [appid, tool] of Object.entries(pins || {})) {
       if (!sources.includes(tool) || tool === newTool) continue;
       candidates.add(appid);
