@@ -217,7 +217,7 @@ class SteamBacklightTest(unittest.TestCase):
             pkexec = commands / 'pkexec'
             pkexec.write_text('#!/bin/sh\necho "unexpected pkexec" >&2\nexit 99\n')
             pkexec.chmod(0o755)
-            env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", XDG_RUNTIME_DIR=tmp)
+            env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", XDG_RUNTIME_DIR=tmp, ARMADA_FORCE_GAMESCOPE="1")
             target = path / "secondary/brightness"
             result = subprocess.run(["bash", "-s", "--", str(target), "1024"],
                                     input=source, text=True, capture_output=True, env=env)
