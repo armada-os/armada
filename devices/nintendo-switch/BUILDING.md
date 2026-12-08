@@ -97,6 +97,13 @@ sudo devices/nintendo-switch/make-disk.sh localhost/armada-switch /var/tmp/armad
 Produces `/var/tmp/armada-out/rootfs.img` (btrfs, for the SD card's Linux
 partition) and `/var/tmp/armada-out/sd/` (for the FAT32 partition: the boot
 files under `switchroot/armada/` and hekate's `bootloader/ini/L4T-armada.ini`).
+To make the release files (hekate's `l4t.XX` "Flash Linux" parts, a zip
+of the FAT32 files and checksums):
+
+```bash
+devices/nintendo-switch/make-release.sh /var/tmp/armada-out /var/tmp/armada-release
+```
+
 Install as in the [README](README.md#install).
 
 ## Publishing an image (for OS updates)

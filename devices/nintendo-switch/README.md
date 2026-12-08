@@ -69,30 +69,36 @@ hekate (an unpatched, RCM-exploitable unit).
 
 ## Install
 
-You need: a Switch that runs hekate, an SD card of 64 GB or more (a fast,
-A2-rated card helps a lot), and either a build of this port (see
-[BUILDING.md](BUILDING.md)) or its output files: `rootfs.img` and the `sd/`
-folder.
+You need: a Switch that runs hekate (6.0 or newer), an SD card of 64 GB or
+more (128 GB or more recommended, games install to the Linux partition; a
+fast, A2-rated card helps a lot), and the release files: the `l4t.XX` parts
+and `armada-switch-sd-files.zip` from the
+[releases page](https://github.com/ETCHDEV/armada/releases), or your own
+build (`make-release.sh`, see [BUILDING.md](BUILDING.md)). No computer tools
+are needed beyond copying files.
 
-1. **Back up the SD card.** The next step erases it.
-2. **Partition it in hekate** (Nyx: Tools, Partition SD Card): keep a FAT32
-   partition for hekate and your files, and give the "Linux" partition 32 GB
-   or more. Apply.
-3. **Write the root filesystem.** Connect the Switch over USB in hekate's
-   USB mass storage mode for the SD card (Tools, USB Tools, SD Card). On the
-   computer, find the Linux partition (the second partition) and write
-   `rootfs.img` to it, for example on Linux:
-   `sudo dd if=rootfs.img of=/dev/sdX2 bs=4M conv=fsync status=progress`.
-   It grows to fill the partition on first boot.
-4. **Copy the boot files**: the contents of `sd/` (`switchroot/` and
-   `bootloader/`) onto the FAT32 partition.
+1. **Back up the SD card.** Partitioning erases it.
+2. **Partition it in hekate**: Tools, Partition SD Card. Give the Linux (L4T)
+   partition 32 GB or more and leave the rest as FAT32; Next Step, Start.
+3. **Copy the files**: when partitioning finishes, tap SD UMS and connect the
+   Switch to a computer. On the FAT32 drive, unzip
+   `armada-switch-sd-files.zip` into the root (it adds `bootloader/` and
+   `switchroot/`), and copy all `l4t.XX` files into `switchroot/install/`.
+   Eject the drive, then close UMS.
+4. **Flash Linux**: in Partition SD Card, tap Flash Linux and confirm. hekate
+   writes the system to the Linux partition and deletes the `l4t.XX` files.
+   The filesystem grows to fill the partition on first boot.
 5. **Pair the Joy-Cons for Bluetooth** (optional, for using them detached):
    with both Joy-Cons on the rails, run "Dump Joy-Con BT" from hekate's
-   Nyx Tools menu. It writes
-   `switchroot/joycon_mac.ini` and `switchroot/switch.cal`; the OS reads both
-   at boot. `switch.cal` also carries the motion sensor calibration.
-6. **Boot**: hekate, More Configs, "Armada". The first boot sets up the system
-   and Steam; give it several minutes.
+   Tools. It writes `switchroot/joycon_mac.ini` and `switchroot/switch.cal`;
+   the OS reads both at boot. `switch.cal` also carries the motion sensor
+   calibration.
+6. **Boot**: hekate, More Configs, "Armada". The first boot sets up the
+   system and Steam; give it several minutes.
+
+With a computer instead of step 4: join the parts (`cat l4t.* > rootfs.img`)
+and write `rootfs.img` to the card's second partition, for example
+`sudo dd if=rootfs.img of=/dev/sdX2 bs=4M conv=fsync status=progress`.
 
 The "Armada (debug logs)" entry boots the same system and writes logs to
 `switchroot/armada/logs/` on the FAT32 partition, for bug reports. It is
