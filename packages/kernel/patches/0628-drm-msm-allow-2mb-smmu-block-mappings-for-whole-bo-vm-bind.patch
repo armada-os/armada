@@ -1,0 +1,751 @@
+From 604a7209f4df5f8dd1d6ce60a8c57225e54b0322 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 12:14:59 -0500
+Subject: [PATCH] drm/msm: Allow 2MB SMMU block mappings for whole-BO VM_BIND
+ mappings
+
+VM_BIND pagetables previously forced ttbr0_cfg.pgsize_bitmap = PAGE_SIZE
+to avoid partial-unmap failures on sparse bindings, preventing Adreno
+SMMU-500 from using 2 MB LPAE Level-2 block descriptors even for large
+non-sparse whole-BO Vulkan allocations.
+
+Keep PAGE_SIZE | SZ_2M in ttbr0_cfg.pgsize_bitmap for VM_BIND pagetables
+(recording SZ_2M capability in msm_mmu::has_huge so 16K/64K host-page
+configs never tag VMAs as huge), and gate 2 MB block mappings per map and
+unmap operation via allow_huge:
+
+- Sparse, partial, multi-op, PRR (MAP_NULL), and VMA-overwriting bindings
+  stay strictly at PAGE_SIZE on both map and unmap, preserving L3 tables
+  across eviction and avoiding break-before-make windows on neighboring
+  sparse tiles.
+- Whole-BO, single-op, non-overwriting bindings >= 2 MB with 2 MB-aligned
+  IOVA (on pagetables with has_huge) set MSM_VMA_HUGE and pass
+  allow_huge=true, allowing calc_pgsize() to install L2 2 MB block
+  descriptors wherever physical folios are 2 MB aligned.
+- If userspace ever partially unmaps an MSM_VMA_HUGE VMA,
+  msm_gem_vm_sm_step_remap() aligns any split 2 MB block to 2 MB
+  boundaries, unmaps the whole block, and enqueues pinned 4K remaps for
+  the surviving prefix/suffix edges (updating MSM_VMA_HUGE on prev/next
+  VMAs and unpinning on both normal completion and error/free paths).
+- Update vm_bind_prealloc_count() (flush across UNMAP, disallow
+  overlapping MAP merge, and reserve split boundary pages for unaligned
+  UNMAP edges) and msm_gem_vma_map() (preallocate outside mmu_lock on
+  eviction re-validation for MSM_VMA_HUGE VMAs) so fresh L3 table pages
+  are always available without lock inversion or WARN_ON(!p).
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ drivers/gpu/drm/msm/adreno/a2xx_gpummu.c |   5 +-
+ drivers/gpu/drm/msm/msm_gem.h            |   1 +
+ drivers/gpu/drm/msm/msm_gem_vma.c        | 251 ++++++++++++++++++++---
+ drivers/gpu/drm/msm/msm_iommu.c          |  47 ++---
+ drivers/gpu/drm/msm/msm_mmu.h            |   6 +-
+ 5 files changed, 260 insertions(+), 50 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a2xx_gpummu.c b/drivers/gpu/drm/msm/adreno/a2xx_gpummu.c
+index e2225c5ba..7ff62b2ef 100644
+--- a/drivers/gpu/drm/msm/adreno/a2xx_gpummu.c
++++ b/drivers/gpu/drm/msm/adreno/a2xx_gpummu.c
+@@ -30,7 +30,7 @@ static void a2xx_gpummu_detach(struct msm_mmu *mmu)
+ 
+ static int a2xx_gpummu_map(struct msm_mmu *mmu, uint64_t iova,
+ 			   struct sg_table *sgt, size_t off, size_t len,
+-			   int prot)
++			   int prot, bool allow_huge)
+ {
+ 	struct a2xx_gpummu *gpummu = to_a2xx_gpummu(mmu);
+ 	unsigned idx = (iova - GPUMMU_VA_START) / GPUMMU_PAGE_SIZE;
+@@ -59,7 +59,8 @@ static int a2xx_gpummu_map(struct msm_mmu *mmu, uint64_t iova,
+ 	return 0;
+ }
+ 
+-static int a2xx_gpummu_unmap(struct msm_mmu *mmu, uint64_t iova, size_t len)
++static int a2xx_gpummu_unmap(struct msm_mmu *mmu, uint64_t iova, size_t len,
++			     bool allow_huge)
+ {
+ 	struct a2xx_gpummu *gpummu = to_a2xx_gpummu(mmu);
+ 	unsigned idx = (iova - GPUMMU_VA_START) / GPUMMU_PAGE_SIZE;
+diff --git a/drivers/gpu/drm/msm/msm_gem.h b/drivers/gpu/drm/msm/msm_gem.h
+index 762e546d2..024518896 100644
+--- a/drivers/gpu/drm/msm/msm_gem.h
++++ b/drivers/gpu/drm/msm/msm_gem.h
+@@ -163,6 +163,7 @@ void msm_gem_vm_unusable(struct drm_gpuvm *gpuvm);
+ struct msm_fence_context;
+ 
+ #define MSM_VMA_DUMP (DRM_GPUVA_USERBITS << 0)
++#define MSM_VMA_HUGE (DRM_GPUVA_USERBITS << 1)
+ 
+ /**
+  * struct msm_gem_vma - a VMA mapping
+diff --git a/drivers/gpu/drm/msm/msm_gem_vma.c b/drivers/gpu/drm/msm/msm_gem_vma.c
+index eecc1368f..247ee8b1b 100644
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -36,6 +36,9 @@ struct msm_vm_map_op {
+ 	/** @prot: the mapping protection flags */
+ 	int prot;
+ 
++	/** @allow_huge: allow 2MB LPAE block mappings when aligned */
++	bool allow_huge;
++
+ 	/**
+ 	 * @queue_id: The id of the submitqueue the operation is performed
+ 	 * on, or zero for (in particular) UNMAP ops triggered outside of
+@@ -56,6 +59,9 @@ struct msm_vm_unmap_op {
+ 	/** @reason: The reason for the unmap */
+ 	const char *reason;
+ 
++	/** @allow_huge: allow 2MB LPAE block unmaps when aligned */
++	bool allow_huge;
++
+ 	/**
+ 	 * @queue_id: The id of the submitqueue the operation is performed
+ 	 * on, or zero for (in particular) UNMAP ops triggered outside of
+@@ -94,6 +100,12 @@ struct msm_vm_op {
+ 	 * before the mapping is torn down.
+ 	 */
+ 	struct drm_gem_object *obj;
++
++	/**
++	 * @pinned: True if this op took an extra pin on @obj (used when
++	 * remapping surviving 4K edges after splitting a huge VMA).
++	 */
++	bool pinned;
+ };
+ 
+ /**
+@@ -252,7 +264,7 @@ vm_unmap_op(struct msm_gem_vm *vm, const struct msm_vm_unmap_op *op)
+ 
+ 	vm_log(vm, reason, op->iova, op->range, op->queue_id);
+ 
+-	vm->mmu->funcs->unmap(vm->mmu, op->iova, op->range);
++	vm->mmu->funcs->unmap(vm->mmu, op->iova, op->range, op->allow_huge);
+ }
+ 
+ static int
+@@ -261,7 +273,7 @@ vm_map_op(struct msm_gem_vm *vm, const struct msm_vm_map_op *op)
+ 	vm_log(vm, "map", op->iova, op->range, op->queue_id);
+ 
+ 	return vm->mmu->funcs->map(vm->mmu, op->iova, op->sgt, op->offset,
+-				   op->range, op->prot);
++				   op->range, op->prot, op->allow_huge);
+ }
+ 
+ /* Actually unmap memory for the vma */
+@@ -286,6 +298,7 @@ void msm_gem_vma_unmap(struct drm_gpuva *vma, const char *reason)
+ 		.iova = vma->va.addr,
+ 		.range = vma->va.range,
+ 		.reason = reason,
++		.allow_huge = vm->managed || !!(vma->flags & MSM_VMA_HUGE),
+ 	});
+ 
+ 	if (!vm->managed)
+@@ -300,6 +313,8 @@ msm_gem_vma_map(struct drm_gpuva *vma, int prot, struct sg_table *sgt)
+ {
+ 	struct msm_gem_vm *vm = to_msm_vm(vma->vm);
+ 	struct msm_gem_vma *msm_vma = to_msm_vma(vma);
++	struct msm_mmu_prealloc prealloc = {};
++	bool need_prealloc = !vm->managed && (vma->flags & MSM_VMA_HUGE);
+ 	int ret;
+ 
+ 	if (GEM_WARN_ON(!vma->va.addr))
+@@ -311,12 +326,26 @@ msm_gem_vma_map(struct drm_gpuva *vma, int prot, struct sg_table *sgt)
+ 	msm_vma->mapped = true;
+ 
+ 	/*
+-	 * The mmu_lock is only needed when preallocation is used.  But
+-	 * in that case we don't need to worry about recursion into
+-	 * shrinker
++	 * The mmu_lock is only needed when preallocation is used.  Pre-allocate
++	 * outside mmu_lock so reclaim cannot recurse into shrinker -> unmap ->
++	 * mmu_lock.  Only huge VMAs need fresh preallocation on re-validation,
++	 * because non-huge VMAs unmap at PAGE_SIZE and retain their L3 tables.
+ 	 */
+-	if (!vm->managed)
++	if (need_prealloc) {
++		vm->mmu->funcs->prealloc_count(vm->mmu, &prealloc,
++					       vma->va.addr, vma->va.range);
++		ret = vm->mmu->funcs->prealloc_allocate(vm->mmu, &prealloc);
++		if (ret) {
++			msm_vma->mapped = false;
++			return ret;
++		}
++	}
++
++	if (!vm->managed) {
+ 		mutex_lock(&vm->mmu_lock);
++		if (need_prealloc)
++			vm->mmu->prealloc = &prealloc;
++	}
+ 
+ 	/*
+ 	 * NOTE: if not using pgtable preallocation, we cannot hold
+@@ -330,10 +359,16 @@ msm_gem_vma_map(struct drm_gpuva *vma, int prot, struct sg_table *sgt)
+ 		.offset = vma->gem.offset,
+ 		.sgt = sgt,
+ 		.prot = prot,
++		.allow_huge = vm->managed || !!(vma->flags & MSM_VMA_HUGE),
+ 	});
+ 
+-	if (!vm->managed)
++	if (!vm->managed) {
++		if (need_prealloc)
++			vm->mmu->prealloc = NULL;
+ 		mutex_unlock(&vm->mmu_lock);
++		if (need_prealloc)
++			vm->mmu->funcs->prealloc_cleanup(vm->mmu, &prealloc);
++	}
+ 
+ 	if (ret)
+ 		msm_vma->mapped = false;
+@@ -477,8 +512,42 @@ struct op_arg {
+ 	struct msm_vm_bind_job *job;
+ 	const struct msm_vm_bind_op *op;
+ 	bool kept;
++	bool overwrote_vma;
+ };
+ 
++static bool
++vma_can_contain_huge(uint64_t start, uint64_t range)
++{
++	uint64_t end = start + range;
++	uint64_t first_blk = ALIGN(start, SZ_2M);
++
++	return first_blk >= start && first_blk < end &&
++	       (end - first_blk) >= SZ_2M;
++}
++
++static void
++remap_hugepage_align(const struct drm_gpuva_op_remap *remap,
++		     uint64_t *unmap_start, uint64_t *unmap_end)
++{
++	const struct drm_gpuva *orig_vma = remap->unmap->va;
++	uint64_t orig_start = orig_vma->va.addr;
++	uint64_t orig_end = orig_start + orig_vma->va.range;
++
++	if (remap->prev && !IS_ALIGNED(*unmap_start, SZ_2M)) {
++		uint64_t blk_start = ALIGN_DOWN(*unmap_start, SZ_2M);
++
++		if (blk_start >= orig_start && (orig_end - blk_start) >= SZ_2M)
++			*unmap_start = blk_start;
++	}
++
++	if (remap->next && !IS_ALIGNED(*unmap_end, SZ_2M)) {
++		uint64_t blk_start = ALIGN_DOWN(*unmap_end, SZ_2M);
++
++		if (blk_start >= orig_start && (orig_end - blk_start) >= SZ_2M)
++			*unmap_end = blk_start + SZ_2M;
++	}
++}
++
+ static int
+ vm_op_enqueue(struct op_arg *arg, struct msm_vm_op _op)
+ {
+@@ -495,6 +564,38 @@ vm_op_enqueue(struct op_arg *arg, struct msm_vm_op _op)
+ 	return 0;
+ }
+ 
++static int
++vm_op_enqueue_remap(struct op_arg *arg, struct drm_gem_object *obj,
++		    uint64_t iova, uint64_t range, uint64_t offset,
++		    int queue_id)
++{
++	struct drm_device *dev = arg->job->vm->drm;
++	int ret;
++
++	ret = vm_op_enqueue(arg, (struct msm_vm_op){
++		.op = MSM_VM_OP_MAP,
++		.map = {
++			.sgt = to_msm_bo(obj)->sgt,
++			.iova = iova,
++			.range = range,
++			.offset = offset,
++			.prot = msm_gem_prot(obj),
++			.queue_id = queue_id,
++			.allow_huge = false,
++		},
++		.obj = obj,
++		.pinned = true,
++	});
++	if (ret)
++		return ret;
++
++	mutex_lock(&dev->gem_lru_mutex);
++	msm_gem_pin_obj_locked(obj);
++	mutex_unlock(&dev->gem_lru_mutex);
++
++	return 0;
++}
++
+ static struct drm_gpuva *
+ vma_from_op(struct op_arg *arg, struct drm_gpuva_op_map *op)
+ {
+@@ -510,6 +611,7 @@ msm_gem_vm_sm_step_map(struct drm_gpuva_op *op, void *_arg)
+ 	struct drm_gem_object *obj = op->map.gem.obj;
+ 	struct drm_gpuva *vma;
+ 	struct sg_table *sgt;
++	bool allow_huge;
+ 	unsigned prot;
+ 	int ret;
+ 
+@@ -531,6 +633,12 @@ msm_gem_vm_sm_step_map(struct drm_gpuva_op *op, void *_arg)
+ 		prot = IOMMU_READ | IOMMU_WRITE;
+ 	}
+ 
++	allow_huge = drm_gem_get_huge_mnt(job->vm->drm) &&
++		     to_msm_vm(job->vm)->mmu->has_huge &&
++		     obj && job->nr_ops == 1 && !arg->overwrote_vma &&
++		     vma->gem.offset == 0 && vma->va.range == obj->size &&
++		     vma->va.range >= SZ_2M && IS_ALIGNED(vma->va.addr, SZ_2M);
++
+ 	ret = vm_op_enqueue(arg, (struct msm_vm_op){
+ 		.op = MSM_VM_OP_MAP,
+ 		.map = {
+@@ -540,6 +648,7 @@ msm_gem_vm_sm_step_map(struct drm_gpuva_op *op, void *_arg)
+ 			.offset = vma->gem.offset,
+ 			.prot = prot,
+ 			.queue_id = job->queue->id,
++			.allow_huge = allow_huge,
+ 		},
+ 		.obj = vma->gem.obj,
+ 	});
+@@ -547,16 +656,17 @@ msm_gem_vm_sm_step_map(struct drm_gpuva_op *op, void *_arg)
+ 	if (ret)
+ 		return ret;
+ 
+-	vma->flags = ((struct op_arg *)arg)->flags;
++	vma->flags = arg->flags | (allow_huge ? MSM_VMA_HUGE : 0);
+ 	to_msm_vma(vma)->mapped = true;
+ 
+ 	return 0;
+ }
+ 
+ static int
+-msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *arg)
++msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *_arg)
+ {
+-	struct msm_vm_bind_job *job = ((struct op_arg *)arg)->job;
++	struct op_arg *arg = _arg;
++	struct msm_vm_bind_job *job = arg->job;
+ 	struct drm_gpuvm *vm = job->vm;
+ 	struct drm_gpuva *orig_vma = op->remap.unmap->va;
+ 	struct drm_gpuva *prev_vma = NULL, *next_vma = NULL;
+@@ -565,19 +675,29 @@ msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *arg)
+ 	unsigned flags;
+ 	int ret;
+ 
++	arg->overwrote_vma = true;
++
+ 	vm_dbg("orig_vma: %p:%p:%p: %016llx %016llx", vm, orig_vma,
+ 	       orig_vma->gem.obj, orig_vma->va.addr, orig_vma->va.range);
+ 
+ 	if (mapped) {
+-		uint64_t unmap_start, unmap_range;
++		uint64_t unmap_start, unmap_range, unmap_end;
++		uint64_t aligned_start, aligned_end;
+ 
+ 		drm_gpuva_op_remap_to_unmap_range(&op->remap, &unmap_start, &unmap_range);
++		unmap_end = unmap_start + unmap_range;
++		aligned_start = unmap_start;
++		aligned_end = unmap_end;
++
++		if (orig_vma->gem.obj && (orig_vma->flags & MSM_VMA_HUGE))
++			remap_hugepage_align(&op->remap, &aligned_start, &aligned_end);
+ 
+ 		ret = vm_op_enqueue(arg, (struct msm_vm_op){
+ 			.op = MSM_VM_OP_UNMAP,
+ 			.unmap = {
+-				.iova = unmap_start,
+-				.range = unmap_range,
++				.iova = aligned_start,
++				.range = aligned_end - aligned_start,
++				.allow_huge = !!(orig_vma->flags & MSM_VMA_HUGE),
+ 				.queue_id = job->queue->id,
+ 			},
+ 			.obj = orig_vma->gem.obj,
+@@ -586,6 +706,29 @@ msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *arg)
+ 		if (ret)
+ 			return ret;
+ 
++		if (aligned_start < unmap_start) {
++			uint64_t remap_len = unmap_start - aligned_start;
++			uint64_t remap_off = op->remap.prev->gem.offset +
++					     (aligned_start - op->remap.prev->va.addr);
++
++			ret = vm_op_enqueue_remap(arg, orig_vma->gem.obj,
++						  aligned_start, remap_len,
++						  remap_off, job->queue->id);
++			if (ret)
++				return ret;
++		}
++
++		if (aligned_end > unmap_end) {
++			uint64_t remap_len = aligned_end - unmap_end;
++			uint64_t remap_off = op->remap.next->gem.offset;
++
++			ret = vm_op_enqueue_remap(arg, orig_vma->gem.obj,
++						  unmap_end, remap_len,
++						  remap_off, job->queue->id);
++			if (ret)
++				return ret;
++		}
++
+ 		/*
+ 		 * Part of this GEM obj is still mapped, but we're going to kill the
+ 		 * existing VMA and replace it with one or two new ones (ie. two if
+@@ -619,6 +762,8 @@ msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *arg)
+ 		vm_dbg("prev_vma: %p:%p: %016llx %016llx", vm, prev_vma, prev_vma->va.addr, prev_vma->va.range);
+ 		to_msm_vma(prev_vma)->mapped = mapped;
+ 		prev_vma->flags = flags;
++		if (!vma_can_contain_huge(prev_vma->va.addr, prev_vma->va.range))
++			prev_vma->flags &= ~MSM_VMA_HUGE;
+ 	}
+ 
+ 	if (op->remap.next) {
+@@ -629,6 +774,8 @@ msm_gem_vm_sm_step_remap(struct drm_gpuva_op *op, void *arg)
+ 		vm_dbg("next_vma: %p:%p: %016llx %016llx", vm, next_vma, next_vma->va.addr, next_vma->va.range);
+ 		to_msm_vma(next_vma)->mapped = mapped;
+ 		next_vma->flags = flags;
++		if (!vma_can_contain_huge(next_vma->va.addr, next_vma->va.range))
++			next_vma->flags &= ~MSM_VMA_HUGE;
+ 	}
+ 
+ 	if (!mapped)
+@@ -671,12 +818,14 @@ msm_gem_vm_sm_step_unmap(struct drm_gpuva_op *op, void *_arg)
+ 		arg->kept = true;
+ 
+ 		/* Only flags are changing, so update that in-place: */
+-		unsigned orig_flags = vma->flags & (DRM_GPUVA_USERBITS - 1);
++		unsigned orig_flags = vma->flags & ((DRM_GPUVA_USERBITS - 1) | MSM_VMA_HUGE);
+ 		vma->flags = orig_flags | arg->flags;
+ 
+ 		return 0;
+ 	}
+ 
++	arg->overwrote_vma = true;
++
+ 	if (!msm_vma->mapped)
+ 		goto out_close;
+ 
+@@ -685,6 +834,7 @@ msm_gem_vm_sm_step_unmap(struct drm_gpuva_op *op, void *_arg)
+ 		.unmap = {
+ 			.iova = vma->va.addr,
+ 			.range = vma->va.range,
++			.allow_huge = !!(vma->flags & MSM_VMA_HUGE),
+ 			.queue_id = job->queue->id,
+ 		},
+ 		.obj = vma->gem.obj,
+@@ -716,6 +866,8 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 	struct drm_device *dev = job->vm->drm;
+ 	struct msm_gem_vm *vm = to_msm_vm(job->vm);
+ 	struct drm_gem_object *obj;
++	struct msm_vm_op *op, *tmp;
++	LIST_HEAD(unpin_ops);
+ 	int ret = vm->unusable ? -EINVAL : 0;
+ 
+ 	vm_dbg("");
+@@ -724,8 +876,7 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 	vm->mmu->prealloc = &job->prealloc;
+ 
+ 	while (!list_empty(&job->vm_ops)) {
+-		struct msm_vm_op *op =
+-			list_first_entry(&job->vm_ops, struct msm_vm_op, node);
++		op = list_first_entry(&job->vm_ops, struct msm_vm_op, node);
+ 
+ 		switch (op->op) {
+ 		case MSM_VM_OP_MAP:
+@@ -741,9 +892,13 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 			vm_unmap_op(vm, &op->unmap);
+ 			break;
+ 		}
+-		drm_gem_object_put(op->obj);
+-		list_del(&op->node);
+-		kfree(op);
++		if (op->pinned) {
++			list_move_tail(&op->node, &unpin_ops);
++		} else {
++			drm_gem_object_put(op->obj);
++			list_del(&op->node);
++			kfree(op);
++		}
+ 	}
+ 
+ 	vm->mmu->prealloc = NULL;
+@@ -762,8 +917,18 @@ msm_vma_job_run(struct drm_sched_job *_job)
+ 		msm_gem_unpin_active(obj);
+ 	}
+ 
++	list_for_each_entry(op, &unpin_ops, node) {
++		msm_gem_unpin_active(op->obj);
++	}
++
+ 	mutex_unlock(&dev->gem_lru_mutex);
+ 
++	list_for_each_entry_safe(op, tmp, &unpin_ops, node) {
++		drm_gem_object_put(op->obj);
++		list_del(&op->node);
++		kfree(op);
++	}
++
+ 	/* VM_BIND ops are synchronous, so no fence to wait on: */
+ 	return NULL;
+ }
+@@ -791,6 +956,14 @@ msm_vma_job_free(struct drm_sched_job *_job)
+ 	while (!list_empty(&job->vm_ops)) {
+ 		struct msm_vm_op *op =
+ 			list_first_entry(&job->vm_ops, struct msm_vm_op, node);
++		if (op->pinned) {
++			struct drm_device *dev = job->vm->drm;
++
++			mutex_lock(&dev->gem_lru_mutex);
++			msm_gem_unpin_active(op->obj);
++			mutex_unlock(&dev->gem_lru_mutex);
++		}
++		drm_gem_object_put(op->obj);
+ 		list_del(&op->node);
+ 		kfree(op);
+ 	}
+@@ -1176,10 +1349,15 @@ ops_are_same_pte(struct msm_vm_bind_op *first, struct msm_vm_bind_op *next)
+ 	/*
+ 	 * Last level pte covers 2MB.. so we should merge two ops, from
+ 	 * the PoV of figuring out how much pgtable pages to pre-allocate
+-	 * if they land in the same 2MB range:
++	 * if they land in the same 2MB range (and do not overlap):
+ 	 */
+ 	uint64_t pte_mask = ~(SZ_2M - 1);
+-	return ((first->iova + first->range) & pte_mask) == (next->iova & pte_mask);
++	uint64_t first_end = first->iova + first->range;
++
++	if (next->iova < first_end)
++		return false;
++
++	return (first_end & pte_mask) == (next->iova & pte_mask);
+ }
+ 
+ /*
+@@ -1200,9 +1378,28 @@ vm_bind_prealloc_count(struct msm_vm_bind_job *job)
+ 	for (int i = 0; i < job->nr_ops; i++) {
+ 		struct msm_vm_bind_op *op = &job->ops[i];
+ 
+-		/* We only care about MAP/MAP_NULL: */
+-		if (op->op == MSM_VM_BIND_OP_UNMAP)
++		/*
++		 * A 2M-aligned UNMAP can free an L3 pgtable page, so do not
++		 * merge MAP ops across an UNMAP.  Also pre-allocate for any
++		 * unaligned 2M boundary in case sm_step_remap() splits a huge
++		 * VMA and remaps the surviving 4K edges.
++		 */
++		if (op->op == MSM_VM_BIND_OP_UNMAP) {
++			prealloc_count(job, first, last);
++			first = last = NULL;
++
++			if (!IS_ALIGNED(op->iova, SZ_2M))
++				vm->mmu->funcs->prealloc_count(vm->mmu,
++							       &job->prealloc,
++							       op->iova,
++							       PAGE_SIZE);
++			if (op->range && !IS_ALIGNED(op->iova + op->range, SZ_2M))
++				vm->mmu->funcs->prealloc_count(vm->mmu,
++							       &job->prealloc,
++							       op->iova + op->range - PAGE_SIZE,
++							       PAGE_SIZE);
+ 			continue;
++		}
+ 
+ 		/*
+ 		 * If op is contiguous with last in the current range, then
+@@ -1342,10 +1539,18 @@ static void
+ vm_bind_job_unpin_objects(struct msm_vm_bind_job *job)
+ {
+ 	struct drm_gem_object *obj;
++	struct msm_vm_op *op;
+ 
+ 	if (!job->bos_pinned)
+ 		return;
+ 
++	list_for_each_entry(op, &job->vm_ops, node) {
++		if (op->pinned) {
++			msm_gem_unpin_locked(op->obj);
++			op->pinned = false;
++		}
++	}
++
+ 	job_foreach_bo (obj, job)
+ 		msm_gem_unpin_locked(obj);
+ 
+diff --git a/drivers/gpu/drm/msm/msm_iommu.c b/drivers/gpu/drm/msm/msm_iommu.c
+index 897e42c8d..a381cb781 100644
+--- a/drivers/gpu/drm/msm/msm_iommu.c
++++ b/drivers/gpu/drm/msm/msm_iommu.c
+@@ -43,7 +43,7 @@ static struct msm_iommu_pagetable *to_pagetable(struct msm_mmu *mmu)
+ }
+ 
+ /* based on iommu_pgsize() in iommu.c: */
+-static size_t calc_pgsize(struct msm_iommu_pagetable *pagetable,
++static size_t calc_pgsize(unsigned long pgsize_bitmap,
+ 			   unsigned long iova, phys_addr_t paddr,
+ 			   size_t size, size_t *count)
+ {
+@@ -53,7 +53,7 @@ static size_t calc_pgsize(struct msm_iommu_pagetable *pagetable,
+ 	unsigned long addr_merge = paddr | iova;
+ 
+ 	/* Page sizes supported by the hardware and small enough for @size */
+-	pgsizes = pagetable->pgsize_bitmap & GENMASK(__fls(size), 0);
++	pgsizes = pgsize_bitmap & GENMASK(__fls(size), 0);
+ 
+ 	/* Constrain the page sizes further based on the maximum alignment */
+ 	if (likely(addr_merge))
+@@ -69,7 +69,7 @@ static size_t calc_pgsize(struct msm_iommu_pagetable *pagetable,
+ 		return pgsize;
+ 
+ 	/* Find the next biggest support page size, if it exists */
+-	pgsizes = pagetable->pgsize_bitmap & ~GENMASK(pgsize_idx, 0);
++	pgsizes = pgsize_bitmap & ~GENMASK(pgsize_idx, 0);
+ 	if (!pgsizes)
+ 		goto out_set_count;
+ 
+@@ -99,17 +99,19 @@ static size_t calc_pgsize(struct msm_iommu_pagetable *pagetable,
+ }
+ 
+ static int msm_iommu_pagetable_unmap(struct msm_mmu *mmu, u64 iova,
+-		size_t size)
++		size_t size, bool allow_huge)
+ {
+ 	struct msm_iommu_pagetable *pagetable = to_pagetable(mmu);
+ 	struct io_pgtable_ops *ops = pagetable->pgtbl_ops;
++	unsigned long pgsize_bitmap =
++		allow_huge ? pagetable->pgsize_bitmap : PAGE_SIZE;
+ 	int ret = 0;
+ 
+ 	while (size) {
+ 		size_t pgsize, count;
+ 		ssize_t unmapped;
+ 
+-		pgsize = calc_pgsize(pagetable, iova, iova, size, &count);
++		pgsize = calc_pgsize(pgsize_bitmap, iova, iova, size, &count);
+ 
+ 		unmapped = ops->unmap_pages(ops, iova, pgsize, count, NULL);
+ 		if (unmapped <= 0) {
+@@ -153,7 +155,7 @@ static int msm_iommu_pagetable_map_prr(struct msm_mmu *mmu, u64 iova, size_t len
+ 		len  -= mapped;
+ 
+ 		if (ret) {
+-			msm_iommu_pagetable_unmap(mmu, iova, addr - iova);
++			msm_iommu_pagetable_unmap(mmu, iova, addr - iova, false);
+ 			return -EINVAL;
+ 		}
+ 	}
+@@ -163,10 +165,12 @@ static int msm_iommu_pagetable_map_prr(struct msm_mmu *mmu, u64 iova, size_t len
+ 
+ static int msm_iommu_pagetable_map(struct msm_mmu *mmu, u64 iova,
+ 				   struct sg_table *sgt, size_t off, size_t len,
+-				   int prot)
++				   int prot, bool allow_huge)
+ {
+ 	struct msm_iommu_pagetable *pagetable = to_pagetable(mmu);
+ 	struct io_pgtable_ops *ops = pagetable->pgtbl_ops;
++	unsigned long pgsize_bitmap =
++		allow_huge ? pagetable->pgsize_bitmap : PAGE_SIZE;
+ 	struct scatterlist *sg;
+ 	u64 addr = iova;
+ 	unsigned int i;
+@@ -195,7 +199,7 @@ static int msm_iommu_pagetable_map(struct msm_mmu *mmu, u64 iova,
+ 			size_t pgsize, count, mapped = 0;
+ 			int ret;
+ 
+-			pgsize = calc_pgsize(pagetable, addr, phys, size, &count);
++			pgsize = calc_pgsize(pgsize_bitmap, addr, phys, size, &count);
+ 
+ 			ret = ops->map_pages(ops, addr, phys, pgsize, count,
+ 					     prot, GFP_KERNEL, &mapped);
+@@ -209,7 +213,7 @@ static int msm_iommu_pagetable_map(struct msm_mmu *mmu, u64 iova,
+ 			len  -= mapped;
+ 
+ 			if (ret) {
+-				msm_iommu_pagetable_unmap(mmu, iova, addr - iova);
++				msm_iommu_pagetable_unmap(mmu, iova, addr - iova, allow_huge);
+ 				return -EINVAL;
+ 			}
+ 		}
+@@ -551,20 +555,15 @@ struct msm_mmu *msm_iommu_pagetable_create(struct msm_mmu *parent, bool kernel_m
+ 		ttbr0_cfg.free  = msm_iommu_pagetable_free_pt;
+ 
+ 		/*
+-		 * Restrict to single page granules.  Otherwise we may run
+-		 * into a situation where userspace wants to unmap/remap
+-		 * only a part of a larger block mapping, which is not
+-		 * possible without unmapping the entire block.  Which in
+-		 * turn could cause faults if the GPU is accessing other
+-		 * parts of the block mapping.
+-		 *
+-		 * Note that prior to commit 33729a5fc0ca ("iommu/io-pgtable-arm:
+-		 * Remove split on unmap behavior)" this was handled in
+-		 * io-pgtable-arm.  But this apparently does not work
+-		 * correctly on SMMUv3.
++		 * Restrict to 4K and 2M granules.  2M block mappings are only
++		 * installed for whole-BO, 2M-aligned non-sparse bindings, while
++		 * sparse/partial bindings stay at PAGE_SIZE.  Any partial unmap
++		 * of a huge VMA is aligned to 2M boundaries in
++		 * msm_gem_vm_sm_step_remap() before unmapping and remapping
++		 * the surviving 4K edges.
+ 		 */
+ 		WARN_ON(!(ttbr0_cfg.pgsize_bitmap & PAGE_SIZE));
+-		ttbr0_cfg.pgsize_bitmap = PAGE_SIZE;
++		ttbr0_cfg.pgsize_bitmap &= PAGE_SIZE | SZ_2M;
+ 	}
+ 
+ 	pagetable->iommu_dev = ttbr1_cfg->iommu_dev;
+@@ -616,6 +615,7 @@ struct msm_mmu *msm_iommu_pagetable_create(struct msm_mmu *parent, bool kernel_m
+ 	pagetable->parent = parent;
+ 	pagetable->tlb = ttbr1_cfg->tlb;
+ 	pagetable->pgsize_bitmap = ttbr0_cfg.pgsize_bitmap;
++	pagetable->base.has_huge = !!(ttbr0_cfg.pgsize_bitmap & SZ_2M);
+ 	pagetable->ttbr = ttbr0_cfg.arm_lpae_s1_cfg.ttbr;
+ 
+ 	/*
+@@ -677,7 +677,7 @@ static void msm_iommu_detach(struct msm_mmu *mmu)
+ 
+ static int msm_iommu_map(struct msm_mmu *mmu, uint64_t iova,
+ 			 struct sg_table *sgt, size_t off, size_t len,
+-			 int prot)
++			 int prot, bool allow_huge)
+ {
+ 	struct msm_iommu *iommu = to_msm_iommu(mmu);
+ 	ssize_t ret;
+@@ -695,7 +695,8 @@ static int msm_iommu_map(struct msm_mmu *mmu, uint64_t iova,
+ 	return (ret == len) ? 0 : -EINVAL;
+ }
+ 
+-static int msm_iommu_unmap(struct msm_mmu *mmu, uint64_t iova, size_t len)
++static int msm_iommu_unmap(struct msm_mmu *mmu, uint64_t iova, size_t len,
++			   bool allow_huge)
+ {
+ 	struct msm_iommu *iommu = to_msm_iommu(mmu);
+ 
+diff --git a/drivers/gpu/drm/msm/msm_mmu.h b/drivers/gpu/drm/msm/msm_mmu.h
+index 8915662fb..5681e591c 100644
+--- a/drivers/gpu/drm/msm/msm_mmu.h
++++ b/drivers/gpu/drm/msm/msm_mmu.h
+@@ -20,8 +20,9 @@ struct msm_mmu_funcs {
+ 	int (*prealloc_allocate)(struct msm_mmu *mmu, struct msm_mmu_prealloc *p);
+ 	void (*prealloc_cleanup)(struct msm_mmu *mmu, struct msm_mmu_prealloc *p);
+ 	int (*map)(struct msm_mmu *mmu, uint64_t iova, struct sg_table *sgt,
+-			size_t off, size_t len, int prot);
+-	int (*unmap)(struct msm_mmu *mmu, uint64_t iova, size_t len);
++			size_t off, size_t len, int prot, bool allow_huge);
++	int (*unmap)(struct msm_mmu *mmu, uint64_t iova, size_t len,
++			bool allow_huge);
+ 	void (*destroy)(struct msm_mmu *mmu);
+ 	void (*set_stall)(struct msm_mmu *mmu, bool enable);
+ };
+@@ -56,6 +57,7 @@ struct msm_mmu {
+ 	int (*handler)(void *arg, unsigned long iova, int flags, void *data);
+ 	void *arg;
+ 	enum msm_mmu_type type;
++	bool has_huge;
+ 
+ 	/**
+ 	 * @prealloc: pre-allocated pages for pgtable
+-- 
+2.56.1
+

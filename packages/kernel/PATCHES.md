@@ -1068,6 +1068,16 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/RetroidPocket/linux/commit/ba970587a0e1203b6a0934b5b9174886b4c4d24c
   upstream: https://patchwork.freedesktop.org/patch/753014/
 
+- `patches/0627-drm-msm-enable-transparent-hugepage-shmem-backing.patch`
+  source: armada
+  upstream: local
+  notes: Creates a huge=within_size shmem mountpoint for drm/msm GEM objects >= 2 MB (toggleable via msm.transparent_hugepage) and attempts 2 MB IOVA alignment on kernel-managed VMs.
+
+- `patches/0628-drm-msm-allow-2mb-smmu-block-mappings-for-whole-bo-vm-bind.patch`
+  source: armada
+  upstream: local
+  notes: Enables 2 MB LPAE Level-2 SMMU block mappings for whole-BO, 2 MB-aligned non-sparse VM_BIND allocations while keeping sparse, partial, and overwriting binds on 4K pages.
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
