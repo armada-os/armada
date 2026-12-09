@@ -47,10 +47,11 @@ FEX settings are applied after everything else, so they go in a fix of their own
 `skip_launcher` starts the program a launcher would start, instead of the launcher.
 Code beside `game_fixes.py` finds that program, so a fix never names one: for `eac`,
 `eac.py` reads the `executable` in the launcher's Easy Anti-Cheat settings and drops
-the launcher's own `-anticheat_settings=` option. A `skip_launcher` fix has no other
-change, is matched against the program Steam starts, and is worked out before the
-other fixes, which then match the new program. When that program cannot be found,
-the fix is skipped and the log says why.
+the launcher's own `-anticheat_settings=` option; for `2k`, `launcher2k.py` takes
+the one program in the launcher's folder that the launcher names. A `skip_launcher`
+fix has no other change, is matched against the program Steam starts, and is worked
+out before the other fixes, which then match the new program. When that program
+cannot be found, the fix is skipped and the log says why.
 
 A fix wins over the user's own settings: a variable already set, a DLL in their
 `WINEDLLOVERRIDES`, a `FEX_*` variable, Armada's FEX profile, and a per-program

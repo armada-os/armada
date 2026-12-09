@@ -24,4 +24,5 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Monster Hunter Rise, Resident Evil 2** and other RE Engine games with REFramework: crashed.
 - **Armored Core VI** and other games behind Easy Anti-Cheat that allow offline play: stopped at "Failed to load the anti-cheat module", as EAC has no ARM64 runtime. They now start offline without it.
 - **Flexible Frosty** and other Construct 3 games exported for WebView2: asked for the WebView2 runtime and closed, and the controller didn't work.
+- **Borderlands 2, Borderlands: The Pre-Sequel**: 2K's launcher never started the game.
 - **World of Warcraft: Forever** (Battle.net, as a non-Steam shortcut): the native ARM64 client closed at start, right after creating its graphics device.

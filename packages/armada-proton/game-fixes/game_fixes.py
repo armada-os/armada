@@ -15,6 +15,7 @@ import os
 import re
 
 import eac
+import launcher2k
 import prereqs
 
 # What a fix may change. Exact names; nothing that loads code or names a path.
@@ -55,7 +56,7 @@ FEX = frozenset((
     "JITFeatures",
 ))
 DLL_MODES = frozenset(("n", "b", "n,b", "b,n", "d", ""))
-LAUNCHERS = {"eac": eac.game}
+LAUNCHERS = {"eac": eac.game, "2k": launcher2k.game}
 DLL_NAME = re.compile(r"[a-z0-9_.+-]{1,64}")
 
 # Conditions: how each fact is matched.
