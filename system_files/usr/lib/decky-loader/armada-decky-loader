@@ -1,0 +1,202 @@
+#!/usr/bin/python3 -I
+"""Install the bundled Decky Loader that boots on Steam's current UI: 3.x on webpack, 4.x on Vite.
+Remove once every Steam Deck branch Armada follows ships the Vite UI.
+
+  apply  run before plugin_loader starts; seeds or swaps the loader
+  check  wait for the Steam UI files to settle, restart plugin_loader
+         if the installed loader does not fit
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+WEBPACK = "webpack"
+VITE = "vite"
+
+HOMEBREW = os.environ.get("ARMADA_DECKY_HOMEBREW", "/var/home/armada/homebrew")
+STEAMUI = os.environ.get("ARMADA_DECKY_STEAMUI", "/var/home/armada/.local/share/Steam/steamui")
+BUNDLED = os.environ.get("ARMADA_DECKY_BUNDLED", "/usr/share/decky-loader")
+SERVICES = os.path.join(HOMEBREW, "services")
+LOADER = os.path.join(SERVICES, "PluginLoader")
+LOADER_VERSION = os.path.join(SERVICES, ".loader.version")
+SETTINGS = os.path.join(HOMEBREW, "settings", "loader.json")
+
+ELF_MACHINE_AARCH64 = 0xB7
+BRANCHES = {"stable": 0, "prerelease": 1}
+VITE_UI_MIN_MAJOR = 4
+
+
+def log(msg):
+    print(f"armada-decky-loader: {msg}", file=sys.stderr, flush=True)
+
+
+def read_text(path, limit=64 << 20):
+    try:
+        with open(path, "rb") as f:
+            return f.read(limit).decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def steam_ui():
+    """Classify the installed Steam UI; None when the signals are missing or disagree."""
+    index = read_text(os.path.join(STEAMUI, "index.html"))
+    library = read_text(os.path.join(STEAMUI, "library.js"))
+    if index is None or library is None:
+        return None
+    module_script = re.search(r"<script\b[^>]*\btype=[\"']?module\b", index) is not None
+    webpack_chunks = "webpackChunksteamui" in library
+    if module_script and not webpack_chunks:
+        return VITE
+    if webpack_chunks and not module_script:
+        return WEBPACK
+    return None
+
+
+def parse_version(text):
+    """(major, minor, patch, is_final, pre) from tags such as v3.3.1 or v4.0.0-pre2."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-pre(\d+))?", (text or "").strip())
+    if not m:
+        return None
+    pre = m.group(4)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre is None, int(pre or 0))
+
+
+class Loader:
+    def __init__(self, root):
+        self.path = os.path.join(root, "PluginLoader")
+        self.tag = (read_text(os.path.join(root, ".loader.version")) or "").strip()
+        self.version = parse_version(self.tag)
+        self.ui = None if self.version is None else VITE if self.version[0] >= VITE_UI_MIN_MAJOR else WEBPACK
+        self.exists = os.path.isfile(self.path)
+        self.aarch64 = False
+        try:
+            with open(self.path, "rb") as f:
+                header = f.read(19)
+            self.aarch64 = len(header) == 19 and header[18] == ELF_MACHINE_AARCH64
+        except OSError:
+            pass
+
+
+def decide(ui, installed):
+    """The UI whose bundled loader should be installed, or None to keep the installed one."""
+    if not installed.exists:
+        return ui or WEBPACK
+    if not installed.aarch64:
+        # Decky under FEX reports x86_64 and never updates itself to arm64.
+        return ui or installed.ui or WEBPACK
+    if ui is None:
+        return None
+    if installed.ui != ui:
+        return ui
+    bundled = Loader(os.path.join(BUNDLED, ui))
+    if bundled.exists and bundled.version and bundled.version > installed.version:
+        return ui
+    return None
+
+
+def chown(path, uid, gid):
+    try:
+        os.chown(path, uid, gid)
+    except PermissionError:
+        pass
+
+
+def replace_file(src, dest, mode, uid, gid):
+    tmp = dest + ".armada-new"
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, mode)
+    chown(tmp, uid, gid)
+    os.replace(tmp, dest)
+
+
+def set_branch(branch, uid, gid):
+    try:
+        with open(SETTINGS) as f:
+            settings = json.load(f)
+        if not isinstance(settings, dict):
+            settings = {}
+    except (OSError, ValueError):
+        settings = {}
+    settings["branch"] = branch
+    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+    tmp = SETTINGS + ".armada-new"
+    with open(tmp, "w") as f:
+        json.dump(settings, f, indent=4)
+    chown(tmp, uid, gid)
+    os.replace(tmp, SETTINGS)
+
+
+def install(ui):
+    source = Loader(os.path.join(BUNDLED, ui))
+    if not source.exists:
+        log(f"no bundled loader for the {ui} Steam UI")
+        return
+    st = os.stat(HOMEBREW)
+    os.makedirs(SERVICES, exist_ok=True)
+    replace_file(source.path, LOADER, 0o755, st.st_uid, st.st_gid)
+    replace_file(os.path.join(BUNDLED, ui, ".loader.version"), LOADER_VERSION, 0o644, st.st_uid, st.st_gid)
+    # Decky offers any release whose tag differs from the installed one, even the other UI's.
+    set_branch(BRANCHES["prerelease" if "-pre" in source.tag else "stable"], st.st_uid, st.st_gid)
+    log(f"installed bundled {source.tag}")
+
+
+def evaluate():
+    ui = steam_ui()
+    installed = Loader(SERVICES)
+    target = decide(ui, installed)
+    state = "missing" if not installed.exists else (installed.tag or "unknown version")
+    log(f"Steam UI {ui or 'unknown'}; installed loader {state}; "
+        f"{'install ' + target if target else 'keep'}")
+    return target
+
+
+def cmd_apply():
+    target = evaluate()
+    if target:
+        install(target)
+    if os.path.isfile(LOADER):
+        subprocess.run(["chcon", "-t", "bin_t", LOADER],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def settled_ui(timeout=60, stable=3):
+    """Steam swaps its UI files one by one; wait until the classification stops changing."""
+    interval = float(os.environ.get("ARMADA_DECKY_SETTLE_INTERVAL", "2"))
+    deadline = time.monotonic() + timeout
+    last, count = object(), 0
+    while time.monotonic() < deadline:
+        ui = steam_ui()
+        count = count + 1 if ui == last else 1
+        last = ui
+        if count >= stable:
+            return ui
+        time.sleep(interval)
+    return last
+
+
+def cmd_check():
+    settled_ui()
+    if evaluate():
+        # The restart's ExecStartPre does the swap.
+        subprocess.run(["systemctl", "--no-block", "try-restart", "plugin_loader.service"], check=False)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in ("apply", "check"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        cmd_apply() if argv[1] == "apply" else cmd_check()
+    except Exception as e:
+        # Never block plugin_loader: a failure here leaves the loader as it is.
+        log(f"{argv[1]} failed: {e!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
