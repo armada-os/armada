@@ -14,6 +14,7 @@ HOME = ROOT / "packages/armada-proton/game-fixes"
 FIXES = HOME / "fixes"
 sys.path.insert(0, str(HOME))
 import game_fixes as gf  # noqa: E402
+import launcher2k  # noqa: E402
 import prereqs  # noqa: E402
 
 
@@ -644,6 +645,46 @@ class FilePrereqs(unittest.TestCase):
                 prereqs._target("/c", dest)
 
 
+class Launcher2K(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = pathlib.Path(self.tmp.name) / "Binaries" / "Win32"
+        self.folder.mkdir(parents=True)
+        self.launcher = self.folder / "Launcher.exe"
+        (self.folder / "Launcher.Content.dll").write_bytes(b"MZ")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, *names, files=("Borderlands2.exe",)):
+        text = b"".join(n.encode("utf-16le") + b"\0\0" for n in names)
+        self.launcher.write_bytes(b"MZ" + text)
+        for name in files:
+            (self.folder / name).write_bytes(b"MZ")
+
+    def test_starts_the_one_program_it_names(self):
+        self.write("Launcher.exe", "Borderlands2.exe", "WillowGame.exe", "Borderlands 2")
+        self.assertEqual(launcher2k.game(str(self.launcher), ["-x"]), (str(self.folder / "Borderlands2.exe"), ["-x"]))
+
+    def test_ignores_case_as_windows_does(self):
+        self.write("BORDERLANDS2.EXE")
+        self.assertEqual(launcher2k.game(str(self.launcher), [])[0], str(self.folder / "Borderlands2.exe"))
+
+    def test_needs_2k_launcher_files_beside_it(self):
+        self.write("Borderlands2.exe")
+        (self.folder / "Launcher.Content.dll").unlink()
+        with self.assertRaises(ValueError):
+            launcher2k.game(str(self.launcher), [])
+
+    def test_refuses_none_or_several(self):
+        self.write("WillowGame.exe")
+        with self.assertRaises(ValueError):
+            launcher2k.game(str(self.launcher), [])
+        self.write("Borderlands2.exe", "Other.exe", files=("Borderlands2.exe", "Other.exe"))
+        with self.assertRaises(ValueError):
+            launcher2k.game(str(self.launcher), [])
+
+
 class Shipped(unittest.TestCase):
     def test_files_are_formatted_alike(self):
         # Two-space indent, one item per line, a final newline: json.dumps(indent=2).
@@ -676,6 +717,13 @@ class Shipped(unittest.TestCase):
             ac6 = FakeLaunch(facts={"game.steam_appid": "1888160", "program.name": "start_protected_game.exe"})
             self.assertEqual([f["id"] for f in fixes if gf._matches(f, ac6) and "skip_launcher" in f["change"]],
                              ["eac-launcher"])
+            for appid in ("49520", "261640"):
+                borderlands = FakeLaunch(facts={"game.steam_appid": appid, "program.name": "launcher.exe"},
+                                         files=["binaries/win32/launcher.exe", "binaries/win32/launcher.content.dll"])
+                self.assertEqual([f["id"] for f in fixes if gf._matches(f, borderlands) and "skip_launcher" in f["change"]],
+                                 ["2k-launcher"])
+            other = FakeLaunch(facts={"game.steam_appid": "1", "program.name": "launcher.exe"}, files=["launcher.exe"])
+            self.assertEqual([f["id"] for f in fixes if gf._matches(f, other) and "skip_launcher" in f["change"]], [])
             frosty = FakeLaunch(facts={"game.steam_appid": "3256890", "program.name": "flexiblefrosty.exe"},
                                 files=["x64/flexiblefrosty.exe", "x64/wv2extmanager.dll",
                                        "x64/scirra-gameinput-x64.ext.dll"])
