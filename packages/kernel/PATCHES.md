@@ -1351,6 +1351,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch`
+  source: armada
+  upstream: local
+
 - `patches/0515a-input-rsinput-accept-large-uart-batches.patch`
   source: armada
   upstream: local
