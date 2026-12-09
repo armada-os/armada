@@ -15,9 +15,11 @@ of the same name. Entry points outside native code, without room for
 the jump or in a shared section are skipped. The patched pages cost
 about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 ---
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 9ad18f5..02c6a31 100755
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -3233,6 +3233,154 @@ static void update_arm64x_mapping( struct file_view *view, IMAGE_NT_HEADERS *nt,
+@@ -3233,6 +3233,195 @@ static void update_arm64x_mapping( struct file_view *view, IMAGE_NT_HEADERS *nt,
      }
  }
  
@@ -102,6 +104,22 @@ about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 + * Programs that read exports from the file get native entry points, and
 + * native-only code never runs in an x64 process.
 + */
++struct arm64x_export_redirect
++{
++    ULONG rva;
++    ULONG target;
++};
++
++static int cmp_arm64x_export_redirect( const void *a, const void *b )
++{
++    const struct arm64x_export_redirect *ra = a;
++    const struct arm64x_export_redirect *rb = b;
++
++    if (ra->rva != rb->rva) return ra->rva < rb->rva ? -1 : 1;
++    if (ra->target != rb->target) return ra->target < rb->target ? -1 : 1;
++    return 0;
++}
++
 +static void redirect_arm64x_native_exports( struct file_view *view, IMAGE_NT_HEADERS *nt,
 +                                            const IMAGE_DATA_DIRECTORY *dir,
 +                                            const IMAGE_SECTION_HEADER *sections, SIZE_T align_mask,
@@ -112,10 +130,11 @@ about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 +    const IMAGE_EXPORT_DIRECTORY *native, *ec;
 +    const IMAGE_ARM64EC_METADATA *metadata;
 +    const IMAGE_CHPE_RANGE_ENTRY *map, *range;
++    struct arm64x_export_redirect *redirects;
 +    char *base = view->base;
 +    const IMAGE_LOAD_CONFIG_DIRECTORY *cfg = (void *)(base + dir->VirtualAddress);
 +    SIZE_T size = min( view->size, nt->OptionalHeader.SizeOfImage );
-+    ULONG i, j, rva, target, count = 0;
++    ULONG i, j, rva, target, nr_redirects = 0, count = 0;
 +    ULONG_PTR offset;
 +    const char *name;
 +    int rel;
@@ -129,6 +148,7 @@ about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 +    if (ec_dir->VirtualAddress == native_dir->VirtualAddress) return;
 +    if (!(native = get_image_exports( base, size, native_dir ))) return;
 +    if (!(ec = get_image_exports( base, size, ec_dir ))) return;
++    if (!native->NumberOfNames) return;
 +    if (min( dir->Size, cfg->Size ) < offsetof( IMAGE_LOAD_CONFIG_DIRECTORY, CHPEMetadataPointer ) +
 +        sizeof(cfg->CHPEMetadataPointer)) return;
 +    offset = cfg->CHPEMetadataPointer - nt->OptionalHeader.ImageBase;
@@ -137,6 +157,7 @@ about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 +    if (!metadata->CodeMap || metadata->CodeMap >= size ||
 +        metadata->CodeMapCount > (size - metadata->CodeMap) / sizeof(*map)) return;
 +    map = (const IMAGE_CHPE_RANGE_ENTRY *)(base + metadata->CodeMap);
++    if (!(redirects = malloc( native->NumberOfNames * sizeof(*redirects) ))) return;
 +
 +    for (i = 0; i < native->NumberOfNames; i++)
 +    {
@@ -161,18 +182,40 @@ about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
 +                rva - sections[j].VirtualAddress < ROUND_SIZE( 0, sec_size, align_mask )) break;
 +        }
 +        if (j < nt->FileHeader.NumberOfSections) continue;
-+        rel = target - (rva + 5);
-+        base[rva] = 0xe9;  /* jmp rel32 */
-+        memcpy( base + rva + 1, &rel, sizeof(rel) );
-+        count++;
++        redirects[nr_redirects].rva = rva;
++        redirects[nr_redirects].target = target;
++        nr_redirects++;
 +    }
++
++    if (nr_redirects)
++    {
++        qsort( redirects, nr_redirects, sizeof(*redirects), cmp_arm64x_export_redirect );
++        for (i = 0; i < nr_redirects; i = j)
++        {
++            BOOL conflict = FALSE;
++
++            rva = redirects[i].rva;
++            target = redirects[i].target;
++            for (j = i + 1; j < nr_redirects && redirects[j].rva == rva; j++)
++            {
++                if (redirects[j].target != target) conflict = TRUE;
++            }
++            /* ARM64 instructions are 4-byte aligned; writing a 5-byte jmp must not overlap the next stub. */
++            if (conflict || (j < nr_redirects && redirects[j].rva - rva < 5)) continue;
++            rel = target - (rva + 5);
++            base[rva] = 0xe9;  /* jmp rel32 */
++            memcpy( base + rva + 1, &rel, sizeof(rel) );
++            count++;
++        }
++    }
++    free( redirects );
 +    if (count) TRACE_(module)( "redirected %u native exports\n", count );
 +}
 +
  #endif  /* __aarch64__ */
  
  /***********************************************************************
-@@ -3492,18 +3640,25 @@ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRIN
+@@ -3492,18 +3681,25 @@ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRIN
  #ifdef __aarch64__
      if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG )))
      {
