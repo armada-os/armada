@@ -113,6 +113,8 @@
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
 0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch
 0624-drm-msm-a6xx-increase-gmu-fw-init-timeout.patch
+0625-drm-msm-fix-fence-rollover-and-stale-deadline.patch
+0626-drm-syncobj-set-immediate-deadline-on-blocking-waits.patch
 0623-arm64-dts-qcom-sm8550-sm8650-add-the-ADSP-FastRPC-remote-heap.patch
 
 # ============== LED / RGB ==============
@@ -372,6 +374,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
+1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
 1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch

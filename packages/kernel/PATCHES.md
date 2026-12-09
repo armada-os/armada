@@ -1068,6 +1068,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/RetroidPocket/linux/commit/ba970587a0e1203b6a0934b5b9174886b4c4d24c
   upstream: https://patchwork.freedesktop.org/patch/753014/
 
+- `patches/0625-drm-msm-fix-fence-rollover-and-stale-deadline.patch`
+  source: armada
+  upstream: local
+
+- `patches/0626-drm-syncobj-set-immediate-deadline-on-blocking-waits.patch`
+  source: armada
+  upstream: local
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
@@ -1346,6 +1354,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch`
   source: Armada
   upstream: local
+
+- `patches/1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch`
+  source: armada
+  upstream: local
+  notes: Adds CPU-to-LLCC (0x240b7400, SPI 581) and LLCC-to-DDR (0x24091000, SPI 81) icc-bwmon nodes and OPP tables for SM7750 so DDR and LLCC scale dynamically under CPU and FEX memory traffic.
 
 - `patches/1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch`
   source: armada
