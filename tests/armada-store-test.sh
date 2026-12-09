@@ -1322,6 +1322,7 @@ state.mkdir(parents=True)
 ssc_dir, dsp_conf, rgb_profiles = work / "ssc", work / "armada.yaml", work / "profiles.json"
 (ssc_dir / "ayn-odin-3").mkdir(parents=True)
 (ssc_dir / "ayn-thor").mkdir()
+(ssc_dir / "retroid-pocket-duo").mkdir()
 dsp_conf.write_text("machines:\n  AYN Odin 3:\n    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp\n")
 rgb_profiles.write_text(json.dumps({"version": 1, "profiles": [{"models": ["AYN Thor", "AYN Odin 3 Portal"]}]}))
 
@@ -1337,7 +1338,7 @@ def tags(model="none"):
 assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu"]
 assert tags("AYN Odin 3 Portal") == ["ayn", "ayn-odin-3-portal", "SM8750", "hdr", "rgb"]
 assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
-assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen"]
+assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "gyro"]
 # A model only partly matching a listed one is not that board.
 assert tags("AYN Odin") == []
 # An unknown device has no tags at all, never a literal "unknown".
@@ -1402,18 +1403,19 @@ checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 profiles, vocabulary_problems, vocabulary = checker.profiles()
 assert not vocabulary_problems, vocabulary_problems
-assert profiles["retroid-pocket-duo"] >= {"retroid", "SM7750", "dual-screen"}
+assert profiles["retroid-pocket-duo"] >= {"retroid", "SM7750", "dual-screen", "gyro"}
 def check(app):
     doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": "Applications"}], "apps": [app]}
     path = work / "catalog.json"
     path.write_text(json.dumps(doc))
     return checker.problems(path, profiles, vocabulary)
 assert check(entry("ok", [["SM8550", "SM8650"], "gyro"])) == []
+assert check(entry("duo-gyro", ["SM7750", "gyro"])) == []
 assert check(entry("plain")) == []
 assert check(entry("case", ["sm8750"])) == ["app case: unknown tag sm8750, did you mean SM8750"]
 assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"]
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
-assert check(entry("none", ["SM7750", "gyro"])) == ["app none: devices matches no device profile"]
+assert check(entry("none", ["SM8250", "SM8750"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
