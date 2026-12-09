@@ -115,6 +115,8 @@
 0624-drm-msm-a6xx-increase-gmu-fw-init-timeout.patch
 0625-drm-msm-fix-fence-rollover-and-stale-deadline.patch
 0626-drm-syncobj-set-immediate-deadline-on-blocking-waits.patch
+0627-drm-msm-enable-transparent-hugepage-shmem-backing.patch
+0628-drm-msm-allow-2mb-smmu-block-mappings-for-whole-bo-vm-bind.patch
 0623-arm64-dts-qcom-sm8550-sm8650-add-the-ADSP-FastRPC-remote-heap.patch
 
 # ============== LED / RGB ==============
