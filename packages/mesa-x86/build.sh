@@ -19,7 +19,7 @@ if [ -z "${SOURCE_URL}" ] || [ -z "${SOURCE_SHA256}" ]; then
 fi
 
 rm -rf out
-mkdir -p out/rootfs/usr/lib out/rootfs/usr/lib32 out/rootfs/usr/share/vulkan/icd.d
+mkdir -p out/rootfs/usr/lib out/rootfs/usr/lib32 out/rootfs/usr/share/vulkan/icd.d out/rootfs/usr/share/drirc.d
 cleanup() { rm -rf /work/out/rootfs; }
 trap cleanup EXIT
 
@@ -87,6 +87,7 @@ install -m 0644 build-x86_64/src/freedreno/vulkan/libvulkan_freedreno.so    /wor
 install -m 0644 build-x86_64/src/freedreno/vulkan/freedreno_icd.x86_64.json /work/out/rootfs/usr/share/vulkan/icd.d/
 install -m 0644 build-i686/src/freedreno/vulkan/libvulkan_freedreno.so      /work/out/rootfs/usr/lib32/
 install -m 0644 build-i686/src/freedreno/vulkan/freedreno_icd.i686.json     /work/out/rootfs/usr/share/vulkan/icd.d/
+install -m 0644 src/freedreno/vulkan/00-turnip-defaults.conf                /work/out/rootfs/usr/share/drirc.d/
 
 # The FEX rootfs ships no xcb-keysyms; pressure-vessel dlopen-inspects
 # each provider ICD and silently drops one with an unresolvable dep.
@@ -113,3 +114,4 @@ unsquashfs -cat /work/out/ArmadaMesa.sqsh \
     usr/share/vulkan/icd.d/freedreno_icd.i686.json | python3 -m json.tool >/dev/null
 unsquashfs -cat /work/out/ArmadaMesa.sqsh usr/lib/libvulkan_freedreno.so >/dev/null
 unsquashfs -cat /work/out/ArmadaMesa.sqsh usr/lib32/libvulkan_freedreno.so >/dev/null
+unsquashfs -cat /work/out/ArmadaMesa.sqsh usr/share/drirc.d/00-turnip-defaults.conf >/dev/null

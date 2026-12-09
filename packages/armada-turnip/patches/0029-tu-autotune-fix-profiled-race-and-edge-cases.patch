@@ -1,0 +1,358 @@
+From 9bd8efb03e50f76af9647c235a120e78b793d409 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Wed, 9 Dec 2026 02:14:47 -0500
+Subject: [PATCH] tu/autotune: fix profiled RNG race, per-device config, and
+ edge cases
+
+Harden Turnip's profiled autotune path before enabling it for DXVK and
+vkd3d-proton:
+- Avoid a C++ data race on profiled_algo::seed during parallel command
+  buffer recording by fast-pathing 0/100 probabilities, keeping
+  profiled_imm's initial draw deterministic, and keeping xorshift128+
+  state thread-local.
+- Resolve driconf per tu_autotune instance instead of caching the first
+  VkDevice's option in a process-wide std::call_once.
+- Skip GPU timestamp/sample emission and batch processing when
+  rp_entry::allocate() fails, avoiding writes to an uninitialized IOVA or
+  dereferencing a null mapping.
+- Mask 48-bit CP_ALWAYS_ON_COUNTER deltas in get_rp_duration() and
+  get_max_tile_duration(), guard adaptive_average::get() against a zero
+  slow average, and require nonzero averages before locking in both
+  profiled and profiled_imm modes (avoiding divide-by-zero SIGFPE on
+  x86_64/i686 and preventing permanent lock-in on zero-tick averages).
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ src/freedreno/vulkan/tu_autotune.cc | 180 +++++++++++++++++-----------
+ 1 file changed, 108 insertions(+), 72 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 2af483d..8784df1 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -270,61 +270,57 @@ tu_autotune::atomic_config_t::compare_and_store(config_t expected, config_t upda
+ tu_autotune::config_t
+ tu_autotune::get_env_config()
+ {
+-   static std::once_flag once;
+-   static config_t at_config;
+-   std::call_once(once, [&] {
+-      algorithm algo = algorithm::DEFAULT;
+-      const char *algo_str = os_get_option("TU_AUTOTUNE_ALGO");
+-      std::string_view algo_strv;
+-
+-      if (algo_str)
+-         algo_strv = algo_str;
+-      else if (device->instance->drirc.perf.autotune_algo)
+-         algo_strv = device->instance->drirc.perf.autotune_algo;
+-
+-      if (!algo_strv.empty()) {
+-         if (algo_strv == "bandwidth") {
+-            algo = algorithm::BANDWIDTH;
+-         } else if (algo_strv == "profiled") {
+-            algo = algorithm::PROFILED;
+-         } else if (algo_strv == "profiled_imm") {
+-            algo = algorithm::PROFILED_IMM;
+-         } else if (algo_strv == "prefer_sysmem") {
+-            algo = algorithm::PREFER_SYSMEM;
+-         } else if (algo_strv == "prefer_gmem") {
+-            algo = algorithm::PREFER_GMEM;
+-         } else {
+-            mesa_logw("Unknown TU_AUTOTUNE_ALGO '%s', using default", algo_strv.data());
+-         }
+-
+-         if (TU_DEBUG(STARTUP))
+-            mesa_logi("TU_AUTOTUNE_ALGO=%u (%s)", static_cast<uint8_t>(algo), algo_strv.data());
++   algorithm algo = algorithm::DEFAULT;
++   const char *algo_str = os_get_option("TU_AUTOTUNE_ALGO");
++   std::string_view algo_strv;
++
++   if (algo_str)
++      algo_strv = algo_str;
++   else if (device->instance->drirc.perf.autotune_algo)
++      algo_strv = device->instance->drirc.perf.autotune_algo;
++
++   if (!algo_strv.empty()) {
++      if (algo_strv == "bandwidth") {
++         algo = algorithm::BANDWIDTH;
++      } else if (algo_strv == "profiled") {
++         algo = algorithm::PROFILED;
++      } else if (algo_strv == "profiled_imm") {
++         algo = algorithm::PROFILED_IMM;
++      } else if (algo_strv == "prefer_sysmem") {
++         algo = algorithm::PREFER_SYSMEM;
++      } else if (algo_strv == "prefer_gmem") {
++         algo = algorithm::PREFER_GMEM;
++      } else {
++         mesa_logw("Unknown TU_AUTOTUNE_ALGO '%s', using default", algo_strv.data());
+       }
+ 
+-      /* Parse the flags from the environment variable. */
+-      const char *flags_env_str = os_get_option("TU_AUTOTUNE_FLAGS");
+-      uint32_t mod_flags = 0;
+-      if (flags_env_str) {
+-         static const struct debug_control tu_at_flags_control[] = {
+-            { "big_gmem", static_cast<uint32_t>(mod_flag::BIG_GMEM) },
+-            { "tune_small", static_cast<uint32_t>(mod_flag::TUNE_SMALL) },
+-            { "preempt_optimize", static_cast<uint32_t>(mod_flag::PREEMPT_OPTIMIZE) },
+-            { NULL, 0 }
+-         };
++      if (TU_DEBUG(STARTUP))
++         mesa_logi("TU_AUTOTUNE_ALGO=%u (%s)", static_cast<uint8_t>(algo), algo_strv.data());
++   }
+ 
+-         mod_flags = parse_debug_string(flags_env_str, tu_at_flags_control);
+-         if (TU_DEBUG(STARTUP))
+-            mesa_logi("TU_AUTOTUNE_FLAGS=0x%x (%s)", mod_flags, flags_env_str);
++   /* Parse the flags from the environment variable. */
++   const char *flags_env_str = os_get_option("TU_AUTOTUNE_FLAGS");
++   uint32_t mod_flags = 0;
++   if (flags_env_str) {
++      static const struct debug_control tu_at_flags_control[] = {
++         { "big_gmem", static_cast<uint32_t>(mod_flag::BIG_GMEM) },
++         { "tune_small", static_cast<uint32_t>(mod_flag::TUNE_SMALL) },
++         { "preempt_optimize", static_cast<uint32_t>(mod_flag::PREEMPT_OPTIMIZE) },
++         { NULL, 0 }
++      };
+ 
+-         if ((mod_flags & ~supported_mod_flags) != 0) {
+-            mesa_logw("Unsupported TU_AUTOTUNE_FLAGS=0x%x, supported flags: 0x%x", mod_flags, supported_mod_flags);
+-            mod_flags &= supported_mod_flags;
+-         }
++      mod_flags = parse_debug_string(flags_env_str, tu_at_flags_control);
++      if (TU_DEBUG(STARTUP))
++         mesa_logi("TU_AUTOTUNE_FLAGS=0x%x (%s)", mod_flags, flags_env_str);
++
++      if ((mod_flags & ~supported_mod_flags) != 0) {
++         mesa_logw("Unsupported TU_AUTOTUNE_FLAGS=0x%x, supported flags: 0x%x", mod_flags, supported_mod_flags);
++         mod_flags &= supported_mod_flags;
+       }
++   }
+ 
+-      assert(static_cast<uint8_t>(mod_flags) == mod_flags);
+-      at_config = config_t(algo, static_cast<uint8_t>(mod_flags));
+-   });
++   assert(static_cast<uint8_t>(mod_flags) == mod_flags);
++   config_t at_config(algo, static_cast<uint8_t>(mod_flags));
+ 
+    if (TU_DEBUG(STARTUP))
+       mesa_logi("TU_AUTOTUNE: %s", at_config.to_string().c_str());
+@@ -565,6 +561,11 @@ struct tu_autotune::rp_entry {
+       memset(map, 0, total_size);
+    }
+ 
++   bool is_allocated() const
++   {
++      return map != nullptr;
++   }
++
+    rp_gpu_data &get_gpu_data()
+    {
+       assert(map);
+@@ -643,11 +644,15 @@ struct tu_autotune::rp_entry {
+ 
+    /** RP/Tile Timestamp Metric **/
+ 
++   static constexpr uint64_t AON_COUNTER_MASK = (1ull << 48) - 1;
++
+    uint64_t get_rp_duration()
+    {
+       assert(config.test(metric_flag::TS));
+       rp_gpu_data &gpu = get_gpu_data();
+-      return (gpu.ts_end - gpu.ts_start) + (gpu.ts_binning_end - gpu.ts_binning_start);
++      uint64_t rp_delta = (gpu.ts_end - gpu.ts_start) & AON_COUNTER_MASK;
++      uint64_t bin_delta = (gpu.ts_binning_end - gpu.ts_binning_start) & AON_COUNTER_MASK;
++      return rp_delta + bin_delta;
+    }
+ 
+    /* The amount of cycles spent in the longest tile. This is used to calculate the average draw duration for
+@@ -659,7 +664,7 @@ struct tu_autotune::rp_entry {
+       uint64_t max_duration = 0;
+       for (uint32_t i = 0; i < tile_count; i++) {
+          tile_gpu_data &tile = get_tile_gpu_data(i);
+-         max_duration = MAX2(max_duration, tile.ts_end - tile.ts_start);
++         max_duration = MAX2(max_duration, (tile.ts_end - tile.ts_start) & AON_COUNTER_MASK);
+       }
+       return max_duration;
+    }
+@@ -676,21 +681,27 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_binning_start(struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       if (config.test(metric_flag::TS))
+          emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_start));
+    }
+ 
+    void emit_binning_end(struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       if (config.test(metric_flag::TS))
+          emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_end));
+    }
+ 
+    void emit_rp_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       uint64_t bo_iova = bo.iova;
+       if (config.test(metric_flag::SAMPLES))
+          emit_metric_samples_start(cmd, cs, bo_iova + offsetof(rp_gpu_data, samples_start));
+@@ -701,7 +712,9 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_rp_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       uint64_t bo_iova = bo.iova;
+       if (config.test(metric_flag::SAMPLES))
+          emit_metric_samples_end(cmd, cs, bo_iova + offsetof(rp_gpu_data, samples_start),
+@@ -713,7 +726,9 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_tile_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       assert(!sysmem);
+       assert(tile_index < tile_count);
+       if (config.test(metric_flag::TS_TILE))
+@@ -722,7 +737,9 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_tile_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
+    {
+-      assert(map && bo.iova);
++      if (!map)
++         return;
++      assert(bo.iova);
+       assert(!sysmem);
+       assert(tile_index < tile_count);
+       if (config.test(metric_flag::TS_TILE))
+@@ -974,6 +991,8 @@ template <typename T = double> class adaptive_average {
+    {
+       double s = slow.get();
+       double f = fast.get();
++      if (s == 0.0)
++         return f * deviationThreshold;
+       /* Use fast if it's close to slow (normal variation).
+        * Use slow if fast deviates too much (likely a spike).
+        */
+@@ -1007,7 +1026,7 @@ struct tu_autotune::rp_history {
+    std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */
+    std::atomic<uint64_t> last_use_ts;  /* Last time a reference was dropped, in monotonic nanoseconds. */
+ 
+-   rp_history(uint64_t hash): hash(hash), last_use_ts(os_time_get_nano()), profiled(hash)
++   rp_history(uint64_t hash): hash(hash), last_use_ts(os_time_get_nano())
+    {
+    }
+ 
+@@ -1093,16 +1112,11 @@ struct tu_autotune::rp_history {
+       std::atomic<uint32_t> sysmem_probability = PROBABILITY_MID;
+       bool should_reset = false; /* If true, will reset sysmem_probability before next update. */
+       bool locked = false;       /* If true, the probability will no longer be updated. */
+-      uint64_t seed[2] { 0x3bffb83978e24f88, 0x9238d5d56c71cd35 };
+ 
+       bool is_sysmem_winning = false;
+       uint64_t winning_since_ts = 0;
+ 
+     public:
+-      profiled_algo(uint64_t hash)
+-      {
+-         seed[1] = hash;
+-      }
+ 
+       void update(rp_history &history, bool immediate)
+       {
+@@ -1123,8 +1137,14 @@ struct tu_autotune::rp_history {
+             } else if (gmem_ema.count < 1) {
+                sysmem_prob = 0;
+             } else {
+-               sysmem_prob = gmem_ema.get() < sysmem_ema.get() ? 0 : PROBABILITY_MAX;
+-               locked = true;
++               uint64_t avg_sysmem = sysmem_ema.get();
++               uint64_t avg_gmem = gmem_ema.get();
++               if (avg_sysmem > 0 && avg_gmem > 0) {
++                  sysmem_prob = avg_gmem < avg_sysmem ? 0 : PROBABILITY_MAX;
++                  locked = true;
++               } else {
++                  sysmem_prob = avg_sysmem == 0 ? PROBABILITY_MAX : 0;
++               }
+             }
+          } else {
+             if (sysmem_ema.count < MIN_PROFILE_DURATION_COUNT || gmem_ema.count < MIN_PROFILE_DURATION_COUNT) {
+@@ -1179,10 +1199,10 @@ struct tu_autotune::rp_history {
+                   sysmem_ema.count >= MIN_LOCK_DURATION_COUNT && gmem_ema.count >= MIN_LOCK_DURATION_COUNT;
+                uint64_t min_avg = MIN2(avg_sysmem, avg_gmem);
+                uint64_t max_avg = MAX2(avg_sysmem, avg_gmem);
+-               uint64_t percent_diff = (100 * (max_avg - min_avg)) / min_avg;
+ 
+                if (has_resolved && enough_samples && max_avg >= MIN_LOCK_THRESHOLD &&
+-                   percent_diff >= LOCK_PERCENT_DIFF && (now - winning_since_ts) >= LOCK_TIME_WINDOW_NS) {
++                   min_avg > 0 && (now - winning_since_ts) >= LOCK_TIME_WINDOW_NS &&
++                   (100 * (max_avg - min_avg)) / min_avg >= LOCK_PERCENT_DIFF) {
+                   if (avg_gmem < avg_sysmem)
+                      sysmem_prob = 0;
+                   else
+@@ -1201,10 +1221,24 @@ struct tu_autotune::rp_history {
+       }
+ 
+     public:
+-      render_mode get_optimal_mode(rp_history &history)
++      render_mode get_optimal_mode(rp_history &history, bool immediate)
+       {
+          uint32_t l_sysmem_probability = sysmem_probability.load(std::memory_order_relaxed);
+-         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;
++         bool select_sysmem;
++         if (l_sysmem_probability == 0) {
++            select_sysmem = false;
++         } else if (l_sysmem_probability >= PROBABILITY_MAX || immediate) {
++            select_sysmem = true;
++         } else {
++            static thread_local uint64_t tls_seed[2] = { 0, 0 };
++            if ((tls_seed[0] | tls_seed[1]) == 0) {
++               tls_seed[0] = 0x3bffb83978e24f88ull ^ static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tls_seed));
++               tls_seed[1] = 0x9238d5d56c71cd35ull ^ os_time_get_nano();
++               if ((tls_seed[0] | tls_seed[1]) == 0)
++                  tls_seed[0] = 0x3bffb83978e24f88ull;
++            }
++            select_sysmem = (rand_xorshift128plus(tls_seed) % PROBABILITY_MAX) < l_sysmem_probability;
++         }
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          at_log_profiled_h("%" PRIu32 "%% sysmem chance, using %s", history.hash, l_sysmem_probability,
+@@ -1553,8 +1587,10 @@ tu_autotune::process_entries()
+ 
+       process_batch_preempt_data(*batch);
+ 
+-      for (auto &entry : batch->entries)
+-         entry->history->process(*entry, *this);
++      for (auto &entry : batch->entries) {
++         if (entry->is_allocated())
++            entry->history->process(*entry, *this);
++      }
+ 
+       batch->mark_inactive();
+       active_batches.pop_front();
+@@ -1945,7 +1981,7 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+    }
+ 
+    if (config.is_enabled(algorithm::PROFILED) || config.is_enabled(algorithm::PROFILED_IMM))
+-      return history.profiled.get_optimal_mode(history);
++      return history.profiled.get_optimal_mode(history, config.is_enabled(algorithm::PROFILED_IMM));
+ 
+    if (config.is_enabled(algorithm::BANDWIDTH))
+       return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);
+-- 
+2.56.1
+

@@ -97,10 +97,10 @@ build_ids="${stable_id}"
 source /work/turnip-flatpak.sh
 build_turnip() {
     local id=$1 src=$2 source_id=$3 out=/work/out/turnip/$1 variant_id lib icd
-    variant_id=$(/work/turnip-build-id.sh aarch64 "${TOOLCHAIN_ID} -O2 ${turnip_meson[*]}" "${source_id}")
+    variant_id=$(/work/turnip-build-id.sh aarch64 "${TOOLCHAIN_ID} -O2 ${turnip_meson[*]} --datadir ${FLATPAK_GL_PREFIX}/share" "${source_id}")
     build_ids+=$'\n'"${variant_id}"
     CFLAGS="${FLATPAK_CFLAGS}" CXXFLAGS="${FLATPAK_CFLAGS}" \
-        meson setup "$src/build" "$src" "${turnip_meson[@]}" -Dtu-build-id="${variant_id}"
+        meson setup "$src/build" "$src" "${turnip_meson[@]}" --datadir "${FLATPAK_GL_PREFIX}/share" -Dtu-build-id="${variant_id}"
     ninja -C "$src/build"
     lib=$src/build/src/freedreno/vulkan/libvulkan_freedreno.so
     icd=$src/build/src/freedreno/vulkan/freedreno_icd.aarch64.json
@@ -161,6 +161,7 @@ grep -q "\"${FLATPAK_GL_PREFIX}/lib/libEGL_armada.so.0\"" "$gl_out/glvnd/egl_ven
 install -D -m 0644 /work/out/turnip/stable/flatpak.aarch64.json \
     "$gl_out/vulkan/icd.d/freedreno_icd.aarch64.json"
 cp -a "$gl_root/share/drirc.d" "$gl_out/share/"
+install -m 0644 "$stable_src/src/freedreno/vulkan/00-turnip-defaults.conf" "$gl_out/share/drirc.d/"
 check_flatpak_portable "$gl_out"/lib/*.so.0.0.0 "$gl_out"/lib/libgallium-*-armada.so "$gl_out/lib/gbm/msm_gbm.so"
 
 # Two drivers sharing an identity would share a shader cache.
