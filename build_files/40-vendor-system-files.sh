@@ -141,3 +141,7 @@ systemctl mask flatpak-add-fedora-repos.service
 
 # No CEC hardware on any Armada device.
 systemctl --global mask steamos-manager-configure-cecd.service
+
+# Avoid killing the whole Steam/Gamescope session at high zram swap; kernel OOM +
+# OOMPolicy=continue handles runaway games per process.
+systemctl mask systemd-oomd.service systemd-oomd.socket
