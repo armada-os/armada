@@ -60,14 +60,14 @@ Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
 Patchwork: https://patchwork.freedesktop.org/patch/745167/
 Link: https://lore.kernel.org/r/20260808171325.133041-1-jesse.casco@gmail.com
 Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+[test/dp: hunk context refreshed to apply after 0079f from #992]
 ---
 --- a/drivers/gpu/drm/msm/dp/dp_display.c
 +++ b/drivers/gpu/drm/msm/dp/dp_display.c
-@@ -1411,6 +1411,20 @@
- 	struct msm_dp_display_private *msm_dp_display;
+@@ -1520,6 +1520,20 @@
+ 	/* not _sync: the check work takes modeset locks */
+ 	cancel_delayed_work(&msm_dp_display->dsc_check_work);
  
- 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
-+
 +	/*
 +	 * If .atomic_enable() bailed out - link training failure is the common
 +	 * case - the mainlink was never brought up and ->power_on stayed false.
@@ -81,6 +81,7 @@ Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
 +	 */
 +	if (!dp->power_on)
 +		return;
- 
++
  	msm_dp_ctrl_push_idle(msm_dp_display->ctrl);
  }
+ 
