@@ -113,6 +113,8 @@
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
 0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch
 0624-drm-msm-a6xx-increase-gmu-fw-init-timeout.patch
+0626-drm-syncobj-set-grace-period-deadline-on-blocking-waits.patch
+0629-drm-msm-step-gpu-devfreq-boost-and-smooth-short-windows.patch
 0623-arm64-dts-qcom-sm8550-sm8650-add-the-ADSP-FastRPC-remote-heap.patch
 
 # ============== LED / RGB ==============

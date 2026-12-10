@@ -1068,6 +1068,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/RetroidPocket/linux/commit/ba970587a0e1203b6a0934b5b9174886b4c4d24c
   upstream: https://patchwork.freedesktop.org/patch/753014/
 
+- `patches/0626-drm-syncobj-set-grace-period-deadline-on-blocking-waits.patch`
+  source: armada
+  upstream: local
+
+- `patches/0629-drm-msm-step-gpu-devfreq-boost-and-smooth-short-windows.patch`
+  source: armada
+  upstream: local
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
