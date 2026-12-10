@@ -1381,6 +1381,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: Armada
   upstream: local
 
+- `patches/1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch`
+  source: armada
+  upstream: local
+  notes: Adds CPU-to-LLCC (0x240b7400, SPI 581) and LLCC-to-DDR (0x24091000, SPI 81) icc-bwmon nodes and OPP tables for SM7750 so DDR and LLCC scale dynamically under CPU and FEX memory traffic.
+
 - `patches/1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch`
   source: armada
   upstream: local
