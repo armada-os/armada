@@ -19,7 +19,22 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		regulator-boot-on;
  		enable-active-high;
  	};
-@@ -1096,7 +1094,7 @@
+@@ -1063,6 +1061,14 @@
+ 	sound-name-prefix = "Display Port0";
+ };
+ 
++&mdss_dp0_out {
++	/*
++	 * Without link-frequencies the msm DP driver caps the link at HBR2.
++	 * The SM8550 QMP combo PHY has HBR3 tables.
++	 */
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
++};
++
+ &mdss_dsi1 {
+ 	vdda-supply = <&vreg_l3e_1p2>;
+ 	status = "okay";
+@@ -1096,7 +1102,7 @@
  };
  
  &pcieport0 {
@@ -28,7 +43,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1462,7 +1460,6 @@
+@@ -1462,7 +1468,6 @@
  	no-mmc;
  
  	qcom,dll-config = <0x0007442c>;
@@ -36,7 +51,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  	status = "okay";
  };
-@@ -1700,6 +1697,7 @@
+@@ -1700,6 +1705,7 @@
  
  	gamepad: gamepad {
  		compatible = "gamepad,rsinput";
@@ -44,7 +59,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  		gamepad-name = "AYN Odin2 Gamepad";
  		gamepad-bus = <0x0003>;
-@@ -1707,7 +1705,7 @@
+@@ -1707,7 +1713,7 @@
  		gamepad-pid = <0x3001>;
  		gamepad-rev = <0x0001>;
  
@@ -53,7 +68,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
  		pinctrl-0 = <&mcu_en_active>;
  		pinctrl-names = "default";
-@@ -1765,3 +1763,18 @@
+@@ -1765,3 +1771,18 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };
