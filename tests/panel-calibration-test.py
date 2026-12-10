@@ -93,6 +93,24 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(self.status()["defaults"]["frame_len_120"], 156)
         self.assertEqual(self.status()["live"]["frame_len_120"], 165)
 
+    def test_evo_keeps_saved_calibration_and_reports_the_165_hz_rate(self):
+        (self.ctrl / "of_node" / "compatible").write_bytes(
+            b"ayaneo,pocketevo-panel\0chipone,icna3512\0"
+        )
+        key = "ARMADA_PANEL_CHIPONE_ICNA3512_FRAME_LEN_120"
+        Path(calibration.CONFIG).write_text(f"{key}=157\n")
+        self.assertEqual(calibration.main(["x", "apply"]), 0)
+        self.assertEqual((self.ctrl / "frame_len_120").read_text(), "157\n")
+        calibration.current_rate = lambda: 165.0
+        self.assertEqual(self.status("rate"), {"hz": 165.0, "attr": None})
+
+    def test_pocket_ds_top_keeps_its_existing_calibration_key(self):
+        (self.ctrl / "of_node" / "compatible").write_bytes(
+            b"ayaneo,pocketds-panel-top\0chipone,icna3512\0"
+        )
+        self.assertEqual(calibration.config_key(str(self.ctrl), "frame_len_60"),
+                         "ARMADA_PANEL_CHIPONE_ICNA3512_FRAME_LEN_60")
+
     def test_step_moves_past_the_default_in_both_directions(self):
         # The Portal starts fast (120.6 Hz at 156) and calibrates slower.
         calibration.current_rate = lambda: 120.05
