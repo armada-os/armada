@@ -65,6 +65,9 @@ Patches apply in path order: directories by name, then files by name.
   notes: plugin set from Proton-CachyOS, without adaptivedemux2
 - `patches/proton/0008-proton-Install-game-fix-prerequisites-before-the-game.patch`
   source: armada
+- `patches/proton/0009-FEX_Config.json-Lock-split-atomics-by-default.patch`
+  source: armada
+  notes: the kernel's unaligned-atomic emulation takes the lock; kernel patch 0505 makes it cheap under contention
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
 - `patches/vkd3d-proton/0002-vkd3d-Enable-fair-scheduling-for-UE5-Nanite-culling.patch`
