@@ -25,4 +25,5 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Armored Core VI** and other games behind Easy Anti-Cheat that allow offline play: stopped at "Failed to load the anti-cheat module", as EAC has no ARM64 runtime. They now start offline without it.
 - **Flexible Frosty** and other Construct 3 games exported for WebView2: asked for the WebView2 runtime and closed, and the controller didn't work.
 - **Borderlands 2, Borderlands: The Pre-Sequel**: 2K's launcher never started the game.
+- **Slay the Spire** and other Java games: hung on Steam's launch screen or crashed at start.
 - **World of Warcraft: Forever** (Battle.net, as a non-Steam shortcut): the native ARM64 client closed at start, right after creating its graphics device.

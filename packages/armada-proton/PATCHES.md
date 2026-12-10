@@ -25,6 +25,21 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0005-Windows-Keep-Wine-s-processor-count.patch`
   source: armada; partly reverts FEX eb7a9f23, keeping its CPUID HTT bit
   notes: Divinity: Original Sin Enhanced Edition crashed at start when games are limited to some of the CPUs, as Armada Control's Cores setting does
+- `patches/FEX/0006-OpcodeDispatcher-Leave-the-block-on-a-jump-to-itself.patch`
+  source: armada
+  notes: Java games (HotSpot) hung on Steam's launch screen, such as Slay the Spire
+- `patches/FEX/0007-Frontend-Write-protect-code-pages-before-decoding-them.patch`
+  source: armada
+  notes: Java games (HotSpot) crashed in compiled code, such as Slay the Spire
+- `patches/FEX/0008-DiskCache-Write-protect-guest-code-before-hashing-it.patch`
+  source: armada
+  notes: the cache path of 0007
+- `patches/FEX/0009-DiskCache-Key-the-machine-bucket-on-the-build-hash.patch`
+  source: armada
+  notes: without it, code cached before 0006 and 0007 kept the hang and the crash; `build.sh` commits the FEX patches so the hash changes with them; a game's cache is pruned when it starts under a different FEX build
+- `patches/FEX/0010-JIT-Don-t-link-an-exit-to-an-invalidated-block.patch`
+  source: armada
+  notes: closes the remaining hole in 0006: a link to a block invalidated while it was being linked
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
