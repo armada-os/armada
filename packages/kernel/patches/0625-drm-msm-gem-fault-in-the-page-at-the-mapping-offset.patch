@@ -1,0 +1,54 @@
+From: Linh Vu Nhat <257352960+3122380113@users.noreply.github.com>
+Subject: [PATCH] drm/msm/gem: fault in the page at the mapping's offset into
+ the object
+
+msm_gem_fault() picked the page from the fault address's distance to
+vma->vm_start, so every mapping was taken to start at the object's first
+page. That holds for a whole-object mmap of the DRM node, but not for:
+
+ - a dma-buf mmap() at a non-zero offset (dma_buf_mmap_internal() allows
+   any page offset within the buffer, and drm_gem_prime_mmap() adds it to
+   the fake offset in vm_pgoff),
+ - a partial mmap() of the DRM node at the fake offset plus n pages,
+ - the part of a mapping moved by mremap(), whose vm_pgoff the core
+   adjusts while vm_start changes.
+
+All of them silently read and wrote the object's first pages instead.
+Android's gralloc (minigbm's msm backend) hands out AHardwareBuffers as
+msm GEM dma-bufs, so an Android app in Steam's Lepton container that
+maps a range of a hardware buffer gets unrelated ranges sharing memory.
+On an AYN Odin 3 (SM8750) this made a game's video draw black and its
+frames flicker.
+
+Use vmf->pgoff, which the core keeps right for each vma (mmap, split,
+mremap), minus the object's fake offset, and refuse a page past the end
+of the object.
+
+Tested on an AYN Odin 3 with Armada's 7.2.6 series: an 8-page object
+whose dma-buf is mapped at page 3 reads page 0 before this change and
+page 3 after, also after mremap(); the GPU, gamescope and Lepton apps
+run normally.
+
+Signed-off-by: Linh Vu Nhat <257352960+3122380113@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/msm_gem.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
+--- a/drivers/gpu/drm/msm/msm_gem.c
++++ b/drivers/gpu/drm/msm/msm_gem.c
+@@ -359,8 +359,12 @@
+ 		goto out_unlock;
+ 	}
+
+-	/* We don't use vmf->pgoff since that has the fake offset: */
+-	pgoff = (vmf->address - vma->vm_start) >> PAGE_SHIFT;
++	/* vmf->pgoff is the fake offset plus the page's offset into the object. */
++	pgoff = vmf->pgoff - drm_vma_node_start(&obj->vma_node);
++	if (GEM_WARN_ON(pgoff >= (obj->size >> PAGE_SHIFT))) {
++		ret = VM_FAULT_SIGBUS;
++		goto out_unlock;
++	}
+
+ 	pfn = page_to_pfn(pages[pgoff]);
+

@@ -1067,6 +1067,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0624-drm-msm-a6xx-increase-gmu-fw-init-timeout.patch`
   source: https://github.com/RetroidPocket/linux/commit/ba970587a0e1203b6a0934b5b9174886b4c4d24c
   upstream: https://patchwork.freedesktop.org/patch/753014/
+- `patches/0625-drm-msm-gem-fault-in-the-page-at-the-mapping-offset.patch`
+  source: armada
+  upstream: local
 
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
