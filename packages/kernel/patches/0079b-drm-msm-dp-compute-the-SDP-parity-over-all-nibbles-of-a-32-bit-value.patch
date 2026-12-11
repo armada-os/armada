@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:53:43 +0100
+Subject: [PATCH] drm/msm/dp: compute the SDP parity over all nibbles of a
+ 32-bit value
+
+msm_dp_utils_calculate_parity() hashes eight nibbles only when bits 8-15
+of the value are set, so a value with bits 16-31 set and bits 8-15 clear
+gets the parity of its low byte. The existing callers pass single header
+bytes and are not affected, but a caller that passes a full 32-bit word,
+such as the words of a DSC PPS SDP, gets a wrong parity.
+
+Hash all eight nibbles for any value above 0xff, as the Qualcomm
+downstream driver does.
+---
+ drivers/gpu/drm/msm/dp/dp_utils.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_utils.c b/drivers/gpu/drm/msm/dp/dp_utils.c
+index 4a5ebb0c3..945f3ef64 100644
+--- a/drivers/gpu/drm/msm/dp/dp_utils.c
++++ b/drivers/gpu/drm/msm/dp/dp_utils.c
+@@ -59,7 +59,7 @@ u8 msm_dp_utils_calculate_parity(u32 data)
+ 	u8 iData = 0;
+ 	u8 i = 0;
+ 	u8 parity_byte;
+-	u8 num_byte = (data & 0xFF00) > 0 ? 8 : 2;
++	u8 num_byte = data > 0xFF ? 8 : 2;
+ 
+ 	for (i = 0; i < num_byte; i++) {
+ 		iData = (data >> i * 4) & 0xF;

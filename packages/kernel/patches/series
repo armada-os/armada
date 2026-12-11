@@ -19,6 +19,13 @@
 0077b-drm-msm-dpu-return-einval-when-no-sspp-is-free.patch
 0078-drm-msm-dpu-fix-vblank-timestamps-on-command-mode-panels.patch
 0078a-drm-msm-dpu-program-merge3d-for-command-mode.patch
+0079-drm-msm-dp-fix-link-bandwidth-check-when-wide-bus-is-enabled.patch
+0079a-drm-msm-dp-re-arm-video_comp-before-link-maintenance-sends-video.patch
+0079b-drm-msm-dp-compute-the-SDP-parity-over-all-nibbles-of-a-32-bit-value.patch
+0079c-drm-msm-dp-read-the-sink-DSC-and-FEC-capabilities.patch
+0079d-drm-msm-dp-send-compressed-streams-with-DSC-and-FEC.patch
+0079e-drm-msm-dpu-drive-DSC-on-the-DisplayPort-interface.patch
+0079f-drm-msm-dp-accept-modes-that-fit-the-link-only-with-DSC.patch
 0016-rp5-smooth-brightness-adjustment.patch
 0056_Xm-Plus-XM91080G-panel.patch
 0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
