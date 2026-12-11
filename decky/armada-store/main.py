@@ -14,6 +14,16 @@ class Plugin:
 
     async def _main(self):
         await asyncio.to_thread(userfs.sweep_staging)
+        await asyncio.to_thread(self._rename_proton_tools)
+
+    @staticmethod
+    def _rename_proton_tools():
+        try:
+            names = {app["id"]: app.get("name") for app in catalog.all_apps()
+                     if (app.get("install") or {}).get("type") == "proton" and app.get("id")}
+            installers.rename_proton_tools(names)
+        except Exception:
+            pass
 
     async def _unload(self):
         # Inline: a to_thread call here can stall shutdown until Decky kills
@@ -38,6 +48,12 @@ class Plugin:
 
     async def install_app(self, app_id):
         return await asyncio.to_thread(jobs.start, app_id, "install")
+
+    async def list_releases(self, app_id):
+        return await asyncio.to_thread(jobs.list_releases, app_id)
+
+    async def rollback_app(self, app_id, tag):
+        return await asyncio.to_thread(jobs.rollback, app_id, tag)
 
     async def uninstall_app(self, app_id):
         return await asyncio.to_thread(jobs.start, app_id, "uninstall")

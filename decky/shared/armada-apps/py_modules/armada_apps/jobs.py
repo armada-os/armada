@@ -16,8 +16,9 @@ _worker = None
 
 
 class Job:
-    def __init__(self, app_id, action, app=None):
+    def __init__(self, app_id, action, app=None, tag=None):
         self.app_id = app_id
+        self.tag = tag
         self.action = action
         self.phase = "queued"
         self.percent = None
@@ -37,7 +38,7 @@ class Job:
         }
 
 
-def start(app_id, action):
+def start(app_id, action, tag=None):
     if action not in ("install", "uninstall", "replace"):
         raise ValueError("Unknown action: " + str(action))
     app = catalog.find_app(app_id)
@@ -52,7 +53,28 @@ def start(app_id, action):
     with _lock:
         if _active(app_id):
             raise ValueError("Already in progress")
-        return _enqueue(app_id, action, app).snapshot()
+        return _enqueue(app_id, action, app, tag).snapshot()
+
+
+def rollback(app_id, tag):
+    """Installs the given earlier release over the one on the device."""
+    app = catalog.find_app(app_id)
+    if app is None or not catalog.rollbackable(app):
+        raise ValueError("This app has no other releases")
+    if not tag or not isinstance(tag, str):
+        raise ValueError("No release chosen")
+    if not catalog.installed_map().get(app_id, {}).get("installed"):
+        raise ValueError("Not installed")
+    return start(app_id, "install", tag)
+
+
+def list_releases(app_id):
+    app = catalog.find_app(app_id)
+    if app is None or not catalog.rollbackable(app):
+        return []
+    install = app["install"]
+    found = installers.list_releases(install["releases"], install["asset"], install.get("checksum"))
+    return [{**release, "version": catalog.version_label(app, release["tag"])} for release in found]
 
 
 def _active(app_id):
@@ -60,9 +82,9 @@ def _active(app_id):
     return job is not None and job.phase in ACTIVE_PHASES
 
 
-def _enqueue(app_id, action, app):
+def _enqueue(app_id, action, app, tag=None):
     global _worker
-    job = Job(app_id, action, app)
+    job = Job(app_id, action, app, tag)
     _jobs[app_id] = job
     _jobs.move_to_end(app_id)
     _queue.append(app_id)
@@ -262,7 +284,8 @@ def _execute_install(job, app, install, kind):
     elif kind == "appimage":
         job.phase = "resolving"
         previous = ((records.load_state().get("appimages") or {}).get(job.app_id) or {}).get("filename")
-        filename, tag, stamp = installers.install_appimage(install, job.cancel, _download_progress(job))
+        filename, tag, stamp = installers.install_appimage(
+            install, job.cancel, _download_progress(job), job.tag)
         records.record_appimage(job.app_id, filename, tag, stamp)
         records.record_entry(job.app_id, app)
         # A catalog filename change (ES-DE matches emulators by name) would
@@ -291,6 +314,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            job.tag,
         )
         records.record_plugin(job.app_id, dirname, tag, stamp)
         records.record_entry(job.app_id, app)
@@ -312,6 +336,8 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            app.get("name") or None,
+            job.tag,
         )
         records.record_component(job.app_id, tag, stamp)
         records.record_entry(job.app_id, app)

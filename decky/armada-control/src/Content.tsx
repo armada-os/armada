@@ -23,6 +23,7 @@ import { RGB } from "./tabs/RGB";
 import { Settings, SshSetting } from "./tabs/Settings";
 import { SleepLogs } from "./components/SleepLogs";
 import { About } from "./tabs/About";
+import { onComponentsChanged } from "./lib/removedComponents";
 import { hasAboutConfig, hasControllerConfig, hasProfilesConfig, hasSshConfig, initialConfigFields, mergeConfigSection } from "./lib/configSections";
 import { configFieldRevision } from "./lib/configMutation";
 import type { Config } from "./types";
@@ -77,6 +78,8 @@ export function Content() {
       loadRequest.current++;
     };
   }, [load]);
+  // A driver or tool Armada Store added or removed changes the lists this panel offers.
+  useEffect(() => onComponentsChanged(() => { void load(); }), [load]);
   useEffect(() => {
     if (!config) return;
     const refreshRuntime = () => {

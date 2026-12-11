@@ -24,6 +24,7 @@ from armada_control.steam import (
     clear_fex_cache,
     clear_shader_cache,
     compat_mapped_appids,
+    compat_mappings,
     delete_game_prefix,
     game_maintenance,
     installed_games,
@@ -86,6 +87,9 @@ class Plugin:
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)
 
+    async def get_compat_mappings(self):
+        return await asyncio.to_thread(compat_mappings)
+
     async def get_game_maintenance(self, appid):
         return await asyncio.to_thread(game_maintenance, appid)
 
@@ -116,8 +120,8 @@ class Plugin:
     async def get_compat_applied(self):
         return await asyncio.to_thread(load_compat_applied)
 
-    async def save_compat_applied(self, appids, proton_default=None):
-        return await asyncio.to_thread(save_compat_applied, appids, proton_default)
+    async def save_compat_applied(self, appids, proton_default=None, applied_tool=None):
+        return await asyncio.to_thread(save_compat_applied, appids, proton_default, applied_tool)
 
     async def set_swipe_gestures_enabled(self, enabled):
         return await asyncio.to_thread(set_swipe_gestures_enabled, enabled)

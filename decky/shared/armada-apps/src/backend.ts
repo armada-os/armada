@@ -1,5 +1,5 @@
 import { call } from "@decky/api";
-import type { AndroidPage, Catalog, Job, LaunchSpec, Status, Updates } from "./types";
+import type { AndroidPage, Catalog, Job, LaunchSpec, Release, Status, Updates } from "./types";
 
 export const getCatalog = () => call<[], Catalog>("get_catalog");
 export const getStatus = () => call<[], Status>("get_status");
@@ -8,6 +8,8 @@ export const checkUpdates = (force = false) =>
 export const updateApps = (appIds: string[]) => call<[string[]], string[]>("update_apps", appIds);
 export const cancelUpdates = (appIds: string[]) => call<[string[]], string[]>("cancel_updates", appIds);
 export const installApp = (appId: string) => call<[string], Job>("install_app", appId);
+export const listReleases = (appId: string) => call<[string], Release[]>("list_releases", appId);
+export const rollbackApp = (appId: string, tag: string) => call<[string, string], Job>("rollback_app", appId, tag);
 export const uninstallApp = (appId: string) => call<[string], Job>("uninstall_app", appId);
 export const replaceApp = (appId: string) => call<[string], Job>("replace_app", appId);
 export const cancelJob = (appId: string) => call<[string], boolean>("cancel_job", appId);

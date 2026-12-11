@@ -34,10 +34,23 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Categories: every one shown here. A name in a language the UI lacks is
+# ignored, but English is required and no name may be empty.
 categories = doc["categories"]
 for category in categories:
     assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+# name is English only: older Stores hide a section named in a language they
+# lack, so every other language goes in nameTranslations.
+for category in categories:
+    assert isinstance(category["name"], str), (category["id"], "name other languages in nameTranslations")
+merged = catalog._with_translations({"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+                                     "nameTranslations": {"pt-BR": "P", "en": "Wrong", "pt-PT": ""}})
+assert merged["name"] == {"pt-BR": "P", "en": "X", "zh-CN": "Z"}, merged
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": {"pt-BR": "P"}})["name"] == {"en": "X", "pt-BR": "P"}
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": ["bad"]})["name"] == "X"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:
@@ -332,7 +345,7 @@ for text in (a + "  other.zip\n", "", "not a digest  x.zip\n", a + "  x.zip\n" +
 
 
 # The checksum file must come from the asset's own release.
-def resolve(releases, asset, checksum):
+def resolve(releases, asset, checksum, tag=None, url="https://example.invalid"):
     payload = io.BytesIO(json.dumps(releases).encode())
     payload.geturl = lambda: "https://example.invalid"
     payload.__enter__ = lambda self=payload: self
@@ -340,7 +353,7 @@ def resolve(releases, asset, checksum):
     real = installers.urllib.request.urlopen
     installers.urllib.request.urlopen = lambda *a, **k: payload
     try:
-        return installers.resolve_release("https://example.invalid", asset, checksum)
+        return installers.resolve_release(url, asset, checksum, tag)
     finally:
         installers.urllib.request.urlopen = real
 
@@ -355,6 +368,85 @@ feed = [rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
 tag, url, stamp, sums = resolve(feed, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
 assert (tag, sums) == ("v1", "https://x/T-v1.zip.sha256"), (tag, sums)
 assert resolve(feed, r"^T-v\d\.zip$", None)[0] == "v2"
+
+# Rolling back: a chosen tag resolves to its own release, and a feed pinned to
+# one release or lacking the tag refuses.
+older = resolve(feed, r"^T-v\d\.zip$", None, "v1")
+assert older[:2] == ("v1", "https://x/T-v1.zip"), older
+for bad_tag, bad_url in (("v9", "https://example.invalid"), ("v1", "https://api.github.com/repos/o/r/releases/42")):
+    try:
+        resolve(feed, r"^T-v\d\.zip$", None, bad_tag, bad_url)
+        raise AssertionError("resolved " + bad_tag + " from " + bad_url)
+    except RuntimeError:
+        pass
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/latest")     == "https://api.github.com/repos/o/r/releases?per_page=15"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases?per_page=10")     == "https://api.github.com/repos/o/r/releases?per_page=10"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/42") is None
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/tags/v1") is None
+
+
+def listed(releases, asset, checksum, url="https://example.invalid"):
+    payload = io.BytesIO(json.dumps(releases).encode())
+    payload.geturl = lambda: url
+    payload.__enter__ = lambda self=payload: self
+    payload.__exit__ = lambda *a: False
+    real = installers.urllib.request.urlopen
+    installers.urllib.request.urlopen = lambda *a, **k: payload
+    try:
+        return installers.list_releases(url, asset, checksum)
+    finally:
+        installers.urllib.request.urlopen = real
+
+
+# Newest first; a release lacking the asset or its checksum is not offered.
+more = [rel("v1", "2026-01-01T00:00:00Z", "T-v1.zip", "T-v1.zip.sha256"),
+        rel("v3", "2026-03-01T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"),
+        rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
+        rel("v0", "2025-12-01T00:00:00Z", "other.zip"),
+        dict(rel("v4", "2026-04-01T00:00:00Z", "T-v4.zip", "T-v4.zip.sha256"), draft=True),
+        dict(rel("v3b", "2026-03-15T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"), prerelease=True)]
+got = listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
+assert [r["tag"] for r in got] == ["v3b", "v3", "v1"], got
+assert got[0]["prerelease"] and not got[1]["prerelease"], got
+assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
+# A feed that answers with a single release has nothing to go back to.
+assert listed(more[0], r"^T-v\d\.zip$", None) == []
+
+
+# Rollback through the jobs layer: it needs an installed app with a release
+# feed and a chosen tag, and carries the tag into the job.
+feed_app = {"id": "feed", "name": "Feed", "install": {
+    "type": "proton", "releases": "https://api.github.com/repos/o/r/releases?per_page=5",
+    "asset": r"^T-v\d\.zip$", "version": "^v(.+)$"}}
+pinned_app = {"id": "pinned", "name": "Pinned", "install": {
+    "type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
+found_apps = {"feed": feed_app, "pinned": pinned_app}
+real_find_app, real_installed_map, real_list_releases = catalog.find_app, catalog.installed_map, installers.list_releases
+catalog.find_app = lambda app_id: found_apps.get(app_id)
+catalog.installed_map = lambda current=None: {"feed": {"installed": True}, "pinned": {"installed": True}}
+started = []
+real_start = jobs.start
+jobs.start = lambda app_id, action, tag=None: started.append((app_id, action, tag)) or {"appId": app_id}
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
+    try:
+        jobs.rollback(*args)
+        raise AssertionError("rollback accepted " + repr(args))
+    except ValueError:
+        pass
+catalog.installed_map = lambda current=None: {"feed": {"installed": False}}
+try:
+    jobs.rollback("feed", "v1")
+    raise AssertionError("rolled back an app that is not installed")
+except ValueError:
+    pass
+catalog.installed_map = lambda current=None: {"feed": {"installed": True}}
+jobs.rollback("feed", "v1")
+assert started == [("feed", "install", "v1")], started
+jobs.start = real_start
+installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False}]
+assert jobs.list_releases("feed") == [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"}]
+assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
+catalog.find_app, catalog.installed_map, installers.list_releases = real_find_app, real_installed_map, real_list_releases
 
 
 def serve(path, digest=None):
@@ -445,6 +537,28 @@ vdf = (dest / "compatibilitytool.vdf").read_text()
 assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+
+# An installed tool keeps its folder and internal name; only the display name
+# is replaced, and a second run changes nothing.
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton", "absent": "X", "../x": "Y"}) == ["foo-proton"]
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert '"foo-proton"' in vdf and '"display_name" "Foo Proton"' in vdf and "1.2" not in vdf, vdf
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton"}) == []
+assert not list(dest.glob(".compatibilitytool.vdf*")), "a temporary manifest was left"
+assert catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases?per_page=5"}})
+assert catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42"}})
+assert not catalog.rollbackable({"install": {"type": "appimage", "url": "https://x/a.AppImage", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "flatpak", "ref": "x"}})
+# A plugin with a fixed folder refuses anything older than what runs.
+assert not catalog.rollbackable({"install": {"type": "deckyplugin", "dir": "p", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert catalog.rollbackable({"install": {"type": "deckyplugin", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+# A name that VDF would need escaped is never written.
+assert installers.vdf_safe("Foo Proton") == "Foo Proton"
+for unsafe in ('Foo "X"', "Foo\\X", "Foo\nX", "", None):
+    assert installers.vdf_safe(unsafe) is None, unsafe
+assert installers.rename_proton_tools({"foo-proton": 'Bad "Name"'}) == []
+assert '"display_name" "Foo Proton"' in (dest / "compatibilitytool.vdf").read_text()
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"
@@ -743,7 +857,7 @@ assert rc.source() == rc.DEFAULT_SOURCE, "followed a symlinked override"
 override.unlink()
 os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
 
-APPS = {"id": "applications", "name": {"en": "Applications", "zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
+APPS = {"id": "applications", "name": "Applications", "nameTranslations": {"zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
 ANDROID = {"id": "android", "name": "Android Apps", "icon": "android.svg"}
 def entry(app_id, **extra):
     app = {"id": app_id, "name": app_id.title(), "summary": "", "category": "applications", "icon": "",
@@ -1261,10 +1375,26 @@ for plugin in ("armada-store", "armada-emulation"):
     for category in doc["categories"]:
         assert icons.name_problem(category["icon"]) is None, category
         assert (folder / "icons" / category["icon"]).is_file(), category["icon"]
+    # An app's icon is a URL; iconFile names a file in the same folder.
+    for listed in doc["apps"]:
+        assert icons.name_problem(listed.get("icon")) is not None, listed["id"]
+        if "iconFile" in listed:
+            assert (folder / "icons" / listed["iconFile"]).is_file(), listed["id"]
 assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,")
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "nothing.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "../x.svg"}) == "" and icons.app_icon({}) == ""
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, {"c"}) == "bad iconFile"
+armada_logo = base64.b64decode(icons.app_icon({"iconFile": "armada.svg"}).split(",", 1)[1]).decode()
+assert 'fill="white"' in armada_logo and 'fill="black"' in armada_logo, "the logo is a white tile with a black mark"
+shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
+for armada_id in ("armada-proton", "armada-turnip"):
+    assert next(a for a in shipped if a["id"] == armada_id)["iconFile"] == "armada.svg", armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1305,6 +1435,14 @@ asked.clear()
 rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
+# An app's icon named by file is fetched like a section's; a URL is left alone.
+(remote / "icons" / "tile.svg").write_bytes(svg("M4 4"))
+asked.clear()
+rc.fetch = lambda base, rel, limit, etag=None: (asked.append(rel), real_fetch(base, rel, limit, etag))[1]
+publish([entry("a", iconFile="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
+rc.fetch = real_fetch
+assert "icons/tile.svg" in asked and not [r for r in asked if "example.org" in r or r.endswith("x.png")], asked
+assert icons.load("tile.svg") == svg("M4 4")
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 

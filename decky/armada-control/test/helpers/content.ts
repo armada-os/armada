@@ -90,6 +90,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
       getStartupInstalledGames: async () => games,
     },
     "./lib/configSections": configSections,
+    "./lib/removedComponents": { onComponentsChanged: () => () => {} },
     "./lib/configMutation": { configFieldRevision },
     "./components/widgets": { SupportingText: "SupportingText", ButtonRow: "ButtonRow" },
     "./hooks/useDebouncedSave": { useDebouncedSave: (options: any) => { saveOptions = options; } },

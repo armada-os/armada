@@ -304,6 +304,12 @@ def flatpak_driver(driver, command, at):
     return manifest, exposed
 
 
+def fall_back_to_default_turnip(settings, tweaks):
+    # An uninstalled per-game driver uses the default driver before the system one.
+    if not armada_turnip.is_installed(pathlib.Path.home(), settings.get("turnipDriver")):
+        settings["turnipDriver"] = (tweaks.get("global") or {}).get("turnipDriver")
+
+
 def turnip_pick(settings):
     # the picked driver, or None for the system default
     driver = settings.get("turnipDriver")
@@ -429,8 +435,9 @@ def main():
     settings = {}
     try:
         contract = load_fex_contract()
-        settings = armada_game_tweaks.merged_settings(
-            armada_game_tweaks.load(), game_id)
+        tweaks = armada_game_tweaks.load()
+        settings = armada_game_tweaks.merged_settings(tweaks, game_id)
+        fall_back_to_default_turnip(settings, tweaks)
         apply_fex(settings, game_id, contract["profiles"], os.environ)
     except Exception as exc:
         print(f"armada-game-launch: failed to apply settings: {exc}", file=sys.stderr)

@@ -145,19 +145,26 @@ def load_compat_applied():
     if not isinstance(appids, list):
         appids = []
     proton_default = loaded.get("protonDefault") if isinstance(loaded, dict) else ""
+    applied_tool = loaded.get("appliedTool") if isinstance(loaded, dict) else ""
     return {
         "appids": sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int),
         "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "appliedTool": applied_tool if isinstance(applied_tool, str) else "",
     }
 
 
-def save_compat_applied(appids, proton_default=None):
+def save_compat_applied(appids, proton_default=None, applied_tool=None):
     clean = sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
-    if proton_default is None:
-        proton_default = load_compat_applied()["protonDefault"]
+    if proton_default is None or applied_tool is None:
+        previous = load_compat_applied()
+        if proton_default is None:
+            proton_default = previous["protonDefault"]
+        if applied_tool is None:
+            applied_tool = previous["appliedTool"]
     state = {
         "appids": clean,
         "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "appliedTool": applied_tool if isinstance(applied_tool, str) else "",
     }
     text = json.dumps(state, indent=2, sort_keys=True) + "\n"
     call("write_config", name="compat-applied", text=text)

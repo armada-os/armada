@@ -1,12 +1,15 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { ConfirmModal, Menu, MenuGroup, MenuItem, Router, showContextMenu, showModal } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
+import { registeredCompatTools, syncCompatToolLabels, watchCompatToolLabels } from "./lib/compatTools";
+import { captureModalReturnFocus, forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
+import { flagComponent } from "./lib/removedComponents";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
-import type { Catalog, CatalogApp, Job, Status } from "./types";
+import type { Catalog, CatalogApp, Job, Release, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
 import { useLocale } from "./hooks/useLocale";
 
@@ -22,7 +25,35 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
+// The release list loads inside the Rollback submenu, so the app menu stays
+// open instead of closing back to the panel while releases are fetched.
+function ReleaseItems({ load, item, note }: {
+  load: () => Promise<Release[]>;
+  item: (release: Release) => ReactNode;
+  note: (text: string) => ReactNode;
+}) {
+  const [releases, setReleases] = useState<Release[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    load().then((found) => { if (live) setReleases(found); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, []);
+  const text = failed ? t("notifications.couldNotListReleases") : !releases ? t("common.loading")
+    : !releases.length ? t("notifications.noOtherReleases") : null;
+  return text ? <MenuItem disabled>{note(text)}</MenuItem> : <>{releases!.map(item)}</>;
+}
+
 let rememberedView: string | null = null;
+// Set by a view change and taken by the page it shows; going back targets
+// the row of the view just left.
+let pageFocus: PageFocus | null = null;
+
+function takePageFocus() {
+  const pending = pageFocus;
+  pageFocus = null;
+  return pending;
+}
 let catalogInFlight: Promise<void> | null = null;
 let cachedCatalog: Catalog | null = null;
 let cachedStatus: Status | null = null;
@@ -38,6 +69,114 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+let restartPromptOpen = false;
+// Set when a Proton install needing a restart ends while the panel is not
+// shown; the panel asks once it is shown again.
+let restartPending = false;
+let panelOpen = false;
+const observedJobs = new Map<string, Job>();
+// When an ended job's app was first missing from the catalog.
+const missingSince = new Map<string, number>();
+// When the fetch that returned each catalog started.
+const catalogFetchedAt = new WeakMap<Catalog, number>();
+
+function notify(title: string, body?: string) {
+  try {
+    toaster.toast({ title, body });
+  } catch (error) {
+  }
+}
+
+// Returns whether a job ended, and whether a catalog fetched after fetchedAt
+// is needed: an ended job's app is missing, and is reported once one has it.
+function observeJobs(catalog: Catalog, status: Status, fetchedAt: number) {
+  let finished = false;
+  let missing = false;
+  for (const job of status.jobs) {
+    const previous = observedJobs.get(job.appId);
+    const app = catalog.apps.find((entry) => entry.id === job.appId);
+    if (!app && isActive(previous) && !isActive(job)) {
+      const since = missingSince.get(job.appId) ?? Date.now();
+      missingSince.set(job.appId, since);
+      // A catalog fetched since then still lacking the app means it never joins.
+      if (fetchedAt <= since) {
+        missing = true;
+        continue;
+      }
+    }
+    missingSince.delete(job.appId);
+    observedJobs.set(job.appId, job);
+    if (!isActive(previous) || isActive(job) || !app) continue;
+    if (job.phase === "error") {
+      notify(app.name, job.error || t("common.failed"));
+    } else if (job.phase === "done") {
+      finished = true;
+      if (app.installType === "proton" || app.installType === "turnip") {
+        flagComponent(app.installType, app.id, job.action === "uninstall");
+      }
+      if (job.action === "uninstall") {
+        notify(app.name, t("common.uninstalled"));
+      } else if (app.installType === "proton") {
+        registeredCompatTools()
+          .then((tools) => tools.has(app.id))
+          .catch(() => false)
+          .then((registered) => {
+            if (registered) notify(app.name, t("common.installed"));
+            else if (panelOpen) promptSteamRestart();
+            else {
+              restartPending = true;
+              notify(app.name, t("notifications.restartSteamToUse"));
+            }
+          });
+      } else {
+        notify(app.name, t("common.installed"));
+      }
+    }
+  }
+  // An active entry may be a job started after this status was fetched.
+  for (const [id, job] of observedJobs) {
+    if (!isActive(job) && !status.jobs.some((entry) => entry.appId === id)) observedJobs.delete(id);
+  }
+  for (const id of missingSince.keys()) {
+    if (!status.jobs.some((entry) => entry.appId === id)) missingSince.delete(id);
+  }
+  return { finished, missing };
+}
+
+function observeBackgroundJobs(catalog: Catalog, status: Status, fetchedAt: number) {
+  return !panelOpen && observeJobs(catalog, status, fetchedAt).missing;
+}
+
+function showPendingRestart() {
+  if (!restartPending) return;
+  restartPending = false;
+  promptSteamRestart();
+}
+
+function restartSteam() {
+  const user = window.SteamClient?.User;
+  if (typeof user?.StartRestart === "function") user.StartRestart(false);
+  else notify(t("restart.title"), t("notifications.restartSteamToUse"));
+}
+
+function promptSteamRestart() {
+  if (restartPromptOpen) return;
+  restartPromptOpen = true;
+  const returnFocus = captureModalReturnFocus();
+  try {
+    showModal(<ConfirmModal
+      strTitle={t("restart.title")}
+      strDescription={t("restart.description")}
+      strOKButtonText={t("restart.now")}
+      strCancelButtonText={t("restart.later")}
+      onOK={restartSteam}
+      onCancel={returnFocus}
+    />, undefined, { fnOnClose: () => { restartPromptOpen = false; } });
+  } catch (error) {
+    restartPromptOpen = false;
+    throw error;
+  }
+}
 
 export function useAppManager(title: string) {
   const locale = useLocale();
@@ -60,11 +199,14 @@ export function useAppManager(title: string) {
     setCatalogState(next);
   }, []);
   const setView = useCallback((next: string | null) => {
+    if (next !== rememberedView) {
+      pageFocus = { target: next === null ? rememberedView : null };
+      forgetMenuFocus();
+    }
     rememberedView = next;
     keptUpdates.clear();
     setViewState(next);
   }, []);
-  const prevJobs = useRef(new Map<string, Job>());
   const unmounted = useRef(false);
   const statusInFlight = useRef(false);
   // One fetch at a time, across panel reopenings, so an older reply never lands
@@ -73,9 +215,12 @@ export function useAppManager(title: string) {
     if (!catalogInFlight || fresh) {
       const run: Promise<void> = (catalogInFlight || Promise.resolve())
         .catch(() => {})
-        .then(() => backend.getCatalog())
-        .then((next) => {
-          cachedCatalog = next;
+        .then(() => {
+          const started = Date.now();
+          return backend.getCatalog().then((next) => {
+            cachedCatalog = next;
+            catalogFetchedAt.set(next, started);
+          });
         })
         .finally(() => {
           if (catalogInFlight === run) catalogInFlight = null;
@@ -102,6 +247,8 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     unmounted.current = false;
+    panelOpen = true;
+    showPendingRestart();
     refreshCatalog()
       .catch((error) => {
         if (!unmounted.current) setMessage(String(error));
@@ -111,6 +258,7 @@ export function useAppManager(title: string) {
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
+      panelOpen = false;
       window.clearInterval(timer);
     };
   }, [refreshStatus, refreshCatalog]);
@@ -138,37 +286,19 @@ export function useAppManager(title: string) {
     return () => window.clearTimeout(retry);
   }, [catalogRevision, catalogRetry, refreshCatalog]);
 
-  const toast = useCallback((title: string, body?: string) => {
-    try {
-      toaster.toast({ title, body });
-    } catch (error) {
-    }
-  }, []);
+  const toast = useCallback(notify, []);
 
   useEffect(() => {
-    if (!status || !catalog) return;
-    let finished = false;
-    for (const job of status.jobs) {
-      const prev = prevJobs.current.get(job.appId);
-      if (!isActive(prev) || isActive(job)) continue;
-      const app = catalog.apps.find((entry) => entry.id === job.appId);
-      if (!app) continue;
-      if (job.phase === "error") {
-        toast(app.name, job.error || t("common.failed"));
-      } else if (job.phase === "done") {
-        finished = true;
-        if (job.action !== "uninstall") {
-          // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
-        } else {
-          toast(app.name, t("common.uninstalled"));
-        }
-      }
-    }
-    prevJobs.current = new Map(status.jobs.map((job) => [job.appId, job]));
-    // A retired app is listed only while something of it is installed.
-    if (finished) refreshCatalog().catch(() => {});
-  }, [status, catalog, toast]);
+    if (!status || !catalog || status === staleStatus.current) return;
+    const { finished, missing } = observeJobs(catalog, status, catalogFetchedAt.get(catalog) ?? 0);
+    if (status.jobs.some(isActive)) watchCompatToolLabels(observeBackgroundJobs);
+    // Joining a fetch in flight avoids queueing one per status tick.
+    if (finished || missing) refreshCatalog(missing && !catalogInFlight).catch(() => {});
+  }, [status, catalog]);
+
+  useEffect(() => {
+    if (catalog && status) syncCompatToolLabels(catalog, status);
+  }, [catalog, status]);
 
   // Decky reloads a plugin only through its own update path; this is that
   // path's route. It is internal to Decky, and the image installs Decky's
@@ -201,11 +331,21 @@ export function useAppManager(title: string) {
     return map;
   }, [status]);
 
-  const run = useCallback((work: Promise<unknown>, onDone?: () => void) => {
+  const run = useCallback((work: Promise<unknown>, onDone?: () => void, trackUpdates = false) => {
     work
-      .then(() => {
+      .then((result) => {
+        if (result && typeof result === "object" && "appId" in result && "phase" in result) {
+          const job = result as Job;
+          if (isActive(job)) observedJobs.set(job.appId, job);
+        }
+        if (trackUpdates && Array.isArray(result)) {
+          for (const appId of result) {
+            observedJobs.set(appId, { appId, action: "install", phase: "queued", percent: null, error: "" });
+          }
+        }
         onDone?.();
         refreshStatus();
+        watchCompatToolLabels(observeBackgroundJobs);
       })
       .catch((error) => toast(title, String(error)));
   }, [refreshStatus, toast]);
@@ -287,6 +427,22 @@ export function useAppManager(title: string) {
     await backend.uninstallApp(app.id);
   };
 
+  const releaseItem = (app: CatalogApp) => (release: Release) => {
+    const label = displayVersion(locale, release.version, release.stamp);
+    const date = release.stamp ? new Date(release.stamp) : null;
+    const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
+    const text = [label, release.prerelease ? t("status.prerelease") : "", when].filter(Boolean).join("  ");
+    return (
+      <MenuItem
+        key={release.tag}
+        disabled={release.version === status?.installed?.[app.id]?.version}
+        onSelected={() => run(backend.rollbackApp(app.id, release.tag))}
+      >
+        {menuText(text)}
+      </MenuItem>
+    );
+  };
+
   const openMenu = (app: CatalogApp) => {
     const job = jobs.get(app.id) || null;
     const active = isActive(job);
@@ -356,6 +512,13 @@ export function useAppManager(title: string) {
           </MenuItem>,
         );
       }
+      if (installed && app.rollback && app.canInstall !== false) {
+        items.push(
+          <MenuGroup key="rollback" label={t("actions.rollback")}>
+            <ReleaseItems load={() => backend.listReleases(app.id)} item={releaseItem(app)} note={menuText} />
+          </MenuGroup>,
+        );
+      }
       if (!installed && app.canInstall === false && app.note) {
         items.push(<MenuItem key="unavailable" disabled>{menuText(NOTE_LABELS[app.note] ? t(NOTE_LABELS[app.note]) : app.note)}</MenuItem>);
       }
@@ -413,7 +576,7 @@ export function useAppManager(title: string) {
   const listed = status ? listedUpdates(apps, status, jobs, keptUpdates) : [];
   const startable = status ? startableUpdates(listed, status, jobs, !!Router.MainRunningApp) : [];
   const running = runningUpdates(listed, jobs);
-  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)));
+  const updateAll = () => run(backend.updateApps(startable.map((app) => app.id)), undefined, true);
   const cancelAll = () => run(backend.cancelUpdates(running.map((app) => app.id)));
   const checkForUpdates = () => {
     keptUpdates.clear();
@@ -422,7 +585,7 @@ export function useAppManager(title: string) {
   };
 
   return {
-    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView,
+    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView, takePageFocus,
     run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
     pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };

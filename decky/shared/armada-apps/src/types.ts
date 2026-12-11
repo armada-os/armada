@@ -20,6 +20,8 @@ export interface CatalogApp {
   retired?: boolean;
   desktopOnly: boolean;
   removable: boolean;
+  // Older releases can be installed over the current one.
+  rollback?: boolean;
   // The app has config templates it can restore.
   hasConfig?: boolean;
   launch: LaunchSpec | null;
@@ -63,6 +65,14 @@ export interface InstalledInfo {
   // When the installed release asset was uploaded.
   date?: string;
   conflicts?: Conflict[];
+}
+
+export interface Release {
+  tag: string;
+  // The tag as the Store shows versions.
+  version: string;
+  stamp?: string;
+  prerelease: boolean;
 }
 
 export interface Update {

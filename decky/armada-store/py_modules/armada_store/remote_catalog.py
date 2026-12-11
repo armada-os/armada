@@ -288,8 +288,10 @@ def refresh():
     done = cache.get("iconsStored") if cache and cache.get("body") == body else None
     done = [n for n in done if isinstance(n, str)] if isinstance(done, list) else []
     try:
-        categories = json.loads(body).get("categories") or []
-        stored = icons.fetch([c.get("icon") for c in categories if isinstance(c, dict)],
+        doc = json.loads(body)
+        names = [c.get("icon") for c in doc.get("categories") or [] if isinstance(c, dict)]
+        names += [a.get("iconFile") for a in doc.get("apps") or [] if isinstance(a, dict)]
+        stored = icons.fetch(names,
                              lambda name: fetch(base, icons.FOLDER + "/" + name, icons.MAX_ICON_BYTES)[0],
                              done)
     except (ValueError, AttributeError):

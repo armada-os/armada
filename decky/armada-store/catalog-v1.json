@@ -3,41 +3,51 @@
   "categories": [
     {
       "id": "applications",
-      "name": {
-        "en": "Applications",
-        "zh-CN": "应用程序"
+      "name": "Applications",
+      "nameTranslations": {
+        "zh-CN": "应用程序",
+        "pt-BR": "Aplicativos",
+        "pt-PT": "Aplicações"
       },
       "icon": "layout-grid.svg"
     },
     {
       "id": "android",
-      "name": {
-        "en": "Android Apps",
-        "zh-CN": "安卓应用"
+      "name": "Android Apps",
+      "nameTranslations": {
+        "zh-CN": "安卓应用",
+        "pt-BR": "Apps Android",
+        "pt-PT": "Aplicações Android"
       },
       "icon": "android.svg"
     },
     {
       "id": "plugins",
-      "name": {
-        "en": "Decky Plugins",
-        "zh-CN": "Decky 插件"
+      "name": "Decky Plugins",
+      "nameTranslations": {
+        "zh-CN": "Decky 插件",
+        "pt-BR": "Plugins Decky",
+        "pt-PT": "Plugins Decky"
       },
       "icon": "plug.svg"
     },
     {
       "id": "proton",
-      "name": {
-        "en": "Proton",
-        "zh-CN": "Proton"
+      "name": "Proton",
+      "nameTranslations": {
+        "zh-CN": "Proton",
+        "pt-BR": "Proton",
+        "pt-PT": "Proton"
       },
       "icon": "layers.svg"
     },
     {
       "id": "turnip",
-      "name": {
-        "en": "Turnip Drivers",
-        "zh-CN": "Turnip 驱动"
+      "name": "Turnip Drivers",
+      "nameTranslations": {
+        "zh-CN": "Turnip 驱动",
+        "pt-BR": "Drivers Turnip",
+        "pt-PT": "Controladores Turnip"
       },
       "icon": "cpu.svg"
     }
@@ -263,6 +273,7 @@
       "summary": "Proton Experimental with Armada's ARM64 fixes",
       "category": "proton",
       "icon": "",
+      "iconFile": "armada.svg",
       "install": {
         "type": "proton",
         "releases": "https://api.github.com/repos/armada-os/armada-proton/releases/latest",
@@ -306,6 +317,7 @@
       "summary": "Turnip from Mesa main with Armada's experimental patches",
       "category": "turnip",
       "icon": "",
+      "iconFile": "armada.svg",
       "install": {
         "type": "turnip",
         "releases": "https://api.github.com/repos/armada-os/armada-turnip/releases/latest",

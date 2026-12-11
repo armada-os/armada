@@ -1,4 +1,5 @@
 """Category icons: monochrome SVGs the panel draws as masks in the text color.
+An app can name one the same way in iconFile and gets it as an image.
 
 A catalog names each icon by its file name in the icons folder next to the
 catalog. A copy fetched with the current catalog is used first, then the
@@ -65,6 +66,15 @@ def data_uri(name):
     if data is None:
         return ""
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
+
+
+def app_icon(app):
+    """An app's icon for the panel: its iconFile as a data: URI, else its
+    icon URL. iconFile is a key of its own because older Stores pass icon
+    straight to the panel."""
+    name = app.get("iconFile")
+    uri = data_uri(name) if name_problem(name) is None else ""
+    return uri or app.get("icon") or ""
 
 
 def fetch(names, fetch_one, done=()):

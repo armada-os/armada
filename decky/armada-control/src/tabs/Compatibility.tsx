@@ -41,6 +41,7 @@ import {
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   resetCompatToolToDefault,
+  repairGameCompat,
   resolveCompatState,
   setAutoApplyCompat,
   setGameCompatProfiles,
@@ -805,10 +806,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const syncSteamCompat = (state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string) => {
     const settings = currentSettings();
     if (settings.enabled === false) return;
+    const managed = !!game?.appid && !!tweaksRef.current.games[game.appid];
     const selection = state
-      ? steamCompatSelection(settings, state, gameDefaultTool())
+      ? steamCompatSelection(settings, state, gameDefaultTool(), managed)
       : gameCompatSelection(settings, state, currentGlobalTool(), cached);
     setCurrentTool(selection);
+    if (state && managed && state.priority < 250 && !game?.nonSteam && selection !== FOLLOW_STEAM_COMPAT) {
+      void repairGameCompat(game!.appid).catch(() => {});
+    }
     if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
         !(selection === USE_DEFAULT_COMPAT && settings.steamCompatTool === undefined)) {
       patchSettings({ steamCompatTool: selection });
@@ -1024,6 +1029,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     try {
       await mutateAndSave(async () => {
         const oldTool = currentGlobalTool();
+        // A removed saved tool leaves games pinned to it and to the fallback that stood in for it.
+        const savedTool = String(tweaksRef.current.global.windowsCompatTool || "");
         const pinned = await pinnedToMissingTool();
         setWindowsCompatTool(name);
         try {
@@ -1040,11 +1047,11 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         ]));
         await migrateWindowsCompatTool(
           appids,
-          oldTool,
+          [savedTool, oldTool],
           name,
           pinned,
         );
-        persistHandledGames();
+        await persistCompatHandledGames((handled) => saveCompatApplied(handled, null, name)).catch(() => {});
       });
     } catch (error) {
       setRetryDefault(name);
@@ -1156,8 +1163,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   ];
   const ownTurnip = (editingDefault ? tweaks.global : gameSettings).turnipDriver;
   const knownTurnip = (id: unknown) => turnipDrivers.some((driver) => driver.id === id);
-  // A saved driver that is no longer installed launches on Stable, so show Stable.
-  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault || ownTurnip ? "stable" : "";
+  // An uninstalled per-game driver launches on the default driver, and an uninstalled default on Stable.
+  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault ? "stable" : "";
   const thunks: Record<string, boolean> = advancedValues.thunks || {};
   const setThunk = (module: string, on: boolean) => patchAdvanced((current) => ({ thunks: { ...(current.thunks ?? tweaksRef.current.global.thunks), [module]: on } }));
 

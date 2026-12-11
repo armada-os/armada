@@ -1,18 +1,24 @@
 import { definePlugin } from "@decky/api";
-import { getCompatApplied, getStartupConfig, getStartupInstalledGames, saveCompatApplied } from "./backend";
+import { getCompatApplied, getCompatMappings, getInitialConfig, getInstalledGames, getStartupConfig, getStartupInstalledGames, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
 import {
+  FOLLOW_STEAM_COMPAT,
   configureCompatPolicy,
   defaultWindowsCompatTool,
   getProtonTools,
   getCompatPolicyRevision,
   initializeHandledGames,
+  invalidateProtonTools,
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   registerDownloadWatcher,
+  repairDanglingPins,
+  setCompatPinsLoader,
   sweepInstalledGames,
 } from "./lib/steamCompat";
-import { factoryDefaultTransition } from "./lib/protonPolicy";
+import { appliedDefaultTransition } from "./lib/protonPolicy";
+import { onComponentsChanged } from "./lib/removedComponents";
+import type { CompatAppliedState } from "./types";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
 import { registerLockWatcher } from "./lib/lockWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
@@ -21,10 +27,12 @@ import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
 
 export default definePlugin(() => {
   let unregisterDownloadWatcher = () => {};
+  let unregisterComponentsWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
   const unregisterLockWatcher = registerLockWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
+  setCompatPinsLoader(getCompatMappings);
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -37,7 +45,7 @@ export default definePlugin(() => {
     })
     .catch(() => {
       initializeHandledGames(null);
-      return { state: { appids: [] as string[], protonDefault: "" }, loaded: false };
+      return { state: { appids: [] as string[], protonDefault: "", appliedTool: "" }, loaded: false };
     });
   Promise.all([getStartupConfig(), getStartupInstalledGames(), handledRequest])
     .then(async ([config, games, handled]) => {
@@ -57,41 +65,64 @@ export default definePlugin(() => {
       const initialPolicyRevision = getCompatPolicyRevision();
       const persist = handled.loaded ? persistHandledGames : () => {};
       unregisterDownloadWatcher = registerDownloadWatcher(persist);
+      type Startup = [typeof config, typeof games, CompatAppliedState];
+      // Moves games from the default last applied to the one now in effect; true once that is saved.
+      const reconcileDefault = async ([current, installed, state]: Startup, revision: number): Promise<boolean> => {
+        const explicitTool = current.tweaks?.global?.windowsCompatTool;
+        const tools = await getProtonTools();
+        if (cancelled) return false;
+        // A removed saved tool falls back to the factory default until it is reinstalled.
+        const effectiveTool = explicitTool === FOLLOW_STEAM_COMPAT
+          || explicitTool && tools.some((tool) => tool.id === explicitTool)
+          ? explicitTool : defaultWindowsCompatTool(tools, current.protonDefaults);
+        const transition = appliedDefaultTransition(explicitTool, true, state, effectiveTool);
+        if (!effectiveTool || !transition && state.appliedTool === effectiveTool) return false;
+        try {
+          return await runGameSettingsMutation(async () => {
+            // Recheck after queued edits, including a choice changed away and back.
+            if (cancelled || getCompatPolicyRevision() !== revision) return false;
+            if (transition) {
+              await migrateWindowsCompatTool(
+                installed.filter((game) => !game.nonSteam).map((game) => game.appid),
+                transition.oldTool,
+                transition.newTool,
+              );
+            }
+            if (cancelled) return false;
+            await persistCompatHandledGames((appids) =>
+              saveCompatApplied(appids, explicitTool ? null : effectiveTool, effectiveTool));
+            return true;
+          });
+        } catch (error) {
+          return false;
+        }
+      };
+      const repairAndPersist = async (saved: boolean) => {
+        if (cancelled) return;
+        const repaired = await repairDanglingPins();
+        if (!cancelled && (!saved || repaired)) persist();
+      };
+      let componentsQueue = Promise.resolve();
       window.setTimeout(() => {
         void (async () => {
           if (cancelled) return;
           await sweepInstalledGames(games);
           if (cancelled) return;
-          if (handled.loaded && !explicitTool && startupPolicyUnchanged) {
-            const tools = await getProtonTools();
-            if (cancelled) return;
-            const nextTool = defaultWindowsCompatTool(tools, config.protonDefaults);
-            const transition = factoryDefaultTransition(
-              explicitTool, handled.loaded, handled.state.protonDefault, nextTool,
-            );
-            if (transition) {
-              try {
-                const applied = await runGameSettingsMutation(async () => {
-                  // Recheck after queued edits, including a choice changed away and back.
-                  if (cancelled || getCompatPolicyRevision() !== initialPolicyRevision) return false;
-                  if (transition.oldTool !== transition.newTool) {
-                    await migrateWindowsCompatTool(
-                      games.filter((game) => !game.nonSteam).map((game) => game.appid),
-                      transition.oldTool,
-                      transition.newTool,
-                    );
-                  }
-                  if (cancelled) return false;
-                  await persistCompatHandledGames((appids) => saveCompatApplied(appids, transition.newTool));
-                  return true;
-                });
-                if (applied) return;
-              } catch (error) {
-              }
-            }
-          }
-          persist();
+          const saved = handled.loaded && startupPolicyUnchanged
+            && await reconcileDefault([config, games, handled.state], initialPolicyRevision);
+          await repairAndPersist(saved);
         })().catch(() => {});
+        if (!handled.loaded) return;
+        // Armada Store flags a tool it removed or reinstalled; Steam keeps listing a removed one until it restarts.
+        unregisterComponentsWatcher = onComponentsChanged(() => {
+          componentsQueue = componentsQueue.then(async () => {
+            if (cancelled) return;
+            invalidateProtonTools();
+            const revision = getCompatPolicyRevision();
+            const startup = await Promise.all([getInitialConfig(), getInstalledGames(), getCompatApplied()]);
+            await repairAndPersist(await reconcileDefault(startup, revision));
+          }).catch(() => {});
+        });
       }, 3000);
     })
     .catch(() => {});
@@ -101,6 +132,7 @@ export default definePlugin(() => {
     onDismount() {
       cancelled = true;
       unregisterDownloadWatcher();
+      unregisterComponentsWatcher();
       unregisterProfileLocalization();
       unregisterLockWatcher();
       unregisterLowPowerDownloadEntry();

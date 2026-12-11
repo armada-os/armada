@@ -43,6 +43,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   const toasts: any[] = [];
   const resolutionWrites: Array<[number, string]> = [];
   const resetPolicyCalls: string[] = [];
+  const compatRepairs: string[] = [];
   const launchOptions = new Map<string, string>();
   const resolutions = new Map<number, string | Promise<string>>();
   const compatStates = new Map<string, any>();
@@ -143,6 +144,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     setGameCompatProfiles: () => {},
     updateGameCompatProfile: () => {},
     migrateWindowsCompatTool: async () => {},
+    repairGameCompat: async (appid: string) => { compatRepairs.push(appid); },
     resetCompatToolToDefault: async (appid: string) => {
       if (!config.installedGames.some((game: any) => game.appid === appid && game.nonSteam)) compatStates.set(appid, { tool: "", priority: 0 });
       return "";
@@ -301,7 +303,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   }
   render();
   return {
-    render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
+    render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, compatRepairs, launchOptions, apps, compat, setConfig, advancedWrites,
     setGlobalResolution: (value: string) => { globalResolution = value; },
     notifyCompat: (appid: string, state: any) => { for (const listener of compatListeners.get(appid) || []) listener(state); },
     refreshInitial: () => initialState.refresh(),
@@ -1357,4 +1359,31 @@ test("picking Default for a shortcut clears its tool instead of pinning the glob
   await app.control("1", "SelectEdit", "compatibility.tool").props.onChange(USE_DEFAULT_COMPAT);
   await app.settle();
   assert.deepEqual(app.compatStates.get("1"), { tool: "", priority: 0 });
+});
+
+test("a pin Steam lost keeps the profile's Proton choice and asks for a repair", async () => {
+  const app = setup({ tweaks: {
+    global: { windowsCompatTool: "stable" },
+    games: {
+      "1": { enabled: true, steamCompatTool: USE_DEFAULT_COMPAT, steamResolution: "Native" },
+      "2": { enabled: true, steamCompatTool: "preview", steamResolution: "Native" },
+    },
+  } }, true);
+  app.compatStates.set("1", { tool: "stable", priority: 85 });
+  app.compatStates.set("2", { tool: "", priority: 0 });
+  app.resolutions.set(1, "Native");
+  app.resolutions.set(2, "Native");
+  await app.loadInitial();
+  await app.settle();
+  app.notifyCompat("1", { tool: "stable", priority: 85 });
+  await app.settle();
+  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, USE_DEFAULT_COMPAT);
+  app.select("2");
+  await app.settle();
+  app.notifyCompat("2", { tool: "", priority: 0 });
+  await app.settle();
+  assert.equal(app.control("2", "SelectEdit", "compatibility.tool").props.value, "preview");
+  assert.equal(app.config.tweaks.games["2"].steamCompatTool, "preview");
+  assert.deepEqual([...new Set(app.compatRepairs)].sort(), ["1", "2"]);
 });

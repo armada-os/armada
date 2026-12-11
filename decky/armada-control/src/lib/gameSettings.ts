@@ -6,13 +6,15 @@ export function gameCompatSelection(settings: GameTweak, state: CompatState | nu
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
 }
 
-export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string): string {
+export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string, managed = false): string {
   const saved = settings.steamCompatTool;
   if (state.priority >= 250 && state.tool) {
     if (saved === state.tool) return saved;
     if ((!saved || saved === USE_DEFAULT_COMPAT) && state.tool === defaultTool) return USE_DEFAULT_COMPAT;
     return state.tool;
   }
+  // A lost pin, or one to a removed tool, reads as unset: the profile's choice still stands.
+  if (managed) return saved ?? USE_DEFAULT_COMPAT;
   return saved === USE_DEFAULT_COMPAT && defaultTool === FOLLOW_STEAM_COMPAT
     ? USE_DEFAULT_COMPAT : FOLLOW_STEAM_COMPAT;
 }
