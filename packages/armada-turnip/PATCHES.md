@@ -73,3 +73,6 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-disable-ubwc-for-16bpp-storage-images.patch`
+  source: armada
+  affects: A7xx+ (Turnip; GPUs with supports_uav_ubwc)
