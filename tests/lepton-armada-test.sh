@@ -32,6 +32,7 @@ printf '%s\n' \
     'function adb_port() { echo 5555; }' \
     'function get_apk_path() { [[ -n "$APP_PATH" ]] || APP_PATH="$(compgen -G "$APP_DIR/*.apk")"; printf %s "$APP_PATH"; }' \
     'function extract_app_hash() { echo one-apk; }' \
+    'function extract_app_activity() { [[ "$1" == *alias* ]] || echo org.example.ValveActivity; }' \
     'function clear_baked_app_data() { echo "cleared: $1"; }' \
     'function app_workdir() { echo "$WORK/app_workdir"; }' \
     'function data_workdir() { echo "$WORK/data_workdir"; }' \
@@ -175,6 +176,48 @@ done
 [[ "$(hooks extract_app_hash "$tmp/single/game.apk" 2>/dev/null)" == one-apk ]]
 printf 'base.apk\nmissing.apk\n' >"$tmp/app/.armada-apks"
 ! hooks armada_adb install -g "$tmp/app/base.apk" >/dev/null 2>&1
+
+# A launcher declared as an activity-alias starts its target; Valve's answer wins when it has one.
+python3 - "$tmp/alias.apk" <<'PY'
+import struct, sys, zipfile
+
+strings = ["manifest", "package", "org.example.alias", "activity", "name", ".Main", "activity-alias",
+           "targetActivity", ".Launcher", "intent-filter", "action", "android.intent.action.MAIN",
+           "category", "android.intent.category.LAUNCHER", ".Other"]
+pool = b"".join(struct.pack("<H", len(s)) + s.encode("utf-16-le") + b"\0\0" for s in strings)
+pool += b"\0" * (-len(pool) % 4)
+offsets, at = [], 0
+for s in strings:
+    offsets.append(at)
+    at += 4 + 2 * len(s)
+header = 28 + 4 * len(strings)
+chunks = [struct.pack("<HHIIIIII", 1, 28, header + len(pool), len(strings), 0, 0, header, 0)
+          + struct.pack(f"<{len(strings)}I", *offsets) + pool]
+
+def start(tag, **attributes):
+    body = b"".join(struct.pack("<IIIHBBI", 0xFFFFFFFF, strings.index(k), strings.index(v), 8, 0, 3,
+                                strings.index(v)) for k, v in attributes.items())
+    chunks.append(struct.pack("<HHIIIIIHHHHHH", 0x0102, 16, 36 + len(body), 0, 0xFFFFFFFF, 0xFFFFFFFF,
+                              strings.index(tag), 20, 20, len(attributes), 0, 0, 0) + body)
+
+def end(tag):
+    chunks.append(struct.pack("<HHIIIII", 0x0103, 16, 24, 0, 0xFFFFFFFF, 0xFFFFFFFF, strings.index(tag)))
+
+start("manifest", package="org.example.alias")
+start("activity", name=".Main"); end("activity")
+start("activity", name=".Other"); start("intent-filter"); start("action", name="android.intent.action.MAIN")
+end("action"); end("intent-filter"); end("activity")
+start("activity-alias", name=".Main", targetActivity=".Launcher"); start("intent-filter")
+start("action", name="android.intent.action.MAIN"); end("action")
+start("category", name="android.intent.category.LAUNCHER"); end("category")
+end("intent-filter"); end("activity-alias")
+end("manifest")
+body = b"".join(chunks)
+with zipfile.ZipFile(sys.argv[1], "w") as apk:
+    apk.writestr("AndroidManifest.xml", struct.pack("<HHI", 3, 8, 8 + len(body)) + body)
+PY
+[[ "$(hooks extract_app_activity "$tmp/alias.apk" 2>/dev/null)" == org.example.alias.Launcher ]]
+[[ "$(hooks extract_app_activity "$tmp/single/game.apk" 2>/dev/null)" == org.example.ValveActivity ]]
 
 # An early exit keeps the baked app; every other reason still clears it.
 [[ "$(hooks clear_baked_app_data 'early exit' 2>/dev/null)" == 'Keeping baked app data after an early exit' ]]
