@@ -65,6 +65,7 @@
 0054a-dt-bindings-input-goodix-document-input-device-label.patch
 0054b-input-goodix-allow-overriding-input-device-name.patch
 0029-Input-edt-ft5x06-add-no_regmap_bulk_read-option.patch
+0030-input-edt-ft5x06-thor-release-contacts-a-frame-leaves-out.patch
 0059_AYN-Odin2-Mini--hynitron--cstxxx.patch
 0060-input-touchscreen-add-synaptics-dsx-kconfig.patch
 0060-input-touchscreen-add-synaptics-dsx-driver.patch
