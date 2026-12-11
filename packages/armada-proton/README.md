@@ -28,3 +28,4 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Slay the Spire** and other Java games: hung on Steam's launch screen or crashed at start.
 - **World of Warcraft: Forever** (Battle.net, as a non-Steam shortcut): the native ARM64 client closed at start, right after creating its graphics device.
 - **Mafia: Definitive Edition**: froze on a black screen at start.
+- **Beyond Good & Evil 20th Anniversary Edition**: crashed about 10 seconds after start.

@@ -142,3 +142,6 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0025-ntdll-Redirect-native-exports-of-hybrid-modules-in-x64-processes.patch`
   source: armada
   notes: Star Wars Jedi: Fallen Order: EA's Steam launcher started its overlay thread at kernel32's native LoadLibraryW, read from the DLL file, once 0001 reports an AMD64 machine; PROTON_NO_EXPORT_REDIRECT=1 turns it off
+- `patches/wine/0026-ntdll-Do-not-write-above-rsp-in-ARM64EC-system-calls.patch`
+  source: armada
+  notes: Beyond Good & Evil 20th Anniversary Edition: Denuvo's inline syscalls lost their return slot above rsp and jumped to 0
