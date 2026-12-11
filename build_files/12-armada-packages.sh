@@ -34,6 +34,8 @@ pkgs=(
     # Patched NetworkManager: /etc/NetworkManager/ignore-sleep keeps wifi up across fake-suspend.
     /packages/networkmanager/*.rpm
     /packages/wpa_supplicant/*.rpm
+    # Patched WirePlumber: per-game audio groups get a stereo channel layout.
+    /packages/wireplumber/*.rpm
 
 
     # Boot splash for Armada, runs all the way from initramfs into gamescope
@@ -82,6 +84,14 @@ pkgs=(
     # Patched hexagonrpc: sns_registry for the Portal's sensors PD
     /packages/hexagonrpc/hexagonrpc-[0-9]*.rpm
 
+    # cDSP offload (NPU) for apps that bring their own runtime
+    /packages/fastrpc/fastrpc-[0-9]*.rpm
+    /packages/fastrpc/fastrpc-services-[0-9]*.rpm
+    /packages/fastrpc/fastrpc-devel-[0-9]*.rpm
+
+    # VA-API over the iris video decoder, also into GL.host for Flatpak apps
+    /packages/qcom-va-driver/qcom-va-driver-[0-9]*.rpm
+
     # FEX Emu for emulating x86_64 applications
     /packages/fex/fex-emu-*.rpm
     /packages/fex-rootfs-archlinux/*.rpm
@@ -89,6 +99,9 @@ pkgs=(
     # FIXME: drop when protontricks is in arm64 flathub
     /packages/protontricks/protontricks-[0-9]*.rpm
 )
+
+# Fedora's WirePlumber, before the rebuilt one replaces it.
+wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
 
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
@@ -99,3 +112,8 @@ for pkg in kwin powerdevil; do
     [ "$ver" = "$plasma_ver" ] \
         || { echo "ERROR: $pkg $ver does not match Plasma $plasma_ver; rebase packages/$pkg"; exit 1; }
 done
+
+# A stale rebuilt WirePlumber would replace a newer Fedora one.
+wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+[ "$wp_ver" = "${wp_base}.armada" ] \
+    || { echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber"; exit 1; }

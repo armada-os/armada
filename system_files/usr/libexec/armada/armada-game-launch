@@ -207,6 +207,13 @@ def inject_x86_protocol_libs():
                 shutil.copy2(src, dest)
 
 
+def apply_hdr(settings):
+    if armada_game_tweaks.hdr_mode(settings) == "off":
+        # Steam exports DXVK_HDR=1 on HDR displays.
+        os.environ["DXVK_HDR"] = "0"
+        os.environ["GAMESCOPE_WSI_DISABLE_HDR"] = "1"
+
+
 def apply_perf(settings, game_id):
     # env applies last and verbatim so it can override anything the wrapper
     # set, including FEX_APP_CONFIG and the derived WINE_CPU_TOPOLOGY
@@ -434,6 +441,9 @@ def main():
         print(f"armada-game-launch: thunk DB skipped: {exc}", file=sys.stderr)
 
     prepare_appimage_path(args)
+
+    # before apply_perf so the user's env settings win
+    apply_hdr(settings)
 
     if not os.environ.get("PATH"):
         os.environ["PATH"] = os.pathsep.join(SYSTEM_EXEC_PATHS)

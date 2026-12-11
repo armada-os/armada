@@ -1,0 +1,125 @@
+From a76a8b2b8b7a5e18b5b9f35b0b8dda18ec5b0728 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 15:08:18 -0500
+Subject: [PATCH] arm64: dts: qcom: eliza: add CPU and LLCC bandwidth monitors
+
+Eliza previously only scaled EPSS L3 with CPU frequency and had no
+qcom-bwmon nodes to scale LLCC or DDR bandwidth for CPU traffic. When
+the GPU was idle or below peak OPP, DDR and LLCC stayed at the low
+display/GPU floor, throttling CPU and FEX memory throughput.
+
+Add the LLCC-to-DDR (pmu@24091000, GIC_SPI 81) and CPU-to-LLCC
+(pmu@240b7400, GIC_SPI 581) icc-bwmon nodes and OPP tables derived from
+the downstream SM7750 (kera/eliza) devicetree on the Retroid Pocket Duo.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ arch/arm64/boot/dts/qcom/eliza.dtsi | 92 +++++++++++++++++++++++++++++
+ 1 file changed, 92 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
+index ee26d81d1..58d797f73 100644
+--- a/arch/arm64/boot/dts/qcom/eliza.dtsi
++++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
+@@ -4303,6 +4303,98 @@ cpufreq_hw: cpufreq@17d91000 {
+ 			#clock-cells = <1>;
+ 		};
+ 
++		pmu@24091000 {
++			compatible = "qcom,eliza-llcc-bwmon", "qcom,sc7280-llcc-bwmon";
++			reg = <0x0 0x24091000 0x0 0x1000>;
++
++			interrupts = <GIC_SPI 81 IRQ_TYPE_LEVEL_HIGH>;
++
++			interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ACTIVE_ONLY>;
++
++			operating-points-v2 = <&llcc_bwmon_opp_table>;
++
++			llcc_bwmon_opp_table: opp-table {
++				compatible = "operating-points-v2";
++
++				opp-0 {
++					opp-peak-kBps = <2188800>;
++				};
++
++				opp-1 {
++					opp-peak-kBps = <5414400>;
++				};
++
++				opp-2 {
++					opp-peak-kBps = <6220800>;
++				};
++
++				opp-3 {
++					opp-peak-kBps = <6835200>;
++				};
++
++				opp-4 {
++					opp-peak-kBps = <8371200>;
++				};
++
++				opp-5 {
++					opp-peak-kBps = <10944000>;
++				};
++
++				opp-6 {
++					opp-peak-kBps = <12748800>;
++				};
++
++				opp-7 {
++					opp-peak-kBps = <14745600>;
++				};
++
++				opp-8 {
++					opp-peak-kBps = <16896000>;
++				};
++			};
++		};
++
++		pmu@240b7400 {
++			compatible = "qcom,eliza-cpu-bwmon", "qcom,sdm845-bwmon";
++			reg = <0x0 0x240b7400 0x0 0x600>;
++
++			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
++
++			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
++
++			operating-points-v2 = <&cpu_bwmon_opp_table>;
++
++			cpu_bwmon_opp_table: opp-table {
++				compatible = "operating-points-v2";
++
++				opp-0 {
++					opp-peak-kBps = <5600000>;
++				};
++
++				opp-1 {
++					opp-peak-kBps = <8528000>;
++				};
++
++				opp-2 {
++					opp-peak-kBps = <11120000>;
++				};
++
++				opp-3 {
++					opp-peak-kBps = <14000000>;
++				};
++
++				opp-4 {
++					opp-peak-kBps = <14928000>;
++				};
++
++				opp-5 {
++					opp-peak-kBps = <17056000>;
++				};
++			};
++		};
++
+ 		gem_noc: interconnect@24100000 {
+ 			compatible = "qcom,eliza-gem-noc";
+ 			reg = <0x0 0x24100000 0x0 0x163080>;
+-- 
+2.56.1
+

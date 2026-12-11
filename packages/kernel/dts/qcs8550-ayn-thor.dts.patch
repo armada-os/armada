@@ -99,6 +99,21 @@ suspended with the lid closed do not wake the device.
 +	/* Ignore presses while suspended with the lid closed. */
 +	lid-switch = <&lid_switch>;
 +};
+--- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
+@@ -483,4 +483,12 @@
+ &pon_pwrkey {
+ 	/* Ignore presses while suspended with the lid closed. */
+ 	lid-switch = <&lid_switch>;
++};
++
++&usb_1 {
++	/*
++	 * Get the Type-C mode, to run USB 2.0 from the UTMI clock while
++	 * DisplayPort has all four lanes.
++	 */
++	mode-switch;
+ };
 
 From: cerroverb <84094990+cerroverb@users.noreply.github.com>
 Subject: [PATCH] arm64: dts: qcom: ayn-thor: run the gamepad MCU at its maximum report rate
@@ -109,9 +124,9 @@ frames at that rate, so it needs no shorter RX DMA transfer.
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
-@@ -484,3 +484,11 @@
- 	/* Ignore presses while suspended with the lid closed. */
- 	lid-switch = <&lid_switch>;
+@@ -492,3 +492,11 @@
+ 	 */
+ 	mode-switch;
  };
 +
 +/*

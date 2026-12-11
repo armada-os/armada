@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 16:09:35 -0500
+Subject: [PATCH] Makefile.in: Build the GStreamer plugins that games' media
+ can need
+
+DirectShow and the WM reader decode through winegstreamer's decodebin,
+which has no ASF, MPEG program stream, FLV, MXF or RealMedia demuxer in
+Valve's build, so such files fall back to the color bars placeholder.
+
+Build Proton-CachyOS's plugin set from gst-plugins-good, -bad and -ugly,
+without adaptivedemux2, which cannot start under decodebin. Turn off the
+parts GStreamer 1.28 would otherwise build that Proton does not need, and
+list the new modules in dist.LICENSE.
+---
+ Makefile.in  | 140 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ dist.LICENSE |   2 +-
+ 2 files changed, 137 insertions(+), 6 deletions(-)
+
+diff --git a/Makefile.in b/Makefile.in
+index ecbf687..929bd33 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -174,7 +174,10 @@ $(eval $(call rules-meson,libsoup,aarch64,unix))
+ ##
+ 
+ GST_ORC_MESON_ARGS := \
+-	-Dorc-test=disabled
++	-Dorc-test=disabled \
++	-Dbenchmarks=disabled \
++	-Dexamples=disabled \
++	-Dtests=disabled
+ 
+ $(eval $(call rules-source,gst_orc,$(SRCDIR)/gst-orc))
+ $(eval $(call rules-meson,gst_orc,i386,unix))
+@@ -190,7 +193,13 @@ GSTREAMER_MESON_ARGS := \
+ 	-Dgst_parse=false \
+ 	-Dbenchmarks=disabled \
+ 	-Dtools=disabled \
+-	-Dbash-completion=disabled
++	-Dbash-completion=disabled \
++	-Dptp-helper=disabled \
++	-Dintrospection=disabled \
++	-Dnls=disabled \
++	-Dexamples=disabled \
++	-Dtests=disabled \
++	-Ddoc=disabled
+ 
+ GSTREAMER_LDFLAGS = -lm
+ GSTREAMER_DEPENDS = gst_orc
+@@ -225,6 +234,7 @@ GST_BASE_MESON_ARGS := \
+ 	-Dopus=enabled \
+ 	-Dpbtypes=enabled \
+ 	-Dplayback=enabled \
++	-Drawparse=enabled \
+ 	-Dtheora=enabled \
+ 	-Dtypefind=enabled \
+ 	-Dvideoconvertscale=enabled \
+@@ -234,6 +244,12 @@ GST_BASE_MESON_ARGS := \
+ 	-Dgl=enabled \
+ 	-Dgl-graphene=enabled \
+ 	-Dgl_platform=glx,egl \
++	-Dintrospection=disabled \
++	-Dnls=disabled \
++	-Dexamples=disabled \
++	-Dtests=disabled \
++	-Ddoc=disabled \
++	-Dtools=disabled \
+ 	--wrap-mode nodownload \
+ 
+ GST_BASE_LDFLAGS = -lm
+@@ -269,7 +285,18 @@ GST_GOOD_MESON_ARGS := \
+ 	-Did3demux=enabled \
+ 	-Dmpg123=enabled \
+ 	-Dsoup=enabled \
+-	-Dorc=enabled
++	-Dorc=enabled \
++	-Dflac=enabled \
++	-Dflv=enabled \
++	-Dflx=enabled \
++	-Djpeg=enabled \
++	-Dspeex=enabled \
++	-Dxingmux=enabled \
++	-Dy4m=enabled \
++	-Dnls=disabled \
++	-Dexamples=disabled \
++	-Dtests=disabled \
++	-Ddoc=disabled
+ 
+ GST_GOOD_DEPENDS = gst_orc gstreamer gst_base libsoup
+ GST_GOOD_HOST_DEPENDS = gst_orc
+@@ -288,15 +316,114 @@ GST_BAD_MESON_ARGS := \
+ 	-Dvideoparsers=enabled \
+ 	-Dhls=enabled \
+ 	-Dmpegtsdemux=enabled \
+-	-Daudiobuffersplit=enabled
++	-Daudiobuffersplit=enabled \
++	-Daccurip=enabled \
++	-Dadpcmdec=enabled \
++	-Dadpcmenc=enabled \
++	-Daiff=enabled \
++	-Dasfmux=enabled \
++	-Daudiofxbad=enabled \
++	-Daudiolatency=enabled \
++	-Daudiomixmatrix=enabled \
++	-Daudiovisualizers=enabled \
++	-Dbayer=enabled \
++	-Dbz2=enabled \
++	-Dcamerabin2=enabled \
++	-Dcodectimestamper=enabled \
++	-Dcoloreffects=enabled \
++	-Ddash=enabled \
++	-Ddebugutils=enabled \
++	-Ddvb=enabled \
++	-Ddvbsubenc=enabled \
++	-Ddvbsuboverlay=enabled \
++	-Ddvdspu=enabled \
++	-Dfaceoverlay=enabled \
++	-Dfestival=enabled \
++	-Dfieldanalysis=enabled \
++	-Dfreeverb=enabled \
++	-Dfrei0r=enabled \
++	-Dgaudieffects=enabled \
++	-Dgdp=enabled \
++	-Dgeometrictransform=enabled \
++	-Did3tag=enabled \
++	-Dinter=enabled \
++	-Dinterlace=enabled \
++	-Dipcpipeline=enabled \
++	-Divfparse=enabled \
++	-Divtc=enabled \
++	-Djp2kdecimator=enabled \
++	-Djpegformat=enabled \
++	-Dlibrfb=enabled \
++	-Dmidi=enabled \
++	-Dmpegdemux=enabled \
++	-Dmpegpsmux=enabled \
++	-Dmpegtsmux=enabled \
++	-Dmxf=enabled \
++	-Dnetsim=enabled \
++	-Donvif=enabled \
++	-Dopus=enabled \
++	-Dpcapparse=enabled \
++	-Dpnm=enabled \
++	-Dproxy=enabled \
++	-Drawparse=enabled \
++	-Dremovesilence=enabled \
++	-Drist=enabled \
++	-Drtmp2=enabled \
++	-Drtp=enabled \
++	-Dsdp=enabled \
++	-Dsegmentclip=enabled \
++	-Dshm=enabled \
++	-Dsiren=enabled \
++	-Dsmooth=enabled \
++	-Dsmoothstreaming=enabled \
++	-Dspeed=enabled \
++	-Dsubenc=enabled \
++	-Dswitchbin=enabled \
++	-Dtimecode=enabled \
++	-Dtranscode=enabled \
++	-Dvideofilters=enabled \
++	-Dvideoframe_audiolevel=enabled \
++	-Dvideosignal=enabled \
++	-Dvmnc=enabled \
++	-Dwebp=enabled \
++	-Dorc=enabled \
++	-Dintrospection=disabled \
++	-Dnls=disabled \
++	-Dexamples=disabled \
++	-Dtests=disabled \
++	-Ddoc=disabled
+ 
+ GST_BAD_DEPENDS = gst_orc gstreamer gst_base
++GST_BAD_HOST_DEPENDS = gst_orc
+ 
+ $(eval $(call rules-source,gst_bad,$(SRCDIR)/gstreamer/subprojects/gst-plugins-bad/))
+ $(eval $(call rules-meson,gst_bad,i386,unix))
+ $(eval $(call rules-meson,gst_bad,x86_64,unix))
+ $(eval $(call rules-meson,gst_bad,aarch64,unix))
+ 
++##
++## gst-plugins-ugly
++##
++
++GST_UGLY_MESON_ARGS := \
++	-Dauto_features=disabled \
++	-Dasfdemux=enabled \
++	-Ddvdlpcmdec=enabled \
++	-Ddvdsub=enabled \
++	-Drealmedia=enabled \
++	-Dorc=enabled \
++	-Dnls=disabled \
++	-Dtests=disabled \
++	-Ddoc=disabled
++
++GST_UGLY_DEPENDS = gst_orc gstreamer gst_base
++GST_UGLY_HOST_DEPENDS = gst_orc
++
++$(eval $(call rules-source,gst_ugly,$(SRCDIR)/gstreamer/subprojects/gst-plugins-ugly/))
++$(eval $(call rules-meson,gst_ugly,i386,unix))
++$(eval $(call rules-meson,gst_ugly,x86_64,unix))
++$(eval $(call rules-meson,gst_ugly,aarch64,unix))
++
+ ##
+ ## FFmpeg
+ ##
+@@ -347,6 +474,10 @@ $(eval $(call rules-configure,ffmpeg,aarch64,unix))
+ ## gst-libav
+ ##
+ 
++GST_LIBAV_MESON_ARGS := \
++	-Dtests=disabled \
++	-Ddoc=disabled
++
+ GST_LIBAV_DEPENDS = gst_orc gstreamer gst_base ffmpeg
+ 
+ $(eval $(call rules-source,gst_libav,$(SRCDIR)/gstreamer/subprojects/gst-libav))
+@@ -1438,7 +1569,7 @@ endif
+ ## default_pfx
+ ##
+ 
+-default_pfx: wine gst_good gst_bad gst_libav gst_plugins_rs lsteamclient steamexe vrclient wineopenxr $(WINEOPENXR64_JSON) dxvk dxvk-nvapi dxvk-igdext vkd3d-proton
++default_pfx: wine gst_good gst_bad gst_ugly gst_libav gst_plugins_rs lsteamclient steamexe vrclient wineopenxr $(WINEOPENXR64_JSON) dxvk dxvk-nvapi dxvk-igdext vkd3d-proton
+ 	find $(DST_LIBDIR)/wine -type f -execdir chmod a-w '{}' '+'
+ 	rm -rf $(abspath $(DIST_PREFIX))
+ 	rm -rf $(abspath $(DIST_PREFIX_ARM64))
+diff --git a/dist.LICENSE b/dist.LICENSE
+index 3adb41e..9bcdf82 100644
+--- a/dist.LICENSE
++++ b/dist.LICENSE
+@@ -81,7 +81,7 @@ Visit FAudio at
+ 
+ ---- ---- ---- ----
+ 
+-This software contains gstreamer, gst-plugins-base, and gst-plugins-good licensed under the LGPL 2.
++This software contains gstreamer, gst-plugins-base, gst-plugins-good, gst-plugins-bad, gst-plugins-ugly, and gst-libav licensed under the LGPL 2.1 or later.
+ 
+ Visit gstreamer at
+ 
+-- 
+2.56.0
+

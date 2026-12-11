@@ -2,36 +2,41 @@
 set -euxo pipefail
 
 # Copy dist from the image build stage, not the source tree.
-install_plugin() {
-    local name=$1 dist=$2 src=/ctx/decky/$1 dest=/usr/share/decky-plugins/$1
-    install -d -m 0755 "${dest}"
-    cp -a "${src}/plugin.json" "${src}/package.json" "${src}/main.py" "${dest}/"
-    cp -a "${src}/py_modules" "${dest}/"
-    [[ ! -f "${src}/catalog.json" ]] || cp -a "${src}/catalog.json" "${dest}/"
-    [[ ! -d "${src}/templates" ]] || cp -a "${src}/templates" "${dest}/"
-    cp -a "${dist}" "${dest}/dist"
-    rm -f "${dest}/dist/"*.map
-    find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +
-}
-install_plugin armada-control /packages/decky-dist
-install_plugin armada-store /packages/decky-store-dist
-chmod 0755 /usr/lib/decky-loader/armada-decky-sync
+./install-decky-plugin.sh /ctx/decky/armada-control /packages/decky-dist \
+    /usr/share/decky-plugins/armada-control
+./install-decky-plugin.sh /ctx/decky/armada-store /packages/decky-store-dist \
+    /usr/share/decky-plugins/armada-store
+./install-decky-plugin.sh /ctx/decky/armada-emulation /packages/decky-emulation-dist \
+    /usr/share/decky-plugins/armada-emulation
+# The Store's catalog is also its offline fallback; never ship an empty Store.
+test -f /usr/share/decky-plugins/armada-store/catalog-v1.json
+chmod 0755 /usr/lib/decky-loader/armada-decky-sync /usr/lib/decky-loader/armada-decky-loader
 
-decky_release="$(
+# One loader per Steam UI; armada-decky-loader installs the matching one.
+decky_releases="$(
     curl --retry 12 --retry-delay 10 -fsSL \
-        https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/latest
+        'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100'
 )"
-decky_version="$(jq -r '.tag_name' <<<"${decky_release}")"
-decky_url="$(jq -r '.assets[].browser_download_url | select(endswith("PluginLoader-arm64"))' <<<"${decky_release}")"
-decky_service_url=https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/main/dist/plugin_loader-release.service
+for ui in webpack vite; do
+    release="$(jq -r --arg ui "${ui}" '
+        def ver: .tag_name | capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)(-pre(?<p>[0-9]+))?$")
+            | [(.a, .b, .c | tonumber), (if .p then 0 else 1 end), (.p // "0" | tonumber)];
+        [.[] | select(.draft | not) | {r: ., v: ver}
+             | select(if $ui == "vite" then .v[0] >= 4 else .v[0] < 4 and (.r.prerelease | not) end)]
+        | sort_by([(.r.prerelease | not), .v]) | last | .r
+        | [.tag_name, (.assets[] | select(.name == "PluginLoader-arm64") | .browser_download_url, .digest)]
+        | @tsv' <<<"${decky_releases}")"
+    IFS=$'\t' read -r tag url digest <<<"${release}"
+    [[ -n "${tag}" && "${url}" == https://* && "${digest}" == sha256:* ]]
+    install -d -m 0755 "/usr/share/decky-loader/${ui}"
+    curl --retry 12 --retry-delay 10 -fL -o "/usr/share/decky-loader/${ui}/PluginLoader" "${url}"
+    sha256sum -c <<<"${digest#sha256:}  /usr/share/decky-loader/${ui}/PluginLoader"
+    chmod 0755 "/usr/share/decky-loader/${ui}/PluginLoader"
+    printf '%s\n' "${tag}" >"/usr/share/decky-loader/${ui}/.loader.version"
+done
+decky_webpack_tag="$(</usr/share/decky-loader/webpack/.loader.version)"
 
-[[ -n "${decky_version}" && "${decky_version}" != "null" ]]
-[[ -n "${decky_url}" && "${decky_url}" != "null" ]]
-
-install -d -m 0755 /usr/share/decky-loader
-curl --retry 12 --retry-delay 10 -fL -o /usr/share/decky-loader/PluginLoader "${decky_url}"
-chmod 0755 /usr/share/decky-loader/PluginLoader
-printf '%s\n' "${decky_version}" > /usr/share/decky-loader/.loader.version
+decky_service_url="https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/${decky_webpack_tag}/dist/plugin_loader-release.service"
 decky_service_tmp="$(mktemp)"
 curl --retry 12 --retry-delay 10 -fsSL "${decky_service_url}" |
     sed 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' \
@@ -41,3 +46,4 @@ rm -f "${decky_service_tmp}"
 
 systemctl enable armada-decky-sync.service
 systemctl enable plugin_loader.service
+systemctl enable armada-decky-ui.path

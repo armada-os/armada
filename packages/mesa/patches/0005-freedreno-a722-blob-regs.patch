@@ -7,6 +7,10 @@ https://github.com/Vauzi-17/710/blob/5db89bde562d/add_710_720_722.py
 SP_UNKNOWN_AB01 uses sherft2607's A722 value instead (patches/56-fd722-blob.py):
 https://github.com/sherft2607/turnip-adreno722-duo/blob/3d46784a9fd87539deea422d3d71188d8d87f1da/patches/56-fd722-blob.py
 
+SP_CHICKEN_BITS_1 keeps bit 13 (0x2000) from the A730 value. Without it,
+GMEM binning drops geometry from some tiles when vertex buffers change
+between draws, which shows as flickering geometry and textures.
+
 These updated magic registers gave about 4% more FPS than the A730
 placeholder, with no GPU faults or rendering errors.
 ---
@@ -24,7 +28,7 @@ placeholder, with no GPU faults or rendering errors.
 +                [A6XXRegs.REG_A6XX_TPL1_DBG_ECO_CNTL1, 0x00000700],
 +
 +                [A6XXRegs.REG_A6XX_SP_CHICKEN_BITS, 0x00000400],
-+                [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_1, 0x01400400],
++                [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_1, 0x01402400],
 +                [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_2, 0x00000010],
 +                [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_3, 0x00000000],
 +

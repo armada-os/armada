@@ -85,6 +85,14 @@
 # ============== USB boot hang fix ==============
 0071-HACK-fix-usb-boot-hang.patch
 
+# ============== USB-C combo PHY / dwc3 resume ==============
+0627-phy-qcom-qmp-combo-leave-the-USB-PCS-alone-in-DP-only-mode.patch
+0628-phy-qcom-qmp-combo-dont-disable-the-pipe-clock-when-USB-power-on-fails.patch
+0629-usb-dwc3-qcom-check-for-hcd-in-dwc3_qcom_read_usb2_speed.patch
+0630-usb-dwc3-qcom-restore-UTMI-PIPE-clock-on-resume.patch
+0631-usb-dwc3-qcom-use-the-UTMI-clock-as-PIPE-clock-in-DisplayPort-only-modes.patch
+0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch
+
 # ============== Haptics ==============
 1000-input-misc-qcom-hv-haptics-sm8750.patch
 1001-input-qcom-haptics-update-assign-str.patch
@@ -108,6 +116,8 @@
 0036_ASoC--qcom--sc8280xp-Add-support-for-Primary-I2S.patch
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
 0618-drm-msm-dp-dont-fail-audio-prepare-when-display-off.patch
+0625-drm-msm-dp-skip-PUSH_IDLE-when-the-link-was-never-enabled.patch
+0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch
 0619-drm-msm-map-submitqueue-priority-onto-high-low.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
@@ -137,6 +147,15 @@ v3_20261002_anandu_e_misc_fastrpc_fix_context_leak_and_hang_on_signal_interrupte
 0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch
 0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch
 0537-usb-xhci-pci-renesas-let-the-controller-power-off-in-suspend.patch
+0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch
+0539-scsi-ufs-core-fix-a-deadlock-between-clock-scaling-and-device-commands.patch
+0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch
+0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch
+0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch
+0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch
+0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch
+0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch
+0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch
 0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch
 0567-clk-qcom-gcc-sm8650-let-the-pcie-gdscs-collapse-in-suspend.patch
 0568-arm64-dts-qcom-sm8250-cpu-ddr-votes-active-only.patch
@@ -176,6 +195,11 @@ v9_20260801_sachin_garg_media_iris_cache_work_mode_in_iris_set_stage.patch
 1087-media-iris-release-gen1-input-internal-buffers-when-stopping-before-decode.patch
 1088-media-iris-defer-gen1-capture-setup-until-the-sequence-is-known.patch
 1089-media-iris-never-return-a-gen1-decoded-frame-stamped-zero.patch
+1037a-media-qcom-iris-Add-request-key-frame-support-for-encoder.patch
+1038-media-iris-allow-larger-capture-buffer-pools-on-HFI-gen2.patch
+1039-media-iris-add-deblocking-filter-controls-for-HFI-gen2.patch
+1040-media-iris-preserve-timestamps-on-error-buffers.patch
+1041-media-iris-recycle-decoder-buffers-for-non-display-pictures.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
@@ -261,6 +285,9 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0084-ASoC-wcd-common-skip-the-interrupt-loop-without-a-regmap.patch
 0074-soundwire-qcom-PCM-data-port-format-enable.patch
 0086-soundwire-qcom-add-an-optional-SSP-period.patch
+0087-ASoC-wcd939x-read-the-codec-version-once-it-is-on-the-bus.patch
+0088-ASoC-wcd939x-fix-the-first-impedance-ramp-on-HPH_L.patch
+0089-ASoC-wcd939x-reset-an-untrimmed-codec-once-the-SoundWire-bus-runs.patch
 0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch
 0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
 0613-ASoC-q6apm-scope-prepare-start-to-MI2S.patch
@@ -273,9 +300,10 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1022-wifi-ath12k-split-WCN7860-scans-by-firmware-ranges.patch
 1023-wifi-ath12k-protect-TX-during-associated-range-scans.patch
 
-# ============== AYN Odin 3 Portal ==============
+# ============== AYN Odin Portal panels ==============
 1304-drm-panel-vtdr6130-add-odin3portal.patch
 1305-drm-panel-vtdr6130-allow-calibrating-the-odin3portal-frame-length.patch
+1308-drm-panel-vtdr6130-add-odin2portal.patch
 
 # ============== LPASS clocks released in s2idle (7.3 backports + force suspend) ==============
 0557-ASoC-codecs-lpass-wsa-macro-switch-to-pm-clock-framework.patch
@@ -288,6 +316,8 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0080-ASoC-codecs-lpass-tx-macro-track-every-active-decimator.patch
 0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch
 0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch
+0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
+0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 
 # ============== Firmware ==============
@@ -352,7 +382,9 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
+1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
+1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch

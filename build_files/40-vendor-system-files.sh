@@ -72,6 +72,7 @@ systemctl enable inputplumber.service
 systemctl enable inputplumber-suspend.service
 systemctl enable armada-ssc.service
 systemctl enable armada-guestos.service
+systemctl enable armada-container-binfmt.service
 systemctl enable usr-share-guestos-android.mount
 systemctl enable armada-device-quirks.service
 systemctl enable armada-panel-calibration.service
@@ -120,6 +121,10 @@ systemctl mask bootloader-update.service
 
 # irqbalance re-spreads IRQs across all cores, overriding Armada's IRQ affinity policy.
 systemctl mask irqbalance.service
+
+# Only cdsprpcd runs; hexagonrpcd and armada-ssc own the other DSPs.
+systemctl mask adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service adsprpcd_audiopd@.service \
+    sdsprpcd.service cdsp1rpcd.service cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service
 
 systemctl mask armada-save-devcoredump@.service
 
