@@ -84,3 +84,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
   source: armada
+
+- `patches/0040-drm-forward-display-color-settings-to-the-lease-companion.patch`
+  source: armada
