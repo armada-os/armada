@@ -1,0 +1,30 @@
+From 2a645e9815ad9405797dcca299278ed5fe27086a Mon Sep 17 00:00:00 2001
+From: danyi <mydanyi@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 09:00:00 +0000
+Subject: [PATCH] gamescope-session: set the Pocket S Mini panel orientation
+ and refresh rate
+
+The 1280x960 DSI panel is mounted upside down and has one 60 Hz mode.
+Select that orientation for the internal display and expose only its
+native refresh rate to Steam.
+---
+ usr/share/gamescope-session-plus/device-quirks | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index c02c6b7..9a0002e 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -395,3 +395,12 @@ if [[ ":AYN Odin 3 Portal:" =~ ":$SYS_ID:" ]]; then
+ 
+   export STEAM_DISPLAY_REFRESH_LIMITS=60,120
+ fi
++
++if [[ "$SYS_ID" == "AYANEO Pocket S Mini" ]]; then
++  ORIENTATION=upsidedown
++  CUSTOM_REFRESH_RATES=60
++  OUTPUT_CONNECTOR='*,DSI-1'
++  FAKE_OUTPUT_MM=508x286
++
++  export STEAM_DISPLAY_REFRESH_LIMITS=60
++fi

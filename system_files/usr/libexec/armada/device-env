@@ -25,6 +25,7 @@ case "$model" in
     "AYANEO Pocket MICRO 2") profile=ayaneo-pocket-micro2 ;;
     "AYANEO Pocket S 1K") profile=ayaneo-pocket-s1k ;;
     "AYANEO Pocket S 2K") profile=ayaneo-pocket-s2k ;;
+    "AYANEO Pocket S Mini") profile=ayaneo-pocket-s-mini ;;
     "AYANEO Pocket S2") profile=ayaneo-pocket-s2 ;;
     "KONKR Pocket FIT") profile=konkr-pocket-fit ;;
     "KONKR Pocket FIT Elite") profile=konkr-pocket-fit-elite ;;

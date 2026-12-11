@@ -138,6 +138,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0063-gpu-drm-panel-add-wt0600-1k-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0063-gpu-drm-panel-add-wt0600-1k-panel.patch
   notes: Standalone single-DSI driver for the 1080x1920 60Hz WT0600 panel (Pocket S 1K) from ROCKNIX PR #3007.
+- `patches/0064-gpu-drm-panel-add-ar16-4inch-panel.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/b2cfce558d163c815e2ad935244b162fc5f98be6/projects/ROCKNIX/devices/SM8550/patches/linux/0064-gpu-drm-panel-add-ar16-4inch-panel.patch
+  upstream: unknown
+  notes: Use the managed DRM panel allocator and refresh the build-file context for Linux 7.2.6.
 - `patches/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch
   upstream: unknown
@@ -868,6 +872,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/linux/dts/qcom/qcs8550-ayaneo-pockets1k.dts
 - `dts/qcs8550-ayaneo-pockets2k.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/linux/dts/qcom/qcs8550-ayaneo-pockets2k.dts
+- `dts/qcs8550-ayaneo-pocketsmini.dts`
+  source: https://github.com/ROCKNIX/distribution/blob/b2cfce558d163c815e2ad935244b162fc5f98be6/projects/ROCKNIX/devices/SM8550/linux/dts/qcom/qcs8550-ayaneo-pocketsmini.dts
+  notes: Use GPIO 41 as the SY7758 enable line instead of driving it from pinctrl.
 - `dts/qcs8550-ayn-common.dtsi`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/linux/dts/qcom/qcs8550-ayn-common.dtsi
 - `dts/qcs8550-ayn-odin2.dts`
@@ -1052,6 +1059,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Uses single-channel associated scans with TX draining and home-channel rest. Tested on KONKR Pocket FIT Elite.
+
+- `patches/0507-wifi-ath12k-skip-11d-scan-on-ayaneo-pocket-s-mini.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/b2cfce558d163c815e2ad935244b162fc5f98be6/projects/ROCKNIX/devices/SM8550/patches/linux/0507-wifi-ath12k-skip-11d-scan-on-ayaneo-pocket-s-mini.patch
+  upstream: unknown
+  notes: Refresh the ath12k/mac.c include context for Linux 7.2.6.
 
 - `patches/1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch`
   source: armada
