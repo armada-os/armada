@@ -1,0 +1,354 @@
+From 7a08f69e56accadd83ee9ee6ebd5dee63bec95bb Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 20:04:05 -0500
+Subject: [PATCH] mangoapp: preserve session config on removal and move focus
+ query to render
+
+When an explicit MANGOHUD_CONFIGFILE is removed or renamed away without an
+immediate replacement (for example, systemd-tmpfiles cleaning
+/tmp/mangohud.???????? after an NTP clock jump on an RTC-less device),
+IN_DELETE_SELF previously called parse_overlay_config() on the missing
+path, resetting no_display back to false and leaving the inotify watch
+detached with ENOENT.
+
+Fix config reload and watching cleanly:
+- In overlay_params.cpp/config.cpp, read an explicit MANGOHUD_CONFIGFILE
+  once into memory before resetting params; if a reload cannot open the
+  explicit file after initial config publication, return early without
+  overwriting g_params.
+- In notify.cpp/notify.h, watch IN_MODIFY | IN_DELETE_SELF | IN_MOVE_SELF,
+  filter stale watch descriptors, handle IN_IGNORED and IN_Q_OVERFLOW,
+  retain the explicit MANGOHUD_CONFIGFILE path (even if absent at startup)
+  so the watcher re-arms and reloads when the file appears, keep normal
+  fallback for discovered user configs, and make notify_thread::quit atomic.
+- In src/app/main.cpp, move the GAMESCOPE_FOCUSED_APP_GFX X11 query from
+  msg_read_thread() into render() (sole writer on the render thread, zero
+  X11 traffic while hidden), validate XGetWindowProperty() return metadata,
+  publish screenWidth/screenHeight before signaling new_frame, and skip
+  gamescope_frametime() vector shifts while no_display is set.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ src/app/main.cpp       | 35 ++++++++++--------
+ src/config.cpp         |  7 ++++
+ src/config.h           |  2 +
+ src/notify.cpp         | 84 +++++++++++++++++++++++++++++++++++-------
+ src/notify.h           |  3 +-
+ src/overlay_params.cpp | 29 ++++++++++++++-
+ 6 files changed, 129 insertions(+), 31 deletions(-)
+
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index c1cdeed..ad56a0a 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -75,20 +75,24 @@ static unsigned int get_prop(const char* propName){
+         return -1;
+     }
+ 
+-    Atom gamescope_focused = XInternAtom(x11_display, propName, false);
++    Atom prop_atom = XInternAtom(x11_display, propName, false);
++    if (prop_atom == None)
++        return -1;
++
+     auto scr = DefaultScreen(x11_display);
+     auto root = RootWindow(x11_display, scr);
+     Atom actual;
+     int format;
+     unsigned long n, left;
+-    uint64_t *data;
+-    int result = XGetWindowProperty(x11_display, root, gamescope_focused, 0L, 1L, false,
++    unsigned char *data = nullptr;
++    int result = XGetWindowProperty(x11_display, root, prop_atom, 0L, 1L, false,
+                             XA_CARDINAL, &actual, &format,
+-                            &n, &left, ( unsigned char** )&data);
++                            &n, &left, &data);
+ 
+     if (result == Success && data != NULL){
+-        unsigned int i;
+-        memcpy(&i, data, sizeof(unsigned int));
++        unsigned int i = -1;
++        if (actual == XA_CARDINAL && format == 32 && n >= 1)
++            memcpy(&i, data, sizeof(unsigned int));
+         XFree((void *) data);
+         return i;
+     }
+@@ -216,15 +220,14 @@ static void msg_read_thread(){
+                     // msgrcv counts the payload without the leading message type.
+                     HUDElements.g_upscaler = msg_size >= offsetof(mangoapp_msg_v1, upscaler) + sizeof(mangoapp_v1->upscaler) - sizeof(long)
+                         ? mangoapp_v1->upscaler : -1;
+-                    if (!real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam]){
+-                        steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
+-                    } else {
+-                        steam_focused = false;
+-                    }
+-
+-                    if (msg_size > offsetof(mangoapp_msg_v1, latency_ns))
++                    if (msg_size > offsetof(mangoapp_msg_v1, latency_ns) && !real_params->no_display)
+                         gamescope_frametime(mangoapp_v1->app_frametime_ns, mangoapp_v1->latency_ns);
+ 
++                    if (msg_size >= offsetof(mangoapp_msg_v1, outputHeight) + sizeof(mangoapp_v1->outputHeight) - sizeof(long)) {
++                        screenWidth = mangoapp_v1->outputWidth;
++                        screenHeight = mangoapp_v1->outputHeight;
++                    }
++
+                     if (should_new_frame)
+                     {
+                         {
+@@ -232,8 +235,6 @@ static void msg_read_thread(){
+                             new_frame = true;
+                         }
+                         mangoapp_cv.notify_one();
+-                        screenWidth = mangoapp_v1->outputWidth;
+-                        screenHeight = mangoapp_v1->outputHeight;
+                     }
+                 }
+             } else {
+@@ -301,6 +302,10 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
+     ImGui_ImplGlfw_NewFrame();
+     ImGui_ImplOpenGL3_NewFrame();
+     ImGui::NewFrame();
++    if (!real_params.enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam])
++        steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
++    else
++        steam_focused = false;
+     overlay_new_frame(real_params);
+     position_layer(sw_stats, real_params, window_size);
+     render_imgui(sw_stats, real_params, window_size, true);
+diff --git a/src/config.cpp b/src/config.cpp
+index 1bb509d..8947a5d 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -98,6 +98,13 @@ static void enumerate_config_files(std::vector<std::string>& paths) {
+      }
+ }
+ 
++void parseConfigLines(overlay_params& params, const std::string& path, const std::vector<std::string>& lines) {
++    for (const auto& line : lines) {
++        parseConfigLine(line, params.options);
++    }
++    params.config_file_path = path;
++}
++
+ void parseConfigFile(overlay_params& params) {
+     std::vector<std::string> paths;
+     const char *cfg_file = getenv("MANGOHUD_CONFIGFILE");
+diff --git a/src/config.h b/src/config.h
+index c033bbd..5baae62 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -4,8 +4,10 @@
+ 
+ #include "overlay_params.h"
+ #include <string>
++#include <vector>
+ 
+ void parseConfigFile(overlay_params& p);
++void parseConfigLines(overlay_params& p, const std::string& path, const std::vector<std::string>& lines);
+ std::string get_program_name();
+ void parseConfigLine(std::string line, std::unordered_map<std::string, std::string>& options);
+ #endif //MANGOHUD_CONFIG_H
+diff --git a/src/notify.cpp b/src/notify.cpp
+index 0e07c71..b16f0f8 100644
+--- a/src/notify.cpp
++++ b/src/notify.cpp
+@@ -10,26 +10,81 @@
+ #define EVENT_SIZE  ( sizeof (struct inotify_event) )
+ #define EVENT_BUF_LEN     ( 1024 * ( EVENT_SIZE + 16 ) )
+ 
++static constexpr uint32_t NOTIFY_MASK = IN_MODIFY | IN_DELETE_SELF | IN_MOVE_SELF;
++
++static void rearm_watch(notify_thread *nt, const std::string& path) {
++    if (nt->wd >= 0) {
++        inotify_rm_watch(nt->fd, nt->wd);
++        nt->wd = -1;
++    }
++    if (!path.empty()) {
++        nt->wd = inotify_add_watch(nt->fd, path.c_str(), NOTIFY_MASK);
++        if (nt->wd >= 0)
++            SPDLOG_DEBUG("Watching config file: {}", path.c_str());
++    }
++}
++
+ static void fileChanged(notify_thread *nt) {
+     int length, i = 0;
+     char buffer[EVENT_BUF_LEN];
+     overlay_params local_params = *nt->params;
++    const char *explicit_env = getenv("MANGOHUD_CONFIGFILE");
++    std::string explicit_path = explicit_env ? explicit_env : "";
++    std::string watch_path = !explicit_path.empty() ? explicit_path : local_params.config_file_path;
++    unsigned int missing_ticks = 0;
++
++    while (!nt->quit.load(std::memory_order_relaxed)) {
++        if (nt->wd < 0 && !explicit_path.empty()) {
++            if ((missing_ticks++ % 5) == 0 && access(explicit_path.c_str(), R_OK) == 0) {
++                rearm_watch(nt, explicit_path);
++                if (nt->wd >= 0) {
++                    parse_overlay_config(&local_params, getenv("MANGOHUD_CONFIG"), false);
++                    std::lock_guard<std::mutex> lk(nt->mutex);
++                    *nt->params = local_params;
++                }
++            }
++            if (nt->wd < 0) {
++                std::this_thread::sleep_for(std::chrono::milliseconds(100));
++                continue;
++            }
++        }
+ 
+-    while (!nt->quit) {
+         length = read( nt->fd, buffer, EVENT_BUF_LEN );
+         while (i < length) {
+             struct inotify_event *event =
+                 (struct inotify_event *) &buffer[i];
+             i += EVENT_SIZE + event->len;
+-            if (event->mask & IN_MODIFY || event->mask & IN_DELETE_SELF) {
+-                // In the case of IN_DELETE_SELF, some editors may do a save-to-temp-file/delete-original/move-temp-file
+-                // so sleep a little to let file to be replaced
++            bool overflow = (event->mask & IN_Q_OVERFLOW) != 0;
++            if (!overflow && event->wd != nt->wd)
++                continue;
++            if (event->mask & IN_IGNORED) {
++                nt->wd = -1;
++                missing_ticks = 0;
++                continue;
++            }
++            bool invalidated = overflow || (event->mask & (IN_DELETE_SELF | IN_MOVE_SELF));
++            if (invalidated || (event->mask & IN_MODIFY)) {
++                // In the case of delete/move, some editors do save-to-temp/replace,
++                // so sleep briefly to let the replacement settle.
+                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+-                parse_overlay_config(&local_params, getenv("MANGOHUD_CONFIG"), false);
+-                if ((event->mask & IN_DELETE_SELF) || (nt->params->config_file_path != local_params.config_file_path)) {
+-                    SPDLOG_DEBUG("Watching config file: {}", local_params.config_file_path.c_str());
+-                    inotify_rm_watch(nt->fd, nt->wd);
+-                    nt->wd = inotify_add_watch(nt->fd, local_params.config_file_path.c_str(), IN_MODIFY | IN_DELETE_SELF);
++                if (!explicit_path.empty()) {
++                    if (access(explicit_path.c_str(), R_OK) != 0) {
++                        if (nt->wd >= 0) {
++                            inotify_rm_watch(nt->fd, nt->wd);
++                            nt->wd = -1;
++                        }
++                        missing_ticks = 0;
++                        continue;
++                    }
++                    if (invalidated)
++                        rearm_watch(nt, explicit_path);
++                    parse_overlay_config(&local_params, getenv("MANGOHUD_CONFIG"), false);
++                } else {
++                    parse_overlay_config(&local_params, getenv("MANGOHUD_CONFIG"), false);
++                    if (invalidated || watch_path != local_params.config_file_path) {
++                        watch_path = local_params.config_file_path;
++                        rearm_watch(nt, watch_path);
++                    }
+                 }
+                 std::lock_guard<std::mutex> lk(nt->mutex);
+                 *nt->params = local_params;
+@@ -48,13 +103,16 @@ bool start_notifier(notify_thread& nt)
+         return false;
+     }
+ 
+-    nt.wd = inotify_add_watch(nt.fd, nt.params->config_file_path.c_str(), IN_MODIFY | IN_DELETE_SELF);
+-    if (nt.wd < 0) {
++    const char *explicit_env = getenv("MANGOHUD_CONFIGFILE");
++    std::string watch_path = (explicit_env && *explicit_env) ? explicit_env : nt.params->config_file_path;
++    nt.wd = watch_path.empty() ? -1 : inotify_add_watch(nt.fd, watch_path.c_str(), NOTIFY_MASK);
++    if (nt.wd < 0 && !(explicit_env && *explicit_env)) {
+         close(nt.fd);
+         nt.fd = -1;
+         return false;
+     }
+ 
++    nt.quit.store(false, std::memory_order_relaxed);
+     if (nt.thread.joinable())
+         nt.thread.join();
+     nt.thread = std::thread(fileChanged, &nt);
+@@ -66,10 +124,10 @@ void stop_notifier(notify_thread& nt)
+     if (nt.fd < 0)
+         return;
+ 
+-    nt.quit = true;
++    nt.quit.store(true, std::memory_order_relaxed);
+     if (nt.thread.joinable())
+         nt.thread.join();
+-    inotify_rm_watch(nt.fd, nt.wd);
+     close(nt.fd);
+     nt.fd = -1;
++    nt.wd = -1;
+ }
+diff --git a/src/notify.h b/src/notify.h
+index 559bda4..66108d8 100644
+--- a/src/notify.h
++++ b/src/notify.h
+@@ -2,6 +2,7 @@
+ #ifndef MANGOHUD_NOTIFY_H
+ #define MANGOHUD_NOTIFY_H
+ 
++#include <atomic>
+ #include <thread>
+ #include <mutex>
+ #include "overlay_params.h"
+@@ -10,7 +11,7 @@ struct notify_thread
+ {
+     int fd = -1, wd = -1;
+     overlay_params *params = nullptr;
+-    bool quit = false;
++    std::atomic<bool> quit{false};
+     std::mutex mutex;
+     std::thread thread;
+ };
+diff --git a/src/overlay_params.cpp b/src/overlay_params.cpp
+index b10a0ce..d66c67e 100644
+--- a/src/overlay_params.cpp
++++ b/src/overlay_params.cpp
+@@ -961,6 +961,25 @@ parse_overlay_config(struct overlay_params *params,
+                   const char *env, bool use_existing_preset)
+ {
+    SPDLOG_DEBUG("Version: {}", MANGOHUD_VERSION);
++   const char *explicit_cfg = getenv("MANGOHUD_CONFIGFILE");
++   std::vector<std::string> explicit_cfg_lines;
++   bool use_explicit_cfg_lines = false;
++   if (explicit_cfg && *explicit_cfg && (!env || strstr(env, "read_cfg"))) {
++      std::ifstream stream(explicit_cfg);
++      if (!stream.good()) {
++         if (std::atomic_load_explicit(&g_params, std::memory_order_acquire) != nullptr) {
++            SPDLOG_DEBUG("keeping previous config while '{}' is absent", explicit_cfg);
++            return;
++         }
++      } else {
++         stream.imbue(std::locale::classic());
++         std::string line;
++         while (std::getline(stream, line)) {
++            explicit_cfg_lines.push_back(std::move(line));
++         }
++         use_explicit_cfg_lines = true;
++      }
++   }
+    std::vector<int> default_preset = {-1, 0, 1, 2, 3, 4};
+    auto preset = std::move(params->preset);
+    int transfer_function = params->transfer_function;
+@@ -1018,7 +1037,10 @@ parse_overlay_config(struct overlay_params *params,
+    bool env_contains_preset = params->options.find("preset") != params->options.end();
+ 
+    if (!env || read_cfg) {
+-      parseConfigFile(*params);
++      if (use_explicit_cfg_lines)
++         parseConfigLines(*params, explicit_cfg, explicit_cfg_lines);
++      else
++         parseConfigFile(*params);
+ 
+       if (!use_existing_preset && !env_contains_preset) {
+          initialize_preset(params);
+@@ -1030,7 +1052,10 @@ parse_overlay_config(struct overlay_params *params,
+       // add preset options
+       presets(current_preset, params);
+       // potentially override preset options with config options
+-      parseConfigFile(*params);
++      if (use_explicit_cfg_lines)
++         parseConfigLines(*params, explicit_cfg, explicit_cfg_lines);
++      else
++         parseConfigFile(*params);
+ 
+       set_parameters_from_options(params);
+    }
+-- 
+2.56.1
+

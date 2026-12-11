@@ -28,3 +28,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   https://github.com/flightlessmango/MangoHud/pull/2073. Armada uses the
   process GPU memory for the VRAM row, since msm has no system-wide VRAM
   counter.
+- `patches/0011-mangoapp-keep-paused-on-delete-and-skip-hidden-x11.patch`
+  source: armada
