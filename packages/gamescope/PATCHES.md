@@ -84,3 +84,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
   source: armada
+- `patches/0029-ime-type-any-single-character-on-its-real-key.patch`
+  source: armada
