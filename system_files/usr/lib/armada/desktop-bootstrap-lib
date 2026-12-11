@@ -29,6 +29,7 @@ armada_desktop_bootstrap_state() {
 
     case "${panel_orientation:-normal}" in
         left|right|inverted|normal) rotation_value="${panel_orientation}" ;;
+        upsidedown) rotation_value=inverted ;;
         *) rotation_value=normal ;;
     esac
     desktop_scale=1.5
