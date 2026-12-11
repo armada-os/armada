@@ -1,0 +1,76 @@
+From 34ac5bb887d433d44b41193beafaaa910f52bf8b Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Mon, 26 Oct 2026 20:49:58 +0100
+Subject: [PATCH] tu: Always use linear fragment shading rate attachments on
+ a7xx gen1
+
+GRAS_QUALITY_BUFFER_INFO.TILE_MODE was only introduced in a740, before
+that the fragment shading rate attachment is always read as linear.
+Add has_fsr_attachment_tile_mode and force linear attachments when it
+isn't available. The proprietary driver also uses linear attachments
+there.
+
+Fixes on A725:
+```
+dEQP-VK.fragment_shading_rate.*.attachment.*
+```
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47178>
+---
+ src/freedreno/common/freedreno_dev_info.h | 5 +++++
+ src/freedreno/common/freedreno_devices.py | 2 ++
+ src/freedreno/vulkan/tu_image.cc          | 3 ++-
+ 3 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 81b8c05..a033fda 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -554,6 +554,11 @@ struct fd_dev_info {
+        */
+       bool has_resbase;
+ 
++      /* Whether GRAS_QUALITY_BUFFER_INFO.TILE_MODE exists (a740+). Without it
++       * the fragment shading rate attachment is always read as linear.
++       */
++      bool has_fsr_attachment_tile_mode;
++
+       /* On a750+ SUBPASS_FENCE also implicitly does CCU_RESOLVE_CLEAN */
+       bool subpass_fence_cleans_resolve;
+ 
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index d137fa3..3dcca37 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -851,6 +851,7 @@ a7xx_gen2 = GPUProps(
+         has_64b_image_atomics = True,
+         has_implicit_fragface_fragcoord_ij_linear = True,
+         has_resbase = True,
++        has_fsr_attachment_tile_mode = True,
+         # Tested on A740: dEQP integer dot product tests and FSR 4 output
+         # bit-identical with const src1/src3.
+         has_dp4acc_const_src = True,
+@@ -891,6 +892,7 @@ a7xx_gen3 = GPUProps(
+         max_draw_states = 64,
+         has_64b_image_atomics = True,
+         has_implicit_fragface_fragcoord_ij_linear = True,
++        has_fsr_attachment_tile_mode = True,
+         subpass_fence_cleans_resolve = True,
+ 
+         QCTDD08901551 = False,
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index eb89f2b..3ea4640 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -625,7 +625,8 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+    /* Some kind of HW limitation. */
+    if (pCreateInfo->usage &
+           VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR &&
+-       image->vk.extent.width < 16) {
++       (image->vk.extent.width < 16 ||
++        !device->physical_device->info->props.has_fsr_attachment_tile_mode)) {
+       force_linear_tile = true;
+    }
+ 
