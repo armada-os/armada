@@ -40,6 +40,8 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0010-JIT-Don-t-link-an-exit-to-an-invalidated-block.patch`
   source: armada
   notes: closes the remaining hole in 0006: a link to a block invalidated while it was being linked
+- `patches/FEX/0011-Windows-Let-a-process-write-to-code-pages-FEX-write-protected.patch`
+  source: armada
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
@@ -145,3 +147,5 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0026-ntdll-Do-not-write-above-rsp-in-ARM64EC-system-calls.patch`
   source: armada
   notes: Beyond Good & Evil 20th Anniversary Edition: Denuvo's inline syscalls lost their return slot above rsp and jumped to 0
+- `patches/wine/0027-ntdll-Notify-the-emulator-of-writes-to-the-current-process.patch`
+  source: armada
