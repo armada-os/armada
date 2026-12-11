@@ -27,7 +27,7 @@ const dataUrl = (output: string) =>
 
 // i18n.ts uses extensionless imports, which node's type stripping cannot resolve.
 const localeUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
+  ["en", "zh-CN", "pt-BR", "pt-PT", "pl"].map(async (locale) => [
     `./locales/${locale}`,
     dataUrl(await transpile(`../src/locales/${locale}.ts`)),
   ]),
