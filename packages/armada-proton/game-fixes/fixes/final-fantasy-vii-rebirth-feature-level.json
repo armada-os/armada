@@ -1,0 +1,15 @@
+{
+  "id": "final-fantasy-vii-rebirth-feature-level",
+  "title": "Report D3D12 feature level 12_2",
+  "why": "The game asks for feature level 12_2, which vkd3d-proton does not report on Adreno, and says DX12 is not supported",
+  "when": {
+    "game.steam_appid": [
+      "2909400"
+    ]
+  },
+  "change": {
+    "env": {
+      "VKD3D_FEATURE_LEVEL": "12_2"
+    }
+  }
+}

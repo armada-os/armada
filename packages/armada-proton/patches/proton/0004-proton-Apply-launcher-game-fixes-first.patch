@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 3 Dec 2026 15:01:53 -0500
+Subject: [PATCH] proton: Apply launcher game fixes first
+
+A game fix can now skip a launcher (skip_launcher), replacing the program
+Steam starts with the one that launcher would start. Work those fixes out
+first, against the program Steam starts, and plan the other fixes against
+the new program, so a fix for the game matches the game and not its
+launcher. The program is replaced only once all fixes are worked out, so
+an error still leaves the launch as it was.
+---
+ proton | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/proton b/proton
+index 74ff630..0e4556b 100755
+--- a/proton
++++ b/proton
+@@ -1789,20 +1789,28 @@ class Session:
+             for ident, problem in problems:
+                 note("Game fix %s skipped: %s" % (ident, problem))
+             launch = game_fixes.Launch(dict(self.env), sys.argv)
+-            plan = game_fixes.plan(fixes, launch, sys.argv[3:] + self.cmdlineappend)
++            # Before planning, so fixes for the game match the game and not its launcher.
++            launched, argv = game_fixes.skip_launcher(fixes, launch)
++            if argv:
++                launch = launch.with_argv(argv)
++            else:
++                argv = list(sys.argv)
++            plan = game_fixes.plan(fixes, launch, argv[3:] + self.cmdlineappend)
+             if launch.files_note:
+                 note("Game fixes: " + launch.files_note)
+             # On copies, so a failure leaves the launch as it was.
+             new_env, new_args = game_fixes.apply(plan, self.env, self.cmdlineappend)
+             # FEX fixes are logged once their config is written.
+-            lines = [game_fixes.line(fix, status, reason)
+-                     for fix, status, reason in plan if not (status == "applied" and fix["change"].get("fex"))]
++            lines = [game_fixes.line(fix, status, reason) for fix, status, reason in launched]
++            lines += [game_fixes.line(fix, status, reason)
++                      for fix, status, reason in plan if not (status == "applied" and fix["change"].get("fex"))]
+         except Exception as e:
+             note("Game fixes skipped: %s" % e)
+             return
+         self.env.clear()
+         self.env.update(new_env)
+         self.cmdlineappend[:] = new_args
++        sys.argv[:] = argv
+         for line in lines:
+             note(line)
+         self.game_fixes = game_fixes
+-- 
+2.56.0
+

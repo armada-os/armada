@@ -4,107 +4,116 @@ ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:44
 # Package images, resolved by content hash. The Packages workflow publishes each
 # as ghcr.io/<owner>/armada/pkg/<name>:<tag>, tagged by packages/package-hash.sh
 # from that package's sources, and passes the refs in as build args.
-
 ARG STEAM_BOOTSTRAP_REF
+ARG FEX_REF
+ARG FEX_ROOTFS_ARCHLINUX_REF
+ARG MESA_REF
+ARG MANGOHUD_REF
+ARG GAMESCOPE_REF
+ARG GAMESCOPE_SESSION_REF
+ARG GAMESCOPE_SESSION_STEAM_REF
+ARG KWIN_REF
+ARG POWERDEVIL_REF
+ARG PROTON_CACHYOS_REF
+ARG PROTONTRICKS_REF
+ARG KERNEL_REF
+ARG INPUTPLUMBER_REF
+ARG LIBSSC_REF
+ARG HEXAGONRPC_REF
+ARG FASTRPC_REF
+ARG STEAMOS_MANAGER_REF
+ARG NETWORKMANAGER_REF
+ARG WPA_SUPPLICANT_REF
+ARG WIREPLUMBER_REF
+ARG SCX_SCHEDS_REF
+ARG JUPITER_HW_SUPPORT_REF
+ARG MESA_ANDROID_REF
+ARG LEPTON_REF
+ARG MESA_X86_REF
+ARG EXTEST_REF
+ARG QCOM_VA_DRIVER_REF
+ARG ARMADA_AURORA_REF
+ARG ARMADA_SPLASH_REF
+ARG ARMADA_LOGOS_REF
+ARG OPENABL_UPDATER_REF
+ARG ARMADA_RGB_REF
+ARG ARMADA_DIRECT_INPUT_REF
+ARG ARMADA_SSC_REF
+ARG DTBLOADER_REF
+ARG UMTP_RESPONDER_REF
+
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 
-ARG FEX_REF
 FROM ${FEX_REF} AS fex
 
-ARG FEX_ROOTFS_ARCHLINUX_REF
 FROM ${FEX_ROOTFS_ARCHLINUX_REF} AS fex-rootfs-archlinux
 
-ARG MESA_REF
 FROM ${MESA_REF} AS mesa
 
-ARG MANGOHUD_REF
 FROM ${MANGOHUD_REF} AS mangohud
 
-ARG GAMESCOPE_REF
 FROM ${GAMESCOPE_REF} AS gamescope
 
-ARG GAMESCOPE_SESSION_REF
 FROM ${GAMESCOPE_SESSION_REF} AS gamescope-session
 
-ARG GAMESCOPE_SESSION_STEAM_REF
 FROM ${GAMESCOPE_SESSION_STEAM_REF} AS gamescope-session-steam
 
-ARG KWIN_REF
 FROM ${KWIN_REF} AS kwin
 
-ARG POWERDEVIL_REF
 FROM ${POWERDEVIL_REF} AS powerdevil
 
-ARG PROTON_CACHYOS_REF
 FROM ${PROTON_CACHYOS_REF} AS proton-cachyos
 
-ARG PROTONTRICKS_REF
 FROM ${PROTONTRICKS_REF} AS protontricks
 
-ARG KERNEL_REF
 FROM ${KERNEL_REF} AS kernel
 
-ARG INPUTPLUMBER_REF
 FROM ${INPUTPLUMBER_REF} AS inputplumber
 
-ARG LIBSSC_REF
 FROM ${LIBSSC_REF} AS libssc
 
-ARG HEXAGONRPC_REF
 FROM ${HEXAGONRPC_REF} AS hexagonrpc
 
-ARG STEAMOS_MANAGER_REF
+FROM ${FASTRPC_REF} AS fastrpc
+
 FROM ${STEAMOS_MANAGER_REF} AS steamos-manager
 
-ARG NETWORKMANAGER_REF
 FROM ${NETWORKMANAGER_REF} AS networkmanager
 
-ARG WPA_SUPPLICANT_REF
 FROM ${WPA_SUPPLICANT_REF} AS wpa_supplicant
 
-ARG SCX_SCHEDS_REF
+FROM ${WIREPLUMBER_REF} AS wireplumber
+
 FROM ${SCX_SCHEDS_REF} AS scx-scheds
 
-ARG JUPITER_HW_SUPPORT_REF
 FROM ${JUPITER_HW_SUPPORT_REF} AS jupiter-hw-support
 
-ARG MESA_ANDROID_REF
 FROM ${MESA_ANDROID_REF} AS mesa-android
 
-ARG LEPTON_REF
 FROM ${LEPTON_REF} AS lepton
 
-ARG MESA_X86_REF
 FROM ${MESA_X86_REF} AS mesa-x86
 
-ARG EXTEST_REF
 FROM ${EXTEST_REF} AS extest
 
-ARG ARMADA_AURORA_REF
+FROM ${QCOM_VA_DRIVER_REF} AS qcom-va-driver
+
 FROM ${ARMADA_AURORA_REF} AS armada-aurora
 
-ARG ARMADA_SPLASH_REF
 FROM ${ARMADA_SPLASH_REF} AS armada-splash
 
-ARG ARMADA_LOGOS_REF
 FROM ${ARMADA_LOGOS_REF} AS armada-logos
 
-ARG OPENABL_UPDATER_REF
 FROM ${OPENABL_UPDATER_REF} AS openabl-updater
 
-ARG ARMADA_RGB_REF
 FROM ${ARMADA_RGB_REF} AS armada-rgb
 
-ARG ARMADA_DIRECT_INPUT_REF
 FROM ${ARMADA_DIRECT_INPUT_REF} AS armada-direct-input
 
-ARG ARMADA_SSC_REF
 FROM ${ARMADA_SSC_REF} AS armada-ssc
 
-ARG DTBLOADER_REF
 FROM ${DTBLOADER_REF} AS dtbloader
 
-ARG UMTP_RESPONDER_REF
 FROM ${UMTP_RESPONDER_REF} AS umtp-responder
 
 FROM docker.io/library/node:22-slim AS decky-build
@@ -113,11 +122,18 @@ COPY decky/armada-control/package.json decky/armada-control/package-lock.json ./
 RUN npm ci
 COPY decky/armada-control/ ./
 RUN npm test && npm run build
+# The shared app library; each plugin's build copies its src into src/armada-apps.
+COPY decky/shared/ /build/shared/
 WORKDIR /build/armada-store
 COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
-RUN npm run build
+RUN npm test && npm run build
+WORKDIR /build/armada-emulation
+COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
+RUN npm ci
+COPY decky/armada-emulation/ ./
+RUN npm test && npm run build
 
 FROM scratch AS ctx
 COPY build_files /build_files/
@@ -145,15 +161,18 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=inputplumber,source=/rpms,target=/packages/inputplumber \
     --mount=type=bind,from=libssc,source=/rpms,target=/packages/libssc \
     --mount=type=bind,from=hexagonrpc,source=/rpms,target=/packages/hexagonrpc \
+    --mount=type=bind,from=fastrpc,source=/rpms,target=/packages/fastrpc \
     --mount=type=bind,from=steamos-manager,source=/rpms,target=/packages/steamos-manager \
     --mount=type=bind,from=networkmanager,source=/rpms,target=/packages/networkmanager \
     --mount=type=bind,from=wpa_supplicant,source=/rpms,target=/packages/wpa_supplicant \
+    --mount=type=bind,from=wireplumber,source=/rpms,target=/packages/wireplumber \
     --mount=type=bind,from=scx-scheds,source=/rpms,target=/packages/scx-scheds \
     --mount=type=bind,from=jupiter-hw-support,source=/rpms,target=/packages/jupiter-hw-support \
     --mount=type=bind,from=mesa-android,source=/,target=/packages/mesa-android \
     --mount=type=bind,from=lepton,source=/rpms,target=/packages/lepton \
     --mount=type=bind,from=mesa-x86,source=/,target=/packages/mesa-x86 \
     --mount=type=bind,from=extest,source=/,target=/packages/extest \
+    --mount=type=bind,from=qcom-va-driver,source=/rpms,target=/packages/qcom-va-driver \
     --mount=type=bind,from=armada-splash,source=/rpms,target=/packages/armada-splash \
     --mount=type=bind,from=armada-logos,source=/rpms,target=/packages/armada-logos \
     --mount=type=bind,from=armada-rgb,source=/rpms,target=/packages/armada-rgb \
@@ -164,6 +183,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=umtp-responder,source=/rpms,target=/packages/umtp-responder \
     --mount=type=bind,from=decky-build,source=/build/armada-control/dist,target=/packages/decky-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
     --mount=type=bind,from=armada-aurora,source=/rpms,target=/packages/armada-aurora \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

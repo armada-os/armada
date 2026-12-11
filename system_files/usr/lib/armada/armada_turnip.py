@@ -117,12 +117,15 @@ def list_drivers(home):
         if not user_library(home, name):
             continue
         try:
-            label = json.loads(_read_regular(path.parent / "meta.json", 65536)).get("name")
-        except (TypeError, ValueError, AttributeError):
-            label = None
+            meta = json.loads(_read_regular(path.parent / "meta.json", 65536))
+        except (TypeError, ValueError):
+            meta = None
+        if not isinstance(meta, dict):
+            meta = {}
+        label, version = meta.get("name"), meta.get("mesaVersion")
         drivers.append({
             "id": USER_PREFIX + name,
             "label": label if isinstance(label, str) and label else name,
-            "version": "",
+            "version": version if isinstance(version, str) else "",
         })
     return drivers

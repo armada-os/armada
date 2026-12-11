@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 11 Dec 2026 06:14:34 -0500
+Subject: [PATCH] WOW64: Leave the JIT context locked for notifications run
+ during compilation
+
+Block compilation applies queued cross-process memory work with the JIT
+context locked and the guest state not saved. The memory notifications
+it runs unlock the context when they finish, which cleared the lock for
+the rest of the compilation and could take a pending suspend there with
+stale guest registers in the WOW64 context. Leave the context as
+compilation set it while those notifications run, and reset that state
+when simulation starts, since an exception can unwind out of
+compilation.
+---
+ Source/Windows/WOW64/Module.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index 3b7a39393..a15b2e1f1 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -119,6 +119,7 @@ struct FrontendThreadData {
+   EXCEPTION_RECORD TmpRecord {};
+   bool InLockedRWXRead {};
+   bool InUntrackedWrite {};
++  bool InPreCompile {};
+   CHPE_V2_CPU_AREA_INFO CpuArea {};
+ 
+   FrontendThreadData(const TLS& TLS, FEX::Windows::ScopedHandle&& ThreadHandle)
+@@ -216,7 +217,12 @@ void LockJITContext(Context::NeedStateSave NeedSave = Context::NeedStateSave::Tr
+ }
+ 
+ void UnlockJITContext() {
+-  CHPE_V2_CPU_AREA_INFO* CpuArea = GetTLS().CpuArea();
++  const auto TLS = GetTLS();
++  // Block compilation keeps the context locked while it runs memory notifications.
++  if (TLS.ThreadState() && GetFrontendThreadData(TLS.ThreadState())->InPreCompile) {
++    return;
++  }
++  CHPE_V2_CPU_AREA_INFO* CpuArea = TLS.CpuArea();
+   CpuArea->InSimulation = 0;
+   if (*CpuArea->SuspendDoorbell) {
+     CONTEXT ResumeContext;
+@@ -627,7 +633,10 @@ public:
+   }
+ 
+   void PreCompile() override {
++    auto& InPreCompile = GetFrontendThreadData(GetTLS().ThreadState())->InPreCompile;
++    InPreCompile = true;
+     Wow64ProcessPendingCrossProcessItems();
++    InPreCompile = false;
+   }
+ };
+ 
+@@ -905,6 +914,8 @@ extern "C" void BTCpuSimulateImpl(CONTEXT* entry_context) {
+   const auto TLS = GetTLS();
+   TLS.EntryContext() = entry_context;
+   TLS.CachedCallRetSp() = TLS.ThreadState()->CurrentFrame->State.callret_sp;
++  // An exception raised while compiling unwinds to here without leaving PreCompile.
++  GetFrontendThreadData(TLS.ThreadState())->InPreCompile = false;
+ 
+   Context::LockJITContext();
+   CTX->ExecuteThread(TLS.ThreadState());
+-- 
+2.56.0
+

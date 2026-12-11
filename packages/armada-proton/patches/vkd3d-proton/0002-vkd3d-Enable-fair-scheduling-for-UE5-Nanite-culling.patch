@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 7 Dec 2026 12:31:36 -0500
+Subject: [PATCH] vkd3d: Enable fair scheduling for UE5 Nanite culling.
+
+Nanite's NodeAndClusterCull runs persistent workgroups that wait on
+work other workgroups queue, so it needs forward progress between
+them. Turnip only provides that for shaders carrying the fair
+scheduling hint; without it the GPU hangs at the first Nanite scene on
+Adreno 830 (Jusant, RoboCop: Rogue City).
+
+Add the entry on top of the matched application profile, since only
+the first matching profile applies.
+---
+ libs/vkd3d/device_workarounds.c | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/libs/vkd3d/device_workarounds.c b/libs/vkd3d/device_workarounds.c
+index 8e574ac..58d02cf 100644
+--- a/libs/vkd3d/device_workarounds.c
++++ b/libs/vkd3d/device_workarounds.c
+@@ -76,6 +76,35 @@ static const struct vkd3d_shader_quirk_hash re_engine_hashes[] = {
+ static const struct vkd3d_shader_quirk_info re_engine_quirks = {
+     re_engine_hashes, ARRAY_SIZE(re_engine_hashes), 0,
+ };
++
++/* Unreal Engine 5 Nanite culling waits on work that other workgroups queue,
++ * so it needs forward progress between them. */
++static void vkd3d_instance_add_unreal_engine_5_shader_quirks(void)
++{
++    struct vkd3d_shader_quirk_info *info = &vkd3d_shader_quirk_info_template;
++    struct vkd3d_shader_quirk_hash *entry_points;
++    unsigned int i;
++
++    for (i = 0; i < info->num_entry_points; i++)
++    {
++        if (info->entry_points[i].entry && !strcmp(info->entry_points[i].entry, "NodeAndClusterCull"))
++            return;
++    }
++
++    if (!(entry_points = vkd3d_calloc(info->num_entry_points + 1, sizeof(*entry_points))))
++        return;
++    if (info->num_entry_points)
++        memcpy(entry_points, info->entry_points, info->num_entry_points * sizeof(*entry_points));
++
++    /* A matched entry replaces the default quirks, so keep them. */
++    entry_points[info->num_entry_points].entry = "NodeAndClusterCull";
++    entry_points[info->num_entry_points].quirks = info->default_quirks | VKD3D_SHADER_QUIRK_ENABLE_FAIR_SCHEDULING;
++    info->entry_points = entry_points;
++    info->num_entry_points++;
++
++    INFO("Enabling fair scheduling for Unreal Engine 5 Nanite culling.\n");
++}
++
+ #include "vkd3d_proton_app_workarounds.h"
+ 
+ struct vkd3d_application_database_entry
+@@ -401,6 +430,9 @@ void vkd3d_instance_apply_application_workarounds(void)
+         vkd3d_shader_quirk_info_template = re_engine_quirks;
+     }
+ 
++    if (engine_class == VKD3D_APPLICATION_ENGINE_CLASS_UNREAL_ENGINE && (engine_major == 5 || engine_major == 0))
++        vkd3d_instance_add_unreal_engine_5_shader_quirks();
++
+     if (VKD3D_CONFIG_FLAG_IS_SET(ADRENO_7XX_EXTRA_COMPAT))
+     {
+         /* Enable slower paths to remain more compatible with spec requirements on Adreno 7xx.
+-- 
+2.56.0
+

@@ -1,0 +1,21 @@
+From: Armada <no-reply@armadaos.dev>
+Subject: [PATCH] freedreno: a7xx gen1 has no scalar predicates
+
+With scalar predicates, ir3 miscompiles some loops and conditional
+assignments on the A722. Five shader CTS cases fail every run and pass
+with them off:
+
+  dEQP-VK.glsl.loops.special.{do_while,for,while}_uniform_iterations.select_iteration_count_fragment
+  dEQP-VK.glsl.struct.local.conditional_assignment_vertex
+  dEQP-VK.glsl.struct.local.nested_conditional_assignment_vertex
+
+The same cases pass on the A830. Turn them off for all of a7xx gen1.
+---
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -822,2 +822,4 @@ a7xx_base = GPUProps(
+ a7xx_gen1 = GPUProps(
++        # Scalar predicates miscompile loops and conditionals on gen1.
++        has_scalar_predicates = False,
+         supports_uav_ubwc = True,

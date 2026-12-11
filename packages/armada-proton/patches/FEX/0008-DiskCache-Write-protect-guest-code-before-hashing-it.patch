@@ -1,0 +1,41 @@
+Subject: [PATCH] DiskCache: Write-protect guest code before hashing it
+
+A cached block is accepted by hashing the live guest code. A write
+between the hash and the block's registration went unnoticed and left
+the block in use. Protect writable ranges first, as the decoder does.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEXCore/Source/Interface/Core/DiskCache.cpp
+index c9ef98287..d0e54598b 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -3,6 +3,7 @@
+ #define XXH_STATIC_LINKING_ONLY
+ 
+ #include "Interface/Core/Frontend.h"
++#include "Interface/Core/LookupCache.h"
+ #include "Interface/Context/Context.h"
+ 
+ #include <FEXCore/Config/Config.h>
+@@ -702,6 +703,21 @@ namespace DiskCache {
+         IndexEntry& Entry = *EntryUnderReview;
+         // only renew the hash if the candidate footprint is different than previous
+         if (FirstHash || LastFootprintHashed != CurrentFootprint) {
++          if (RangeInfo.Writable) {
++            // Write-protect before hashing, so a write racing the lookup invalidates the loaded block.
++            uint64_t NextPage = 0;
++            for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {
++              const uint64_t Begin = std::max(NextPage, (GuestRIP + Entry.GuestExtents[i]) & FEXCore::Utils::FEX_PAGE_MASK);
++              const uint64_t End = FEXCore::AlignUp(GuestRIP + Entry.GuestExtents[i] + Entry.GuestExtents[i + 1], FEXCore::Utils::FEX_PAGE_SIZE);
++              for (uint64_t Page = Begin; Page < End; Page += FEXCore::Utils::FEX_PAGE_SIZE) {
++                if (!Thread->LookupCache->HasCodeInPage(Page)) {
++                  CTX->SyscallHandler->MarkGuestExecutableRange(Thread, Page, FEXCore::Utils::FEX_PAGE_SIZE);
++                }
++              }
++              NextPage = std::max(NextPage, End);
++            }
++          }
++
+           XXH3_state_t HashState;
+           XXH3_128bits_reset(&HashState);
+           for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {

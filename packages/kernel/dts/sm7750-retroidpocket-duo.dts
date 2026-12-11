@@ -458,7 +458,7 @@
 
 		vreg_l6b: ldo6 {
 			regulator-name = "vreg_l6b";
-			regulator-min-microvolt = <866000>;
+			regulator-min-microvolt = <912000>;
 			regulator-max-microvolt = <958000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
@@ -542,8 +542,8 @@
 
 		vreg_l1d: ldo1 {
 			regulator-name = "vreg_l1d";
-			regulator-min-microvolt = <1200000>;
-			regulator-max-microvolt = <1200000>;
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
@@ -1355,8 +1355,8 @@
 
 	vcc-supply = <&vreg_l12b>;
 	vcc-max-microamp = <1300000>;
-	vccq-supply = <&vreg_l1d>;
-	vccq-max-microamp = <1200000>;
+	vccq2-supply = <&vreg_l1d>;
+	vccq2-max-microamp = <750000>;
 
 	limit-hs-gear = <3>;
 

@@ -1,0 +1,2 @@
+# Only the cDSP is shared with the fastrpc group; the ADSP sensors PD stays root-only.
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-*", KERNEL!="fastrpc-cdsp", OWNER="root", GROUP="root", MODE="0600"

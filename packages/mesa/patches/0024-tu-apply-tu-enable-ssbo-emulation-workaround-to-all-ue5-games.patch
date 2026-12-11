@@ -1,0 +1,58 @@
+From a799b0baca93870e722b12391a0c273d77023bf3 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 9 Sep 2026 12:55:25 +0200
+Subject: [PATCH] tu: Apply tu_enable_ssbo_emulation workaround to all UE5
+ games
+
+From testing a significant amount of UE5 games require this workaround,
+chasing down all of them is not sustainable so enable it for all of
+them. The main downside is that vkd3d-proton cannot perfectly
+determine if game uses UE4 or UE5, so there will be some collateral
+damage.
+
+The engine is passed via application_version.
+
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44325>
+---
+ src/freedreno/vulkan/00-turnip-defaults.conf | 19 ++++++++++++++++---
+ 1 file changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index 7984458aae25..9d658c399146 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -1,4 +1,12 @@
+ <?xml version="1.0"?>
++<!-- A hackish way for vkd3d-proton to communicate game egine with us. -->
++<!DOCTYPE driconf [
++    <!ENTITY VKD3D_APPLICATION_VERSION_ENGINE_UNKNOWN "0">
++    <!ENTITY VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_4 "100000000">
++    <!ENTITY VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_5 "100000001">
++    <!ENTITY VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_UNKNOWN "100000002">
++    <!ENTITY VKD3D_APPLICATION_VERSION_ENGINE_RE_ENGINE "100000004">
++]>
+ <driconf>
+     <device driver="turnip">
+         <!-- Up to DXVK version 2.3.0 -->
+@@ -39,9 +47,14 @@
+             -->
+             <option name="tu_autotune_algorithm" value="prefer_sysmem" />
+         </engine>
+-	<engine engine_name_match="vkd3d">
+-	    <option name="tu_enable_softfloat32" value="true" />
+-	</engine>
++        <engine engine_name_match="vkd3d">
++            <option name="tu_enable_softfloat32" value="true" />
++        </engine>
++        <engine engine_name_match="vkd3d"
++                application_versions="&VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_5;:&VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_UNKNOWN;">
++            <!-- Many Unreal Engine 5 games require tu_enable_ssbo_emulation -->
++            <option name="tu_enable_ssbo_emulation" value="true" />
++        </engine>
+         <engine engine_name_match="ANGLE">
+             <!--
+                ANGLE uses customBorderColorWithoutFormat on D24S8 and doesn't check
+-- 
+GitLab
+

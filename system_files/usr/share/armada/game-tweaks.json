@@ -5,6 +5,7 @@
     "gamescopeCores": null,
     "gamescopeNice": -20,
     "gamescopeVulkanRealtime": true,
+    "hdr": "game",
     "nice": 0,
     "scheduler": null,
     "thunks": {

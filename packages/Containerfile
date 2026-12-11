@@ -126,6 +126,15 @@ FROM scratch AS out-hexagonrpc
 COPY --from=pkg-hexagonrpc /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-fastrpc
+COPY fastrpc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-fastrpc
+COPY --from=pkg-fastrpc /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-jupiter-hw-support
 COPY jupiter-hw-support/ /work/
 WORKDIR /work
@@ -178,6 +187,15 @@ RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-wpa_supplicant
 COPY --from=pkg-wpa_supplicant /work/out/ /rpms/
+
+
+FROM builder-base AS pkg-wireplumber
+COPY wireplumber/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-wireplumber
+COPY --from=pkg-wireplumber /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-scx-scheds
@@ -281,6 +299,14 @@ RUN ./build.sh && /src/scrub-scratch.sh
 FROM scratch AS out-extest
 COPY --from=pkg-extest /work/out/libextest.so /
 
+
+FROM builder-base AS pkg-qcom-va-driver
+COPY qcom-va-driver/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-qcom-va-driver
+COPY --from=pkg-qcom-va-driver /work/out/ /rpms/
 
 FROM ${BUILDER_IMAGE} AS pkg-steam-bootstrap-builder
 COPY steam-bootstrap/install-builder-deps.sh /tmp/

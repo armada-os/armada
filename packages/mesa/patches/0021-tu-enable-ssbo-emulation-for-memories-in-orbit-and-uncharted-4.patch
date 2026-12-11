@@ -1,0 +1,35 @@
+From a58e5881f5c5320da2f6efe32f2e139c1fa41e88 Mon Sep 17 00:00:00 2001
+From: Artem Peshkov <slimstalker@gmail.com>
+Date: Sun, 29 Nov 2026 19:50:57 +0500
+Subject: [PATCH] tu: Enable SSBO emulation for Memories in Orbit and Uncharted
+ 4
+
+MIO: Memories in Orbit and Uncharted 4 lose level geometry on Adreno 7xx with the native 128 MiB
+SSBO limit. Enable SSBO emulation in their application profiles.
+
+Generated-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46888>
+---
+ src/freedreno/vulkan/00-turnip-defaults.conf | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index ae06a8a9a479..a5cd57dbe262 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -140,6 +140,12 @@
+             <!-- All enemies are invisible without tu_enable_ssbo_emulation -->
+             <option name="tu_enable_ssbo_emulation" value="true" />
+         </application>
++        <application name="MIO: Memories in Orbit" application_name_match="^mio[.]exe$">
++            <option name="tu_enable_ssbo_emulation" value="true" />
++        </application>
++        <application name="UNCHARTED: Legacy of Thieves Collection" application_name_match="^(u4|tll)(-l)?[.]exe$">
++            <option name="tu_enable_ssbo_emulation" value="true" />
++        </application>
+         <application name="Red Dead Redemption 2" application_name_match="Red Dead Redemption 2">
+             <!-- RDR2's native Vulkan renderer reports this application name
+                  (its D3D12/vkd3d-proton path reports the executable name
+-- 
+GitLab
+
