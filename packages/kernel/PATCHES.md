@@ -1102,6 +1102,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
   notes: v3 (Acked-by Thinh Nguyen, Cc stable), backported to 7.2: only the host.c include context differs. dwc3 powers the core off on system suspend when USB wakeup is off, as on the Thor, so xhci-plat must reset the controller on resume instead of restoring its saved state. Without it the first s2idle resume with any USB device attached faults (SMMU fault from the USB stream, xHCI Host System Error), with or without DisplayPort (#959).
 
+- `patches/0625-drm-msm-fix-fence-rollover-and-stale-deadline.patch`
+  source: armada
+  upstream: local
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
