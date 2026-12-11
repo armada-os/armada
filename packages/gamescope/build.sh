@@ -69,6 +69,7 @@ sed -i \
   -e "s/^%autosetup\>/%autosetup -p1/" \
   -e "s/pkgconfig(wayland-protocols) >= 1.17/pkgconfig(wayland-protocols) >= 1.22/" \
   -e "s/^%caps(cap_sys_nice=eip) %{_bindir}\/gamescope$/%{_bindir}\/gamescope/" \
+  -e "/^%files$/i %check\n%meson_test auto_hdr\n" \
   "${SPEC}"
 
 # Fail in case spec is invalid

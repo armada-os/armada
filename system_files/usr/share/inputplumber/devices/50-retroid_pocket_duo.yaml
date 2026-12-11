@@ -23,5 +23,17 @@ source_devices:
       handler: event*
     capability_map_id: rsinput1
 
+  - group: imu
+    fastrpc:
+      name: fastrpc-adsp
+    config:
+      imu:
+        # QMI8658 orientation
+        mount_matrix:
+          x: [0, -1, 0]
+          y: [0, 0, 1]
+          z: [-1, 0, 0]
+        gyro_auto_calibration: true
+
 target_devices:
   - xbox-elite

@@ -1,0 +1,52 @@
+---
+name: ccache keepalive
+
+# GitHub evicts caches unused for 7 days, and mesa can go weeks without a
+# rebuild. Restoring each package's newest ccache daily keeps it warm.
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  keepalive:
+    name: ${{ matrix.package }}
+    if: github.repository == 'armada-os/armada'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [kernel, mesa]
+    steps:
+      # Must match the path in packages.yml, which is part of the cache version.
+      - name: Locate buildah cache mounts
+        id: cachedir
+        run: echo "dir=/var/tmp/buildah-cache-$(id -u)" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore newest ccache
+        id: restore
+        uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: ${{ steps.cachedir.outputs.dir }}
+          key: ccache-${{ matrix.package }}-keepalive
+          restore-keys: |
+            ccache-${{ matrix.package }}-${{ runner.arch }}-
+
+      # Old entries eat the 10 GB quota. Newest by creation, not the restored one,
+      # in case a main build saved after the restore.
+      - name: Delete older ccaches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ccache-${{ matrix.package }}-${{ runner.arch }}-
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?ref=refs/heads/main&key=${PREFIX}&per_page=100" |
+            jq -s -r '[.[].actions_caches[]] | sort_by(.created_at) | .[:-1][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "Deleting ${key}"
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}"
+            done

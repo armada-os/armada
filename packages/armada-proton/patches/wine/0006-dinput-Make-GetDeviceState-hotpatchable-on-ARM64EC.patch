@@ -1,0 +1,18 @@
+Subject: [PATCH] dinput: Make GetDeviceState hotpatchable on ARM64EC.
+
+Hook libraries such as REFramework write an x86-64 hook into it. Without a hybrid patchable
+thunk that overwrites ARM64EC code. `static` has to go for clang to emit the thunk.
+
+From ValveSoftware/Proton issue 10167 and FEX-Emu/FEX issue 5833.
+---
+--- a/dlls/dinput/device.c
++++ b/dlls/dinput/device.c
+@@ -1436,7 +1436,7 @@
+     return DI_OK;
+ }
+ 
+-static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface, DWORD size, void *data )
++HRESULT WINAPI DECLSPEC_CHPE_PATCHABLE dinput_device_GetDeviceState( IDirectInputDevice8W *iface, DWORD size, void *data )
+ {
+     struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+     DIDATAFORMAT *device_format = &impl->device_format, *user_format = &impl->user_format;

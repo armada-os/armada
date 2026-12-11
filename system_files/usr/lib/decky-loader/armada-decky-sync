@@ -3,52 +3,44 @@ set -euo pipefail
 
 user_name=armada
 homebrew="/var/home/${user_name}/homebrew"
-loader_src=/usr/share/decky-loader/PluginLoader
-loader_version_src=/usr/share/decky-loader/.loader.version
 src=/usr/share/decky-plugins
-
-loader_needs_seed() {
-    [[ ! -x "${homebrew}/services/PluginLoader" ]] && return 0
-    # Decky under FEX sees x86_64 and never updates itself to arm64 (ELF machine b7).
-    [[ $(od -An -tx1 -j18 -N1 "${homebrew}/services/PluginLoader") == *b7 ]] || return 0
-
-    [[ -f "${loader_version_src}" ]] || return 1
-    [[ -f "${homebrew}/services/.loader.version" ]] || return 0
-
-    local bundled current newest prerelease_marker bundled_sort current_sort
-    bundled=$(<"${loader_version_src}")
-    current=$(<"${homebrew}/services/.loader.version")
-    # ~ fixes prerelease ordering and must come through a variable; Bash expands it to $HOME inline.
-    prerelease_marker='~'
-    bundled_sort=${bundled/-/${prerelease_marker}}
-    current_sort=${current/-/${prerelease_marker}}
-    newest=$(printf '%s\n%s\n' "${current_sort}" "${bundled_sort}" | sort -V | tail -n1)
-    [[ "${newest}" == "${bundled_sort}" && "${bundled}" != "${current}" ]]
-}
 
 install -d -m 0755 "${homebrew}/services"
 install -d -m 0755 "${homebrew}/plugins"
 install -d -m 0755 "${homebrew}/settings"
 
-# Decky owns self-updates; the image copy seeds installs and newer OS-bundled loaders.
-if loader_needs_seed && [[ -x "${loader_src}" ]]; then
-    install -Dpm 0755 "${loader_src}" "${homebrew}/services/PluginLoader"
-    [[ ! -f "${loader_version_src}" ]] || install -Dpm 0644 "${loader_version_src}" "${homebrew}/services/.loader.version"
-fi
+# Plugins that also update from their own releases through Armada Store.
+remote_updated=(armada-emulation)
 
-if [[ -x "${homebrew}/services/PluginLoader" ]]; then
-    chcon -t bin_t "${homebrew}/services/PluginLoader" >/dev/null 2>&1 || true
-fi
+# Errors are caught in Python: abrt logs any uncaught exception as a crash.
+plugin_version() {
+    python3 -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("version", ""))
+except Exception:
+    pass' "$1/package.json" 2>/dev/null || true
+}
 
-if [[ ! -f "${homebrew}/settings/loader.json" ]]; then
-    # Decky branch 0 is the stable channel.
-    printf '{\n  "branch": 0\n}\n' >"${homebrew}/settings/loader.json"
-fi
+# Those keep an installed copy that is newer than the image's.
+installed_is_newer() {
+    local bundled installed
+    bundled=$(plugin_version "$1")
+    installed=$(plugin_version "$2")
+    # Plain dotted numbers only: sort -V would rank "v1" or junk above "0.2.0".
+    local plain='^[0-9]+(\.[0-9]+){0,3}$'
+    [[ "${installed}" =~ ${plain} && "${bundled}" =~ ${plain} && "${installed}" != "${bundled}" ]] || return 1
+    [[ $(printf '%s\n%s\n' "${bundled}" "${installed}" | sort -V | tail -n1) == "${installed}" ]]
+}
 
 if [[ -d "$src" ]]; then
     for plugin in "$src"/*/; do
         [[ -d "$plugin" ]] || continue
         name=$(basename "$plugin")
+        if [[ " ${remote_updated[*]} " == *" ${name} "* ]] &&
+            installed_is_newer "$plugin" "${homebrew}/plugins/${name}"; then
+            continue
+        fi
         rm -rf "${homebrew}/plugins/${name}"
         cp -a "$plugin" "${homebrew}/plugins/${name}"
     done

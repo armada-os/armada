@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 11 Dec 2026 06:18:37 -0500
+Subject: [PATCH] WOW64: Take a due suspend while a notification waits for the
+ thread creation mutex
+
+A memory notification locks the JIT context before it takes the thread
+creation mutex, so a suspend that arrives while it waits for the mutex
+is deferred until the mutex is released. At process exit the exiting
+thread holds that mutex while it suspends every other thread, and each
+suspend waits for its thread to stop, so both wait for ever.
+
+While a notification waits for the mutex, unlock the JIT context
+between attempts and yield or sleep without holding any lock, so a due
+suspend is taken there. This covers notifications run from system
+calls, where the guest state is already saved. Faults and notifications
+run during block compilation still wait with the context locked, as
+they did before.
+---
+ Source/Windows/WOW64/Module.cpp | 50 +++++++++++++++++++++++++++++++--
+ 1 file changed, 47 insertions(+), 3 deletions(-)
+
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index a15b2e1f1..ff9fe8029 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -120,6 +120,8 @@ struct FrontendThreadData {
+   bool InLockedRWXRead {};
+   bool InUntrackedWrite {};
+   bool InPreCompile {};
++  // Set while a memory notification has the JIT context locked, with the guest state already saved.
++  bool InNotification {};
+   CHPE_V2_CPU_AREA_INFO CpuArea {};
+ 
+   FrontendThreadData(const TLS& TLS, FEX::Windows::ScopedHandle&& ThreadHandle)
+@@ -148,7 +150,20 @@ std::optional<FEX::Windows::CPUFeatures> CPUFeatures;
+ std::optional<FEX::Windows::OvercommitTracker> OvercommitTracker;
+ std::optional<FEX::Windows::ImageTracker> ImageTracker;
+ 
+-std::mutex ThreadCreationMutex;
++class ThreadCreationLock {
++public:
++  void lock();
++  bool try_lock() {
++    return Mutex.try_lock();
++  }
++  void unlock() {
++    Mutex.unlock();
++  }
++
++private:
++  std::mutex Mutex;
++};
++ThreadCreationLock ThreadCreationMutex;
+ // Map of TIDs to their FEX thread state, `ThreadCreationMutex` must be locked when accessing
+ std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*> Threads;
+ 
+@@ -211,6 +226,12 @@ enum class NeedStateSave {
+ void LockJITContext(Context::NeedStateSave NeedSave = Context::NeedStateSave::True) {
+   TLS TLS = GetTLS();
+   TLS.CpuArea()->InSimulation = -1;
++  if (TLS.ThreadState()) {
++    auto* FrontendData = GetFrontendThreadData(TLS.ThreadState());
++    if (!FrontendData->InPreCompile) {
++      FrontendData->InNotification = NeedSave == Context::NeedStateSave::False;
++    }
++  }
+   if (NeedSave == Context::NeedStateSave::True) {
+     LoadStateFromWowContext(TLS.ThreadState());
+   }
+@@ -219,8 +240,12 @@ void LockJITContext(Context::NeedStateSave NeedSave = Context::NeedStateSave::Tr
+ void UnlockJITContext() {
+   const auto TLS = GetTLS();
+   // Block compilation keeps the context locked while it runs memory notifications.
+-  if (TLS.ThreadState() && GetFrontendThreadData(TLS.ThreadState())->InPreCompile) {
+-    return;
++  if (TLS.ThreadState()) {
++    auto* FrontendData = GetFrontendThreadData(TLS.ThreadState());
++    if (FrontendData->InPreCompile) {
++      return;
++    }
++    FrontendData->InNotification = false;
+   }
+   CHPE_V2_CPU_AREA_INFO* CpuArea = TLS.CpuArea();
+   CpuArea->InSimulation = 0;
+@@ -487,6 +512,25 @@ bool HandleSuspendInterrupt(CONTEXT* Context) {
+ }
+ } // namespace Context
+ 
++void ThreadCreationLock::lock() {
++  if (Mutex.try_lock()) {
++    return;
++  }
++  const auto TLS = GetTLS();
++  if (!TLS.ThreadState() || !GetFrontendThreadData(TLS.ThreadState())->InNotification) {
++    Mutex.lock();
++    return;
++  }
++
++  for (uint32_t Tries = 0; !Mutex.try_lock(); ++Tries) {
++    // Take a due suspend while waiting, as the suspending thread may hold the lock.
++    Context::UnlockJITContext();
++    LARGE_INTEGER Delay {.QuadPart = Tries < 16 ? 0 : -1000};
++    NtDelayExecution(FALSE, &Delay);
++    Context::LockJITContext(Context::NeedStateSave::False);
++  }
++}
++
+ namespace Exception {
+ static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const PEXCEPTION_RECORD Rec, WOW64_CONTEXT* GuestContext,
+                            FEXCore::Core::CpuStateFrame::SynchronousFaultDataStruct& Fault) {
+-- 
+2.56.0
+

@@ -1,0 +1,25 @@
+From 9077e5212d65277910ba06e810e46ee902fb5064 Mon Sep 17 00:00:00 2001
+From: Billy Laws <blaws05@gmail.com>
+Date: Fri, 6 Sep 2024 16:08:57 +0000
+Subject: [PATCH] [util] Use cdecl calling convention for __wine_dbg_output
+
+This matches wine's definition, fixes crashes when wine is built with clang.
+Since __cdecl isn't defined for non-windows targets ifdef this needs all
+dbg callback uses to be ifdefed out.
+---
+ src/util/log/log.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/util/log/log.h b/src/util/log/log.h
+index 6d7604de..e5ae7cce 100644
+--- a/src/util/log/log.h
++++ b/src/util/log/log.h
+@@ -18,7 +18,7 @@ namespace dxvk {
+     None  = 5,
+   };
+ 
+-  using PFN_wineLogOutput = int (STDMETHODCALLTYPE *)(const char *);
++  using PFN_wineLogOutput = int (__cdecl *)(const char *);
+ 
+   /**
+    * \brief Logger

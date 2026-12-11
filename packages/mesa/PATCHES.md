@@ -9,7 +9,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   notes: temporary diagnostic workaround for A740 GPU translation-fault storms;
   disables the graphics/sparse-queue cross-sync introduced by Mesa commit
   `0cc0e786e096dca8cfd88d7088ab7e1a0147d045`; context trimmed to apply to both
-  stable and devel
+  stable and Mesa main
 - `patches/0005-freedreno-a722-blob-regs.patch`
   source: https://github.com/Vauzi-17/710/blob/5db89bde562d/add_710_720_722.py
   affects: A722
@@ -18,9 +18,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
   affects: A722
 - `patches/0007-freedreno-a722-no-lpac.patch`
-  source: armada
-  affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
   source: armada
   affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
@@ -40,7 +37,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: A740
 - `patches/0013-freedreno-a7xx-gen1-no-early-preamble.patch`
   source: armada
-  affects: A710, A720, A722, A725, A730 (A710 and A720 only on devel)
+  affects: A722, A725, A730
 - `patches/0015-ir3-array-to-ssa-resolve-trivial-phi-chains.patch`
   source: https://github.com/armada-os/armada/issues/748#issuecomment-6373073950
   affects: all GPUs
@@ -62,35 +59,31 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   affects: all GPUs (Turnip only)
   notes: undoes the performance cost of https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/42159
   without reverting it; `TU_DEBUG=strictspec` restores upstream behavior
-
-## Variants
-
-Each `variants/<id>/` is an extra Turnip-only build. `VARIANT.env` sets its Mesa
-source (`SOURCE_URL` + `SOURCE_SHA256`, default BASE.env's) and which patches above
-apply (`BASE_PATCHES`, default all), or takes both from another variant
-(`BASED_ON`). Its own `patches/` go on top.
-
-### devel
-
-Mesa main with 0001, 0005-0013, 0015 and 0019.
-
-### winnative
-
-Based on devel, plus:
-
-- `variants/winnative/patches/0001-tu-emulate-mesh-shaders.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch
-  affects: A7xx and A8xx
-  notes: rebased onto the devel pin.
-- `variants/winnative/patches/0002-ir3-support-half-wave-subgroups.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0002-tu-ir3-Support-a-required-subgroup-size-of-half-a-wa.patch
-  affects: A722, A740, A750, A830 (not A650)
-  notes: offsets updated for the devel pin.
-- `variants/winnative/patches/0003-ir3-sanitize-a8xx-cube-map-directions.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0003-ir3-Sanitize-cube-map-directions-on-A8XX.patch
+- `patches/0020-tu-a8xx-reset-lrz-cntl-after-lrz-flush.patch`
+  source: https://github.com/Droid-Deck/Drivers/blob/b3b8cd7880b7bfa7ac79b8e2a92bca6999088491/patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch
   affects: A8xx
-  notes: offsets updated for the devel pin.
-- `variants/winnative/patches/0004-tu-invalidate-a8xx-bindless-descriptors.patch`
-  source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0004-tu-Invalidate-bindless-descriptors-through-the-A8XX-.patch
-  affects: A8xx
-  notes: flush hunk dropped (upstream c88b6ebd3 covers it); offsets updated.
+  notes: header and description added
+- `patches/0021-tu-enable-ssbo-emulation-for-memories-in-orbit-and-uncharted-4.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/a58e5881f5c5320da2f6efe32f2e139c1fa41e88.patch
+  affects: A7xx (Turnip, MIO: Memories in Orbit and Uncharted 4 only)
+- `patches/0022-driconf-allow-ranges-to-match-a-single-value.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/9bcbe5975033a663e05a019f4b827e683b884b42.patch
+  affects: all GPUs (driconf version ranges)
+- `patches/0023-driconf-support-application-versions-attribute-on-engine.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/d964945505d692d98b9508590cc2c04c6066829a.patch
+  affects: all GPUs (driconf engine rules); 0024 needs it
+- `patches/0024-tu-apply-tu-enable-ssbo-emulation-workaround-to-all-ue5-games.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/a799b0baca93870e722b12391a0c273d77023bf3.patch
+  affects: A7xx (Turnip, D3D12 games vkd3d-proton reports as Unreal Engine 5 or Unreal Engine of unknown version)
+- `patches/0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/39ab13b6159fea9831c1b7521f3ac72c3ce4e5e0.patch
+  affects: all GPUs (Turnip, D3D12 games through vkd3d-proton)
+- `patches/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
+  source: armada
+  affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0027-ir3-dp4acc-const-src.patch`
+  source: armada
+  affects: A740 (a7xx gen2; tested on A740 only)
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)

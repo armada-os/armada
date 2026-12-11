@@ -1,0 +1,28 @@
+From 6944c854f02b76a4ea01d7d71e3cb6154dd299bd Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 11:29:14 -0500
+Subject: [PATCH] audio-group: give the group loopback a stereo channel layout
+
+The loopback that audio-group.lua puts in front of the target device has two channels but no audio.position on either side. A 5.1 stream from a client in the group is then not downmixed: on a stereo sink its centre channel came out about 17 dB too quiet or not at all and its LFE was dropped, so game voices sounded muffled. A mono source captured through an input group reached the client on the left channel only. Set FL,FR on both sides so the streams are mixed by position.
+---
+ src/scripts/node/audio-group.lua | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/scripts/node/audio-group.lua b/src/scripts/node/audio-group.lua
+index 93083b4..21355f8 100644
+--- a/src/scripts/node/audio-group.lua
++++ b/src/scripts/node/audio-group.lua
+@@ -88,6 +88,10 @@ function CreateStreamLoopback (props, group, target_object, direction)
+   device_props["media.class"] = is_input and "Audio/Source" or "Audio/Sink"
+   device_props["session.audio-group"] = group
+ 
++  -- A stereo layout on both sides, so streams are mixed by channel position.
++  stream_props["audio.position"] = Json.Array { "FL", "FR" }
++  device_props["audio.position"] = Json.Array { "FL", "FR" }
++
+   -- Set loopback module args
+   local args = Json.Object {
+     ["capture.props"] = Json.Object (is_input and stream_props or device_props),
+-- 
+2.56.0
+

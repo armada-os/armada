@@ -5,8 +5,11 @@ import subprocess
 import os
 import sys
 import argparse
+import re
 
 CONTAINER_HOST="ghcr.io/"
+DEFAULT_REPO="ghcr.io/armada-os/armada"
+PR_REPO="ghcr.io/armada-os/armada-pr"
 
 raw_args = sys.argv
 
@@ -19,7 +22,8 @@ if os.getuid() != 0:
 parser = argparse.ArgumentParser(
     prog="armada-rebase",
     description="Helper for switching branches in Armada",
-    epilog="Example usage: armada-rebase armada-os:beta",
+    formatter_class=argparse.RawDescriptionHelpFormatter,
+    epilog="examples:\n  armada-rebase testing\n  armada-rebase pr-955\n  armada-rebase <github-user>:<tag>",
 )
 
 parser.add_argument('target', nargs='?', default=None, help="Image to rebase Armada onto")
@@ -49,8 +53,13 @@ if args.target is None:
 
 cmd = ["/usr/bin/bootc", "switch"]
 
-if ":" not in args.target:
-    (image, _) = booted_image.split(':')
+if re.fullmatch(r"pr-[1-9][0-9]*", args.target):
+    cmd.append(f"{PR_REPO}:{args.target}")
+elif ":" not in args.target:
+    image = booted_image.split('@')[0].rsplit(':', 1)[0]
+    # A bare tag from a PR build means a channel, not another PR tag.
+    if image == PR_REPO:
+        image = DEFAULT_REPO
     cmd.append(f"{image}:{args.target}")
 else:
     (username, branch) = args.target.split(':')

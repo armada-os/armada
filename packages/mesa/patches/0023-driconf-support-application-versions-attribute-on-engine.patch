@@ -1,0 +1,167 @@
+From d964945505d692d98b9508590cc2c04c6066829a Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 22 Sep 2026 11:46:16 +0200
+Subject: [PATCH] driconf: Support "application_versions" attribute on <engine>
+
+vkd3d-proton communicates detected game's engine via
+`VkApplicationInfo::applicationVersion`.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44325>
+---
+ src/util/driconf.dtd                        |  3 ++-
+ src/util/driconf_static.py                  |  5 +++++
+ src/util/tests/drirc_configdir/00-test.conf |  6 +++++-
+ src/util/tests/xmlconfig.cpp                | 17 +++++++++++++++++
+ src/util/xmlconfig.c                        | 17 ++++++++++++++++-
+ 5 files changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/src/util/driconf.dtd b/src/util/driconf.dtd
+index b9cc0d7b1501..64ab2522588a 100644
+--- a/src/util/driconf.dtd
++++ b/src/util/driconf.dtd
+@@ -17,7 +17,8 @@
+           (version 1 to 4 : "1:4") -->
+ 
+ <!ATTLIST engine       engine_name_match CDATA #REQUIRED
+-                       engine_versions CDATA #IMPLIED>
++                       engine_versions CDATA #IMPLIED
++                       application_versions CDATA #IMPLIED>
+ 
+ <!ELEMENT shader       (option+)>
+ <!ATTLIST shader       type CDATA #REQUIRED
+diff --git a/src/util/driconf_static.py b/src/util/driconf_static.py
+index 33dd2635ea85..a44db5cccce0 100644
+--- a/src/util/driconf_static.py
++++ b/src/util/driconf_static.py
+@@ -60,6 +60,7 @@ class Engine(object):
+         self.cname = cname('engine')
+         self.engine_name_match = xml.attrib['engine_name_match']
+         self.engine_versions = xml.attrib.get('engine_versions', None)
++        self.application_versions = xml.attrib.get('application_versions', None)
+         self.options = []
+ 
+         for option in xml.findall('option'):
+@@ -131,6 +132,7 @@ struct driconf_application {
+ struct driconf_engine {
+     const char *engine_name_match;
+     const char *engine_versions;
++    const char *application_versions;
+     unsigned num_options;
+     const struct driconf_option *options;
+ };
+@@ -163,6 +165,9 @@ static const struct driconf_engine ${device.cname}_engines[] = {
+     { .engine_name_match = "${engine.engine_name_match}",
+ %        if engine.engine_versions:
+       .engine_versions = "${engine.engine_versions}",
++%        endif
++%        if engine.application_versions:
++      .application_versions = "${engine.application_versions}",
+ %        endif
+       .num_options = ${len(engine.options)},
+       .options = ${engine.cname + '_options'},
+diff --git a/src/util/tests/drirc_configdir/00-test.conf b/src/util/tests/drirc_configdir/00-test.conf
+index 8dfc7e215dec..4d98316c708d 100644
+--- a/src/util/tests/drirc_configdir/00-test.conf
++++ b/src/util/tests/drirc_configdir/00-test.conf
+@@ -17,7 +17,8 @@
+              (version 1 to 4 : "1:4") -->
+ 
+    <!ATTLIST engine       engine_name_match CDATA #REQUIRED
+-                          engine_versions CDATA #REQUIRED>
++                          engine_versions CDATA #IMPLIED
++                          application_versions CDATA #IMPLIED>
+ 
+    <!ELEMENT option       EMPTY>
+    <!ATTLIST option       name CDATA #REQUIRED
+@@ -54,6 +55,9 @@
+         <application name="Application 4" application_name_match="Versioned App Range.*" application_versions="6:7">
+             <option name="mesa_drirc_option" value="10" />
+         </application>
++        <engine engine_name_match="Application Versioned Engine.*" application_versions="6:7">
++            <option name="mesa_drirc_option" value="9" />
++        </engine>
+ 
+         <application name="Application 2" executable_regexp="app2v[0-4]">
+             <option name="mesa_drirc_option" value="7" />
+diff --git a/src/util/tests/xmlconfig.cpp b/src/util/tests/xmlconfig.cpp
+index a12e9252f8e3..945c233fbce4 100644
+--- a/src/util/tests/xmlconfig.cpp
++++ b/src/util/tests/xmlconfig.cpp
+@@ -320,6 +320,23 @@ TEST_F(xmlconfig_test, drirc_app_version_range)
+    driDestroyOptionCache(&cache);
+ }
+ 
++TEST_F(xmlconfig_test, drirc_engine_application_versioned)
++{
++   driOptionCache cache = drirc_init("driver", "drm",
++                                     NULL,
++                                     "unknownapp", 6,
++                                     "Application Versioned Engine Name", 4);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 9);
++   driDestroyOptionCache(&cache);
++
++   cache = drirc_init("driver", "drm",
++                      NULL,
++                      "unknownapp", 5,
++                      "Application Versioned Engine Name", 4);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 0);
++   driDestroyOptionCache(&cache);
++}
++
+ TEST_F(xmlconfig_test, drirc_exec_regexp)
+ {
+    driOptionCache cache = drirc_init("driver", "drm",
+diff --git a/src/util/xmlconfig.c b/src/util/xmlconfig.c
+index cd7ae73fb8d1..17d4148df2ab 100644
+--- a/src/util/xmlconfig.c
++++ b/src/util/xmlconfig.c
+@@ -944,7 +944,9 @@ static void
+ parseEngineAttr(struct OptConfData *data, const char **attr)
+ {
+    uint32_t i;
+-   const char *engine_name_match = NULL, *engine_versions = NULL;
++   const char *engine_name_match = NULL;
++   const char *engine_versions = NULL;
++   const char *application_versions = NULL;
+    driOptionInfo version_range = {
+       .type = DRI_INT,
+    };
+@@ -952,6 +954,8 @@ parseEngineAttr(struct OptConfData *data, const char **attr)
+       if (!strcmp(attr[i], "name")) /* not needed here */;
+       else if (!strcmp(attr[i], "engine_name_match")) engine_name_match = attr[i+1];
+       else if (!strcmp(attr[i], "engine_versions")) engine_versions = attr[i+1];
++      else if (!strcmp(attr[i], "application_versions"))
++         application_versions = attr[i+1];
+       else XML_WARNING("unknown application attribute: %s.", attr[i]);
+    }
+    if (engine_name_match) {
+@@ -974,6 +978,16 @@ parseEngineAttr(struct OptConfData *data, const char **attr)
+                      engine_versions);
+       }
+    }
++   if (application_versions) {
++      driOptionValue v = { ._int = data->applicationVersion };
++      if (parseRange(&version_range, application_versions)) {
++         if (!checkValue(&v, &version_range))
++            data->ignoringApp = data->inApp;
++      } else {
++         XML_WARNING("Failed to parse application_versions range=\"%s\".",
++                     application_versions);
++      }
++   }
+ }
+ 
+ /** \brief Parse attributes of a shader element. */
+@@ -1386,6 +1400,7 @@ parseStaticConfig(struct OptConfData *data)
+          const char *engattr[] = {
+             "engine_name_match", e->engine_name_match,
+             "engine_versions", e->engine_versions,
++            "application_versions", e->application_versions,
+             NULL
+          };
+ 
+-- 
+GitLab
+

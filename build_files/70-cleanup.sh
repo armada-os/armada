@@ -47,6 +47,14 @@ if rpm -q plymouth >/dev/null 2>&1; then
     exit 1
 fi
 
+# armada-powerd owns CPU governors and clocks; tuned resets the governor on every profile apply.
+for package in power-profiles-daemon tuned tuned-ppd; do
+    if rpm -q "$package" >/dev/null 2>&1; then
+        echo "ERROR: $package got installed; it overrides armada-powerd"
+        exit 1
+    fi
+done
+
 for package in \
     armada-jupiter-hw-support \
     armada-splash \
@@ -58,6 +66,7 @@ for package in \
     terra-gamescope-libs \
     gamescope-session \
     gamescope-session-steam \
+    fastrpc \
     hexagonrpc \
     inputplumber \
     libssc \
