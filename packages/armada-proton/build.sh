@@ -84,6 +84,11 @@ while read -r patch; do
     echo "- \`${patch}\`" >>"${notes}"
 done <<<"${patches}"
 
+# FEX keys its code caches on its commit, so a change to its patches must change the commit.
+git -C "${src}/FEX" add -A
+GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "${src}/FEX" -c user.name=Armada -c user.email=noreply@armada \
+    commit -q -m "Armada patches"
+
 # Game fixes: fail before the long build if one is wrong.
 python3 -B game-fixes/compile.py game-fixes/fixes /tmp/game_fixes.json
 echo -e "\nGame fixes: $(ls game-fixes/fixes/*.json | wc -l) in \`game-fixes/fixes/\`." >>"${notes}"
@@ -100,6 +105,9 @@ EOF
 export CARGO_HOME=/tmp/cargo
 # Build time, not the tag's: a rebuild must not reuse a release's PE timestamps.
 make -C "${obj}" CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$(date +%s)" -j"$(nproc)" all
+
+# A base bump that stops Proton passing FEX the patched commit fails here, before caches go stale.
+[[ "$(<"${obj}/src-fex/.git_rev")" == "$(git -C "${src}/FEX" rev-parse --short=7 HEAD)" ]]
 
 mv "${obj}/dist" "${dist}"
 install -m 0644 game-fixes/game_fixes.py game-fixes/eac.py game-fixes/launcher2k.py game-fixes/prereqs.py /tmp/game_fixes.json "${dist}/"

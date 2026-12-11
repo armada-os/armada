@@ -54,6 +54,7 @@ FEX = frozenset((
     "Multiblock",
     "MaxInst",
     "JITFeatures",
+    "StrictInProcessSplitLocks",
 ))
 DLL_MODES = frozenset(("n", "b", "n,b", "b,n", "d", ""))
 LAUNCHERS = {"eac": eac.game, "2k": launcher2k.game}

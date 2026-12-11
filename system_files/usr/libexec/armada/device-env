@@ -84,6 +84,7 @@ case "${ARMADA_SOC_CLASS:-}" in
         : "${ARMADA_LITTLE_CORES=0-2}"
         : "${ARMADA_BIG_CORES=3-7}"
         : "${ARMADA_PRIME_CORES=7}"
+        : "${ARMADA_IRQ_CORES=0-2}"
         ;;
     SM8250)
         : "${ARMADA_LITTLE_CORES=0-3}"
