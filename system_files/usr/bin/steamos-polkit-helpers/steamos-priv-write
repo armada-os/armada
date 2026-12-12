@@ -4,6 +4,19 @@ set -euo pipefail
 WRITE_PATH="${1:-}"
 WRITE_VALUE="${2:-}"
 
+# Check if gamescope is running (for gaming mode detection).
+# Override with environment variable for testing.
+if [[ -n "${ARMADA_FORCE_GAMESCOPE:-}" ]]; then
+  IS_GAMESCOPE=1
+else
+  IS_GAMESCOPE=0
+  if pidof gamescope >/dev/null 2>&1; then
+    IS_GAMESCOPE=1
+  elif pidof gamescope-wl >/dev/null 2>&1; then
+    IS_GAMESCOPE=1
+  fi
+fi
+
 if [[ -z "$WRITE_PATH" ]]; then
   echo "Usage: $0 <path> [value]" >&2
   exit 2
@@ -14,7 +27,7 @@ apply_backlight() {
   eval "$(/usr/libexec/armada/device-env)"
   src_dir="/sys/class/backlight/${src_name}"
   tgt_dir="$src_dir"
-  if [[ -n "${ARMADA_PRIMARY_BACKLIGHT:-}" ]]; then
+  if [[ -n "${ARMADA_PRIMARY_BACKLIGHT:-}" ]] && [[ "$IS_GAMESCOPE" == "1" ]]; then
     tgt_dir="/sys/class/backlight/${ARMADA_PRIMARY_BACKLIGHT}"
   fi
   [[ -e "$tgt_dir/brightness" ]] || return 1

@@ -332,7 +332,29 @@ def apply_bottom_screen_brightness(brightness, path=None):
     return applied
 
 
+def is_gamescope_running() -> bool:
+    """Check if gamescope is running (for gaming mode detection)."""
+    try:
+        result = subprocess.run(
+            ["pidof", "gamescope"],
+            capture_output=True, timeout=1,
+        )
+        if result.returncode == 0:
+            return True
+        result = subprocess.run(
+            ["pidof", "gamescope-wl"],
+            capture_output=True, timeout=1,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return False
+
+
 def restore_bottom_screen_brightness(path=None):
+    # Only restore brightness in gaming mode (when gamescope is running).
+    # In desktop mode, the user's brightness changes should not be overridden.
+    if not is_gamescope_running():
+        return
     brightness = saved_bottom_screen_brightness()
     if brightness is None:
         return
