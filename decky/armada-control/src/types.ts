@@ -72,6 +72,13 @@ export interface CompatAppliedState {
   protonDefault: string;
 }
 
+export interface GameMaintenanceState {
+  shaderCache: number;
+  fexCache: number;
+  prefix: number;
+  busy: boolean;
+}
+
 export interface InstalledGame {
   appid: string;
   name: string;

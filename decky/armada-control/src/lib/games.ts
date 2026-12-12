@@ -66,23 +66,34 @@ export function runningGame(): GameRef | null {
   }
 }
 
+function libraryWindow() {
+  return (Router?.WindowStore ?? window.Router?.WindowStore)?.GamepadUIMainWindowInstance as LibraryWindow | undefined;
+}
+
+export function libraryPath(): string | undefined {
+  // The browser URL points to Steam's shell. The library route lives in its history.
+  return libraryWindow()?.m_history?.location?.pathname;
+}
+
 export function viewedGame(): NonNullable<Config["viewedGame"]> | null {
   try {
-    const main = (Router?.WindowStore ?? window.Router?.WindowStore)?.GamepadUIMainWindowInstance as LibraryWindow | undefined;
+    const main = libraryWindow();
     const focused = window.SteamUIStore?.GetFocusedWindowInstance?.();
     if (!main || (focused && focused !== main)) return null;
-    // The browser URL points to Steam's shell. The library route lives in its history.
-    const path = main.m_history?.location?.pathname;
+    const path = libraryPath();
     const id = /^\/library\/app\/([1-9]\d*)(?:\/|$)/.exec(path ?? "")?.[1];
-    if (!id) return null;
-    const overview = gameOverview(id);
-    const type = overview?.app_type ?? null;
-    const nonSteam = isShortcutType(type);
-    if (!nonSteam && !isManagedType(type)) return null;
-    return { appid: id, name: overview?.display_name || t("games.appFallback", { id }), nonSteam, installed: localInstallation(overview) };
+    return id ? libraryGame(id) : null;
   } catch {
     return null;
   }
+}
+
+export function libraryGame(id: string): NonNullable<Config["viewedGame"]> | null {
+  const overview = gameOverview(id);
+  const type = overview?.app_type ?? null;
+  const nonSteam = isShortcutType(type);
+  if (!nonSteam && !isManagedType(type)) return null;
+  return { appid: id, name: overview?.display_name || t("games.appFallback", { id }), nonSteam, installed: localInstallation(overview) };
 }
 
 export function sameGame(first: GameRef | null | undefined, second: GameRef | null): boolean {

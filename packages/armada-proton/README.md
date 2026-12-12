@@ -18,7 +18,15 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Ratchet & Clank: Rift Apart**: graphics corruption, then a crash.
 - **Slay the Spire 2**: black screen.
 - **Diablo II: Resurrected**: hung at launch, then showed a black screen.
+- **Jusant, RoboCop: Rogue City** and other Unreal Engine 5 games with Nanite: GPU hang at the first Nanite scene on Adreno 830.
 - **Call of Duty: Black Ops III**: failed to start.
 - **Crash Bandicoot N. Sane Trilogy**: crashed.
 - **Monster Hunter Rise, Resident Evil 2** and other RE Engine games with REFramework: crashed.
 - **Armored Core VI** and other games behind Easy Anti-Cheat that allow offline play: stopped at "Failed to load the anti-cheat module", as EAC has no ARM64 runtime. They now start offline without it.
+- **Flexible Frosty** and other Construct 3 games exported for WebView2: asked for the WebView2 runtime and closed, and the controller didn't work.
+- **Borderlands 2, Borderlands: The Pre-Sequel**: 2K's launcher never started the game.
+- **Slay the Spire** and other Java games: hung on Steam's launch screen or crashed at start.
+- **World of Warcraft: Forever** (Battle.net, as a non-Steam shortcut): the native ARM64 client closed at start, right after creating its graphics device.
+- **Mafia: Definitive Edition**: froze on a black screen at start.
+- **Beyond Good & Evil 20th Anniversary Edition**: crashed about 10 seconds after start.
+- **Gunfire Reborn**: closed at start after a black screen.

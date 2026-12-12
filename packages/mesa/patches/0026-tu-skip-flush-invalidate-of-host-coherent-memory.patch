@@ -1,0 +1,35 @@
+From: Dmitry Fuks <12777199+DiFuks@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 01:02:31 +0300
+Subject: [PATCH] tu: skip flush/invalidate of host-coherent memory
+
+vkFlushMappedMemoryRanges and vkInvalidateMappedMemoryRanges walk every
+cache line of the range with dc cvac/civac even when the memory is
+HOST_COHERENT, where no maintenance is needed. DOOM (2016) flushes
+about 384 MiB of HOST_COHERENT memory every frame, whole 64 and 80 MiB
+allocations; on Adreno 830 that walk costs ~5 ms per 64 MiB on one CPU
+core, on the critical path, which held the game below 20 fps.
+
+cached_non_coherent is already set for every BO that may need
+maintenance: HOST_CACHED without HOST_COHERENT, and imported dma-bufs.
+
+Generated-by: LLM
+---
+ src/freedreno/vulkan/tu_device.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 0c1b891..e419b4d 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3999,6 +3999,11 @@ sync_cache(VkDevice _device,
+ 
+    for (uint32_t i = 0; i < count; i++) {
+       VK_FROM_HANDLE(tu_device_memory, mem, ranges[i].memory);
++      /* Coherent memory needs no maintenance, and walking it line by line
++       * costs ~5 ms per 64 MiB.
++       */
++      if (!mem->bo->cached_non_coherent)
++         continue;
+       tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);
+    }
+ 

@@ -20,9 +20,6 @@ copies, so each tracks its own Mesa.
 - `patches/0007-freedreno-a722-no-lpac.patch`
   source: armada
   affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
-  source: armada
-  affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
   source: armada
   affects: A722
@@ -38,9 +35,6 @@ copies, so each tracks its own Mesa.
 - `patches/0012-tu-z-mutable-ubwc-copy-format.patch`
   source: armada
   affects: A740
-- `patches/0013-freedreno-a7xx-gen1-no-early-preamble.patch`
-  source: armada
-  affects: A710, A720, A722, A725, A730
 - `patches/0019-tu-ir3-assume-speculatable-loads.patch`
   source: armada
   affects: all GPUs (Turnip only)
@@ -63,3 +57,19 @@ copies, so each tracks its own Mesa.
   source: https://github.com/WinNative-Emu/Drivers/blob/c71f600a2977a141f21a922c9ed2e14fb09b13d3/linux/patches/0004-tu-Invalidate-bindless-descriptors-through-the-A8XX-.patch
   affects: A8xx
   notes: flush hunk dropped (upstream c88b6ebd3 covers it); rebased onto the Mesa main pin
+- `patches/0024-tu-a8xx-reset-lrz-cntl-after-lrz-flush.patch`
+  source: https://github.com/Droid-Deck/Drivers/blob/b3b8cd7880b7bfa7ac79b8e2a92bca6999088491/patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch
+  affects: A8xx
+  notes: header and description added
+- `patches/0025-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
+  source: armada
+  affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0026-freedreno-a7xx-gen1-no-scalar-predicates.patch`
+  source: armada
+  affects: A722
+- `patches/0027-ir3-dp4acc-const-src.patch`
+  source: armada
+  affects: A740 (a7xx gen2; tested on A740 only)
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)

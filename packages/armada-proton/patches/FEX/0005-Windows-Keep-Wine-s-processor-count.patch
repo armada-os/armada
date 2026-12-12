@@ -1,0 +1,33 @@
+Subject: [PATCH] Windows: Keep Wine's processor count
+
+UpdateInformation replaced SYSTEM_CPU_INFORMATION.MaximumProcessors with the
+processor count from CPUID leaf 1 plus one, though that CPUID field already
+holds the count. GetSystemInfo, which returns MaximumProcessors as
+dwNumberOfProcessors, then reported one processor more than
+SystemBasicInformation and the affinity mask. With WINE_CPU_TOPOLOGY set to 5
+processors it reported 6, and Divinity: Original Sin Enhanced Edition crashed
+at start on a corrupt critical section.
+
+Leave the field as Wine set it. Wine's own test of this hook expects that.
+---
+diff --git a/Source/Windows/Common/CPUFeatures.cpp b/Source/Windows/Common/CPUFeatures.cpp
+index 75a5237e..384a9202 100644
+--- a/Source/Windows/Common/CPUFeatures.cpp
++++ b/Source/Windows/Common/CPUFeatures.cpp
+@@ -147,8 +147,6 @@ CPUFeatures::CPUFeatures(FEXCore::Context::Context& CTX) {
+   CpuInfo.ProcessorRevision = (FamilyIdentifier & 0xf0000) >> 4;                                // Extended Model
+   CpuInfo.ProcessorRevision |= (FamilyIdentifier & 0xf0) << 4;                                  // Model
+   CpuInfo.ProcessorRevision |= FamilyIdentifier & 0xf;                                          // Stepping
+-  // 8-bits in CPUID 01.ebx for up to 256 cores.
+-  CpuInfo.MaximumProcessors = ((CPUIDResult01.ebx >> 16) & 0xFF) + 1;
+ }
+ 
+ bool CPUFeatures::IsFeaturePresent(uint32_t Feature) {
+@@ -181,7 +179,6 @@ bool CPUFeatures::IsFeaturePresent(uint32_t Feature) {
+ }
+ 
+ void CPUFeatures::UpdateInformation(SYSTEM_CPU_INFORMATION* Info) {
+-  Info->MaximumProcessors = CpuInfo.MaximumProcessors;
+   Info->ProcessorArchitecture = CpuInfo.ProcessorArchitecture;
+   Info->ProcessorLevel = CpuInfo.ProcessorLevel;
+   Info->ProcessorRevision = CpuInfo.ProcessorRevision;

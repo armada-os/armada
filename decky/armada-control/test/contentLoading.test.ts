@@ -99,6 +99,18 @@ test("runtime game changes leave the editor unselected through config reload", a
   assert.equal(app.config.selectedGame, undefined);
 });
 
+test("opening a game from Steam's menu shows it at the root of the game tab", async () => {
+  const app = await setupSelection();
+  app.select(games[0]);
+  app.showTab("Profiles");
+  app.openGameSettings(games[1]);
+  assert.equal(app.activeTab, "Compatibility");
+  assert.equal(app.config.selectedGame, null);
+  assert.equal(app.config.viewedGame.appid, "2");
+  app.setRuntime(null);
+  assert.equal(app.config.viewedGame.appid, "2");
+});
+
 test("manual selection and explicit clearing survive runtime changes and config reload", async () => {
   const app = await setupSelection();
   app.setRuntime(games[0]);

@@ -38,6 +38,9 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   const modalTrees: any[] = [];
   const advancedWrites: any[] = [];
   let advancedResponse: () => Promise<void> = async () => {};
+  const reapplyCalls: number[] = [];
+  let reapplyResponse: () => Promise<void> = async () => {};
+  const toasts: any[] = [];
   const resolutionWrites: Array<[number, string]> = [];
   const resetPolicyCalls: string[] = [];
   const launchOptions = new Map<string, string>();
@@ -140,7 +143,10 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     setGameCompatProfiles: () => {},
     updateGameCompatProfile: () => {},
     migrateWindowsCompatTool: async () => {},
-    resetCompatToolToDefault: async (appid: string) => { compatStates.set(appid, { tool: "", priority: 0 }); return ""; },
+    resetCompatToolToDefault: async (appid: string) => {
+      if (!config.installedGames.some((game: any) => game.appid === appid && game.nonSteam)) compatStates.set(appid, { tool: "", priority: 0 });
+      return "";
+    },
     resetLaunchOptionsForGame: async (id: string) => { resetPolicyCalls.push(id); launchOptions.set(id, "default"); return true; },
     snapshotGameCompat: async (id: string) => {
       const before = compatStates.get(id);
@@ -176,6 +182,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   const modalView = loadModule("components/useModalView.tsx", { react });
   const exports = loadModule("tabs/Compatibility.tsx", (id: string) => {
     if (id === "react") return react;
+    if (id === "@decky/api") return { toaster: { toast: (toast: any) => { toasts.push(toast); } } };
     if (id === "@decky/ui") return { ...Object.fromEntries(componentNames.map((name) => [name, name])), DialogButtonPrimary: "DialogButton", Marquee: "Marquee" };
     if (id === "../components/modalFocusView") return { showArmadaModal: (modal: Element, _parent: unknown, options?: { fnOnClose?: () => void }) => {
       const entry = { element: modal, open: true, Close: () => {
@@ -196,6 +203,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../components/ArmadaModalRoot") return { ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaModalRoot: "ArmadaModalRoot", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
     if (id === "../components/useModalView") return modalView;
     if (id === "../components/LoadingState") return { LoadingState: "LoadingState" };
+    if (id === "../components/GameMaintenance") return { GameMaintenanceButton: "GameMaintenanceButton" };
     if (id === "../hooks/useBackendState") return { useBackendState: useInitialState };
     if (id === "../i18n") return {
       t: (key: string, values?: Record<string, string>) => values ? `${key}:${Object.values(values).join(":")}` : key,
@@ -215,7 +223,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/steamSettings") return steamSettings;
     if (id === "../backend") return {
       getCompatMappedAppids: async () => [], getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
-      reapplyPerf: async () => {}, restartGameMode: async () => {},
+      reapplyPerf: async () => { reapplyCalls.push(advancedWrites.length); await reapplyResponse(); return {}; }, restartGameMode: async () => {},
     };
   }, { window: { SteamClient: { Apps: apps }, setTimeout, clearTimeout }, setTimeout, clearTimeout });
 
@@ -305,6 +313,8 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
       modals.at(-1)!.props.onConfirm();
     },
     respondAdvanced: (response: () => Promise<void>) => { advancedResponse = response; },
+    respondReapply: (response: () => Promise<void>) => { reapplyResponse = response; },
+    reapplyCalls, toasts,
     get config() { return config; },
     setInstalled: (appid: number, installed: boolean) => { installations.set(appid, installed); render(); },
     elements: () => allElements(tree),
@@ -404,6 +414,108 @@ test("HDR modes the display or the app does not know show as set by game", () =>
   const hdr = app.control("1", "SelectEdit", "compatibility.hdr").props;
   assert.equal(hdr.value, "game");
   assert.equal(hdr.options[0].label, "gameSettings.inherit:compatibility.hdrGame");
+  app.unmount();
+});
+
+test("Advanced CPU pickers name the inherited default for games", () => {
+  const perf = { governors: [], schedulers: ["eevdf", "lavd"], cpuCount: 8, corePresets: [
+    { data: "all", label: "All Cores" }, { data: "prime", label: "Prime Cores (6-7)" }] };
+  const app = setup({ perf, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, cores: "prime", gamescopeCores: "0,1", scheduler: null },
+    games: { "1": { enabled: true } },
+  } });
+  const firstLabel = (label: string) => app.modalControl("SelectEdit", label).props.options[0].label;
+  app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(app.modalControl("SelectEdit", "compatibility.gameCpuCores").props.value, "");
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "gameSettings.inherit:Prime Cores (6-7)");
+  assert.equal(firstLabel("compatibility.gamescopeCpuCores"), "gameSettings.inherit:0,1");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "gameSettings.inherit:EEVDF");
+  app.closeModal();
+  app.setConfig((current: any) => ({ ...current, tweaks: { ...current.tweaks,
+    global: { ...current.tweaks.global, cores: null, scheduler: "lavd" } } }));
+  app.render();
+  app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "gameSettings.inherit:All Cores");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "gameSettings.inherit:LAVD");
+  app.closeModal();
+  app.openDefault();
+  app.control(null, "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  assert.equal(firstLabel("compatibility.gameCpuCores"), "common.default");
+  assert.equal(firstLabel("compatibility.cpuScheduler"), "common.default");
+  app.unmount();
+});
+
+test("Advanced Save applies CPU cores, priority and scheduler to the running game it affects", async () => {
+  const running = { appid: "1", name: "Game 1" };
+  const app = setup({ game: running, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT },
+    games: { "1": { enabled: true }, "2": { enabled: true } },
+  } });
+  const open = (appid: string | null) => {
+    if (appid === null) app.openDefault();
+    else app.select(appid);
+    app.control(appid, "ButtonRow", "compatibility.advancedSettings").props.onClick();
+    app.render();
+  };
+  const save = async () => {
+    app.modalControl("DialogButton", "common.saveChanges").props.onClick();
+    await app.settle();
+  };
+  open("1");
+  assert.deepEqual(app.modalElements().filter((node) => node.type === "DialogButton").map((node) => node.props.children),
+    ["common.saveChanges", "common.cancel", "common.resetToDefault"]);
+  app.modalControl("SelectEdit", "compatibility.gameCpuCores").props.onChange("all");
+  app.render();
+  await save();
+  assert.equal(app.config.tweaks.games["1"].cores, "all");
+  assert.deepEqual(app.reapplyCalls, [1], "applied once, after the save");
+  assert.equal(app.modalOpen(), false);
+
+  open("1");
+  app.modalControl("ToggleRow", "Host Vulkan").props.onChange(false);
+  app.render();
+  await save();
+  assert.equal(app.reapplyCalls.length, 1, "thunks only take effect at launch");
+
+  open("1");
+  app.modalControl("SelectEdit", "compatibility.cpuScheduler").props.onChange("cosmos");
+  app.render();
+  await save();
+  assert.equal(app.config.tweaks.games["1"].scheduler, "cosmos");
+  assert.equal(app.reapplyCalls.length, 2, "cosmos drops the hard CPU mask");
+
+  open("2");
+  app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-5);
+  app.render();
+  await save();
+  assert.equal(app.config.tweaks.games["2"].nice, -5);
+  assert.equal(app.reapplyCalls.length, 2, "another game is running");
+
+  open(null);
+  app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-3);
+  app.render();
+  await save();
+  assert.equal(app.reapplyCalls.length, 3, "defaults reach the running game");
+
+  app.respondReapply(async () => { throw new Error("no running game to re-apply"); });
+  open("1");
+  app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-7);
+  app.render();
+  await save();
+  assert.equal(app.config.tweaks.games["1"].nice, -7, "the save stands when applying fails");
+  assert.equal(app.modalOpen(), false);
+  assert.equal(app.toasts.at(-1).body, "compatibility.applyRunningGameError:Error: no running game to re-apply");
+
+  app.setConfig((current: any) => ({ ...current, game: null }));
+  app.respondReapply(async () => {});
+  open("1");
+  app.modalControl("SliderEdit", "compatibility.gameProcessPriority").props.onChange(-2);
+  app.render();
+  await save();
+  assert.equal(app.reapplyCalls.length, 4, "nothing to apply with no game running");
   app.unmount();
 });
 
@@ -571,9 +683,9 @@ test("Game Settings offers Create or Edit for the viewed game, with a running-ga
   const currentSection = () => app.elements().find((node) => node.type === "PanelSection" && containsText(node.props.title, "gameLibrary.current"));
   const assertNotInstalled = () => {
     const section = currentSection();
-    assert.equal(section?.props.title.type, "LabelWithBadge");
-    assert.equal(section?.props.title.props.badge, "gameLibrary.notInstalled");
-    assert.equal(section?.props.title.props.inline, true);
+    const label = section?.props.title.props.children.find((node: any) => node?.type === "LabelWithBadge");
+    assert.equal(label?.props.badge, "gameLibrary.notInstalled");
+    assert.equal(label?.props.inline, true);
     assert.ok(!allElements(section).some((node) => node.type === "ButtonRow"));
   };
   const action = (label: string, game: (typeof games)[number]) => {
@@ -730,14 +842,15 @@ test("reset all targets saved active profiles, including uninstalled games", asy
   assert.deepEqual(Object.keys(app.config.tweaks.games), []);
 });
 
-test("reset all deletes available profiles and reports unresolved ones", async () => {
+test("delete all also removes profiles for apps Steam no longer knows, without touching Steam for them", async () => {
   const app = setup({ tweaks: { global: {}, games: { "1": { enabled: true }, "3": { enabled: true } } } }, false, true);
   app.compat.resolveProfileAppids = async () => ["1"];
   app.confirmDeleteAll();
   await app.settle();
-  assert.deepEqual(Object.keys(app.config.tweaks.games), ["3"]);
+  assert.deepEqual(Object.keys(app.config.tweaks.games), []);
   assert.deepEqual(app.resolutionWrites, [[1, "Default"]]);
-  assert.ok(app.elements().some((node) => String(node.props.children).includes("gameSettings.unavailableProfiles")));
+  assert.deepEqual(app.resetPolicyCalls, ["1"]);
+  assert.equal(app.elements().some((node) => String(node.props.children).includes("gameSettings.updateError")), false);
 });
 
 test("delete all restores Steam settings for profiles that cannot be deleted", async () => {
@@ -1197,4 +1310,51 @@ test("interactive edits wait for the active write, precede queued background wor
   finish();
   await Promise.all([active, background, failure]);
   assert.deepEqual(events, ["active background", "interactive edit", "queued background"]);
+});
+
+const shortcutGames = [{ appid: "1", name: "First game", nonSteam: true }, { appid: "2", name: "Second game" }];
+
+test("turning off, resetting or deleting a shortcut's profile leaves its Steam compatibility tool alone", async () => {
+  for (const action of ["off", "gameLibrary.deleteConfig", "common.resetToDefault"]) {
+    const app = setup({
+      installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+      tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true, steamCompatTool: "preview" } } },
+    });
+    app.compatStates.set("1", { tool: "preview", priority: 250 });
+    await app.settle();
+    if (action === "off") app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
+    else {
+      app.control("1", "ButtonRow", action).props.onClick();
+      if (action === "gameLibrary.deleteConfig") app.modals.at(-1)!.props.onConfirm();
+    }
+    await app.settle();
+    assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 }, action);
+  }
+});
+
+test("a shortcut pinned to the global default Proton keeps it when its profile is turned off and on", async () => {
+  const app = setup({
+    installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+    tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true } } },
+  });
+  const pinned = { tool: "stable", priority: 250 };
+  app.compatStates.set("1", pinned);
+  await app.settle();
+  for (const enabled of [false, true]) {
+    app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(enabled);
+    await app.settle();
+    assert.deepEqual(app.compatStates.get("1"), pinned);
+  }
+  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "stable");
+});
+
+test("picking Default for a shortcut clears its tool instead of pinning the global Proton", async () => {
+  const app = setup({
+    installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+    tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true, steamCompatTool: "preview" } } },
+  });
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  await app.control("1", "SelectEdit", "compatibility.tool").props.onChange(USE_DEFAULT_COMPAT);
+  await app.settle();
+  assert.deepEqual(app.compatStates.get("1"), { tool: "", priority: 0 });
 });

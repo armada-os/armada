@@ -27,6 +27,7 @@ export function useDebouncedApply<T>(
   apply: (value: T) => Promise<T>,
   errorTitle: string,
   delay: number,
+  throttle = false,
 ) {
   const timer = useRef<number | undefined>(undefined);
   const pending = useRef<(() => void) | undefined>(undefined);
@@ -49,7 +50,6 @@ export function useDebouncedApply<T>(
 
   return (value: T) => {
     show(value);
-    window.clearTimeout(timer.current);
     const current = ++request.current;
     pending.current = () => {
       queue = queue.then(async () => {
@@ -64,6 +64,9 @@ export function useDebouncedApply<T>(
       });
     };
     pendingApplies.set(owner.current, flush);
-    timer.current = window.setTimeout(flush, delay);
+    if (!throttle || timer.current === undefined) {
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(flush, delay);
+    }
   };
 }

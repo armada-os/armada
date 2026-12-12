@@ -677,6 +677,10 @@ check("device-env non-SM8250 Proton defaults",
       "proton_11-arm64:proton-experimental-arm64:proton-cachyos-11.0-arm64")
 thor = run_device_env("AYN Thor")
 check("device-env SM8550 irq littles", thor.get("ARMADA_IRQ_CORES") == "0-2")
+duo = run_device_env("Retroid Pocket Duo")
+check("device-env SM7750 big", duo.get("ARMADA_BIG_CORES") == "3-7")
+check("device-env SM7750 prime", duo.get("ARMADA_PRIME_CORES") == "7")
+check("device-env SM7750 irq littles", duo.get("ARMADA_IRQ_CORES") == "0-2")
 thor_override = run_device_env("AYN Thor", {"ARMADA_IRQ_CORES": ""})
 check("device-env explicit-empty override honored",
       thor_override.get("ARMADA_IRQ_CORES") == "''")

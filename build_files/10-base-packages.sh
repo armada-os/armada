@@ -123,6 +123,11 @@ kde_excludes=(
     cardwire
     switcheroo-control
 
+    # Power profile daemons - armada-powerd owns CPU governors and clocks
+    power-profiles-daemon
+    tuned
+    tuned-ppd
+
     # File indexers
     localsearch
     tinysparql

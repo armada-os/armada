@@ -1,0 +1,24 @@
+Subject: [PATCH] ntdll: Leave room above the initial stack pointer of an ARM64EC thread.
+
+A new thread started with Rsp at StackBase; on x86-64 it starts 0x28
+below. Ubisoft Connect's launcher redirects the suspended first thread
+of Immortals Fenyx Rising to code that loads its overlay, and the first
+function called from there stored into its caller's home space, 0x10
+above StackBase. Whether that faulted depended on what was mapped above
+the stack. 0x30 is the smallest 16-byte-aligned size that covers it.
+
+Needs the winevulkan hotpatch change: with the overlay loaded, its
+Vulkan hooks otherwise break the game.
+---
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1627,6 +1627,9 @@
+     context.X1  = (DWORD64)arg;
+     context.X18 = (DWORD64)teb;
+     context.Sp  = (DWORD64)teb->Tib.StackBase;
++    /* x64 code that redirects a suspended new thread calls functions from this Rsp,
++     * and they store into the caller's home space above it */
++    if (is_arm64ec()) context.Sp -= 0x30;
+     context.Pc  = (DWORD64)pRtlUserThreadStart;
+ 
+     if ((i386_context = get_cpu_area( IMAGE_FILE_MACHINE_I386 )))

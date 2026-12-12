@@ -1,0 +1,15 @@
+{
+  "id": "construct-webview2",
+  "title": "Install the WebView2 runtime",
+  "why": "Construct 3 games exported for WebView2 refuse to start without Microsoft's runtime, which Wine does not have",
+  "when": {
+    "game.files": [
+      "WV2ExtManager.dll"
+    ]
+  },
+  "change": {
+    "install": [
+      "webview2"
+    ]
+  }
+}

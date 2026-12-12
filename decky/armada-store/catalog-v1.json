@@ -226,8 +226,7 @@
       "summary": "Two-screen launcher and companion for World of Warcraft: Forever",
       "category": "applications",
       "icon": "https://raw.githubusercontent.com/JPyke3/DS-Forever-armada/3a93b7b4c94644981aa28cdd40b2f258f3d4c345/armada/io.github.JPyke3.DSForeverArmada.png",
-      "note": "Preview. Run in Desktop Mode with Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
-      "desktopOnly": true,
+      "note": "Preview. Set up and play WoW from Steam Gaming Mode. Requires Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/JPyke3/DS-Forever-armada/releases?per_page=15",

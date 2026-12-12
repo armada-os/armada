@@ -24,10 +24,10 @@ fault is taken, as with other faults in the middle of a block.
 See https://github.com/FEX-Emu/FEX/issues/6097.
 ---
 diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
-index 602b2a5..eb5ba04 100644
+index 6bd89a1e..61c38494 100644
 --- a/FEXCore/Source/Interface/Config/Config.json.in
 +++ b/FEXCore/Source/Interface/Config/Config.json.in
-@@ -671,6 +671,15 @@
+@@ -673,6 +673,15 @@
            "Emulates X87 floating point using 64-bit precision. This reduces emulation accuracy and may result in rendering bugs."
          ]
        },
@@ -44,10 +44,10 @@ index 602b2a5..eb5ba04 100644
          "Type": "bool",
          "Default": "false",
 diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
-index 980a832..ea3d070 100644
+index 55286855..07af251b 100644
 --- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
 +++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
-@@ -535,6 +535,7 @@ private:
+@@ -551,6 +551,7 @@ private:
    FEXCore::Core::DebugData* DebugData {};
  
    void ResetStack();
@@ -56,7 +56,7 @@ index 980a832..ea3d070 100644
     * @name Relocations
     * @{ */
 diff --git a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
-index 137c99c..5f489ff 100644
+index c68e0166..304b7307 100644
 --- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
 +++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
 @@ -58,16 +58,34 @@ DEF_OP(Fence) {
@@ -98,7 +98,7 @@ index 137c99c..5f489ff 100644
      .FaultAddress = 0, // Comes from SSA argument.
    };
  
-@@ -76,17 +94,15 @@ DEF_OP(Break) {
+@@ -76,11 +94,9 @@ DEF_OP(Break) {
  
    LoadConstant(ARMEmitter::Size::i64Bit, TMP1, static_cast<uint64_t>(Constant));
  
@@ -109,20 +109,13 @@ index 137c99c..5f489ff 100644
 -  str(FaultGPR.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
 +  str(FaultAddress.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
  
-   if (CTX->HostFeatures.ProcessFeatures.SupportsFaultFreeSynchronousFaults) {
-     ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestSignal_SynchronousFault));
-     br(TMP1);
-   } else {
--    switch (Op->Reason.Signal) {
-+    switch (Reason.Signal) {
-     case Core::FAULT_SIGILL:
-       ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestSignal_SIGILL));
-       br(TMP1);
+   ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestSignal_SynchronousFault));
+   br(TMP1);
 diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
-index 901a922..94747fa 100644
+index 356fc3bb..06fde8ce 100644
 --- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
 +++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
-@@ -3799,6 +3799,26 @@ void OpDispatchBuilder::NEGOp(OpcodeArgs) {
+@@ -3801,6 +3801,26 @@ void OpDispatchBuilder::NEGOp(OpcodeArgs) {
    }
  }
  
@@ -149,7 +142,7 @@ index 901a922..94747fa 100644
  void OpDispatchBuilder::DIVOp(OpcodeArgs) {
    const auto GPRSize = GetGPROpSize();
    auto Size = OpSizeFromSrc(Op);
-@@ -3812,6 +3832,8 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+@@ -3814,6 +3834,8 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
      return;
    }
  
@@ -158,7 +151,7 @@ index 901a922..94747fa 100644
    Ref Quotient = _AllocateGPR(true);
    Ref Remainder = _AllocateGPR(true);
  
-@@ -3857,6 +3879,8 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
+@@ -3859,6 +3881,8 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
      return;
    }
  
@@ -168,7 +161,7 @@ index 901a922..94747fa 100644
    Ref Remainder = _AllocateGPR(true);
  
 diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
-index 91fbb16..acaa42a 100644
+index d3e523d9..a8adc3e8 100644
 --- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
 +++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
 @@ -465,6 +465,7 @@ public:
@@ -179,7 +172,7 @@ index 91fbb16..acaa42a 100644
    void DIVOp(OpcodeArgs);
    void IDIVOp(OpcodeArgs);
    void BSFOp(OpcodeArgs);
-@@ -1413,6 +1414,7 @@ protected:
+@@ -1417,6 +1418,7 @@ protected:
  
  private:
    FEX_CONFIG_OPT(ReducedPrecisionMode, X87REDUCEDPRECISION);
@@ -188,7 +181,7 @@ index 91fbb16..acaa42a 100644
  
    struct JumpTargetInfo {
 diff --git a/FEXCore/Source/Interface/IR/IR.json b/FEXCore/Source/Interface/IR/IR.json
-index 6c1a345..6831054 100644
+index 4b79cf35..1dc3e94f 100644
 --- a/FEXCore/Source/Interface/IR/IR.json
 +++ b/FEXCore/Source/Interface/IR/IR.json
 @@ -324,6 +324,12 @@
@@ -205,7 +198,7 @@ index 6c1a345..6831054 100644
          "HasSideEffects": true
        },
 diff --git a/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp b/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
-index dc44f16..ea9d500 100644
+index dc44f160..ea9d5002 100644
 --- a/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
 +++ b/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
 @@ -303,6 +303,9 @@ static constexpr FlagInfo ClassifyConst(IROps Op) {
@@ -219,7 +212,7 @@ index dc44f16..ea9d500 100644
    case OP_ADCZERO:
    case OP_SBB: return FlagInfo::Pack({.Read = FLAG_C});
 diff --git a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
-index 0f0a9c8..128e2ce 100644
+index 0f0a9c8e..128e2ce3 100644
 --- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
 +++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
 @@ -64,6 +64,7 @@ public:
@@ -319,7 +312,7 @@ index 0f0a9c8..128e2ce 100644
          // Merge adjacent instructions
          IREmit->RemovePostRA(LastNode);
 diff --git a/FEXCore/include/FEXCore/Core/SignalDelegator.h b/FEXCore/include/FEXCore/Core/SignalDelegator.h
-index 4386f0c..f6414e1 100644
+index 4386f0c9..f6414e1b 100644
 --- a/FEXCore/include/FEXCore/Core/SignalDelegator.h
 +++ b/FEXCore/include/FEXCore/Core/SignalDelegator.h
 @@ -11,10 +11,12 @@ namespace Core {
@@ -336,7 +329,7 @@ index 4386f0c..f6414e1 100644
      FAULT_SIGTRAP = 5,
      FAULT_SIGILL = 4,
 diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
-index c67fe9e..f5ae497 100644
+index c67fe9eb..f5ae4979 100644
 --- a/Source/Windows/Common/Exception.h
 +++ b/Source/Windows/Common/Exception.h
 @@ -27,6 +27,7 @@ static inline EXCEPTION_RECORD ReconstructExceptionRecordFromSynchronousFault(FE

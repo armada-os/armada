@@ -18,6 +18,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
   const gameOverlay = {};
   let focusedWindow = mainWindow as object;
   let localInstallation = false;
+  let requestGameSettings: ((game: Game) => void) | null = null;
   const steamGames = loadModule("lib/games.ts", {
     "@decky/ui": { Router: {
       get MainRunningApp() { return runtimeGame && { appid: runtimeGame.appid, display_name: runtimeGame.name }; },
@@ -95,6 +96,10 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
     "./hooks/useLocale": { useLocale: () => {} },
     "./lib/games": steamGames,
+    "./lib/gameSettingsShortcut": { onGameSettingsRequest: (handler: (game: Game) => void) => {
+      requestGameSettings = handler;
+      return () => { if (requestGameSettings === handler) requestGameSettings = null; };
+    } },
     "./i18n": { t: (key: string) => key },
     "./icons": { tabIcons: {} },
     ...Object.fromEntries(components.map((path) => { const name = path.split("/").at(-1)!; return [`./${path}`, { [name]: name }]; })),
@@ -143,6 +148,16 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
       for (const callback of timers) callback();
       render();
     },
+    openGameSettings: (game: Game) => {
+      location.pathname = `/library/app/${game.appid}`;
+      requestGameSettings?.(game);
+      render();
+    },
+    showTab: (id: string) => {
+      tree.props.children.find((child: any) => child.type === "TabNavigation").props.onShowTab(id);
+      render();
+    },
+    get activeTab() { return tree.props.children.find((child: any) => child.type === "TabNavigation").props.activeTab; },
     select: (selectedGame: Game | null) => {
       const navigation = tree.props.children.find((child: any) => child.type === "TabNavigation");
       navigation.props.tabs.find((tab: any) => tab.id === "Compatibility").content.props.setConfig((current: any) => ({ ...current, selectedGame }));

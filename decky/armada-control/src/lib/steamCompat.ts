@@ -515,23 +515,27 @@ async function applyWindowsCompatDefault(appid: string): Promise<boolean> {
   if (type === null) return false;
   if (!isManagedType(type)) return true;
   if (handledAppids.has(appid)) return true;
-  const details = await resolveSettledCompatDetails(appid);
-  if (!details) return false;
-  if (!autoApplyCompat || handledHistoryLoaded === false || windowsCompatTool === FOLLOW_STEAM_COMPAT || Number(details.nCompatToolPriority || 0) >= 250) {
+  const state = await resolveCompatState(appid);
+  if (!state) return false;
+  if (!autoApplyCompat || handledHistoryLoaded === false || windowsCompatTool === FOLLOW_STEAM_COMPAT || state.priority >= 250) {
     markCompatHandled(appid);
     return true;
   }
-  const route = await resolveCompatRoute(String(details.strCompatToolName || ""));
+  const route = await resolveCompatRoute(state.tool);
   return applyCompatDefaultForRoute(appid, route);
 }
 
 async function applyGamePolicy(appid: string, nonSteam = false): Promise<boolean> {
-  if (await resolveOverviewType(appid) === null || !(await resolveDetails(appid))) return false;
+  const type = await resolveOverviewType(appid);
+  if (type === null || !(await resolveDetails(appid))) return false;
+  // Settling takes up to 500 ms per game, so it happens before the queue rather than serializing the sweep.
+  const settled = nonSteam || !isManagedType(type) || handledAppids.has(appid) || explicitCompatAppids.has(appid)
+    || !!(await resolveSettledCompatDetails(appid));
   return runGameSettingsMutation(async () => {
     const wrapped = await applyLaunchWrapperToGame(appid, nonSteam);
     if (nonSteam || explicitCompatAppids.has(appid)) return wrapped;
-    const compat = await applyWindowsCompatDefault(appid);
-    return wrapped && compat;
+    // An unsettled game still gets the wrapper; the retry rounds handle its compat step.
+    return settled && await applyWindowsCompatDefault(appid) && wrapped;
   }, "background");
 }
 
@@ -572,7 +576,7 @@ export async function migrateWindowsCompatTool(
       let state: CompatState | null = null;
       try {
         const type = await resolveOverviewType(appid);
-        if (type === null) throw new Error("Steam game details are unavailable");
+        // No overview after polling: Steam no longer knows the app, e.g. a profile for a removed shortcut.
         if (!isManagedType(type)) { failedMigrations.delete(appid); continue; }
         state = await resolveCompatState(appid);
         if (!state) throw new Error("Steam game details are unavailable");
@@ -607,10 +611,8 @@ export async function migrateWindowsCompatTool(
 
 export async function resetCompatToolToDefault(appid: string, pinnedAppids?: string[] | null): Promise<string> {
   const type = await resolveOverviewType(appid);
-  if (type === STEAM_SHORTCUT_APP_TYPE) {
-    await specifyCompatTool(appid, "");
-    return "";
-  }
+  // A shortcut has no Armada default, and its tool (Proton, Lepton) is often what makes it launch.
+  if (type === STEAM_SHORTCUT_APP_TYPE) return "";
   if (!isManagedType(type)) throw new Error("Steam game details are unavailable");
   const tool = await effectiveWindowsCompatTool();
   if (tool === FOLLOW_STEAM_COMPAT) {
