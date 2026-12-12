@@ -128,6 +128,9 @@ kde_excludes=(
     tuned
     tuned-ppd
 
+    # Userspace OOM killer - avoid tearing down the whole Steam/Gamescope cgroup at high swap
+    systemd-oomd-defaults
+
     # File indexers
     localsearch
     tinysparql
