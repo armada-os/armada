@@ -1,0 +1,95 @@
+From 64cd40af006f4076278b2e86ce5c77ebbb0bc79d Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 21 Sep 2026 18:00:31 +0900
+Subject: [PATCH] nak/sm50: encode OpDSetP's cbuf source as a cbuf
+
+The SrcRef::CBuf arm of OpDSetP::encode() selects opcode 0x4b80 - the
+constant-buffer form - and then calls set_reg_fmod_src() on it, which asserts
+the source is a register and panics with "Not a register" if it is not.  It
+should be set_cb_fmod_src(), as in OpFSetP, the single-precision twin with the
+same 20..39 field and the same 44 / 6 modifier bits at opcode 0x4bb0, and as
+in OpDAdd, OpFAdd, OpFMul and every other op with a cbuf arm.
+
+OpDSetP::legalize() permits a cbuf src1, so this is reachable in principle,
+but it needs a double living in a constant buffer compared against a register
+and nothing on Maxwell produced one: NVK does not promote a UBO to a cbuf
+pre-Turing, so this has been dead since the sm50 backend was written.  It
+fires as soon as that promotion is enabled - the symptom is not a wrong pixel
+but vkCreateGraphicsPipelines returning VK_ERROR_UNKNOWN with a NAK panic on
+stderr.
+
+Add test_sm50_dsetp_cbuf to the nvdisasm tests so the form is covered
+without depending on what NIR promotes: c[0x3][0x48] plain, negated,
+absolute and both, against a negated register, decoded as
+"dsetp.lt.or p1, pt, -r2, -|c[0x3][0x48]|, p2" on SM50 through SM62.
+With set_reg_fmod_src() it panics with "Not a register".
+
+Fixes dEQP-VK.subgroups.ballot_broadcast.framebuffer.subgroupbroadcast_dvec2*
+once UBOs reach constant buffers.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/compiler/nak/nvdisasm_tests.rs | 35 ++++++++++++++++++++++
+ src/nouveau/compiler/nak/sm50.rs           |  2 +-
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/src/nouveau/compiler/nak/nvdisasm_tests.rs b/src/nouveau/compiler/nak/nvdisasm_tests.rs
+index 337c81c67884..d2c47a99042a 100644
+--- a/src/nouveau/compiler/nak/nvdisasm_tests.rs
++++ b/src/nouveau/compiler/nak/nvdisasm_tests.rs
+@@ -1880,3 +1880,38 @@ pub fn test_sm50_bound_tex() {
+         c.check(sm);
+     }
+ }
++
++#[test]
++pub fn test_sm50_dsetp_cbuf() {
++    let r2 = RegRef::new(RegFile::GPR, 2, 2);
++    let p1 = RegRef::new(RegFile::Pred, 1, 1);
++    let p2 = RegRef::new(RegFile::Pred, 2, 1);
++
++    for &sm in sm_list() {
++        if sm >= 70 {
++            continue;
++        }
++
++        let cb = Src::from(CBufRef {
++            buf: CBuf::Binding(3),
++            offset: 0x48,
++        });
++        let mut c = DisasmCheck::new();
++        for (src1, src1_str) in [
++            (cb.clone(), "c[0x3][0x48]"),
++            (cb.clone().fneg(), "-c[0x3][0x48]"),
++            (cb.clone().fabs(), "|c[0x3][0x48]|"),
++            (cb.fabs().fneg(), "-|c[0x3][0x48]|"),
++        ] {
++            let instr = OpDSetP {
++                dst: Dst::Reg(p1),
++                set_op: PredSetOp::Or,
++                cmp_op: FloatCmpOp::OrdLt,
++                srcs: [Src::from(r2).fneg(), src1],
++                accum: Src::from(p2),
++            };
++            c.push(instr, format!("dsetp.lt.or p1, pt, -r2, {src1_str}, p2;"));
++        }
++        c.check(sm);
++    }
++}
+diff --git a/src/nouveau/compiler/nak/sm50.rs b/src/nouveau/compiler/nak/sm50.rs
+index 8e89ebf10820..63be36482719 100644
+--- a/src/nouveau/compiler/nak/sm50.rs
++++ b/src/nouveau/compiler/nak/sm50.rs
+@@ -1143,7 +1143,7 @@ impl SM50Op for OpDSetP {
+             }
+             SrcRef::CBuf(_) => {
+                 e.set_opcode(0x4b80);
+-                e.set_reg_fmod_src(20..39, 44, 6, &self.srcs[1]);
++                e.set_cb_fmod_src(20..39, 44, 6, &self.srcs[1]);
+             }
+             src => panic!("Invalid dsetp src1: {src}"),
+         }
+-- 
+GitLab
+

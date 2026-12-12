@@ -1,0 +1,207 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] iio: imu: inv_icm42607: add a triggered buffer
+
+The driver only supports one-shot sysfs reads, so the accel and gyro
+devices get no character device and no scan elements. Userspace that
+streams the IMU through an IIO buffer and a software trigger (hrtimer),
+like InputPlumber for gyro controls, cannot use the Nintendo Switch OLED's
+ICM-42607P.
+
+Add a triggered buffer to both devices: X, Y and Z are read in one burst
+on each trigger and pushed with a timestamp. Enabling the buffer holds a
+runtime PM reference and turns the sensor on, since runtime suspend turns
+the sensors off.
+---
+diff --git a/drivers/iio/imu/inv_icm42607/Kconfig b/drivers/iio/imu/inv_icm42607/Kconfig
+index 23f461f..faeedce 100644
+--- a/drivers/iio/imu/inv_icm42607/Kconfig
++++ b/drivers/iio/imu/inv_icm42607/Kconfig
+@@ -3,6 +3,7 @@
+ config INV_ICM42607
+ 	tristate
+ 	select IIO_BUFFER
++	select IIO_TRIGGERED_BUFFER
+ 	select IIO_INV_SENSORS_TIMESTAMP
+ 
+ config INV_ICM42607_I2C
+diff --git a/drivers/iio/imu/inv_icm42607/inv_icm42607.h b/drivers/iio/imu/inv_icm42607/inv_icm42607.h
+index 4d51b0d..8598079 100644
+--- a/drivers/iio/imu/inv_icm42607/inv_icm42607.h
++++ b/drivers/iio/imu/inv_icm42607/inv_icm42607.h
+@@ -414,6 +414,8 @@ int inv_icm42607_core_probe(struct regmap *regmap,
+ 			    const struct inv_icm42607_hw *hw,
+ 			    inv_icm42607_bus_setup bus_setup);
+ 
++int inv_icm42607_buffer_setup(struct iio_dev *indio_dev);
++
+ struct iio_dev *inv_icm42607_gyro_init(struct inv_icm42607_state *st);
+ 
+ struct iio_dev *inv_icm42607_accel_init(struct inv_icm42607_state *st);
+diff --git a/drivers/iio/imu/inv_icm42607/inv_icm42607_accel.c b/drivers/iio/imu/inv_icm42607/inv_icm42607_accel.c
+index 0b3f035..eaf2f17 100644
+--- a/drivers/iio/imu/inv_icm42607/inv_icm42607_accel.c
++++ b/drivers/iio/imu/inv_icm42607/inv_icm42607_accel.c
+@@ -42,6 +42,7 @@ enum inv_icm42607_accel_scan {
+ 	INV_ICM42607_ACCEL_SCAN_Y,
+ 	INV_ICM42607_ACCEL_SCAN_Z,
+ 	INV_ICM42607_ACCEL_SCAN_TEMP,
++	INV_ICM42607_ACCEL_SCAN_TIMESTAMP,
+ };
+ 
+ static const struct iio_chan_spec_ext_info inv_icm42607_accel_ext_infos[] = {
+@@ -57,6 +58,7 @@ static const struct iio_chan_spec inv_icm42607_accel_channels[] = {
+ 	INV_ICM42607_ACCEL_CHAN(IIO_MOD_Z, INV_ICM42607_ACCEL_SCAN_Z,
+ 				inv_icm42607_accel_ext_infos),
+ 	INV_ICM42607_TEMP_CHAN(INV_ICM42607_ACCEL_SCAN_TEMP),
++	IIO_CHAN_SOFT_TIMESTAMP(INV_ICM42607_ACCEL_SCAN_TIMESTAMP),
+ };
+ 
+ static const int inv_icm42607_accel_scale_nano[][2] = {
+@@ -308,6 +310,10 @@ struct iio_dev *inv_icm42607_accel_init(struct inv_icm42607_state *st)
+ 	indio_dev->num_channels = ARRAY_SIZE(inv_icm42607_accel_channels);
+ 	iio_device_set_drvdata(indio_dev, st);
+ 
++	ret = inv_icm42607_buffer_setup(indio_dev);
++	if (ret)
++		return ERR_PTR(ret);
++
+ 	ret = devm_iio_device_register(dev, indio_dev);
+ 	if (ret)
+ 		return ERR_PTR(ret);
+diff --git a/drivers/iio/imu/inv_icm42607/inv_icm42607_core.c b/drivers/iio/imu/inv_icm42607/inv_icm42607_core.c
+index f4ef75d..fd87ddb 100644
+--- a/drivers/iio/imu/inv_icm42607/inv_icm42607_core.c
++++ b/drivers/iio/imu/inv_icm42607/inv_icm42607_core.c
+@@ -8,7 +8,11 @@
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/err.h>
++#include <linux/iio/buffer.h>
+ #include <linux/iio/iio.h>
++#include <linux/iio/trigger_consumer.h>
++#include <linux/iio/triggered_buffer.h>
++#include <linux/interrupt.h>
+ #include <linux/ktime.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+@@ -411,6 +415,89 @@ int inv_icm42607_read_sensor(struct iio_dev *indio_dev,
+ 	return 0;
+ }
+ 
++static irqreturn_t inv_icm42607_trigger_handler(int irq, void *p)
++{
++	struct iio_poll_func *pf = p;
++	struct iio_dev *indio_dev = pf->indio_dev;
++	struct inv_icm42607_state *st = iio_device_get_drvdata(indio_dev);
++	unsigned int reg;
++	struct {
++		__be16 data[3];
++		aligned_s64 timestamp;
++	} scan = { };
++	int ret;
++
++	if (indio_dev->channels[0].type == IIO_ANGL_VEL)
++		reg = INV_ICM42607_REG_GYRO_DATA_X1;
++	else
++		reg = INV_ICM42607_REG_ACCEL_DATA_X1;
++
++	scoped_guard(mutex, &st->lock)
++		ret = regmap_bulk_read(st->map, reg, scan.data, sizeof(scan.data));
++	if (!ret)
++		iio_push_to_buffers_with_ts(indio_dev, &scan, sizeof(scan),
++					    pf->timestamp);
++
++	iio_trigger_notify_done(indio_dev->trig);
++	return IRQ_HANDLED;
++}
++
++static int inv_icm42607_buffer_postenable(struct iio_dev *indio_dev)
++{
++	struct inv_icm42607_sensor_conf conf = INV_ICM42607_SENSOR_CONF_INIT;
++	struct inv_icm42607_state *st = iio_device_get_drvdata(indio_dev);
++	struct inv_icm42607_sensor_state *sensor_st = iio_priv(indio_dev);
++	struct device *dev = regmap_get_device(st->map);
++	int ret;
++
++	/* Runtime suspend turns the sensors off: hold the chip while sampling. */
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		return ret;
++
++	conf.mode = sensor_st->power_mode;
++	conf.filter = sensor_st->filter;
++	scoped_guard(mutex, &st->lock)
++		ret = inv_icm42607_set_sensor_conf(st, &conf,
++						   indio_dev->channels[0].type);
++	if (ret)
++		pm_runtime_put_autosuspend(dev);
++
++	return ret;
++}
++
++static int inv_icm42607_buffer_predisable(struct iio_dev *indio_dev)
++{
++	struct inv_icm42607_state *st = iio_device_get_drvdata(indio_dev);
++	struct device *dev = regmap_get_device(st->map);
++
++	pm_runtime_mark_last_busy(dev);
++	pm_runtime_put_autosuspend(dev);
++
++	return 0;
++}
++
++static const struct iio_buffer_setup_ops inv_icm42607_buffer_ops = {
++	.postenable = inv_icm42607_buffer_postenable,
++	.predisable = inv_icm42607_buffer_predisable,
++};
++
++/* X, Y and Z are always read in one burst. */
++static const unsigned long inv_icm42607_scan_masks[] = { GENMASK(2, 0), 0 };
++
++int inv_icm42607_buffer_setup(struct iio_dev *indio_dev)
++{
++	struct inv_icm42607_state *st = iio_device_get_drvdata(indio_dev);
++
++	indio_dev->available_scan_masks = inv_icm42607_scan_masks;
++
++	return devm_iio_triggered_buffer_setup(regmap_get_device(st->map),
++					       indio_dev,
++					       iio_pollfunc_store_time,
++					       inv_icm42607_trigger_handler,
++					       &inv_icm42607_buffer_ops);
++}
++
+ static int inv_icm42607_set_init_conf(struct inv_icm42607_state *st,
+ 				      const struct inv_icm42607_conf *conf)
+ {
+diff --git a/drivers/iio/imu/inv_icm42607/inv_icm42607_gyro.c b/drivers/iio/imu/inv_icm42607/inv_icm42607_gyro.c
+index 5b4683c..51313b0 100644
+--- a/drivers/iio/imu/inv_icm42607/inv_icm42607_gyro.c
++++ b/drivers/iio/imu/inv_icm42607/inv_icm42607_gyro.c
+@@ -42,6 +42,7 @@ enum inv_icm42607_gyro_scan {
+ 	INV_ICM42607_GYRO_SCAN_Y,
+ 	INV_ICM42607_GYRO_SCAN_Z,
+ 	INV_ICM42607_GYRO_SCAN_TEMP,
++	INV_ICM42607_GYRO_SCAN_TIMESTAMP,
+ };
+ 
+ static const struct iio_chan_spec_ext_info inv_icm42607_gyro_ext_infos[] = {
+@@ -57,6 +58,7 @@ static const struct iio_chan_spec inv_icm42607_gyro_channels[] = {
+ 	INV_ICM42607_GYRO_CHAN(IIO_MOD_Z, INV_ICM42607_GYRO_SCAN_Z,
+ 			       inv_icm42607_gyro_ext_infos),
+ 	INV_ICM42607_TEMP_CHAN(INV_ICM42607_GYRO_SCAN_TEMP),
++	IIO_CHAN_SOFT_TIMESTAMP(INV_ICM42607_GYRO_SCAN_TIMESTAMP),
+ };
+ 
+ static const int inv_icm42607_gyro_scale_nano[][2] = {
+@@ -305,6 +307,10 @@ struct iio_dev *inv_icm42607_gyro_init(struct inv_icm42607_state *st)
+ 	indio_dev->num_channels = ARRAY_SIZE(inv_icm42607_gyro_channels);
+ 	iio_device_set_drvdata(indio_dev, st);
+ 
++	ret = inv_icm42607_buffer_setup(indio_dev);
++	if (ret)
++		return ERR_PTR(ret);
++
+ 	ret = devm_iio_device_register(dev, indio_dev);
+ 	if (ret)
+ 		return ERR_PTR(ret);

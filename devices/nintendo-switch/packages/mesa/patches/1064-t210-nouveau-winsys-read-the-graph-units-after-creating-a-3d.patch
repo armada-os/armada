@@ -1,0 +1,59 @@
+From ea00f1c3a7be2b681571786d326acfe4fc1ea93d Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 22 Oct 2026 17:29:52 +0900
+Subject: [PATCH] nouveau/winsys: read the graph units after creating a 3D
+ object
+
+Without GSP, the kernel fills in the GPC and TPC counts behind
+NOUVEAU_GETPARAM_GRAPH_UNITS during PGRAPH's one-time init, which runs
+when the first GR-class object is created on a channel.  The kernel
+itself never creates one on a GPU with a copy engine, so when NVK is
+the first client after boot, GRAPH_UNITS reads 0.  NVK then reports
+shaderSMCount = 0 and sizes shader local memory for zero TPCs.  Seen
+on GM20B (Tegra210) with nvc0 in the same position: its screen failed
+to allocate a zero-sized TLS area.
+
+The probe context creates the 3D object, so read the units after it.
+A kernel fix makes GRAPH_UNITS valid without the object; this keeps
+NVK working on kernels without it.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/winsys/nouveau_device.c | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/src/nouveau/winsys/nouveau_device.c b/src/nouveau/winsys/nouveau_device.c
+index 6e430b713fd4..5e79fcf4a474 100644
+--- a/src/nouveau/winsys/nouveau_device.c
++++ b/src/nouveau/winsys/nouveau_device.c
+@@ -561,12 +561,6 @@ nouveau_ws_device_new(drmDevicePtr drm_device)
+        !nouveau_ws_param(fd, NOUVEAU_GETPARAM_VRAM_BAR_SIZE, &value))
+       device->info.bar_size_B = value;
+ 
+-   if (nouveau_ws_param(fd, NOUVEAU_GETPARAM_GRAPH_UNITS, &value))
+-      goto out_err;
+-
+-   device->info.gpc_count = (value >> 0) & 0x000000ff;
+-   device->info.tpc_count = (value >> 8) & 0x0000ffff;
+-
+    struct nouveau_ws_context *tmp_ctx;
+    if (nouveau_ws_context_create(device, NOUVEAU_WS_ALL_3D_ENGINES, &tmp_ctx))
+       goto out_err;
+@@ -580,6 +574,13 @@ nouveau_ws_device_new(drmDevicePtr drm_device)
+ 
+    nouveau_ws_context_destroy(tmp_ctx);
+ 
++   /* Older kernels count the units only once PGRAPH has an object. */
++   if (nouveau_ws_param(fd, NOUVEAU_GETPARAM_GRAPH_UNITS, &value))
++      goto out_err;
++
++   device->info.gpc_count = (value >> 0) & 0x000000ff;
++   device->info.tpc_count = (value >> 8) & 0x0000ffff;
++
+    if (!nouveau_ws_context_create(device, NOUVEAU_WS_ENGINE_VDEC, &tmp_ctx)) {
+       device->info.cls_vdec = tmp_ctx->vdec.cls;
+       nouveau_ws_context_destroy(tmp_ctx);
+-- 
+GitLab
+

@@ -1,0 +1,122 @@
+From 4498f27aa271e084db2e1c951e30d5ee03ddba4d Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 19 Aug 2026 11:16:49 +0000
+Subject: [PATCH] tegra: unwrap resources behind the de-pointerized
+ pipe_surface
+
+Since pipe_surface was de-pointerized, a surface is a plain value
+carrying a pipe_resource pointer rather than a driver-allocated object,
+and the create_surface/surface_destroy hooks tegra used to wrap it with
+are gone. tegra was never updated for this and still assumed every
+pipe_surface it is handed is one of its own struct tegra_surface
+wrappers.
+
+set_framebuffer_state() forwarded the framebuffer state verbatim, so
+the surfaces reaching the GPU driver still referenced tegra resources.
+nouveau then ran nv50_miptree() over a struct tegra_resource and
+dereferenced whatever followed the embedded pipe_resource, crashing on
+the first draw into a framebuffer:
+
+  #0  nvc0_validate_fb ()
+  #1  nvc0_state_validate_3d ()
+  #2  nvc0_draw_vbo ()
+  #3  tegra_draw_vbo ()
+
+clear_render_target() and clear_depth_stencil() were broken the same
+way, casting the incoming surface to a struct tegra_surface that
+nothing constructs any more.
+
+Copy the state and unwrap the resource behind every surface, matching
+how the rest of the driver already handles resource-carrying state.
+struct tegra_surface and its helpers have no users left, so drop them.
+
+Fixes: 1af551ed9fd ("tegra: delete pipe_context surface hooks")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c  | 22 +++++++++++++++++-----
+ src/gallium/drivers/tegra/tegra_resource.h | 20 --------------------
+ 2 files changed, 17 insertions(+), 25 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index aba326be56e3..21c12e33827f 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -496,8 +496,16 @@ tegra_set_framebuffer_state(struct pipe_context *pcontext,
+                             const struct pipe_framebuffer_state *fb)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
++   struct pipe_framebuffer_state state = *fb;
++   unsigned int i;
+ 
+-   context->gpu->set_framebuffer_state(context->gpu, fb);
++   for (i = 0; i < fb->nr_cbufs; i++)
++      state.cbufs[i].texture = tegra_resource_unwrap(fb->cbufs[i].texture);
++
++   state.zsbuf.texture = tegra_resource_unwrap(fb->zsbuf.texture);
++   state.resolve = tegra_resource_unwrap(fb->resolve);
++
++   context->gpu->set_framebuffer_state(context->gpu, &state);
+ }
+ 
+ static void
+@@ -735,9 +743,11 @@ tegra_clear_render_target(struct pipe_context *pcontext,
+                           bool render_condition)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
+-   struct tegra_surface *dst = to_tegra_surface(pdst);
++   struct pipe_surface dst = *pdst;
+ 
+-   context->gpu->clear_render_target(context->gpu, dst->gpu, color, dstx,
++   dst.texture = tegra_resource_unwrap(pdst->texture);
++
++   context->gpu->clear_render_target(context->gpu, &dst, color, dstx,
+                                      dsty, width, height, render_condition);
+ }
+ 
+@@ -754,9 +764,11 @@ tegra_clear_depth_stencil(struct pipe_context *pcontext,
+                           bool render_condition)
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
+-   struct tegra_surface *dst = to_tegra_surface(pdst);
++   struct pipe_surface dst = *pdst;
++
++   dst.texture = tegra_resource_unwrap(pdst->texture);
+ 
+-   context->gpu->clear_depth_stencil(context->gpu, dst->gpu, flags, depth,
++   context->gpu->clear_depth_stencil(context->gpu, &dst, flags, depth,
+                                      stencil, dstx, dsty, width, height,
+                                      render_condition);
+ }
+diff --git a/src/gallium/drivers/tegra/tegra_resource.h b/src/gallium/drivers/tegra/tegra_resource.h
+index 892afaf5e0fa..2d54150ac97f 100644
+--- a/src/gallium/drivers/tegra/tegra_resource.h
++++ b/src/gallium/drivers/tegra/tegra_resource.h
+@@ -54,24 +54,4 @@ tegra_resource_unwrap(struct pipe_resource *resource)
+    return to_tegra_resource(resource)->gpu;
+ }
+ 
+-struct tegra_surface {
+-   struct pipe_surface base;
+-   struct pipe_surface *gpu;
+-};
+-
+-static inline struct tegra_surface *
+-to_tegra_surface(struct pipe_surface *surface)
+-{
+-   return (struct tegra_surface *)surface;
+-}
+-
+-static inline struct pipe_surface *
+-tegra_surface_unwrap(struct pipe_surface *surface)
+-{
+-   if (!surface)
+-      return NULL;
+-
+-   return to_tegra_surface(surface)->gpu;
+-}
+-
+ #endif /* TEGRA_RESOURCE_H */
+-- 
+GitLab
+

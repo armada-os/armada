@@ -1,0 +1,40 @@
+From 340137cde2e451168a2a9e0dfc4a06ff756de325 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:52:46 +0900
+Subject: [PATCH] nvc0: advertise the hardware's point size range on Kepler and
+ later
+
+nvc0 reported a maximum point size of 63, but nothing clamps a size a
+shader writes to gl_PointSize, so the hardware drew larger points anyway
+and dEQP-GLES2.functional.rasterization.limits.points, which draws a point
+16 pixels larger than the advertised maximum, saw it spill into the area
+the clamp should have left alone.
+
+The limit is the hardware's, not 63: NVIDIA's driver reports an
+ALIASED_POINT_SIZE_RANGE of [1, 2047] on a Tegra X1, and NVK uses 2047.94
+on Kepler and later. Report 2047 there, which the rasterizer then clamps
+to. Fermi keeps 63, since nothing here confirms its limit.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_screen.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index 07fa13d0fd4a..a0105cfaa3c9 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -385,7 +385,8 @@ nvc0_init_screen_caps(struct nvc0_screen *screen)
+    caps->line_width_granularity = 0.1;
+    caps->max_line_width =
+    caps->max_line_width_aa = 10.0f;
+-   caps->max_point_size = 63.0f;
++   /* what NVIDIA's own driver reports on Kepler and later */
++   caps->max_point_size = class_3d >= NVE4_3D_CLASS ? 2047.0f : 63.0f;
+    caps->max_point_size_aa = 63.375f;
+    caps->max_texture_anisotropy = 16.0f;
+    caps->max_texture_lod_bias = 15.0f;
+-- 
+GitLab
+

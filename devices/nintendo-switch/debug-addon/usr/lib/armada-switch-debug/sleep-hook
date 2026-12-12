@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# systemd-sleep hook (debug entry only): save logs right before suspending and
+# right after resuming, since the 5 s logger cannot catch a hang in between.
+# $1 = pre|post, $2 = suspend|hibernate|...
+# /proc/mounts check: the initramfs has no mountpoint(1).
+ismnt() { while read -r _d _p _r; do [ "$_p" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+m=/run/armada-switch-fat
+ismnt "$m" || exit 0
+out="$m/switchroot/armada/logs"
+{
+    echo "=== $1 $2 $(date) uptime=$(cut -d' ' -f1 /proc/uptime)"
+    cat /sys/power/mem_sleep 2>/dev/null
+    for f in success fail last_failed_dev last_failed_step last_failed_errno; do
+        echo "$f=$(cat /sys/power/suspend_stats/$f 2>/dev/null)"
+    done
+    dmesg | tail -60
+} >> "$out/sleep.log" 2>&1
+journalctl -b -o short-monotonic --no-pager 2>/dev/null | tail -300 > "$out/sleep-journal-$1.log"
+sync -f "$out/sleep.log"
+command -v sync >/dev/null && sync
+exit 0

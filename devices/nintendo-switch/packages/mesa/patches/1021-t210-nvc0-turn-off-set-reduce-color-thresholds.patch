@@ -1,0 +1,47 @@
+From 39ee857918865bcfb066d0cce4c8e8b4012098f1 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 16 Sep 2026 23:01:40 +0900
+Subject: [PATCH] nvc0: turn off SET_REDUCE_COLOR_THRESHOLDS
+
+nvc0 never writes method 0x0d9c, so it inherits whatever the golden
+context has -- and on GM20B that is reduce-colour-thresholds enabled.
+With it on, the ROP stores one arithmetic mean per compressed 16Bx2 unit
+(4x2 pixels at 32bpp) unconditionally, however different those pixels
+are.  It is a lossy mode meant for a driver that opts into it; an
+unsuspecting GL driver gets blurred output on every compressed colour
+surface.
+
+This is what mesa's own "This one makes things blurry" comment on kind
+0xdb in nvc0_choose_tiled_storage_type() is describing, and it is not
+Tegra-specific: nvc0's multisample colour kinds have been going through
+this path on every discrete Fermi+ as well.  nvk disables the method
+unconditionally at context init; do the same here.
+
+Verified with a compute-shader readback of a rendered 256x256 surface:
+bit-exact against the uncompressed kind on both readback paths, where
+before it differed on every block whose eight pixels were not equal.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_screen.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index a0105cfaa3c9..5215aa589299 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -987,6 +987,10 @@ nvc0_screen_create(struct nouveau_device *dev)
+    BEGIN_NVC0(push, NVC0_3D(RT_CONTROL), 1);
+    PUSH_DATA (push, 1);
+ 
++   /* SET_REDUCE_COLOR_THRESHOLDS_ENABLE, lossy and on in the golden context */
++   BEGIN_NVC0(push, SUBC_3D(0x0d9c), 1);
++   PUSH_DATA (push, 0);
++
+    BEGIN_NVC0(push, NVC0_3D(CSAA_ENABLE), 1);
+    PUSH_DATA (push, 0);
+    BEGIN_NVC0(push, NVC0_3D(MULTISAMPLE_ENABLE), 1);
+-- 
+GitLab
+

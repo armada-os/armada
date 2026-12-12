@@ -1,0 +1,81 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] hwmon: pwm-fan: add pwm-inverted for fans that stop at full duty
+
+The Switch fan stops at 100% duty, so its cooling-levels run from 255
+(off) to 0/1 (full). Thermal cooling uses those raw values, but hwmon's
+pwm1 was raw too: userspace fan curves that assume higher means faster
+(Armada's powerd) ran the fan at full speed when asking for it quiet.
+With pwm-inverted, pwm1 reads and writes the fan speed (0 off, 255 full);
+the duty stays at 1 or more so full speed never trips the off path.
+---
+diff --git a/drivers/hwmon/pwm-fan.c b/drivers/hwmon/pwm-fan.c
+index 9cabbe9..8a1926a 100644
+--- a/drivers/hwmon/pwm-fan.c
++++ b/drivers/hwmon/pwm-fan.c
+@@ -44,6 +44,8 @@ struct pwm_fan_ctx {
+ 	struct regulator *reg_en;
+ 	enum pwm_fan_enable_mode enable_mode;
+ 	bool regulator_enabled;
++	/* hwmon pwm1 is inverted from the hardware duty (fan off at 100%) */
++	bool hwmon_inverted;
+ 	bool enabled;
+ 
+ 	int tach_count;
+@@ -318,6 +320,13 @@ static int pwm_fan_write(struct device *dev, enum hwmon_sensor_types type,
+ 	case hwmon_pwm_input:
+ 		if (val < 0 || val > MAX_PWM)
+ 			return -EINVAL;
++		/*
++		 * Inverted fans stop at full duty. Keep the hardware duty at 1 or
++		 * more so hwmon's maximum never reads as "off" to the power-off
++		 * logic, which keys on a duty of 0.
++		 */
++		if (ctx->hwmon_inverted)
++			val = max(MAX_PWM - val, 1L);
+ 		ret = set_pwm(ctx, val);
+ 		if (ret)
+ 			return ret;
+@@ -347,6 +356,8 @@ static int pwm_fan_read(struct device *dev, enum hwmon_sensor_types type,
+ 		switch (attr) {
+ 		case hwmon_pwm_input:
+ 			*val = ctx->pwm_value;
++			if (ctx->hwmon_inverted)
++				*val = *val <= 1 ? MAX_PWM : MAX_PWM - *val;
+ 			return 0;
+ 		case hwmon_pwm_enable:
+ 			*val = ctx->enable_mode;
+@@ -561,6 +572,8 @@ static int pwm_fan_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	ctx->hwmon_inverted = device_property_read_bool(dev, "pwm-inverted");
++
+ 	/* use maximum cooling level if provided */
+ 	if (ctx->pwm_fan_cooling_levels)
+ 		initial_pwm = ctx->pwm_fan_cooling_levels[ctx->pwm_fan_max_state];
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210b01-nx.dtsi b/arch/arm64/boot/dts/nvidia/tegra210b01-nx.dtsi
+index ba05588..51f59e1 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210b01-nx.dtsi
++++ b/arch/arm64/boot/dts/nvidia/tegra210b01-nx.dtsi
+@@ -100,6 +100,8 @@
+ 		fan-supply = <&v_vdd50_a>;
+ 		/* cooling level (0, 1, 2, 3, 4, 5) - pwm inverted */
+ 		cooling-levels = <255 204 153 102 51 1>;
++		/* hwmon pwm1 reads and writes the fan speed, not the raw duty */
++		pwm-inverted;
+ 
+ 		interrupt-parent = <&gpio>;
+ 		interrupts = <TEGRA_GPIO(S, 7) IRQ_TYPE_EDGE_RISING>;
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210-nx.dtsi b/arch/arm64/boot/dts/nvidia/tegra210-nx.dtsi
+index 268aae0..54babf6 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210-nx.dtsi
++++ b/arch/arm64/boot/dts/nvidia/tegra210-nx.dtsi
+@@ -816,6 +816,8 @@
+ 		fan-supply = <&v_vdd50_a>;
+ 		/* cooling level (0, 1, 2, 3, 4, 5) - pwm inverted */
+ 		cooling-levels = <255 204 153 102 51 0>;
++		/* hwmon pwm1 reads and writes the fan speed, not the raw duty */
++		pwm-inverted;
+ 	};
+ 
+ 	aconnect@702c0000 {

@@ -1,0 +1,7 @@
+# The Switch touchscreen (stmfts) reports held-landscape coordinates, but the
+# panel is native portrait, mounted left side up (DT rotation 270). gamescope
+# maps touch in the panel's native frame and applies the panel rotation
+# itself, so turn the touch coordinates into that native frame:
+#   native x = landscape y, native y = 1 - landscape x
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="stmfts", \
+  ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1"

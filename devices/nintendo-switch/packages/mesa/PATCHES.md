@@ -1,0 +1,139 @@
+# Mesa patches for the Nintendo Switch
+
+Applied on top of Armada's Mesa (`packages/mesa/`) by
+`build-packages.sh`, for the Switch build only. From mojyack's
+`t210-develop` branch, rebased on the Mesa version in
+`packages/mesa/BASE.env`. Left out of that series: the GL compiler patches
+and the two texture compression patches, which garbled rendering on the
+Switch OLED.
+
+- `patches/1001-t210-tegra-leave-optional-hooks-null-when-the-gpu-driver-doe.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/4340a9a9b0642f49f7f6ad02a9279c8389757554
+- `patches/1002-t210-tegra-unwrap-resources-behind-the-de-pointerized-pipe-s.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/4498f27aa271e084db2e1c951e30d5ee03ddba4d
+- `patches/1003-t210-tegra-unwrap-resources-in-the-remaining-forwarding-hook.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/d8052de6de7d9ef1d28cc29d1afb7acbea8814ec
+- `patches/1004-t210-tegra-forward-the-scissor-state-to-the-gpu-s-clear.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/3c9ba5d87eeec73b722f701d4327671fa76d62c5
+- `patches/1005-t210-tegra-forward-set-patch-vertices.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/2e6cabe6d3df175a0f4507092fc01a15faaadf1b
+- `patches/1006-t210-tegra-drop-the-private-reference-counts-on-sampler-view.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/7a9c09056dda11cd166c18e9a12b35b41c62948b
+- `patches/1007-t210-tegra-keep-the-imported-plane-chain-on-the-wrapper.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/23f9386692ad53abd1dffb89597034a973cd52f0
+- `patches/1008-t210-tegra-close-the-imported-gem-handle-when-a-resource-is.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/c3e88ed6d76af6480708b31914285b7b8451e0bd
+- `patches/1009-t210-tegra-only-ask-for-a-modifier-when-the-resource-can-be.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/34b13bd93307706b0d7de6be8ea248121e9d8401
+- `patches/1010-t210-tegra-close-both-device-descriptors-when-the-screen-goe.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/aa516c2ddbebcf072e293d907d7baf0e3e61efc4
+- `patches/1011-t210-nouveau-apply-the-plane-offset-of-an-imported-dma-buf.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/a0975077e24e8104a7c9fa7ce0ac9b48290f0ad6
+- `patches/1012-t210-nvc0-reset-each-bufctx-bin-before-re-adding-its-buffer.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/9dde503a1bd810c5f0b572fbd06b2adc372bed3c
+- `patches/1013-t210-nv50-nvc0-clear-the-unbound-vertex-buffers-bits-not-the.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/461e166dcfe248a30697d2d5f2cf425dab68e19b
+- `patches/1014-t210-nouveau-wait-instead-of-copying-the-whole-buffer-for-a.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/84c2dbd6f4ac7e02a73d1b51954cb58e71d45359
+- `patches/1015-t210-nvc0-keep-compute-resources-fenced-with-the-fence-that.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/4758549844a6bae2b28973ec6fe81fc1ecf74c23
+- `patches/1016-t210-nvc0-advertise-the-hardware-s-point-size-range-on-keple.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/340137cde2e451168a2a9e0dfc4a06ff756de325
+- `patches/1017-t210-nvc0-clip-depth-before-polygon-offset-clamp-it-after.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/730bb6a2e0a962512c9651b6070c890d3f483624
+- `patches/1018-t210-nvc0-only-read-usesdrawparameters-from-a-vertex-program.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/dc7d29189cba078600d5303081530ecc49a2f2ba
+- `patches/1019-t210-nvc0-take-timestamps-after-all-preceding-work-not-at-st.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/967e474f164b45cd3684f0372d2276bdf802fcbf
+- `patches/1020-t210-nv50-nvc0-clamp-a-negative-3d-blit-destination-before-t.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/d171140186ba3cd8ae7f317b5eb9bec34bd8dcc7
+- `patches/1021-t210-nvc0-turn-off-set-reduce-color-thresholds.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/39ee857918865bcfb066d0cce4c8e8b4012098f1
+- `patches/1022-t210-nvc0-blit-single-sampled-to-multisampled-surfaces-with.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/2139fb77efbc25d04da0f6b311a19ed7223b1d23
+- `patches/1023-t210-nvc0-resolve-integer-and-depth-stencil-formats-from-sam.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/450b9c6b4710ff882070e2fa9af3e73f1d849ba0
+- `patches/1024-t210-nvc0-implement-transfer-flush-region-for-textures.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/8cf10901f0bfacae0cc80f42fe27fd5a0c18caac
+- `patches/1025-t210-nvc0-resolve-multisampled-resources-in-texture-map.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/46a3bd9e2878cafa4d9f06d4c8a611e32236262d
+- `patches/1026-t210-nvc0-invalidate-the-texture-cache-after-a-cpu-write-to.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/235a1ec00bfc5ab4fe8d93e75be19963ef1b7360
+- `patches/1027-t210-nv50-ir-nir-emit-the-swap-operand-of-image-compare-and.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/eca0bc97f6bddd13158938041d8fa5ad85c1ab64
+- `patches/1028-t210-nv50-ir-nir-implement-unpack-32-2x16-split-x-y.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/035c15d183a03c92d9b59cc86deb54c4d9ba361c
+- `patches/1029-t210-nv50-ir-nir-always-interpolate-the-fragment-position-li.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/1ff64aa1bbdeeea826ac726542b7fa4b83a1059e
+- `patches/1030-t210-nv50-ir-ra-keep-the-predicate-on-a-split-s-constraint-m.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/97474ae5a71bfd043b6dcc8afe1c9bf1c8220659
+- `patches/1031-t210-nvc0-don-t-compress-shared-resources-on-a-gpu-without-v.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/60713e37720ce681b815fb5558baa30c70fd15f6
+- `patches/1034-t210-nouveau-winsys-let-pushbufs-on-different-channels-run-i.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/640fc5e7b5143cff684b985fac48ee3fbe876d73
+- `patches/1035-t210-nvc0-give-each-context-its-own-channel.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/e85a992302e59a130d4291098c6f46460c1d9bc6
+- `patches/1036-t210-nvc0-kick-the-pushbuf-once-per-flush-not-once-per-draw.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/71a9b1782b33038a00778f35b35b3ed3c4f1cf45
+- `patches/1037-t210-nvc0-write-the-gpu-l2-back-before-the-fence-report-on-g.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/413e4fc708b4b563da4eca1300c0ab13466e6c57
+- `patches/1038-t210-nouveau-map-the-pushbuf-write-combined-instead-of-cache.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/5dc52c43bbf7bf7676ba90af72ed6a6ff342aa0f
+- `patches/1039-t210-nouveau-recycle-buffer-objects-in-the-winsys.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/1b307a7795db64493c73f8cd0482623d63360faf
+- `patches/1040-t210-nouveau-do-not-submit-a-pushbuf-that-holds-no-commands.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/a1e3254d78cb2d0b975b9a61624a4981fb06af8e
+- `patches/1041-t210-nouveau-grow-the-pushbuf-and-nvc0-scratch-rings.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/c325b69bc4c160764a994ab1cdc583b761eca501
+- `patches/1042-t210-drm-uapi-add-nouveau-gem-domain-wc.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/5ec1ff0f9dadaeb18817c24be384885a2a552067
+- `patches/1043-t210-nouveau-map-scratch-buffers-write-combined.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/3412186bbac7da6391837e4ea5627f7f1c117dde
+- `patches/1044-t210-nouveau-fail-the-work-of-a-pushbuf-the-kernel-rejected.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/f843827ab788abae2ca418299e08ad56825909f2
+- `patches/1045-t210-nouveau-submit-through-vm-bind-exec-on-nvc0.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/de4773c5dab99bad43b03e4a16c2fc017d86f66a
+- `patches/1046-t210-nouveau-check-the-scratch-space-without-overflowing.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/38f3f6f644f1a52c7bded161841990a724d6dea5
+- `patches/1047-t210-nvc0-upload-interleaved-client-arrays-once.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/66fe327b2719002b20fd1a0b09ded925352ec3ea
+- `patches/1048-t210-nvc0-enable-maxwell-s-tiled-caching.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/d1d8ff3d9f25a220c5703f43892402d421277dc2
+  notes: Rebased on Mesa 26.3.1, where nvc0_clear_render_target became nvc0_clear_render_target_internal.
+- `patches/1049-t210-nvc0-set-the-ps-warp-watermarks-like-the-blob-on-maxwel.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/093530c6eadcf8a7164ae62faa956b0cc544c21f
+- `patches/1050-t210-nv50-nvc0-program-anisotropic-samplers-like-the-blob-on.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/b5d92d2c4b7ddf944d199a7c9b8418bc0ad9a778
+- `patches/1059-t210-nouveau-mme-zero-the-destination-before-the-fermi-multi.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/5783d263c4997004dda0e8ae8ad992288e435416
+- `patches/1060-t210-nak-bypass-l1-for-device-scope-strong-loads-on-pre-volt.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/b3f6ec3b5c5f4492f22fb33c7c601acbf7e400ac
+- `patches/1061-t210-nak-sm50-fix-the-opcode-for-bound-optex.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/be8082b0aaa2cae76837f7f743a7391a170e934e
+- `patches/1062-t210-nak-sm50-encode-opdsetp-s-cbuf-source-as-a-cbuf.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/64cd40af006f4076278b2e86ce5c77ebbb0bc79d
+- `patches/1063-t210-nak-pop-the-right-end-of-the-scheduler-ready-list.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/a5a8b43da00bf8027e84e9aaea2a7da047f744bc
+- `patches/1064-t210-nouveau-winsys-read-the-graph-units-after-creating-a-3d.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/ea00f1c3a7be2b681571786d326acfe4fc1ea93d
+- `patches/1065-t210-nvk-only-advertise-fp64-atomic-add-on-volta.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/4b66d1e06ba0ce3bfdb1da76d517cfb9109942ed
+- `patches/1066-t210-nvk-enable-colour-and-depth-compression-on-gm20b.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/0e78f47dd86cb34feadbf9ea1a0de36e4b8ac660
+- `patches/1067-t210-nvk-use-the-zero-bandwidth-clear-table-on-pre-turing.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/065834680a2279f8e69eef840320937d0b139d14
+- `patches/1069-t210-nvk-put-uniform-buffers-in-constant-buffers-on-pre-turi.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/4230f91dfc75b2a0e3dc43a3f9c1cba33400d826
+- `patches/1070-t210-vulkan-wsi-wayland-ask-the-driver-whether-it-can-presen.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/a5c68eae8597b81494e2ffee24a5646b9274c756
+  notes: Ported to 26.3: applies to both the v6 and the older Wayland WSI paths.
+- `patches/1071-t210-nvk-allow-presenting-on-the-soc-s-display-device-on-teg.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/317966ebff7b0384882eb9d3580109e58d988039
+- `patches/1072-t210-nvc0-clear-every-stale-per-instance-vertex-attribute.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/e304f82977ee6209b9067665ae62e81145bb42d0
+- `patches/1073-t210-gallium-u-inlines-compare-the-buffer-kind-in-pipe-verte.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/af5d259fe2997c84dea9cc0cb8be6c05698fd3c8
+- `patches/1074-t210-nvk-share-heap-usage-between-physical-devices-of-the-sa.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/8c6e3ce88e605716ec55db7145189e62aa953865
+- `patches/1075-t210-noupstream-nvk-load-on-tegra-gm20b-without-nvk-i-want-a.patch`
+  source: https://gitlab.freedesktop.org/mojyack/mesa/-/commit/e737139f66e210b68d75e70a61c1befe00a95019

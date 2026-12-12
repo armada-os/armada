@@ -1,0 +1,52 @@
+From af5d259fe2997c84dea9cc0cb8be6c05698fd3c8 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sat, 24 Oct 2026 01:56:30 +0900
+Subject: [PATCH] gallium/u_inlines: compare the buffer kind in
+ pipe_vertex_buffer_reference
+
+pipe_vertex_buffer_reference() skips the reference counting when the
+destination already holds the source's buffer, and tells that from the
+buffer union alone.  A user buffer pointer and a resource pointer are
+compared as if they were the same kind of pointer, so when an application
+frees a client-side vertex array and its memory is handed to a new
+resource, binding that resource over the user buffer looks like a rebind
+of the same buffer: the destination gets the resource without a
+reference.  Once the application deletes the buffer object, the resource
+is destroyed while still bound, and the next bind of that slot drops a
+reference on freed memory.  The reverse change, from a resource to a user
+pointer at the same address, keeps the resource's reference forever.
+
+Take the shortcut only when both are of the same kind.
+
+On a Nintendo Switch (GM20B, nvc0), dEQP-GLES3.functional.occlusion_query
+from VK-GL-CTS main, run in one process, aborted with "malloc(): unaligned
+tcache chunk detected" in every run: OcclusionQueryFboDeleteCase binds a
+new vertex buffer over a client-side array whose memory the buffer's
+nv04_resource now occupies, deletes it, and the next set_vertex_buffers
+decrements the freed resource's reference count.  With this change the
+group passes 5 of 5 runs, and a rig that keeps destroyed nouveau buffers
+around with a poisoned reference count finds no reference change on one.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/auxiliary/util/u_inlines.h | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/auxiliary/util/u_inlines.h b/src/gallium/auxiliary/util/u_inlines.h
+index 803d3a6b15fc..f1c58a121f1c 100644
+--- a/src/gallium/auxiliary/util/u_inlines.h
++++ b/src/gallium/auxiliary/util/u_inlines.h
+@@ -319,7 +319,8 @@ static inline void
+ pipe_vertex_buffer_reference(struct pipe_vertex_buffer *dst,
+                              const struct pipe_vertex_buffer *src)
+ {
+-   if (dst->buffer.resource == src->buffer.resource) {
++   if (dst->is_user_buffer == src->is_user_buffer &&
++       dst->buffer.resource == src->buffer.resource) {
+       /* Just copy the fields, don't touch reference counts. */
+       dst->is_user_buffer = src->is_user_buffer;
+       dst->buffer_offset = src->buffer_offset;
+-- 
+GitLab
+

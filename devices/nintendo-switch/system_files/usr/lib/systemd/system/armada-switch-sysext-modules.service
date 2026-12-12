@@ -1,0 +1,14 @@
+[Unit]
+Description=Load kernel modules shipped in system extensions
+ConditionDirectoryNotEmpty=/run/extensions
+DefaultDependencies=no
+After=systemd-sysext.service systemd-udev-trigger.service
+Before=sysinit.target NetworkManager.service bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/systemd/systemd-modules-load
+ExecStart=/usr/bin/udevadm trigger --action=add --subsystem-match=pci --subsystem-match=hid --subsystem-match=usb
+
+[Install]
+WantedBy=sysinit.target

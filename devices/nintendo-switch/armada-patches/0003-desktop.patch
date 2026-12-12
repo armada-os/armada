@@ -1,0 +1,14 @@
+A desktop scale for the Switch's 720p panels
+
+--- a/usr/lib/armada/desktop-bootstrap-lib
++++ b/usr/lib/armada/desktop-bootstrap-lib
+@@ -31,7 +31,8 @@
+         left|right|inverted|normal) rotation_value="${panel_orientation}" ;;
+         *) rotation_value=normal ;;
+     esac
+-    desktop_scale=1.5
++    # Nintendo Switch: 7" 1280x720, 1.5 leaves only 853x480 of desktop.
++    desktop_scale=1.25
+ 
+     rotation_done="${config_dir}/desktop-rotation.done"
+     scale_done="${config_dir}/desktop-scale.done"

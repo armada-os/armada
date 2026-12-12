@@ -1,0 +1,67 @@
+From b3f6ec3b5c5f4492f22fb33c7c601acbf7e400ac Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sun, 20 Sep 2026 08:51:23 +0900
+Subject: [PATCH] nak: bypass L1 for device-scope strong loads on pre-Volta
+
+LdCacheOp::select() sent every global load that is not system-scoped to
+CacheAll on SM50+, on the assumption that "on Maxwell, it appears safe
+to use CacheAll for everything".  It is not.  Maxwell re-enabled L1
+caching of global loads, and the CUDA docs are explicit that multiple L1
+caches are not coherent for global data.
+
+MemOrder::Strong(MemScope::GPU) -- a device-scope acquire, which is what
+NAK emits for every coherent or atomic-ordered SSBO and storage-image
+load -- was landing in that arm and getting LDG....CA, an L1-cached
+read, so one SM could observe a value another SM had already
+overwritten.
+
+dEQP-VK.memory_model.message_passing.*.{vert,frag} is what notices: the
+.comp variant of the same case passes, because a workgroup lives on one
+SM and therefore one L1, while a draw spreads its invocations over all
+of them.  One example reported 448 failed invocations.
+
+Give a GPU-scope strong load CacheGlobal (.cg): bypass L1, hit in L2.
+MemScope::CTA keeps .ca, and MemScope::System already used .cv.  Only
+pre-Volta is touched; SM70+ encodes memory ordering directly and never
+calls LdCacheOp::select().
+
+On GM20B the whole dEQP-VK.memory_model.* group -- 17300 cases -- now
+passes.  CTS throughput is unchanged, 65.5 -> 64.6 cases/s over a 26972
+case sample.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/compiler/nak/ir.rs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/src/nouveau/compiler/nak/ir.rs b/src/nouveau/compiler/nak/ir.rs
+index 4edadfeb9e47..25dac0adad14 100644
+--- a/src/nouveau/compiler/nak/ir.rs
++++ b/src/nouveau/compiler/nak/ir.rs
+@@ -2507,6 +2507,10 @@ impl LdCacheOp {
+                 MemOrder::Strong(MemScope::System) => {
+                     LdCacheOp::CacheInvalidate
+                 }
++                MemOrder::Strong(MemScope::GPU) => {
++                    // The L1s are not coherent with each other.
++                    LdCacheOp::CacheGlobal
++                }
+                 _ => {
+                     // From the CUDA 10.2 docs:
+                     //
+@@ -2527,8 +2531,9 @@ impl LdCacheOp {
+                     //    Read-Only Data Cache)."
+                     //
+                     // We follow suit and use CacheGlobal for all global memory
+-                    // access on Kepler.  On Maxwell, it appears safe to use
+-                    // CacheAll for everything.
++                    // access on Kepler.  On Maxwell, CacheAll is safe for
++                    // everything that is left here: a CTA lives on one SM,
++                    // so its L1 is coherent with itself.
+                     if sm.sm() >= 50 {
+                         LdCacheOp::CacheAll
+                     } else {
+-- 
+GitLab
+

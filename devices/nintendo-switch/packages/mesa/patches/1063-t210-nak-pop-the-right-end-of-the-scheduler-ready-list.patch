@@ -1,0 +1,354 @@
+From a5a8b43da00bf8027e84e9aaea2a7da047f744bc Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 21 Sep 2026 18:00:22 +0900
+Subject: [PATCH] nak: pop the right end of the scheduler ready list
+
+Both instruction schedulers walk backwards.  generate_dep_graph() builds the
+forward dependency graph - producer to consumer, index-increasing, which is
+what calc_statistics()'s assert!(edge.head_idx > i) enforces - so
+NodeLabel::cycles_to_end is the longest path from an instruction to a sink,
+i.e. its height.  calc_statistics() returns the sinks as the initial ready
+list, both passes then reverse the graph, walk from there, and emit the result
+with new_order.reverse() / .rev().  The pre-RA pass says so itself: "We're
+walking backwards, so the instr's defs are killed".
+
+So the first instruction the walk picks is the one placed *last*, and both
+passes picked the maximum height: BTreeSet::pop_last() in the pre-RA pass and
+BinaryHeap::pop() in the post-RA one.  That hands the last slot to the
+instruction with the most work still after it, which is the latency-weighted
+depth heuristic exactly inverted.  A tex - whose height is its own latency
+plus its consumer's chain, always larger than the fadd that consumes it -
+sinks to the bottom every time and can never be hoisted ahead of the previous
+tap's accumulate.
+
+Pop the minimum instead, and flip the index tie-break with it so that the
+comment on ReadyInstr::index still holds: the ready list is keyed
+(cycles_to_end, index) and in a backward walk it is the largest original index
+that has to be placed last to preserve the incoming order.  The post-RA pass
+keeps its BinaryHeap, as a BinaryHeap<Reverse<ReadyInstr>>.  The pre-RA
+pass's register-pressure branch takes the best (Score, ReadyInstr) with
+.max(); it now maximizes (Score, Reverse<ReadyInstr>), so the pressure score
+still decides and only ties between equal scores follow the same
+minimum-height, largest-index order as the other branch.
+
+The new unit tests run both passes' generate_order() on hand-built
+dependency graphs: equal heights keep the incoming order, independent
+instructions are placed deepest first, a better pressure score beats a
+larger height, and in a 4- or 5-tap convolution (tex -> accumulate chain)
+every fetch is issued ahead of the accumulates (post-RA: 10 static cycles
+instead of 13).  The pre-RA tests cover the normal and the pressure branch.
+
+On a Jetson Nano (GM20B), vkmark effect2d blur 543 -> 613 and edge 1851 ->
+1885; the per-tap cost of a 24-tap convolution drops from 5.86 to 5.02 clocks
+per warp-TEX.  The real blur shader goes from 24 to 32 GPRs at unchanged
+occupancy, 4 to 6 texture fetches in flight, and NAK's own static cycle count
+from 669 to 417.
+
+Shader statistics, compiled offline on the nouveau drm-shim for GM20B
+(SM53), TU102 (SM75) and GA102 (SM86): Mesa CI's fossils-db (Sascha Willems
+demos, parallel-rdp), Xonotic 0.8.6 through zink and vkmark, 1279
+executables.  Totals over all of them:
+
+                         GM20B             TU102             GA102
+  instructions           +0.69%            +0.59%            +0.68%
+  static cycles          -6.24%            -1.22%            -1.20%
+    shaders better/worse 1032/104          1132/87           1113/88
+  GPRs                   +1.57%            +10.30%           +7.38%
+  occupancy higher/lower 26/7              0/0               4/3
+  spills to memory       +24, 3 up         +254, 7 up/5 down +254, 7 up/5 down
+  pred spills to GPR     2253 -> 3161      2393 -> 3291      2393 -> 3291
+  compile time           +0.6%             +0.8%             +1.0%
+
+Static cycles are NAK's own estimate.  The totals are dominated by the two
+parallel-rdp uber-shader databases (-4% and -7% on GM20B, -1% on Turing and
+Ampere); every other database drops 2.7-13.5% on GM20B and 9-25% on Turing
+and Ampere.  The GPR growth is the hoisting itself (more fetches in
+flight) and only crosses an occupancy cliff for a few shaders: the GM20B
+losers are parallel-rdp compute and Sascha Willems vertex shaders that
+trade 64 -> 48 or 40 -> 36 warps for 24-50% fewer static cycles.  Memory
+spills only change in the two uber-shader databases, which already spill
+4-18k values.  The predicate spills (a sel each, filled by an isetp) are
+in parallel-rdp, where eight compares feed eight selects: the pressure score
+already prices a predicate spill as one GPR, so this is a trade the pass
+accepts, and those two databases still lose 12-13% of their static
+cycles.  Compile time is the sum of the per-stage compile times the driver
+reports, single-threaded, median of three; the post-RA pass is back on the
+BinaryHeap it used before.
+
+CTS caselist-fraction100 (26,972 cases of vulkan-cts-1.3.9) on a Switch
+(GM20B) against the same tree with this patch reverted: 12877 Pass / 6 Fail /
+24 InternalError on both.  Two shader_object.misc cases flip in opposite
+directions; both are flaky without the patch too (5 reruns each:
+off.on.after.non_null.40.destroyed fails 4 times without it and 5 with it,
+state.pipeline.vert_tess_geom_frag.cull.none 2 and 3 times).
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../compiler/nak/opt_instr_sched_common.rs    | 44 ++++++++-
+ .../compiler/nak/opt_instr_sched_postpass.rs  | 42 ++++++++-
+ .../compiler/nak/opt_instr_sched_prepass.rs   | 91 ++++++++++++++++++-
+ 3 files changed, 167 insertions(+), 10 deletions(-)
+
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_common.rs b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+index d1e5553120ba..27130c5928e2 100644
+--- a/src/nouveau/compiler/nak/opt_instr_sched_common.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+@@ -392,7 +392,7 @@ pub struct ReadyInstr {
+     // being that the original schedule is often not too bad. Since we're
+     // iterating in reverse order, that means scheduling the largest instruciton
+     // index first.
+-    pub index: usize,
++    pub index: Reverse<usize>,
+ }
+ 
+ impl ReadyInstr {
+@@ -404,7 +404,7 @@ impl ReadyInstr {
+         let cycles_to_end = label.cycles_to_end + label.exec_latency;
+         ReadyInstr {
+             cycles_to_end,
+-            index: i,
++            index: Reverse(i),
+         }
+     }
+ }
+@@ -464,3 +464,43 @@ pub fn save_graphviz(
+     w.flush()?;
+     Ok(())
+ }
++
++/// Builds a forward dependency graph from explicit exec latencies and
++/// (tail, head, latency) edges, then prepares it the way both passes do.
++#[cfg(test)]
++pub fn test_dep_graph(
++    exec_latency: &[u32],
++    edges: &[(usize, usize, u32)],
++) -> (DepGraph, Vec<usize>) {
++    let mut g =
++        DepGraph::new(exec_latency.iter().map(|&exec_latency| NodeLabel {
++            exec_latency,
++            ..Default::default()
++        }));
++    for &(tail, head, latency) in edges {
++        g.add_edge(tail, head, EdgeLabel { latency });
++    }
++    let init_ready_list = calc_statistics(&mut g);
++    g.reverse();
++    (g, init_ready_list)
++}
++
++/// Edges of tex0, acc0 = f(tex0), tex1, acc1 = f(acc0, tex1), ... with the
++/// fetches serialized as memory ops
++#[cfg(test)]
++pub fn test_conv_edges(
++    taps: usize,
++    tex_latency: u32,
++    acc_latency: u32,
++) -> Vec<(usize, usize, u32)> {
++    let mut edges = Vec::new();
++    for tap in 0..taps {
++        let (tex, acc) = (2 * tap, 2 * tap + 1);
++        edges.push((tex, acc, tex_latency));
++        if tap > 0 {
++            edges.push((tex - 2, tex, 0));
++            edges.push((acc - 2, acc, acc_latency));
++        }
++    }
++    edges
++}
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_postpass.rs b/src/nouveau/compiler/nak/opt_instr_sched_postpass.rs
+index 8f5ce6be000c..e0e66b995977 100644
+--- a/src/nouveau/compiler/nak/opt_instr_sched_postpass.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_postpass.rs
+@@ -141,7 +141,7 @@ fn generate_order(
+     g: &mut DepGraph,
+     init_ready_list: Vec<usize>,
+ ) -> (Vec<usize>, u64) {
+-    let mut ready_instrs: BinaryHeap<ReadyInstr> = BinaryHeap::new();
++    let mut ready_instrs: BinaryHeap<Reverse<ReadyInstr>> = BinaryHeap::new();
+     let mut future_ready_instrs: BinaryHeap<FutureReadyInstr> = init_ready_list
+         .into_iter()
+         .map(|i| FutureReadyInstr::new(g, i))
+@@ -158,7 +158,7 @@ fn generate_order(
+             if current_cycle < fri.ready_cycle.0 {
+                 break;
+             }
+-            ready_instrs.push(ReadyInstr::new(g, fri.index));
++            ready_instrs.push(Reverse(ReadyInstr::new(g, fri.index)));
+             future_ready_instrs.pop();
+         }
+ 
+@@ -176,7 +176,7 @@ fn generate_order(
+                     continue;
+                 }
+             },
+-            Some(ReadyInstr { index, .. }) => index,
++            Some(Reverse(ReadyInstr { index, .. })) => index.0,
+         };
+ 
+         // Schedule the instuction
+@@ -254,3 +254,39 @@ impl Shader<'_> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::opt_instr_sched_common::{test_conv_edges, test_dep_graph};
++
++    fn order(
++        exec_latency: &[u32],
++        edges: &[(usize, usize, u32)],
++    ) -> (Vec<usize>, u64) {
++        let (mut g, init_ready_list) = test_dep_graph(exec_latency, edges);
++        let (mut order, cycles) = generate_order(&mut g, init_ready_list);
++        order.reverse();
++        (order, cycles)
++    }
++
++    #[test]
++    fn test_sched_postpass_index_tie() {
++        assert_eq!(order(&[1, 1, 1], &[]).0, [0, 1, 2]);
++    }
++
++    #[test]
++    fn test_sched_postpass_min_height_last() {
++        // Independent, so only the height orders them: the deepest first
++        assert_eq!(order(&[1, 5, 3], &[]).0, [1, 2, 0]);
++    }
++
++    #[test]
++    fn test_sched_postpass_hoists_tex() {
++        // The fetches are ready alongside earlier accumulates, so only the
++        // height keeps them from sinking (13 cycles if it does)
++        let (order, cycles) = order(&[1; 10], &test_conv_edges(5, 4, 1));
++        assert_eq!(order, [0, 2, 4, 6, 1, 8, 3, 5, 7, 9]);
++        assert_eq!(cycles, 10);
++    }
++}
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs b/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
+index e08674214246..1fa5f0f926fc 100644
+--- a/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
+@@ -515,19 +515,21 @@ impl<'a> GenerateOrder<'a> {
+                 <= thresholds.heuristic_threshold
+                 && used_regs[RegFile::Pred] < self.max_regs[RegFile::Pred]
+             {
+-                let ReadyInstr { index, .. } = ready_instrs.pop_last().unwrap();
+-                index
++                let ReadyInstr { index, .. } =
++                    ready_instrs.pop_first().unwrap();
++                index.0
+             } else {
+                 let (new_score, ready_instr) = ready_instrs
+                     .iter()
+                     .map(|ready_instr| {
+                         (
+-                            self.new_score(ready_instr.index, 0, thresholds),
+-                            ready_instr.clone(),
++                            self.new_score(ready_instr.index.0, 0, thresholds),
++                            Reverse(ready_instr.clone()),
+                         )
+                     })
+                     .max()
+                     .unwrap();
++                let ready_instr = ready_instr.0;
+ 
+                 let better_candidate = future_ready_instrs
+                     .iter()
+@@ -555,7 +557,7 @@ impl<'a> GenerateOrder<'a> {
+                     future_ready_instr.index
+                 } else {
+                     ready_instrs.remove(&ready_instr);
+-                    ready_instr.index
++                    ready_instr.index.0
+                 }
+             };
+ 
+@@ -1063,3 +1065,82 @@ impl Shader<'_> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::opt_instr_sched_common::{test_conv_edges, test_dep_graph};
++
++    const NORMAL: ScheduleThresholds = ScheduleThresholds {
++        heuristic_threshold: 64,
++        quit_threshold: 64,
++    };
++    const PRESSURE: ScheduleThresholds = ScheduleThresholds {
++        heuristic_threshold: -1,
++        quit_threshold: 64,
++    };
++
++    /// Independent copies of x (or zero) into live-out values: only the graph
++    /// orders them, and copies of the same kind always score the same
++    fn order(
++        zero_src: &[bool],
++        exec_latency: &[u32],
++        edges: &[(usize, usize, u32)],
++        thresholds: ScheduleThresholds,
++    ) -> Vec<usize> {
++        let mut alloc = SSAValueAllocator::new();
++        let x = alloc.alloc(RegFile::GPR);
++        let mut live_out = LiveSet::new();
++        let instrs: Vec<Instr> = zero_src
++            .iter()
++            .map(|&zero| {
++                let dst = alloc.alloc(RegFile::GPR);
++                live_out.insert(dst);
++                let src = if zero { 0.into() } else { x.into() };
++                Instr::new(OpCopy {
++                    dst: dst.into(),
++                    src,
++                })
++            })
++            .collect();
++
++        let (g, init_ready_list) = test_dep_graph(exec_latency, edges);
++        let max_regs = PerRegFile::new_with(|_| 64);
++        let (mut order, _) = GenerateOrder::new(max_regs, &instrs, &live_out)
++            .generate_order(&g, &init_ready_list, thresholds)
++            .unwrap();
++        order.reverse();
++        order
++    }
++
++    #[test]
++    fn test_sched_prepass_index_tie() {
++        for t in [NORMAL, PRESSURE] {
++            assert_eq!(order(&[false; 3], &[1; 3], &[], t), [0, 1, 2]);
++        }
++    }
++
++    #[test]
++    fn test_sched_prepass_min_height_last() {
++        // Equal scores, so only the height orders them: the deepest first
++        for t in [NORMAL, PRESSURE] {
++            assert_eq!(order(&[false; 3], &[1, 5, 3], &[], t), [1, 2, 0]);
++        }
++    }
++
++    #[test]
++    fn test_sched_prepass_pressure_beats_height() {
++        // Copying zero frees a register without making x live, so under
++        // pressure it is scheduled last despite being the deepest
++        let zero_src = [true, false];
++        assert_eq!(order(&zero_src, &[5, 1], &[], NORMAL), [0, 1]);
++        assert_eq!(order(&zero_src, &[5, 1], &[], PRESSURE), [1, 0]);
++    }
++
++    #[test]
++    fn test_sched_prepass_hoists_tex() {
++        let order =
++            order(&[false; 8], &[1; 8], &test_conv_edges(4, 20, 6), NORMAL);
++        assert_eq!(order, [0, 2, 4, 6, 1, 3, 5, 7]);
++    }
++}
+-- 
+GitLab
+

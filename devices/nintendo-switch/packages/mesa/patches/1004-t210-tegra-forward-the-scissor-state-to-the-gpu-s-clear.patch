@@ -1,0 +1,41 @@
+From 3c9ba5d87eeec73b722f701d4327671fa76d62c5 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 21 Aug 2026 07:57:03 +0000
+Subject: [PATCH] tegra: forward the scissor state to the GPU's clear()
+
+tegra copies the GPU screen's caps verbatim, so it inherits nouveau's
+clear_scissored = true and the state tracker hands pipe_context::clear()
+a pipe_scissor_state. The wrapper has passed NULL there ever since the
+parameter was introduced, turning every scissored clear into a
+full-framebuffer clear.
+
+Applications that clear sub-rectangles of a render target - Firefox's
+WebRender clearing individual tasks in a shared target among them - lost
+everything else in the target, showing up as black rectangles and
+missing content.
+
+Fixes: 1c8bcad81a7 ("gallium: add pipe cap for scissored clears and pass scissor state to clear() hook")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index 3989845dec5f..f30e535d184b 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -750,7 +750,9 @@ tegra_clear(struct pipe_context *pcontext, unsigned buffers,
+ {
+    struct tegra_context *context = to_tegra_context(pcontext);
+ 
+-   context->gpu->clear(context->gpu, buffers, color_clear_mask, stencil_clear_mask, NULL, color, depth, stencil);
++   context->gpu->clear(context->gpu, buffers, color_clear_mask,
++                       stencil_clear_mask, scissor_state, color, depth,
++                       stencil);
+ }
+ 
+ static void
+-- 
+GitLab
+

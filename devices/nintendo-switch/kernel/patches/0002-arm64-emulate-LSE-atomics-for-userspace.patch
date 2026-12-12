@@ -1,0 +1,453 @@
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index 1075bc661..72466759e 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -1919,7 +1919,19 @@ config THUMB2_COMPAT_VDSO
+ config COMPAT_ALIGNMENT_FIXUPS
+ 	bool "Fix up misaligned multi-word loads and stores in user space"
+ 
+-menuconfig ARMV8_DEPRECATED
++menuconfig ARM64_LSE_EMULATION
++	bool "Emulate ARMv8.1 LSE atomics for userspace on CPUs without them"
++	help
++	  Trap and emulate the ARMv8.1 Large System Extension atomic
++	  instructions (CAS, CASP, LD<op>, ST<op>, SWP) and ARMv8.3 LDAPR when
++	  user space executes them on a CPU that lacks them, such as the
++	  Cortex-A57. Software built for ARMv8.1+ then runs, at the cost of an
++	  exception per atomic. HWCAP_ATOMICS stays clear, so code that checks
++	  for LSE keeps its native exclusive-load/store paths.
++
++	  If unsure, say N.
++
++config ARMV8_DEPRECATED
+ 	bool "Emulate deprecated/obsolete ARMv8 instructions"
+ 	depends on SYSCTL
+ 	help
+diff --git a/arch/arm64/include/asm/traps.h b/arch/arm64/include/asm/traps.h
+index e92e4a0e4..ae7b430d6 100644
+--- a/arch/arm64/include/asm/traps.h
++++ b/arch/arm64/include/asm/traps.h
+@@ -12,6 +12,15 @@
+ #include <asm/ptrace.h>
+ #include <asm/sections.h>
+ 
++#ifdef CONFIG_ARM64_LSE_EMULATION
++bool try_emulate_lse(struct pt_regs *regs, u32 insn);
++#else
++static inline bool try_emulate_lse(struct pt_regs *regs, u32 insn)
++{
++	return false;
++}
++#endif
++
+ #ifdef CONFIG_ARMV8_DEPRECATED
+ bool try_emulate_armv8_deprecated(struct pt_regs *regs, u32 insn);
+ #else
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index fc5d1a0c3..29fa6f55e 100644
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -54,6 +54,7 @@ obj-$(CONFIG_CPU_PM)			+= sleep.o suspend.o
+ obj-$(CONFIG_KGDB)			+= kgdb.o
+ obj-$(CONFIG_EFI)			+= efi.o efi-rt-wrapper.o
+ obj-$(CONFIG_PCI)			+= pci.o
++obj-$(CONFIG_ARM64_LSE_EMULATION)	+= lse_emulate.o
+ obj-$(CONFIG_ARMV8_DEPRECATED)		+= armv8_deprecated.o
+ obj-$(CONFIG_ACPI)			+= acpi.o
+ obj-$(CONFIG_ACPI_NUMA)			+= acpi_numa.o
+diff --git a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
+new file mode 100644
+index 000000000..03494a88e
+--- /dev/null
++++ b/arch/arm64/kernel/lse_emulate.c
+@@ -0,0 +1,376 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Emulate the ARMv8.1 LSE atomic instructions (and ARMv8.3 LDAPR) for EL0 on
++ * CPUs that lack them, e.g. the Cortex-A57 in the Nintendo Switch.
++ *
++ * Software built with -march=armv8.1-a or later uses CAS/CASP/LD<op>/SWP
++ * unconditionally and dies with SIGILL on ARMv8.0. Each such instruction
++ * traps here as undefined and is carried out on the user's memory as a
++ * compare-and-swap loop built from exclusive loads/stores, so it stays
++ * atomic against other CPUs and against native exclusive sequences.
++ *
++ * HWCAP_ATOMICS is not advertised: code that checks for LSE at runtime keeps
++ * using its native LL/SC paths; only binaries that hard-require LSE trap.
++ * Ordering is conservative: every emulated access is bracketed by full
++ * barriers, which covers the acquire/release/acq_rel variants.
++ */
++
++#include <linux/debugfs.h>
++#include <linux/init.h>
++#include <linux/printk.h>
++#include <linux/ptrace.h>
++#include <linux/sched.h>
++#include <linux/uaccess.h>
++
++#include <asm/asm-extable.h>
++#include <asm/barrier.h>
++#include <asm/cpufeature.h>
++#include <asm/exception.h>
++#include <asm/insn.h>
++#include <asm/traps.h>
++#include <asm/uaccess.h>
++
++static atomic64_t lse_emulated = ATOMIC64_INIT(0);
++
++/*
++ * *prev = *p; if (*prev == old) *p = new. Returns 0 or -EFAULT.
++ * One asm block per size, so nothing can clear the exclusive monitor
++ * between the load and the store.
++ */
++#define LSE_CMPXCHG_USER(name, type, sfx, r)					\
++static int name(type __user *p, type old, type new, type *prev)		\
++{										\
++	unsigned int tmp;							\
++	int ret = 0;								\
++	u64 val = 0;								\
++										\
++	uaccess_enable_privileged();						\
++	asm volatile(								\
++	"1:	ldxr" sfx "	%" r "[val], [%[p]]\n"				\
++	"	cmp	%" r "[val], %" r "[old]\n"				\
++	"	b.ne	3f\n"							\
++	"2:	stxr" sfx "	%w[tmp], %" r "[new], [%[p]]\n"			\
++	"	cbnz	%w[tmp], 1b\n"						\
++	"3:\n"									\
++	_ASM_EXTABLE_UACCESS_ERR(1b, 3b, %w[ret])				\
++	_ASM_EXTABLE_UACCESS_ERR(2b, 3b, %w[ret])				\
++	: [ret] "+r" (ret), [val] "=&r" (val), [tmp] "=&r" (tmp)		\
++	: [p] "r" (p), [old] "r" ((u64)old), [new] "r" ((u64)new)	\
++	: "cc", "memory");							\
++	uaccess_disable_privileged();						\
++	*prev = (type)val;							\
++	return ret;								\
++}
++
++LSE_CMPXCHG_USER(lse_cmpxchg_8, u8, "b", "w")
++LSE_CMPXCHG_USER(lse_cmpxchg_16, u16, "h", "w")
++LSE_CMPXCHG_USER(lse_cmpxchg_32, u32, "", "w")
++LSE_CMPXCHG_USER(lse_cmpxchg_64, u64, "", "x")
++
++/* Pair variant for CASP: both halves compared and stored as one unit. */
++#define LSE_CMPXCHG_PAIR_USER(name, type, r)					\
++static int name(type __user *p, type old0, type old1, type new0,		\
++		type new1, type *prev0, type *prev1)				\
++{										\
++	unsigned int tmp;							\
++	int ret = 0;								\
++	u64 v0 = 0, v1 = 0;							\
++										\
++	uaccess_enable_privileged();						\
++	asm volatile(								\
++	"1:	ldxp	%" r "[v0], %" r "[v1], [%[p]]\n"			\
++	"	cmp	%" r "[v0], %" r "[o0]\n"				\
++	"	ccmp	%" r "[v1], %" r "[o1], #0, eq\n"			\
++	"	b.ne	3f\n"							\
++	"2:	stxp	%w[tmp], %" r "[n0], %" r "[n1], [%[p]]\n"		\
++	"	cbnz	%w[tmp], 1b\n"						\
++	"3:\n"									\
++	_ASM_EXTABLE_UACCESS_ERR(1b, 3b, %w[ret])				\
++	_ASM_EXTABLE_UACCESS_ERR(2b, 3b, %w[ret])				\
++	: [ret] "+r" (ret), [v0] "=&r" (v0), [v1] "=&r" (v1),		\
++	  [tmp] "=&r" (tmp)							\
++	: [p] "r" (p), [o0] "r" ((u64)old0), [o1] "r" ((u64)old1),	\
++	  [n0] "r" ((u64)new0), [n1] "r" ((u64)new1)				\
++	: "cc", "memory");							\
++	uaccess_disable_privileged();						\
++	*prev0 = (type)v0;							\
++	*prev1 = (type)v1;							\
++	return ret;								\
++}
++
++LSE_CMPXCHG_PAIR_USER(lse_cmpxchg_pair_32, u32, "w")
++LSE_CMPXCHG_PAIR_USER(lse_cmpxchg_pair_64, u64, "x")
++
++static u64 lse_mask(int size)
++{
++	return size == 3 ? ~0ULL : (1ULL << (8 << size)) - 1;
++}
++
++static s64 lse_sext(u64 v, int size)
++{
++	int shift = 64 - (8 << size);
++
++	return (s64)(v << shift) >> shift;
++}
++
++/* Rt/Rs of 31 is XZR; Rn of 31 is SP. */
++static u64 lse_xreg(struct pt_regs *regs, int r)
++{
++	return r == 31 ? 0 : regs->regs[r];
++}
++
++static void lse_set_xreg(struct pt_regs *regs, int r, u64 v)
++{
++	if (r != 31)
++		regs->regs[r] = v;
++}
++
++static u64 lse_base(struct pt_regs *regs, int rn)
++{
++	return rn == 31 ? regs->sp : regs->regs[rn];
++}
++
++static int lse_cmpxchg(int size, u64 addr, u64 old, u64 new, u64 *prev)
++{
++	int ret;
++
++	switch (size) {
++	case 0: {
++		u8 v;
++
++		ret = lse_cmpxchg_8((u8 __user *)addr, old, new, &v);
++		*prev = v;
++		return ret;
++	}
++	case 1: {
++		u16 v;
++
++		ret = lse_cmpxchg_16((u16 __user *)addr, old, new, &v);
++		*prev = v;
++		return ret;
++	}
++	case 2: {
++		u32 v;
++
++		ret = lse_cmpxchg_32((u32 __user *)addr, old, new, &v);
++		*prev = v;
++		return ret;
++	}
++	default:
++		return lse_cmpxchg_64((u64 __user *)addr, old, new, prev);
++	}
++}
++
++static int lse_load(int size, u64 addr, u64 *val)
++{
++	int ret;
++
++	switch (size) {
++	case 0: {
++		u8 v;
++
++		ret = get_user(v, (u8 __user *)addr);
++		*val = v;
++		return ret;
++	}
++	case 1: {
++		u16 v;
++
++		ret = get_user(v, (u16 __user *)addr);
++		*val = v;
++		return ret;
++	}
++	case 2: {
++		u32 v;
++
++		ret = get_user(v, (u32 __user *)addr);
++		*val = v;
++		return ret;
++	}
++	default:
++		return get_user(*val, (u64 __user *)addr);
++	}
++}
++
++static u64 lse_apply(int op, int size, u64 old, u64 val)
++{
++	switch (op) {
++	case 0: return old + val;				/* ADD */
++	case 1: return old & ~val;				/* CLR */
++	case 2: return old ^ val;				/* EOR */
++	case 3: return old | val;				/* SET */
++	case 4: return lse_sext(old, size) > lse_sext(val, size) ? old : val; /* SMAX */
++	case 5: return lse_sext(old, size) < lse_sext(val, size) ? old : val; /* SMIN */
++	case 6: return old > val ? old : val;			/* UMAX */
++	case 7: return old < val ? old : val;			/* UMIN */
++	default: return val;					/* SWP */
++	}
++}
++
++static bool lse_fault(struct pt_regs *regs, u64 addr, int err)
++{
++	if (err == -EFAULT)
++		arm64_force_sig_fault(SIGSEGV, SEGV_ACCERR, addr,
++				      "LSE emulation: bad user address");
++	else
++		arm64_force_sig_fault(SIGBUS, BUS_ADRALN, addr,
++				      "LSE emulation: unaligned atomic");
++	return true;
++}
++
++static void lse_done(struct pt_regs *regs)
++{
++	smp_mb();
++	atomic64_inc(&lse_emulated);
++	arm64_skip_faulting_instruction(regs, AARCH64_INSN_SIZE);
++}
++
++/* LD<op>, ST<op>, SWP and LDAPR: size 111 0 00 A R 1 Rs o3 opc 00 Rn Rt */
++static bool lse_emulate_ldop(struct pt_regs *regs, u32 insn)
++{
++	int size = insn >> 30, rs = (insn >> 16) & 31, rn = (insn >> 5) & 31;
++	int rt = insn & 31, o3 = (insn >> 15) & 1, opc = (insn >> 12) & 7;
++	u64 addr = lse_base(regs, rn), mask = lse_mask(size);
++	u64 val = lse_xreg(regs, rs) & mask, old, prev;
++	int op, err;
++
++	if (o3) {
++		if (opc == 4 && rs == 31 && (insn & BIT(23)) && !(insn & BIT(22))) {
++			/* LDAPR: a load-acquire */
++			if (addr & ((1 << size) - 1))
++				return lse_fault(regs, addr, -EINVAL);
++			err = lse_load(size, addr, &old);
++			if (err)
++				return lse_fault(regs, addr, err);
++			lse_set_xreg(regs, rt, old);
++			lse_done(regs);
++			return true;
++		}
++		if (opc != 0)
++			return false;
++		op = 8;				/* SWP */
++	} else {
++		op = opc;
++	}
++
++	if (addr & ((1 << size) - 1))
++		return lse_fault(regs, addr, -EINVAL);
++
++	smp_mb();
++	err = lse_load(size, addr, &old);
++	while (!err) {
++		err = lse_cmpxchg(size, addr, old, lse_apply(op, size, old, val) & mask, &prev);
++		if (err || prev == old)
++			break;
++		old = prev;
++		cond_resched();
++	}
++	if (err)
++		return lse_fault(regs, addr, err);
++
++	lse_set_xreg(regs, rt, old);
++	lse_done(regs);
++	return true;
++}
++
++/* CAS: size 001000 1 L 1 Rs o0 11111 Rn Rt */
++static bool lse_emulate_cas(struct pt_regs *regs, u32 insn)
++{
++	int size = insn >> 30, rs = (insn >> 16) & 31, rn = (insn >> 5) & 31;
++	int rt = insn & 31;
++	u64 addr = lse_base(regs, rn), mask = lse_mask(size), prev;
++	int err;
++
++	if (addr & ((1 << size) - 1))
++		return lse_fault(regs, addr, -EINVAL);
++
++	smp_mb();
++	err = lse_cmpxchg(size, addr, lse_xreg(regs, rs) & mask,
++			  lse_xreg(regs, rt) & mask, &prev);
++	if (err)
++		return lse_fault(regs, addr, err);
++
++	lse_set_xreg(regs, rs, prev);
++	lse_done(regs);
++	return true;
++}
++
++/* CASP: 0 sz 001000 0 L 1 Rs o0 11111 Rn Rt (Rs, Rt even) */
++static bool lse_emulate_casp(struct pt_regs *regs, u32 insn)
++{
++	int sz = (insn >> 30) & 1, rs = (insn >> 16) & 31, rn = (insn >> 5) & 31;
++	int rt = insn & 31, err;
++	u64 addr = lse_base(regs, rn);
++
++	if ((rs & 1) || (rt & 1) || rs == 31 || rt == 31)
++		return false;
++	if (addr & ((sz ? 16 : 8) - 1))
++		return lse_fault(regs, addr, -EINVAL);
++
++	smp_mb();
++	if (sz) {
++		u64 p0, p1;
++
++		err = lse_cmpxchg_pair_64((u64 __user *)addr,
++					  lse_xreg(regs, rs), lse_xreg(regs, rs + 1),
++					  lse_xreg(regs, rt), lse_xreg(regs, rt + 1),
++					  &p0, &p1);
++		if (err)
++			return lse_fault(regs, addr, err);
++		lse_set_xreg(regs, rs, p0);
++		lse_set_xreg(regs, rs + 1, p1);
++	} else {
++		u32 p0, p1;
++
++		err = lse_cmpxchg_pair_32((u32 __user *)addr,
++					  lse_xreg(regs, rs), lse_xreg(regs, rs + 1),
++					  lse_xreg(regs, rt), lse_xreg(regs, rt + 1),
++					  &p0, &p1);
++		if (err)
++			return lse_fault(regs, addr, err);
++		lse_set_xreg(regs, rs, p0);
++		lse_set_xreg(regs, rs + 1, p1);
++	}
++	lse_done(regs);
++	return true;
++}
++
++bool try_emulate_lse(struct pt_regs *regs, u32 insn)
++{
++	bool handled;
++
++	if (!user_mode(regs) || compat_user_mode(regs))
++		return false;
++	/* Only where the CPU really lacks LSE. */
++	if (cpus_have_final_cap(ARM64_HAS_LSE_ATOMICS))
++		return false;
++
++	if ((insn & 0x3f200c00) == 0x38200000)
++		handled = lse_emulate_ldop(regs, insn);
++	else if ((insn & 0x3fa07c00) == 0x08a07c00)
++		handled = lse_emulate_cas(regs, insn);
++	else if ((insn & 0xbfa07c00) == 0x08207c00)
++		handled = lse_emulate_casp(regs, insn);
++	else
++		return false;
++
++	if (handled)
++		pr_info_once("LSE atomics emulated for userspace (first: %s[%d])\n",
++			     current->comm, task_pid_nr(current));
++	return handled;
++}
++
++static int lse_emulated_get(void *data, u64 *val)
++{
++	*val = atomic64_read(&lse_emulated);
++	return 0;
++}
++DEFINE_DEBUGFS_ATTRIBUTE(lse_emulated_fops, lse_emulated_get, NULL, "%llu\n");
++
++static int __init lse_emulate_debugfs_init(void)
++{
++	debugfs_create_file_unsafe("arm64_lse_emulated", 0444, NULL, NULL,
++				   &lse_emulated_fops);
++	return 0;
++}
++late_initcall(lse_emulate_debugfs_init);
+diff --git a/arch/arm64/kernel/traps.c b/arch/arm64/kernel/traps.c
+index d6391ab20..fefa33f3c 100644
+--- a/arch/arm64/kernel/traps.c
++++ b/arch/arm64/kernel/traps.c
+@@ -466,6 +466,9 @@ void do_el0_undef(struct pt_regs *regs, unsigned long esr)
+ 	if (try_emulate_mrs(regs, insn))
+ 		return;
+ 
++	if (try_emulate_lse(regs, insn))
++		return;
++
+ 	if (try_emulate_armv8_deprecated(regs, insn))
+ 		return;
+ 

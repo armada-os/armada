@@ -1,0 +1,57 @@
+From c325b69bc4c160764a994ab1cdc583b761eca501 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 30 Sep 2026 18:12:07 +0900
+Subject: [PATCH] nouveau: grow the pushbuf and nvc0 scratch rings
+
+A frame's commands and its uploaded client data can outgrow the rings: 4
+pushbufs of 512 KiB and 4 scratch buffers of 2 MiB. When the next buffer
+in either ring is still referenced by work the GPU has not finished, the
+CPU blocks on it, and because an EGL pbuffer swap does not throttle, the
+GPU then runs out of queued work. Tracing GPU idle against frame
+timestamps in Xonotic's timedemo showed about 300 such gaps of 0.5-8 ms
+every 20 s, all in the CPU-heavy stretches.
+
+Use 8 pushbufs of 1 MiB and, on nvc0, scratch buffers of 16 MiB (4 x
+16 MiB of GART per context). 8 MiB scratch buffers still let the ring
+wrap; 32 MiB measures the same as 16.
+
+Jetson Nano, Xonotic 1080p timedemo, normal preset, with nvc0 batching
+draws until the flush: 8 MiB scratch with the bigger pushbufs +1.5% (GPU
+busy 98.5% -> 99.3%), 16 MiB another +0.6% (busy 99.8%).
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_screen.c    | 2 +-
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.c | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
+index fbf61cedc82a..ac62e295a276 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.c
++++ b/src/gallium/drivers/nouveau/nouveau_screen.c
+@@ -523,7 +523,7 @@ nouveau_context_init(struct nouveau_context *context, struct nouveau_screen *scr
+       return ret;
+ 
+    ret = nouveau_pushbuf_create(screen, context, context->client, chan,
+-                                4, 512 * 1024, &context->pushbuf);
++                                8, 1024 * 1024, &context->pushbuf);
+    if (ret)
+       return ret;
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index 7fd1162525fd..e27ade8ba7a8 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -546,7 +546,7 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    if (screen->class_compute)
+       BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, screen->fence.bo);
+ 
+-   nvc0->base.scratch.bo_size = 2 << 20;
++   nvc0->base.scratch.bo_size = 16 << 20;
+ 
+    memset(nvc0->tex_handles, ~0, sizeof(nvc0->tex_handles));
+ 
+-- 
+GitLab
+

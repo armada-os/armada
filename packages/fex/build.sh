@@ -37,6 +37,6 @@ cp toolchain_x86_32.cmake toolchain_x86_64.cmake \
    build-fex-sysroot.sh "${SYSROOT_TARBALL}" Config.json \
    ~/rpmbuild/SOURCES/
 spectool -g -R --define "commit ${COMMIT}" --define "date ${DATE}" --define "base_version ${BASE_VERSION}" ~/rpmbuild/SPECS/fex-emu.spec
-rpmbuild -bb --define "commit ${COMMIT}" --define "date ${DATE}" --define "base_version ${BASE_VERSION}" ~/rpmbuild/SPECS/fex-emu.spec
+rpmbuild -bb --define "armada_tune_cpu ${ARMADA_TUNE_CPU}" --define "commit ${COMMIT}" --define "date ${DATE}" --define "base_version ${BASE_VERSION}" ~/rpmbuild/SPECS/fex-emu.spec
 cp ~/rpmbuild/RPMS/aarch64/*.rpm /work/out/
 cp ~/rpmbuild/RPMS/noarch/*.rpm /work/out/ 2>/dev/null || true

@@ -1,0 +1,22 @@
+#!/usr/bin/bash
+# The Switch's BCM4356 (brcmfmac) firmware has no WPA3-SAE, but NetworkManager
+# offers SAE-only profiles for WPA2/WPA3 mixed networks, which then fail with
+# "Failed to select authenticated key management type". Turn such profiles
+# into WPA2-PSK and retry them. A WPA3-only network still cannot connect.
+set -u
+grep -qs brcmfmac /sys/class/net/*/device/uevent || exit 0
+changed=()
+for f in /etc/NetworkManager/system-connections/*.nmconnection /run/NetworkManager/system-connections/*.nmconnection; do
+    [ -f "$f" ] || continue
+    grep -qx 'key-mgmt=sae' "$f" || continue
+    grep -q '^psk=' "$f" || continue
+    sed -i -e 's/^key-mgmt=sae$/key-mgmt=wpa-psk/' -e '/^pmf=3$/d' "$f"
+    uuid=$(sed -n 's/^uuid=//p' "$f" | head -1)
+    [ -n "$uuid" ] && changed+=("$uuid")
+    echo "armada-switch: ${f##*/}: WPA3-SAE -> WPA2-PSK (no SAE on this Wi-Fi chip)"
+done
+[ ${#changed[@]} -gt 0 ] || exit 0
+nmcli connection reload
+for uuid in "${changed[@]}"; do
+    nmcli --wait 30 connection up uuid "$uuid" || true
+done

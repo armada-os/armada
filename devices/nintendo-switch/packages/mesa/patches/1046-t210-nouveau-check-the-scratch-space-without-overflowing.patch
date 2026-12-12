@@ -1,0 +1,74 @@
+From 38f3f6f644f1a52c7bded161841990a724d6dea5 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 22 Oct 2026 09:48:25 +0900
+Subject: [PATCH] nouveau: check the scratch space without overflowing
+
+nouveau_scratch_data() and nouveau_scratch_get() decide whether an
+upload fits the current scratch buffer by computing its end,
+MAX2(base, offset) + size or offset + size, in unsigned. For an upload
+of a few GiB that sum wraps below the buffer's end, and the data is
+copied, or handed to the caller, past the end of the mapping instead
+of into a new buffer: two 3 GiB client vertex arrays in one draw do
+this. The end of a new buffer, base + size, can wrap as well, and
+aligning it up to 4 wraps the next offset when it lies within 3 of
+UINT_MAX.
+
+Compare the size with the space left instead, and refuse an upload
+whose end cannot be represented. nouveau_scratch_data() now also
+clears *bo when it fails: its callers test it before referencing the
+buffer, and it was left uninitialised.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_buffer.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
+index 28ccbdcedf8a..6d8393a66986 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.c
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c
+@@ -1248,13 +1248,18 @@ nouveau_scratch_data(struct nouveau_context *nv,
+                      struct nouveau_bo **bo)
+ {
+    unsigned bgn = MAX2(base, nv->scratch.offset);
+-   unsigned end = bgn + size;
++   unsigned end;
+ 
+-   if (end >= nv->scratch.end) {
++   *bo = NULL;
++   if (bgn >= nv->scratch.end || size >= nv->scratch.end - bgn) {
++      if (base > UINT_MAX - 3 || size > UINT_MAX - 3 - base)
++         return 0;
+       end = base + size;
+       if (!nouveau_scratch_more(nv, end))
+          return 0;
+       bgn = base;
++   } else {
++      end = bgn + size;
+    }
+    nv->scratch.offset = align(end, 4);
+ 
+@@ -1269,13 +1274,17 @@ nouveau_scratch_get(struct nouveau_context *nv,
+                     unsigned size, uint64_t *gpu_addr, struct nouveau_bo **pbo)
+ {
+    unsigned bgn = nv->scratch.offset;
+-   unsigned end = nv->scratch.offset + size;
++   unsigned end;
+ 
+-   if (end >= nv->scratch.end) {
++   if (bgn >= nv->scratch.end || size >= nv->scratch.end - bgn) {
++      if (size > UINT_MAX - 3)
++         return NULL;
+       end = size;
+       if (!nouveau_scratch_more(nv, end))
+          return NULL;
+       bgn = 0;
++   } else {
++      end = bgn + size;
+    }
+    nv->scratch.offset = align(end, 4);
+ 
+-- 
+GitLab
+

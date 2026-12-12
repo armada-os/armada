@@ -1,0 +1,130 @@
+From 23f9386692ad53abd1dffb89597034a973cd52f0 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 7 Sep 2026 15:37:40 +0900
+Subject: [PATCH] tegra: keep the imported plane chain on the wrapper
+
+pipe_resource_destroy() walks the ->next chain itself: it reads next
+before calling the screen's resource_destroy, then drops a reference on
+it and repeats.  A resource therefore owns the reference to its ->next,
+and exactly one resource may hold any given link.
+
+tegra handed the caller's template - ->next included - straight to the
+GPU driver and then memcpy()d the resulting pipe_resource into its own
+wrapper, so both the wrapper and the resource it wraps ended up pointing
+at the next plane's wrapper while only one reference existed.  Tearing
+down a multi-planar image ran the chain twice: destroying the wrapped
+resource walked to plane 1 and freed it, and the outer walk then dropped
+a reference on that freed memory - an atomic decrement landing on the
+first word of a chunk glibc had already put back on a free list.
+
+That is one atomic decrement of a tcache pointer per imported frame, so
+a compositor importing V4L2 decoder buffers died a second or two after
+the video stopped, in whatever unrelated allocation glibc checked next:
+"corrupted double-linked list", "malloc(): unaligned tcache chunk
+detected", "free(): invalid pointer".  Only multi-planar imports have a
+chain at all, which is why NV12 and P010 dma-bufs from a video decoder
+hit it and ordinary single-plane client buffers never did.
+
+Give the wrapped resource an empty chain and let the wrapper own the
+link, matching how the rest of the driver keeps wrapped and wrapping
+state apart.  resource_create() and resource_create_with_modifiers()
+take the same treatment; both can be handed a chained template too.
+
+Tested by presenting V4L2 request-API NV12 decoder buffers through
+mpv's dmabuf-wayland on sway on a Tegra X1, which reproduced the abort
+on the first playback every time and now survives repeated runs.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_screen.c | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index 5c08bc0fe510..e04318215523 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -170,6 +170,7 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+ {
+    struct tegra_screen *screen = to_tegra_screen(pscreen);
+    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
++   struct pipe_resource tmpl = *template;
+    struct tegra_resource *resource;
+    int err;
+ 
+@@ -177,6 +178,9 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+    if (!resource)
+       return NULL;
+ 
++   /* the wrapper owns the plane chain */
++   tmpl.next = NULL;
++
+    /*
+     * Applications that create scanout resources without modifiers are very
+     * unlikely to support modifiers at all. In that case the resources need
+@@ -192,7 +196,7 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+       modifier = DRM_FORMAT_MOD_LINEAR;
+ 
+    resource->gpu = screen->gpu->resource_create_with_modifiers(screen->gpu,
+-                                                               template,
++                                                               &tmpl,
+                                                                &modifier, 1);
+    if (!resource->gpu)
+       goto free;
+@@ -207,6 +211,7 @@ tegra_screen_resource_create(struct pipe_screen *pscreen,
+    memcpy(&resource->base, resource->gpu, sizeof(*resource->gpu));
+    pipe_reference_init(&resource->base.reference, 1);
+    resource->base.screen = &screen->base;
++   resource->base.next = template->next;
+ 
+    return &resource->base;
+ 
+@@ -241,13 +246,17 @@ tegra_screen_resource_from_handle(struct pipe_screen *pscreen,
+                                   unsigned usage)
+ {
+    struct tegra_screen *screen = to_tegra_screen(pscreen);
++   struct pipe_resource tmpl = *template;
+    struct tegra_resource *resource;
+ 
+    resource = calloc(1, sizeof(*resource));
+    if (!resource)
+       return NULL;
+ 
+-   resource->gpu = screen->gpu->resource_from_handle(screen->gpu, template,
++   /* the wrapper owns the plane chain */
++   tmpl.next = NULL;
++
++   resource->gpu = screen->gpu->resource_from_handle(screen->gpu, &tmpl,
+                                                      handle, usage);
+    if (!resource->gpu) {
+       free(resource);
+@@ -257,6 +266,7 @@ tegra_screen_resource_from_handle(struct pipe_screen *pscreen,
+    memcpy(&resource->base, resource->gpu, sizeof(*resource->gpu));
+    pipe_reference_init(&resource->base.reference, 1);
+    resource->base.screen = &screen->base;
++   resource->base.next = template->next;
+ 
+    return &resource->base;
+ }
+@@ -434,6 +444,9 @@ tegra_screen_resource_create_with_modifiers(struct pipe_screen *pscreen,
+     */
+    tmpl.bind |= PIPE_BIND_SCANOUT;
+ 
++   /* the wrapper owns the plane chain */
++   tmpl.next = NULL;
++
+    resource->gpu = screen->gpu->resource_create_with_modifiers(screen->gpu,
+                                                                &tmpl,
+                                                                modifiers,
+@@ -448,6 +461,7 @@ tegra_screen_resource_create_with_modifiers(struct pipe_screen *pscreen,
+    memcpy(&resource->base, resource->gpu, sizeof(*resource->gpu));
+    pipe_reference_init(&resource->base.reference, 1);
+    resource->base.screen = &screen->base;
++   resource->base.next = template->next;
+ 
+    return &resource->base;
+ 
+-- 
+GitLab
+

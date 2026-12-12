@@ -1,0 +1,140 @@
+From 66fe327b2719002b20fd1a0b09ded925352ec3ea Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 30 Sep 2026 18:11:33 +0900
+Subject: [PATCH] nvc0: upload interleaved client arrays once
+
+When a GL client draws from interleaved client-side arrays, st/mesa hands
+nvc0 one user vertex buffer per attribute, each pointing into the same
+memory with a different offset. nvc0_update_user_vbufs_shared() uploads
+each of them separately, so an interleaved array of N attributes is
+written N times to the scratch buffer and the GPU fetches N times the
+freshly written data. The blob uploads each draw's vertices once.
+
+Group the user buffers whose client address ranges overlap and whose
+start addresses are congruent modulo 4, upload each group's union once,
+and point every buffer of the group at its offset in that upload.  The
+arrays may come from unrelated allocations, so the addresses are
+compared as integers, not as pointers. nouveau_scratch_data() takes the
+upload as an unsigned offset and size and aligns their sum up to 4, so
+two buffers are only merged when their union ends at most UINT_MAX - 3
+bytes past the group's lowest address; otherwise each keeps its own
+upload, as before.
+
+Jetson Nano, GPU 921.6 MHz: a particle-like microbenchmark (4096 quads,
+24 px, interleaved client arrays) 4.47 -> 3.83 ms GPU (L4T 3.91). Xonotic
+1080p timedemo, normal preset: +0.65%; its particles and HUD pass went
+from +0.078 ms to +0.007 ms per frame over L4T.  On a Nintendo Switch, a
+release build draws separately allocated arrays, interleaved arrays
+bound in reverse address order, and overlapping arrays whose offsets
+differ by 1 modulo 4 exactly as it draws the same data from buffer
+objects, with 2, 1 and 2 uploads per draw.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c | 68 ++++++++++++++++++---
+ 1 file changed, 59 insertions(+), 9 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+index 0801cb081182..285d9d7414cf 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+@@ -276,27 +276,79 @@ nvc0_update_user_vbufs(struct nvc0_context *nvc0)
+    nvc0->base.vbo_dirty = true;
+ }
+ 
++/* nouveau_scratch_data() takes base = lo - min and size = hi - lo as unsigned
++ * and aligns base + size up to 4 */
++static inline bool
++nvc0_user_vbuf_span_ok(uintptr_t min, uintptr_t lo, uintptr_t hi)
++{
++   return min <= lo && lo <= hi && hi - min <= UINT_MAX - 3;
++}
++
+ static void
+ nvc0_update_user_vbufs_shared(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    uint32_t mask = nvc0->vbo_user & ~nvc0->constant_vbos;
++   /* upload overlapping (interleaved) client arrays only once; the arrays
++    * may come from unrelated allocations, so compare them as addresses */
++   struct {
++      uintptr_t lo, hi, min;
++      uint64_t address;
++   } grp[PIPE_MAX_ATTRIBS];
++   uint8_t grp_of[PIPE_MAX_ATTRIBS];
++   unsigned num_grps = 0;
++
++   for (uint32_t m = mask; m; ) {
++      const int b = ffs(m) - 1;
++      const uintptr_t user = (uintptr_t)nvc0->vtxbuf[b].buffer.user;
++      uint32_t base, size;
++      unsigned g;
++      m &= ~(1 << b);
++
++      nvc0_user_vbuf_range(nvc0, b, &base, &size);
++      const uintptr_t lo = user + base, hi = lo + size;
++      for (g = 0; g < num_grps; ++g) {
++         if (lo < grp[g].hi && hi > grp[g].lo && !((user - grp[g].min) & 3) &&
++             nvc0_user_vbuf_span_ok(user, lo, hi) &&
++             nvc0_user_vbuf_span_ok(grp[g].min, grp[g].lo, grp[g].hi) &&
++             nvc0_user_vbuf_span_ok(MIN2(user, grp[g].min),
++                                    MIN2(lo, grp[g].lo), MAX2(hi, grp[g].hi)))
++            break;
++      }
++      if (g == num_grps) {
++         num_grps++;
++         grp[g].lo = lo;
++         grp[g].hi = hi;
++         grp[g].min = user;
++      } else {
++         grp[g].lo = MIN2(grp[g].lo, lo);
++         grp[g].hi = MAX2(grp[g].hi, hi);
++         grp[g].min = MIN2(grp[g].min, user);
++      }
++      grp_of[b] = g;
++   }
++   for (unsigned g = 0; g < num_grps; ++g) {
++      struct nouveau_bo *bo;
++      grp[g].address = nouveau_scratch_data(&nvc0->base, (const void *)grp[g].min,
++                                            grp[g].lo - grp[g].min,
++                                            grp[g].hi - grp[g].lo, &bo);
++      if (bo)
++         BCTX_REFN_bo(nvc0->bufctx_3d, 3D_VTX_TMP,
++                      NOUVEAU_BO_RD | NOUVEAU_BO_GART, bo);
++      NOUVEAU_DRV_STAT(&nvc0->screen->base, user_buffer_upload_bytes,
++                       grp[g].hi - grp[g].lo);
++   }
+ 
+    PUSH_SPACE(push, nvc0->num_vtxbufs * 8);
+    while (mask) {
+-      struct nouveau_bo *bo;
+-      const uint32_t bo_flags = NOUVEAU_BO_RD | NOUVEAU_BO_GART;
+       uint64_t address;
+       uint32_t base, size;
+       const int b = ffs(mask) - 1;
+       mask &= ~(1 << b);
+ 
+       nvc0_user_vbuf_range(nvc0, b, &base, &size);
+-
+-      address = nouveau_scratch_data(&nvc0->base, nvc0->vtxbuf[b].buffer.user,
+-                                     base, size, &bo);
+-      if (bo)
+-         BCTX_REFN_bo(nvc0->bufctx_3d, 3D_VTX_TMP, bo_flags, bo);
++      address = grp[grp_of[b]].address +
++         ((uintptr_t)nvc0->vtxbuf[b].buffer.user - grp[grp_of[b]].min);
+ 
+       BEGIN_1IC0(push, NVC0_3D(MACRO_VERTEX_ARRAY_SELECT), 5);
+       PUSH_DATA (push, b);
+@@ -304,8 +356,6 @@ nvc0_update_user_vbufs_shared(struct nvc0_context *nvc0)
+       PUSH_DATA (push, address + base + size - 1);
+       PUSH_DATAh(push, address);
+       PUSH_DATA (push, address);
+-
+-      NOUVEAU_DRV_STAT(&nvc0->screen->base, user_buffer_upload_bytes, size);
+    }
+ 
+    mask = nvc0->state.constant_elts;
+-- 
+GitLab
+

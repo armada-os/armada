@@ -1,0 +1,80 @@
+From 40c1128c1e649e65f12b399947460b0e009f44da Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 12 Aug 2026 18:05:49 +0900
+Subject: [PATCH 19/19] Bluetooth: hci_bcm: Check the BD address when no patch
+ was loaded
+
+bcm_setup() returns as soon as btbcm_initialize() reports that no patch
+file was found:
+
+	if (!fw_load_done)
+		return 0;
+
+That skips btbcm_finalize(), so btbcm_check_bdaddr() never runs,
+HCI_QUIRK_INVALID_BDADDR is never set, and the
+HCI_QUIRK_USE_BDADDR_PROPERTY line further down is never reached. A
+controller on a known default address keeps it, and local-bd-address
+is silently ignored. The BCM4356A3 in the Nintendo Switch does exactly
+that without its patch: it reports AA:AA:AA:AA:AA:AA, which is
+BDADDR_BCM43430A1.
+
+Jump to the common finalize block instead of returning. The baud rate
+and PCM setup before it and the sleep/IRQ setup after it still run only
+with a patch loaded, as before.
+
+On this path btbcm_finalize() does not re-initialize. It checks the
+address and also sets HCI_QUIRK_STRICT_DUPLICATE_FILTER, which is new
+here: LE discovery with result filtering now scans with the
+controller's duplicate filter off. Every other btbcm_finalize() caller
+already gets that, and USB controllers without a patch have checked the
+address and set the quirk since commit ad750fa14274 ("Bluetooth:
+btbcm: Fix handling of firmware not found"); this makes UART match the
+USB path. btbcm_finalize() ignores a failed Read BD_ADDR, so this adds
+no new error return either.
+
+No Fixes: tag. Returning before the address check when there is no
+patch goes back to commit 1c8ba6d013c5 ("Bluetooth: btbcm: Add support
+for Broadcom controller setup"), as a limitation rather than a
+regression.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 86e7f563e70b5d9375a7a5cecc5fd4092966e8ec)
+---
+ drivers/bluetooth/hci_bcm.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+index e70b9f3fd9..1c9392745e 100644
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -596,7 +596,7 @@ static int bcm_setup(struct hci_uart *hu)
+ 		return err;
+ 
+ 	if (!fw_load_done)
+-		return 0;
++		goto finalize;
+ 
+ 	/* Init speed if any */
+ 	if (bcm->dev && bcm->dev->init_speed)
+@@ -635,6 +635,7 @@ static int bcm_setup(struct hci_uart *hu)
+ 		btbcm_write_pcm_int_params(hu->hdev, &params);
+ 	}
+ 
++finalize:
+ 	err = btbcm_finalize(hu->hdev, &fw_load_done, use_autobaud_mode);
+ 	if (err)
+ 		return err;
+@@ -646,6 +647,9 @@ static int bcm_setup(struct hci_uart *hu)
+ 	if (hci_test_quirk(hu->hdev, HCI_QUIRK_INVALID_BDADDR))
+ 		hci_set_quirk(hu->hdev, HCI_QUIRK_USE_BDADDR_PROPERTY);
+ 
++	if (!fw_load_done)
++		return 0;
++
+ 	if (!bcm_request_irq(bcm))
+ 		err = bcm_setup_sleep(hu);
+ 
+-- 
+2.56.1
+

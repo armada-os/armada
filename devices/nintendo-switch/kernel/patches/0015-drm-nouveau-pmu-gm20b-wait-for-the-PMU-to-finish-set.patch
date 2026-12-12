@@ -1,0 +1,136 @@
+From 8a76ac3be7aab2730460a78cce595f5762184deb Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 6 Aug 2026 12:31:18 +0900
+Subject: [PATCH 15/16] drm/nouveau/pmu/gm20b: wait for the PMU to finish
+ setting up the WPR
+
+On the Nintendo Switch (GM20B) nouveau intermittently - roughly one boot
+in three - brings the GPU up dead. PFIFO takes the first runlist commit
+fine and then never completes the second one:
+
+  nouveau 57000000.gpu: timeout
+  WARNING: at nv50_runl_wait+0xa0/0xc8 [nouveau]
+   nv50_runl_wait+0xa0/0xc8 [nouveau]
+   nvkm_runl_update_locked+0x60/0x78 [nouveau]
+   nvkm_chan_insert+0xc0/0x110 [nouveau]
+   ...
+   nouveau_drm_device_init+0x6a8/0x7a0 [nouveau]
+
+RUNLIST_PENDING in 0x002284 then stays set forever - re-committing the
+same runlist does not clear it - while every engine sits idle, the GPU
+clock is up and no MMU fault is reported. nvkm_chan_insert() discards
+the wait's return value, so probe carries on and the damage only shows
+up later as gf100_gr_fecs_bind_pointer and gf100_ltc_flush timeouts once
+a compositor starts using the GPU.
+
+Starting the PMU falcon only kicks a handshake off: the PMU sends its
+init message, the message handler queues the ACR command that sets the
+write-protected region up, and the PMU works on that in the background
+while probe continues. Sampling the PMU falcon's CPUCTL after boot
+matches perfectly over ten boots - RUNLIST_PENDING is stuck exactly on
+the boots where the PMU never went idle - and a trace of a boot that
+happened to win the race shows how narrow it is:
+
+  pmu: dmem 0000502c <- 00000010 bytes at 00000000   (ACR command queued)
+  drm: GART: 1048576 MiB
+  fifo:000000: RAMRL: commit start:00000000 count:1
+  pmu: ACR WPR init complete
+  fifo:000000: RAMRL: commit start:00001000 count:2
+
+What the PMU touches during INIT_WPR_REGION that PFIFO depends on is
+not known; the correlation is all there is.  The driver used to keep the
+two apart: commit 2e8a65973b9a ("drm/nouveau/flcn/cmdq: split the
+condition for queue readiness vs pmu acr readiness") added
+pmu->wpr_ready, and both ACR bootstrap paths waited on it for up to a
+second before bootstrapping a falcon.  Commit 86ce2a71539c
+("drm/nouveau/flcn/cmdq: move command generation to subdevs") moved the
+command generation into the subdevs and dropped both waits, and nothing
+has waited on wpr_ready since.  NVIDIA's nvgpu waits for the same reply
+in gm20b_load_falcon_ucode().
+
+Restore the wait, in PMU init rather than before the first bootstrap.
+That is a stronger condition than either the old code or nvgpu, but the
+runlist commits above happen before GR bootstraps anything.  Wait only
+when ACR manages the PMU falcon: with the PMU firmware missing, the
+fallback starts a falcon with no RTOS, nothing would ever answer, and
+probe has to carry on degraded as before.  An ACR reply carrying an
+error now fails init with -EINVAL, the firmware's code going to the
+log, instead of being reported as a timeout a second later.
+
+GP10B uses the same PMU code and now waits too; it has not been tested.
+
+28 consecutive clean boots with this, against 12 hangs in 43 boots
+without.  On a Jetson Nano, also across repeated deep sleep and s2idle
+cycles; with the PMU firmware removed, probe carries on degraded as
+before ("pmu: firmware unavailable"); an injected ACR error reply fails
+the resume's init with -EINVAL after "ACR WPR init failure: 7", and a
+dropped reply with -ETIMEDOUT after "ACR WPR init timeout", and in both
+cases an unbind and a new probe recover the GPU.
+
+Fixes: 86ce2a71539c ("drm/nouveau/flcn/cmdq: move command generation to subdevs")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit f56237ea51c982b74600990b19d3087bfcb9a1f8)
+---
+ .../gpu/drm/nouveau/include/nvkm/subdev/pmu.h |  1 +
+ .../gpu/drm/nouveau/nvkm/subdev/pmu/gm20b.c   | 21 +++++++++++++++----
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/subdev/pmu.h b/drivers/gpu/drm/nouveau/include/nvkm/subdev/pmu.h
+index f57a3a5a2..427d33fd1 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/subdev/pmu.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/subdev/pmu.h
+@@ -16,6 +16,7 @@ struct nvkm_pmu {
+ 	bool initmsg_received;
+ 
+ 	struct completion wpr_ready;
++	int wpr_status;
+ 
+ 	struct {
+ 		struct mutex mutex;
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gm20b.c b/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gm20b.c
+index 2ed04da36..d97e3e73b 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gm20b.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gm20b.c
+@@ -132,12 +132,14 @@ gm20b_pmu_acr_init_wpr_callback(void *priv, struct nvfw_falcon_msg *hdr)
+ 	if (msg->error_code) {
+ 		nvkm_error(subdev, "ACR WPR init failure: %d\n",
+ 			   msg->error_code);
+-		return -EINVAL;
++		pmu->wpr_status = -EINVAL;
++	} else {
++		nvkm_debug(subdev, "ACR WPR init complete\n");
++		pmu->wpr_status = 0;
+ 	}
+ 
+-	nvkm_debug(subdev, "ACR WPR init complete\n");
+ 	complete_all(&pmu->wpr_ready);
+-	return 0;
++	return pmu->wpr_status;
+ }
+ 
+ static int
+@@ -227,7 +229,18 @@ gm20b_pmu_init(struct nvkm_pmu *pmu)
+ 
+ 	nvkm_falcon_pio_wr(falcon, (u8 *)&args, 0, 0, DMEM, addr_args, sizeof(args), 0, false);
+ 	nvkm_falcon_start(falcon);
+-	return 0;
++
++	/* Starting the falcon only begins the handshake that sets WPR up. */
++	if (!nvkm_acr_managed_falcon(pmu->subdev.device, NVKM_ACR_LSF_PMU))
++		return 0;
++
++	if (!wait_for_completion_timeout(&pmu->wpr_ready,
++					 msecs_to_jiffies(1000))) {
++		nvkm_error(&pmu->subdev, "ACR WPR init timeout\n");
++		return -ETIMEDOUT;
++	}
++
++	return pmu->wpr_status;
+ }
+ 
+ const struct nvkm_pmu_func
+-- 
+2.56.1
+

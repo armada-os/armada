@@ -1,0 +1,37 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] drm: use a KMS device when the Vulkan device has none
+
+On split render/display SoCs such as the Nintendo Switch (Tegra X1),
+nouveau renders and tegra-drm drives the panel. The Vulkan device has no
+KMS, so gamescope failed with "is not a KMS device". Fall back to the
+session's KMS-capable GPU; scanout buffers reach it via dma-buf.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 8ead53d..336f4c6 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1972,9 +1972,22 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 
+ 	if ( !drmIsKMS( drm->fd ) )
+ 	{
+-		drm_log.errorf( "'%s' is not a KMS device", drm->device_name );
++		// Split render/display SoCs (Tegra: nouveau renders, tegra-drm scans
++		// out) have no KMS on the Vulkan device. Let the session pick a
++		// KMS-capable one; scanout buffers are shared with it via dma-buf.
++		drm_log.infof( "'%s' is not a KMS device, looking for a display controller", drm->device_name );
+ 		wlsession_close_kms();
+-		return -1;
++		drm->fd = wlsession_open_kms( nullptr );
++		if ( drm->fd < 0 || !drmIsKMS( drm->fd ) )
++		{
++			drm_log.errorf( "no KMS device found" );
++			if ( drm->fd >= 0 )
++				wlsession_close_kms();
++			return false;
++		}
++		free( drm->device_name );
++		drm->device_name = drmGetPrimaryDeviceNameFromFd( drm->fd );
++		drm_log.infof( "using KMS device '%s'", drm->device_name ? drm->device_name : "?" );
+ 	}
+ 
+ 	if (drmSetClientCap(drm->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {

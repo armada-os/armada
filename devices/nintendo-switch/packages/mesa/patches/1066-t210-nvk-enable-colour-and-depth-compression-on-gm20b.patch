@@ -1,0 +1,322 @@
+From 0e78f47dd86cb34feadbf9ea1a0de36e4b8ac660 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sun, 20 Sep 2026 15:20:47 +0900
+Subject: [PATCH] nvk: enable colour and depth compression on GM20B
+
+Maxwell and friends keep compression state in comptag lines addressed by the
+PTE, and one comptag line covers a 64KiB page. nouveau 1.4.4 maps a VM_BIND
+buffer with those pages when the allocation asks for that alignment and the
+GPU can hold comptags for system memory, which only GM20B can: elsewhere the
+kernel keeps a GART buffer on 4KiB pages whatever alignment was asked for,
+and a compressed bind over one is refused. A requested alignment therefore
+says nothing about the page the kernel chose, so has_compression is only set
+pre-Turing for GM20B, the configuration that guarantees it.
+
+Device-local allocations of at least 64KiB now ask for that alignment, and
+every sub-range of a compressible image -- planes, zcull, the stencil copy
+temp -- is laid out on a 64KiB boundary so that no two of them share a
+compression page. The reported memory requirement is rounded to match,
+without which a plane's VA can overrun the buffer it is bound to and VM_BIND
+fails.
+
+That also removes the need for a dedicated allocation. Upstream requires one
+because Turing+ needs the memory pinned to VRAM; pre-Turing the comptag line
+is addressed by PTE, so a compressed kind can be bound over a sub-range of a
+shared allocation and 64KiB granularity is the only requirement. It matters
+because most applications never pass VkMemoryDedicatedAllocateInfo.
+
+Compression is an L2 function, and a HOST_COHERENT allocation on an SoC is
+mapped to bypass the L2. The kernel refuses a dedicated one with a
+compressed kind (vkAllocateMemory failed with VK_ERROR_UNKNOWN) and maps a
+compressed kind over one as its uncompressed counterpart, so neither path
+compresses coherent memory, and NVK_DEBUG=coherent turns compression
+off.
+
+pinned_to_vram becomes conditional on there being VRAM: it asked for
+NVKMD_MEM_VRAM unconditionally, which an SoC cannot satisfy.
+
+D32_SFLOAT_S8_UINT is excluded. NVK reaches its stencil through an R32_UINT
+copy temp, i.e. through a different pte_kind, and pre-Turing the kind is what
+selects the compression format; the mismatch raises ILLEGAL_COMPSTAT in the
+L2. Turing+ has no such problem because every kind there is GENERIC_MEMORY.
+
+vkmark on GM20B 2692 -> 3100 (1.15x, geomean of scene ratios 1.16x), CTS
+1.3.9 byte-identical to the control over 26,972 cases (both measured with
+compression on every pre-Turing chip). With the gate and coherent-memory
+rules above, on GM20B: a compressible colour target renders correctly
+dedicated and as a sub-range of each advertised memory type (before, a
+dedicated HOST_COHERENT allocation failed), 200 clears of a 2048x2048
+target take 3.8 ms on the cached type against 143 ms with compression off,
+and the 1% CTS sample matches the control except for three cases that flip
+on both.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/vulkan/nvk_device_memory.c        | 15 ++++-
+ src/nouveau/vulkan/nvk_image.c                | 62 ++++++++++++++++---
+ src/nouveau/vulkan/nvk_physical_device.h      | 19 ++++++
+ .../vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c |  6 +-
+ 4 files changed, 89 insertions(+), 13 deletions(-)
+
+diff --git a/src/nouveau/vulkan/nvk_device_memory.c b/src/nouveau/vulkan/nvk_device_memory.c
+index c035c4712694..94e8f26b8873 100644
+--- a/src/nouveau/vulkan/nvk_device_memory.c
++++ b/src/nouveau/vulkan/nvk_device_memory.c
+@@ -158,6 +158,9 @@ nvk_AllocateMemory(VkDevice device,
+       handle_types |= fd_info->handleType;
+ 
+    const bool not_shared = handle_types == 0;
++   const bool can_compress = not_shared &&
++      nvk_mem_flags_can_compress(pdev,
++         nvk_memory_type_flags(type, handle_types, false));
+    bool pinned_to_vram = false;
+ 
+    /* Align to os page size (typically 4K) as a start as this works for
+@@ -166,6 +169,14 @@ nvk_AllocateMemory(VkDevice device,
+     */
+    uint32_t alignment = pdev->nvkmd->bind_align_B;
+ 
++   /* Device-local memory may end up backing a compressed image. */
++   if (pdev->nvkmd->kmd_info.has_compression &&
++       nvk_compression_needs_big_pages(pdev) &&
++       (type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
++       can_compress &&
++       pAllocateInfo->allocationSize >= NVK_COMPRESSION_PAGE_SIZE_B)
++      alignment = NVK_COMPRESSION_PAGE_SIZE_B;
++
+    uint8_t pte_kind = 0, tile_mode = 0;
+    if (dedicated_info != NULL && dedicated_info->image != VK_NULL_HANDLE) {
+       VK_FROM_HANDLE(nvk_image, image, dedicated_info->image);
+@@ -181,7 +192,7 @@ nvk_AllocateMemory(VkDevice device,
+          alignment = MAX2(alignment, image->planes[0].nil.align_B);
+          pte_kind = image->planes[0].nil.pte_kind;
+          tile_mode = image->planes[0].nil.tile_mode;
+-      } else if (image->can_compress && not_shared) {
++      } else if (image->can_compress && can_compress) {
+          /* If it's a dedicated alloc and it's not modifiers or shared, then
+           * it's marked for compression and larger pages, so we set the pinned
+           * bit and up the alignment.
+@@ -192,7 +203,7 @@ nvk_AllocateMemory(VkDevice device,
+           * the not_shared check.
+           * https://qt-project.atlassian.net/browse/QTBUG-141866
+           */
+-         pinned_to_vram = true;
++         pinned_to_vram = pdev->info.vram_size_B > 0;
+          pte_kind = image->planes[0].nil.compressed_pte_kind;
+          tile_mode = image->planes[0].nil.tile_mode;
+          /* Align to 2MiB if size is >= 2MiB, otherwise align to 64KiB. */
+diff --git a/src/nouveau/vulkan/nvk_image.c b/src/nouveau/vulkan/nvk_image.c
+index 0288a0864d60..b2ae6d040c2b 100644
+--- a/src/nouveau/vulkan/nvk_image.c
++++ b/src/nouveau/vulkan/nvk_image.c
+@@ -796,6 +796,15 @@ nvk_image_can_compress(const struct nvk_physical_device *pdev,
+    if (image->vk.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT)
+       return false;
+ 
++   /* The stencil copy temp reinterprets the surface through another kind. */
++   if (nvk_compression_needs_big_pages(pdev) &&
++       image->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
++      return false;
++
++   if (nvk_compression_needs_big_pages(pdev) &&
++       (pdev->debug_flags & NVK_DEBUG_FORCE_COHERENT))
++      return false;
++
+    /* Our compression strategy depends on dedicated allocations, so we can't
+     * enable compression for sparse images as dedicated allocations are not
+     * compatible with sparse.
+@@ -1143,10 +1152,19 @@ nvk_image_init(struct nvk_device *dev,
+    image->image_align_B = 0;
+    const bool sparse_bound =
+       image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT;
++
++   /* No two sub-ranges may share a compression page: the comptags of one would
++    * then describe the bytes of the other.
++    */
++   const uint32_t sub_align_B =
++      image->can_compress && nvk_compression_needs_big_pages(pdev) ?
++         NVK_COMPRESSION_PAGE_SIZE_B : 1;
++
+    for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+       uint32_t plane_align_B = image->planes[plane].nil.align_B;
+       if (sparse_bound || image->planes[plane].nil.pte_kind)
+          plane_align_B = MAX2(plane_align_B, pdev->nvkmd->bind_align_B);
++      plane_align_B = MAX2(plane_align_B, sub_align_B);
+       image->planes[plane].plane_align_B = plane_align_B;
+       image->image_align_B = MAX2(plane_align_B, image->image_align_B);
+ 
+@@ -1168,16 +1186,19 @@ nvk_image_init(struct nvk_device *dev,
+ 
+    if (image->zcull.nil.size_B > 0) {
+       assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_INVALID);
+-      plane_offset_B = align64(plane_offset_B, image->zcull.nil.align_B);
++      const uint32_t zcull_align_B =
++         MAX2(image->zcull.nil.align_B, sub_align_B);
++      plane_offset_B = align64(plane_offset_B, zcull_align_B);
+       image->zcull.plane_offset_B = plane_offset_B;
+       plane_offset_B += image->zcull.nil.size_B;
+       image->image_size_B = plane_offset_B;
+-      image->image_align_B = MAX2(image->zcull.nil.align_B,
+-                                  image->image_align_B);
++      image->image_align_B = MAX2(zcull_align_B, image->image_align_B);
+    }
+ 
+    if (image->stencil_copy_temp.nil.size_B > 0) {
+       assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_INVALID);
++      image->stencil_copy_temp.plane_align_B =
++         MAX2(image->stencil_copy_temp.plane_align_B, sub_align_B);
+       plane_offset_B =
+          align64(plane_offset_B, image->stencil_copy_temp.plane_align_B);
+       image->stencil_copy_temp.plane_offset_B = plane_offset_B;
+@@ -1187,13 +1208,17 @@ nvk_image_init(struct nvk_device *dev,
+                                   image->image_align_B);
+    }
+ 
++   /* A plane is bound over whole pages, so the last one has to have them. */
++   image->image_size_B = align64(image->image_size_B, image->image_align_B);
++
+    return VK_SUCCESS;
+ }
+ 
+ static VkResult
+ nvk_image_plane_alloc_va(struct nvk_device *dev,
+                          const struct nvk_image *image,
+-                         struct nvk_image_plane *plane)
++                         struct nvk_image_plane *plane,
++                         uint8_t pte_kind)
+ {
+    assert(plane->va == NULL);
+    VkResult result;
+@@ -1204,7 +1229,7 @@ nvk_image_plane_alloc_va(struct nvk_device *dev,
+       image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT;
+    assert(sparse_bound || !sparse_resident);
+ 
+-   if (sparse_bound || plane->nil.pte_kind) {
++   if (sparse_bound || pte_kind) {
+       enum nvkmd_va_flags va_flags = 0;
+       if (sparse_resident)
+          va_flags |= NVKMD_VA_SPARSE;
+@@ -1213,7 +1238,7 @@ nvk_image_plane_alloc_va(struct nvk_device *dev,
+       const uint64_t va_size_B = align64(plane->nil.size_B, va_align_B);
+ 
+       result = nvkmd_dev_alloc_va(dev->nvkmd, &dev->vk.base,
+-                                  va_flags, plane->nil.pte_kind,
++                                  va_flags, pte_kind,
+                                   va_size_B, va_align_B,
+                                   0 /* fixed_addr */, &plane->va);
+       if (result != VK_SUCCESS)
+@@ -1291,13 +1316,15 @@ nvk_CreateImage(VkDevice _device,
+    if (image->vk.create_flags & (VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+                                  VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT)) {
+       for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+-         result = nvk_image_plane_alloc_va(dev, image, &image->planes[plane]);
++         result = nvk_image_plane_alloc_va(dev, image, &image->planes[plane],
++                                          image->planes[plane].nil.pte_kind);
+          if (result != VK_SUCCESS)
+             goto fail;
+       }
+ 
+       if (image->stencil_copy_temp.nil.size_B > 0) {
+-         result = nvk_image_plane_alloc_va(dev, image, &image->stencil_copy_temp);
++         result = nvk_image_plane_alloc_va(dev, image, &image->stencil_copy_temp,
++                                          image->stencil_copy_temp.nil.pte_kind);
+          if (result != VK_SUCCESS)
+             goto fail;
+       }
+@@ -1631,14 +1658,29 @@ nvk_image_plane_bind(struct nvk_device *dev,
+    offset_B += plane->plane_offset_B;
+    assert(offset_B % plane->plane_align_B == 0);
+ 
++   const struct nvk_physical_device *pdev = nvk_device_physical(dev);
+    const bool not_shared = !(mem->mem->flags & NVKMD_MEM_SHARED);
++   const bool can_compress = image->can_compress && not_shared &&
++      nvk_mem_flags_can_compress(pdev, mem->mem->flags);
++
++   /* A comptagged kind can be bound over a sub-range of an allocation. */
++   const bool can_compress_sub_range =
++      nvk_compression_needs_big_pages(pdev) &&
++      mem->mem->bind_align_B >= NVK_COMPRESSION_PAGE_SIZE_B;
+ 
+    if (plane->nil.pte_kind != 0) {
+-      if (mem->dedicated_image == image && image->can_compress && not_shared) {
++      if (mem->dedicated_image == image && can_compress) {
+          image->is_compressed = true;
+          plane->addr = mem->mem->va->addr + offset_B;
+       } else {
+-         VkResult result = nvk_image_plane_alloc_va(dev, image, plane);
++         uint8_t pte_kind = plane->nil.pte_kind;
++
++         if (can_compress && can_compress_sub_range) {
++            pte_kind = plane->nil.compressed_pte_kind;
++            image->is_compressed = true;
++         }
++
++         VkResult result = nvk_image_plane_alloc_va(dev, image, plane, pte_kind);
+          if (result != VK_SUCCESS)
+             return result;
+ 
+diff --git a/src/nouveau/vulkan/nvk_physical_device.h b/src/nouveau/vulkan/nvk_physical_device.h
+index 69cbe0326dc3..b35c1919361f 100644
+--- a/src/nouveau/vulkan/nvk_physical_device.h
++++ b/src/nouveau/vulkan/nvk_physical_device.h
+@@ -10,6 +10,7 @@
+ #include "nvk_debug.h"
+ #include "nvk_instance.h"
+ #include "nv_device_info.h"
++#include "nvkmd/nvkmd.h"
+ 
+ #include "vk_physical_device.h"
+ #include "vk_sync.h"
+@@ -76,6 +77,24 @@ nvk_use_edb_buffer_views(const struct nvk_physical_device *pdev)
+    return pdev->debug_flags & NVK_DEBUG_FORCE_EDB_BVIEW;
+ }
+ 
++/* Pre-Turing comptag lines cover a 64KiB page. */
++#define NVK_COMPRESSION_PAGE_SIZE_B (1 << 16)
++
++static inline bool
++nvk_compression_needs_big_pages(const struct nvk_physical_device *pdev)
++{
++   return pdev->info.cls_eng3d < 0xC597 /* TURING_A */;
++}
++
++/* Pre-Turing compression is done in the L2, which coherent SoC maps bypass. */
++static inline bool
++nvk_mem_flags_can_compress(const struct nvk_physical_device *pdev,
++                           enum nvkmd_mem_flags flags)
++{
++   return !nvk_compression_needs_big_pages(pdev) ||
++          !(flags & NVKMD_MEM_COHERENT);
++}
++
+ static inline const struct nvk_instance *
+ nvk_physical_device_instance(const struct nvk_physical_device *pdev)
+ {
+diff --git a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
+index d25455a4c829..fcd9c5452496 100644
+--- a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
++++ b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
+@@ -16,6 +16,7 @@
+ #include <sys/stat.h>
+ #include <xf86drm.h>
+ 
++#include "clb097.h"
+ #include "clc597.h"
+ #include "clc697.h"
+ 
+@@ -102,7 +103,10 @@ nvkmd_nouveau_try_create_pdev(struct _drmDevice *drm_device,
+       .has_alloc_tiled = nouveau_ws_device_has_tiled_bo(ws_dev),
+       .has_map_fixed = true,
+       .has_overmap = true,
+-      .has_compression = (ws_dev->nouveau_version >= 0x01000403 &&
++      /* Only GM20B gets the 64KiB GART pages a pre-Turing comptag needs. */
++      .has_compression = (ws_dev->nouveau_version >= 0x01000404 &&
++                          ws_dev->info.chipset == 0x12b) ||
++                         (ws_dev->nouveau_version >= 0x01000403 &&
+                           ws_dev->info.cls_eng3d >= TURING_A) ||
+                          (ws_dev->nouveau_version >= 0x01000402 &&
+                           ws_dev->info.cls_eng3d >= AMPERE_A),
+-- 
+GitLab
+

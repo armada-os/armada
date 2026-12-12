@@ -1,0 +1,9 @@
+[Unit]
+Description=Armada Switch: system extensions from the SD card's FAT partition
+DefaultDependencies=no
+After=ostree-prepare-root.service initrd-root-fs.target
+Before=initrd-switch-root.target initrd-cleanup.service armada-switch-debug-inject.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/armada-switch-debug/fat-early

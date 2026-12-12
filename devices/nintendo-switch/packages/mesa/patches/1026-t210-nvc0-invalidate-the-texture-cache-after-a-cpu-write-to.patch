@@ -1,0 +1,292 @@
+From 235a1ec00bfc5ab4fe8d93e75be19963ef1b7360 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 23 Oct 2026 10:53:12 +0900
+Subject: [PATCH] nvc0: invalidate the texture cache after a CPU write to a
+ sampled buffer
+
+A texture buffer that a draw has sampled can still have texels in the
+texture cache when the CPU rewrites it through a map. Nothing tells the
+GPU: nouveau_buffer_transfer_unmap() only invalidates the vertex fetch
+cache (vbo_dirty) for vertex and index buffers, and the per-TIC
+TEX_CACHE_CTL in nvc0/nve4_validate_tic() covers GPU writes
+(STATUS_GPU_WRITING), and only when the textures are revalidated. The
+next draw can therefore sample the old contents.
+
+dEQP-GLES31.functional.texture.texture_buffer.render_modify.\
+as_fragment_texture.mapbuffer_write does exactly that: render, map
+16384-byte texture buffer write-only at offset 518, rewrite it, render
+again. On Jetson Nano (GM20B) it fails in 60 of 200 runs with "Image
+comparison failed: difference = 0.06..0.11". The buffer is idle by the
+time it is mapped, so the CPU writes it directly and the second render
+reads stale texels. Every VM_BIND submit already invalidates the L2's
+system-memory lines, so the L2 is not involved: a TEX_CACHE_CTL before
+every draw makes it pass 200/200.
+
+Keep a sticky STATUS_SAMPLED bit on a resource once it has been bound
+as a texture or image, or made resident as a bindless texture or image
+handle, which bypasses the binding validators. It survives the status
+reset of a whole-resource discard, which on a VRAM buffer keeps the BO
+and its address.
+
+A CPU write is published by a write unmap, or for a non-coherent
+persistent mapping by memory_barrier(PIPE_BARRIER_MAPPED_BUFFER), which
+the Gallium contract has the mapping context call while the buffer stays
+mapped. The draw that samples it may come from another context sharing
+the screen, so the publication bumps a screen-wide sequence number:
+unmap of a SAMPLED buffer and every MAPPED_BUFFER barrier. A 3D draw
+whose context has not yet seen the current number invalidates the
+texture cache first. Fermi compute launches do the same with a number of
+their own, so a launch acknowledging a write does not hide it from the
+next draw, or the other way round. Compute launches on Kepler and later
+invalidate the texture data cache in every QMD already. Buffers that
+were never sampled, such as streamed vertex data, emit nothing new.
+
+Tested on Jetson Nano with rigs sampling a 16 KiB texture buffer
+(no readback between the sampling draw and the CPU write), 200 rounds
+each:
+- map/write/unmap, one context: 200/200 (was 0/200)
+- persistent FLUSH_EXPLICIT map left open, write + flush + barrier per
+  round: 200/200 (was 0/200; 1/200 with only the unmap hook)
+- context B samples, A writes with no draw, B samples: 200/200 (was
+  0/200, also with only a per-context flag)
+- never-sampled buffer: 200/200 before and after, no invalidation
+- desktop GL, buffer sampled only through a resident bindless texture
+  handle: 200/200 (was 0/200); through a bindless image handle: 200/200
+  (also before); plain bound sampler: 200/200
+The dEQP case passes 200/200 (was 140/200), and the GLES2/3/3.1
+mustpass shows no new failures. The Fermi compute path is untested: no
+Fermi hardware.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_buffer.c    |  2 ++
+ src/gallium/drivers/nouveau/nouveau_buffer.h    |  7 ++++++-
+ src/gallium/drivers/nouveau/nouveau_screen.h    |  3 +++
+ src/gallium/drivers/nouveau/nvc0/nvc0_compute.c |  8 ++++++++
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.c |  2 ++
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.h |  3 +++
+ src/gallium/drivers/nouveau/nvc0/nvc0_tex.c     | 12 +++++++++---
+ src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c     |  8 ++++++++
+ src/gallium/drivers/nouveau/nvc0/nve4_compute.c |  6 ++++--
+ 9 files changed, 45 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
+index 8fc0a684eb40..8be9e6c6df8a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.c
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c
+@@ -560,6 +560,8 @@ nouveau_buffer_transfer_unmap(struct pipe_context *pipe,
+          /* make sure we invalidate dedicated caches */
+          if (bind & (PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER))
+             nv->vbo_dirty = true;
++         if (buf->status & NOUVEAU_BUFFER_STATUS_SAMPLED)
++            p_atomic_inc(&nv->screen->tex_cache_seq);
+       }
+    }
+ 
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.h b/src/gallium/drivers/nouveau/nouveau_buffer.h
+index fa687941006e..3be79888a844 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.h
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.h
+@@ -12,6 +12,9 @@ struct nouveau_bo;
+ /* DIRTY: buffer was (or will be after the next flush) written to by GPU and
+  *  resource->data has not been updated to reflect modified VRAM contents
+  *
++ * SAMPLED: buffer has been bound as a texture or image, so its contents may
++ *  sit in the texture cache
++ *
+  * USER_MEMORY: resource->data is a pointer to client memory and may change
+  *  between GL calls
+  *
+@@ -20,10 +23,12 @@ struct nouveau_bo;
+ #define NOUVEAU_BUFFER_STATUS_GPU_READING (1 << 0)
+ #define NOUVEAU_BUFFER_STATUS_GPU_WRITING (1 << 1)
+ #define NOUVEAU_BUFFER_STATUS_DIRTY       (1 << 2)
++#define NOUVEAU_BUFFER_STATUS_SAMPLED     (1 << 3)
+ #define NOUVEAU_BUFFER_STATUS_USER_PTR    (1 << 6)
+ #define NOUVEAU_BUFFER_STATUS_USER_MEMORY (1 << 7)
+ 
+-#define NOUVEAU_BUFFER_STATUS_REALLOC_MASK NOUVEAU_BUFFER_STATUS_USER_MEMORY
++#define NOUVEAU_BUFFER_STATUS_REALLOC_MASK (NOUVEAU_BUFFER_STATUS_SAMPLED | \
++                                            NOUVEAU_BUFFER_STATUS_USER_MEMORY)
+ 
+ /* Resources, if mapped into the GPU's address space, are guaranteed to
+  * have constant virtual addresses (nv50+).
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.h b/src/gallium/drivers/nouveau/nouveau_screen.h
+index 43e43bb2f3f8..73fa90da4108 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.h
++++ b/src/gallium/drivers/nouveau/nouveau_screen.h
+@@ -36,6 +36,9 @@ struct nouveau_screen {
+ 
+    unsigned transfer_pushbuf_threshold;
+ 
++   /* bumped when the CPU publishes a write to a sampled buffer */
++   uint32_t tex_cache_seq;
++
+    unsigned vidmem_bindings; /* PIPE_BIND_* where VRAM placement is desired */
+    unsigned sysmem_bindings; /* PIPE_BIND_* where GART placement is desired */
+    unsigned lowmem_bindings; /* PIPE_BIND_* that require an address < 4 GiB */
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+index 01f3513eb2b4..7afadc68412c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+@@ -391,6 +391,7 @@ nvc0_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+    struct nvc0_screen *screen = nvc0->screen;
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nvc0_program *cp = nvc0->compprog;
++   uint32_t tex_cache_seq;
+    int ret;
+ 
+    simple_mtx_lock(&screen->state_lock);
+@@ -403,6 +404,13 @@ nvc0_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+ 
+    nvc0_compute_upload_input(nvc0, info);
+ 
++   tex_cache_seq = p_atomic_read(&screen->base.tex_cache_seq);
++   if (nvc0->tex_cache_seq_cp != tex_cache_seq) {
++      PUSH_SPACE(push, 1);
++      IMMED_NVC0(push, NVC0_CP(TEX_CACHE_CTL), 0);
++      nvc0->tex_cache_seq_cp = tex_cache_seq;
++   }
++
+    BEGIN_NVC0(push, NVC0_CP(CP_START_ID), 1);
+    PUSH_DATA (push, cp->code_base);
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index 434a247fafa2..d076932433e1 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -112,6 +112,8 @@ nvc0_memory_barrier(struct pipe_context *pipe, unsigned flags)
+       return;
+ 
+    if (flags & PIPE_BARRIER_MAPPED_BUFFER) {
++      p_atomic_inc(&nvc0->screen->base.tex_cache_seq);
++
+       for (i = 0; i < nvc0->num_vtxbufs; ++i) {
+          if (!nvc0->vtxbuf[i].buffer.resource && !nvc0->vtxbuf[i].is_user_buffer)
+             continue;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+index 77b8c037a097..afb46f58c531 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+@@ -211,6 +211,9 @@ struct nvc0_context {
+    uint16_t constbuf_valid[6];
+    uint16_t constbuf_coherent[6];
+    bool cb_dirty;
++   /* last screen->base.tex_cache_seq each engine invalidated for */
++   uint32_t tex_cache_seq_3d;
++   uint32_t tex_cache_seq_cp; /* Fermi; Kepler+ QMDs always invalidate */
+ 
+    struct pipe_vertex_buffer vtxbuf[PIPE_MAX_ATTRIBS];
+    unsigned num_vtxbufs;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+index 11cba14dfe9b..cf2396bb4e2f 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+@@ -515,7 +515,8 @@ nvc0_validate_tic(struct nvc0_context *nvc0, int s)
+       nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-      res->status |=  NOUVEAU_BUFFER_STATUS_GPU_READING;
++      res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
++                     NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+       if (!dirty)
+          continue;
+@@ -580,7 +581,8 @@ nve4_validate_tic(struct nvc0_context *nvc0, unsigned s)
+       nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-      res->status |=  NOUVEAU_BUFFER_STATUS_GPU_READING;
++      res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
++                     NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+       nvc0->tex_handles[s][i] &= ~NVE4_TIC_ENTRY_INVALID;
+       nvc0->tex_handles[s][i] |= tic->id;
+@@ -891,6 +893,7 @@ nve4_make_texture_handle_resident(struct pipe_context *pipe,
+       res->handle = handle;
+       res->buf = nv04_resource(tic->pipe.texture);
+       res->flags = NOUVEAU_BO_RD;
++      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+       list_add(&res->list, &nvc0->tex_head);
+    } else {
+       list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->tex_head, list) {
+@@ -1286,7 +1289,8 @@ gm107_validate_surfaces(struct nvc0_context *nvc0,
+    nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+    res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-   res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING;
++   res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
++                  NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+    BCTX_REFN(nvc0->bufctx_3d, 3D_SUF, res, RD);
+ 
+@@ -1416,6 +1420,7 @@ nve4_make_image_handle_resident(struct pipe_context *pipe, uint64_t handle,
+       res->handle = handle;
+       res->buf = nv04_resource(view->resource);
+       res->flags = (access & 3) << 8;
++      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+       list_add(&res->list, &nvc0->img_head);
+    } else {
+       list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->img_head, list) {
+@@ -1502,6 +1507,7 @@ gm107_make_image_handle_resident(struct pipe_context *pipe, uint64_t handle,
+       res->handle = handle;
+       res->buf = nv04_resource(tic->pipe.texture);
+       res->flags = (access & 3) << 8;
++      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+       if (res->buf->base.target == PIPE_BUFFER &&
+           access & PIPE_IMAGE_ACCESS_WRITE)
+          util_range_add(&res->buf->base, &res->buf->valid_buffer_range,
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+index 8731aa73acab..d7be5c8b998d 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+@@ -937,6 +937,7 @@ nvc0_draw_single_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nvc0_screen *screen = nvc0->screen;
++   uint32_t tex_cache_seq;
+    int s;
+ 
+    simple_mtx_assert_locked(&nvc0->screen->state_lock);
+@@ -975,6 +976,13 @@ nvc0_draw_single_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+       nvc0->cb_dirty = false;
+    }
+ 
++   tex_cache_seq = p_atomic_read(&nvc0->screen->base.tex_cache_seq);
++   if (nvc0->tex_cache_seq_3d != tex_cache_seq) {
++      PUSH_SPACE(push, 1);
++      IMMED_NVC0(push, NVC0_3D(TEX_CACHE_CTL), 0);
++      nvc0->tex_cache_seq_3d = tex_cache_seq;
++   }
++
+    for (s = 0; s < 5; ++s) {
+       if (!nvc0->textures_coherent[s])
+          continue;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+index 473dd8064749..ecf4e7c8e3a2 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+@@ -219,7 +219,8 @@ gm107_compute_validate_surfaces(struct nvc0_context *nvc0,
+    nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+    res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-   res->status |=  NOUVEAU_BUFFER_STATUS_GPU_READING;
++   res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
++                  NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+    BCTX_REFN(nvc0->bufctx_cp, CP_SUF, res, RD);
+ 
+@@ -952,7 +953,8 @@ nve4_compute_validate_textures(struct nvc0_context *nvc0)
+       nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-      res->status |=  NOUVEAU_BUFFER_STATUS_GPU_READING;
++      res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
++                     NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+       nvc0->tex_handles[s][i] &= ~NVE4_TIC_ENTRY_INVALID;
+       nvc0->tex_handles[s][i] |= tic->id;
+-- 
+GitLab
+
