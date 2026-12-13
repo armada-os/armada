@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { getAboutConfig, getControllerConfig, getDeviceConfig, getExperimentalConfig, getFansState, getProfilesConfig, getRgb, getSleepLogsStatus, getStartupInstalledGames } from "../backend";
+import { getAboutConfig, getControllerConfig, getDeviceConfig, getExperimentalConfig, getFansState, getProfilesConfig, getRgb, getSleepLogsStatus } from "../backend";
 import { aboutConfigFields, controllerConfigFields, deviceConfigFields, experimentalConfigFields, profilesConfigFields } from "../lib/configSections";
 import type { Config } from "../types";
 import { useBackendState } from "./useBackendState";
 import { useConfigSection } from "./useConfigSection";
 import { waitForPendingApplies } from "./useDebouncedApply";
 import { useGameSettingsState } from "./useGameSettingsState";
+import { installedGames } from "../lib/steamLibrary";
 
-const LIBRARY_SYNC_INTERVAL_MS = 2000;
-
+const readInstalledGames = async () => installedGames();
 const readRgb = async () => { await waitForPendingApplies(); return getRgb(); };
 const readLogs = async () => { await waitForPendingApplies(); return getSleepLogsStatus(); };
 
@@ -24,25 +24,6 @@ export function useTabData(config: Config | null, setConfig: Dispatch<SetStateAc
   const fans = useBackendState(getFansState, 10000, !config, host, active === "Profiles");
   const logs = useBackendState(readLogs, 10000, !config || savingLogs, host, active === "Settings");
   const game = useGameSettingsState(config, host, active === "Compatibility");
-  const library = useBackendState(getStartupInstalledGames, 0, !config, host, active === "Compatibility", { retain: false });
-  const viewed = config?.viewedGame;
-  const { value: installedGames, refresh: refreshLibrary } = library;
-  const unlistedInstall = active === "Compatibility" && viewed?.installed && !viewed.nonSteam
-    && installedGames && !installedGames.some((game) => game.appid === viewed.appid) ? viewed.appid : null;
-  useEffect(() => {
-    if (!unlistedInstall) return;
-    const view = host.current?.ownerDocument.defaultView || window;
-    let timer: number | undefined;
-    let stopped = false;
-    const retry = async () => {
-      if (!view.document.hidden) await refreshLibrary();
-      if (!stopped) timer = view.setTimeout(retry, LIBRARY_SYNC_INTERVAL_MS);
-    };
-    void retry();
-    return () => {
-      stopped = true;
-      view.clearTimeout(timer);
-    };
-  }, [unlistedInstall, host, refreshLibrary]);
+  const library = useBackendState(readInstalledGames, 2000, !config, host, active === "Compatibility");
   return { library, device, controller, profiles, experimental, about, rgb, fans, logs, game, savingLogs, setSavingLogs };
 }

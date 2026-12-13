@@ -87,7 +87,6 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "@decky/ui": { PanelSection: "PanelSection" },
     "./backend": {
       getConfig: () => request("full"), getInitialConfig: () => request("initial"), getStartupConfig: () => request("startup"),
-      getStartupInstalledGames: async () => games,
     },
     "./lib/configSections": configSections,
     "./lib/configMutation": { configFieldRevision },
