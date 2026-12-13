@@ -10,6 +10,7 @@ import {
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   registerLibraryWatcher,
+  setPluginLaunchWrappers,
 } from "./lib/steamCompat";
 import { factoryDefaultTransition } from "./lib/protonPolicy";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
@@ -57,6 +58,7 @@ export default definePlugin(() => {
         config.protonDefaults,
         config.tweaks.games,
       );
+      setPluginLaunchWrappers(config.launchPlugins || []);
       const initialPolicyRevision = getCompatPolicyRevision();
       const persist = handled.loaded ? persistHandledGames : () => {};
       window.setTimeout(() => {
