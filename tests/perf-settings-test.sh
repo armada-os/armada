@@ -1039,6 +1039,7 @@ class FakeVariant:
 
 powerd.GLib = type("FakeGLib", (), {"Variant": FakeVariant})
 powerd.STATE_FILE = powerd.Path(os.path.join(WORK, "powerd-state"))
+power.mode_profiles = {"game": "balanced", "desktop": "balanced"}
 emitted = []
 power.emit_properties = lambda changed: emitted.append({k: v.unpack() for k, v in changed.items()})
 power.gpu_manual_shown = {}

@@ -3,7 +3,6 @@ from .controller import CONTROLLER_TYPES, controller_type, inputplumber_targets
 from .fan_curves import charging_fan_supported
 from .power import factory_power_defaults, parse_power, resolve_limits
 from .rgb import rgb_supported
-from .steam import installed_games
 from .system import (
     abl_version,
     bottom_screen_status,
@@ -33,12 +32,12 @@ from .tweaks import (
 )
 
 
-def build_initial_config(env=None, include_games=False):
+def build_initial_config(env=None):
     env = device_env() if env is None else env
     return {
         "tweaks": load_tweaks(),
         "tweaksDefaults": load_tweak_defaults(),
-        "installedGames": installed_games() if include_games else [],
+        "installedGames": [],
         "fexProfiles": fex_profile_labels(load_fex_contract()),
         "turnipDrivers": turnip_drivers(),
         "envPresets": load_env_presets(),
@@ -115,11 +114,11 @@ def build_about_config():
     return {"osVersion": os_version(), "ablVersion": abl_version(), "sshEnabled": ssh_enabled()}
 
 
-def build_config(include_games=True):
+def build_config():
     env = device_env()
     power = parse_power()
     return {
-        **build_initial_config(env, include_games),
+        **build_initial_config(env),
         **build_profiles_config(power, env),
         **build_controller_config(env),
         **build_device_config(power),

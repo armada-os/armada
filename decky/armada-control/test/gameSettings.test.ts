@@ -25,6 +25,7 @@ function containsText(value: any, text: string): boolean {
 }
 function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList = false, steamNames: Record<number, string> = {}) {
   const installations = new Map<number, boolean>();
+  const library = { installedGames: () => clone(games) };
   let config: any = {
     installedGames: clone(games), game: games[0], selectedGame: games[0],
     tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, fexProfile: "default" }, games: { "1": { enabled: true } } },
@@ -147,13 +148,16 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
       if (!config.installedGames.some((game: any) => game.appid === appid && game.nonSteam)) compatStates.set(appid, { tool: "", priority: 0 });
       return "";
     },
-    resetLaunchOptionsForGame: async (id: string) => { resetPolicyCalls.push(id); launchOptions.set(id, "default"); return true; },
     snapshotGameCompat: async (id: string) => {
       const before = compatStates.get(id);
       return async () => { compatStates.set(id, before); };
     },
-    snapshotGameLaunchOptions: async (id: string) => {
+    resetLaunchOptionsForGame: async (id: string, mode: string) => {
       const before = launchOptions.get(id);
+      resetPolicyCalls.push(id);
+      const shortcut = config.installedGames.some((game: any) => game.appid === id && game.nonSteam);
+      if (!shortcut) launchOptions.set(id, "default");
+      else if (mode === "reset") launchOptions.set(id, "wrapped " + before);
       return async () => { if (before === undefined) launchOptions.delete(id); else launchOptions.set(id, before); };
     },
     resolveProfileAppids: async (appids: string[]) => appids,
@@ -212,6 +216,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/util") return { clone };
     if (id === "../lib/envPresets") return envPresets;
     if (id === "../lib/hdr") return hdrLib;
+    if (id === "../lib/steamLibrary") return library;
     if (id === "../lib/games") return steamGames;
     if (id === "../lib/steamCompat") return compat;
     if (id === "../lib/gameSettings") return gamePolicy;
@@ -222,7 +227,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/advancedSettings") return advanced;
     if (id === "../lib/steamSettings") return steamSettings;
     if (id === "../backend") return {
-      getCompatMappedAppids: async () => [], getStartupInstalledGames: async () => clone(games), saveCompatApplied: async () => {},
+      getCompatMappedAppids: async () => [], saveCompatApplied: async () => {},
       reapplyPerf: async () => { reapplyCalls.push(advancedWrites.length); await reapplyResponse(); return {}; }, restartGameMode: async () => {},
     };
   }, { window: { SteamClient: { Apps: apps }, setTimeout, clearTimeout }, setTimeout, clearTimeout });
@@ -301,7 +306,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   }
   render();
   return {
-    render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
+    library, render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
     setGlobalResolution: (value: string) => { globalResolution = value; },
     notifyCompat: (appid: string, state: any) => { for (const listener of compatListeners.get(appid) || []) listener(state); },
     refreshInitial: () => initialState.refresh(),
@@ -800,8 +805,13 @@ test("restoring defaults keeps the game profile and clears its overrides", async
   assert.ok(row);
   row.props.onClick();
   app.render();
+  app.launchOptions.set("1", "--custom");
   app.control("1", "ButtonRow", "common.resetToDefault").props.onClick();
+  assert.match(app.modals.at(-1)!.props.description, /resetGameDescription/);
+  assert.equal(app.launchOptions.get("1"), "--custom");
+  app.modals.at(-1)!.props.onConfirm();
   await app.settle();
+  assert.equal(app.launchOptions.get("1"), "default");
   assert.equal(app.config.tweaks.games["1"].enabled, true);
   assert.equal(app.config.tweaks.games["1"].fexProfile, undefined);
   assert.equal(app.config.tweaks.games["1"].nice, undefined);
@@ -818,6 +828,7 @@ test("resetting a game returns to the list only after a successful save", async 
   app.render();
   app.respondAdvanced(async () => { throw new Error("save failed"); });
   app.control("1", "ButtonRow", "gameLibrary.deleteConfig").props.onClick();
+  assert.match(app.modals.at(-1)!.props.description, /deleteGameDescription/);
   app.modals.at(-1)!.props.onConfirm();
   await app.settle();
   assert.ok(app.editor("1"));
@@ -1011,6 +1022,25 @@ test("a selected game's inherited Proton stays stable while a global migration i
   assert.equal(app.config.tweaks.global.windowsCompatTool, "preview");
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
   assert.equal(app.config.tweaks.games["1"].steamCompatTool, undefined);
+});
+
+test("retry after a library read failure migrates from the original Proton default", async () => {
+  const app = setup({ tweaks: { global: { windowsCompatTool: "stable" }, games: {} } });
+  app.openDefault();
+  const read = app.library.installedGames;
+  app.library.installedGames = () => { throw new Error("library loading"); };
+  const migrations: string[][] = [];
+  app.compat.migrateWindowsCompatTool = async (_ids, old, next) => { migrations.push([old, next]); };
+  await app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
+  await app.settle();
+  assert.equal(app.config.tweaks.global.windowsCompatTool, "stable");
+  assert.equal(app.advancedWrites.length, 0);
+  assert.deepEqual(migrations, []);
+  app.library.installedGames = read;
+  app.control(null, "ButtonRow", "common.retry").props.onClick();
+  await app.settle();
+  assert.deepEqual(migrations, [["stable", "preview"]]);
+  assert.equal(app.config.tweaks.global.windowsCompatTool, "preview");
 });
 
 test("a failed global Proton update offers a working Retry action and clears it after propagation succeeds", async () => {
@@ -1322,13 +1352,17 @@ test("turning off, resetting or deleting a shortcut's profile leaves its Steam c
     });
     app.compatStates.set("1", { tool: "preview", priority: 250 });
     await app.settle();
+    app.launchOptions.set("1", "--rom game.iso");
     if (action === "off") app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
     else {
       app.control("1", "ButtonRow", action).props.onClick();
-      if (action === "gameLibrary.deleteConfig") app.modals.at(-1)!.props.onConfirm();
+      const expected = action === "gameLibrary.deleteConfig" ? /deleteShortcutDescription/ : /resetShortcutDescription/;
+      assert.match(app.modals.at(-1)!.props.description, expected);
+      app.modals.at(-1)!.props.onConfirm();
     }
     await app.settle();
     assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 }, action);
+    assert.equal(app.launchOptions.get("1"), action === "common.resetToDefault" ? "wrapped --rom game.iso" : "--rom game.iso");
   }
 });
 
@@ -1357,4 +1391,18 @@ test("picking Default for a shortcut clears its tool instead of pinning the glob
   await app.control("1", "SelectEdit", "compatibility.tool").props.onChange(USE_DEFAULT_COMPAT);
   await app.settle();
   assert.deepEqual(app.compatStates.get("1"), { tool: "", priority: 0 });
+});
+
+test("a failed Reset to Default save restores launch options, compatibility and resolution", async () => {
+  const app = setup();
+  app.launchOptions.set("1", "--custom");
+  app.compatStates.set("1", { tool: "preview", priority: 250 });
+  app.resolutions.set(1, "960x540");
+  app.respondAdvanced(async () => { throw new Error("save failed"); });
+  app.control("1", "ButtonRow", "common.resetToDefault").props.onClick();
+  app.modals.at(-1)!.props.onConfirm();
+  await app.settle();
+  assert.equal(app.launchOptions.get("1"), "--custom");
+  assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 });
+  assert.equal(app.resolutions.get(1), "960x540");
 });
