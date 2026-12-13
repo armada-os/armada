@@ -4,7 +4,7 @@ Valve's Proton Experimental for ARM64, built from the tag pinned in `BASE.env` w
 
 ## Games this fixes
 
-Games confirmed to fail on Proton Experimental at our base tag and work with Armada Proton. Many fixes are not specific to one game, so other games with the same problems may work too.
+Armada Proton fixes the following issues confirmed on the Proton Experimental build pinned in `BASE.env`. Other games with the same problems may benefit too.
 
 - **Code Vein, Hogwarts Legacy, Persona 5 Strikers**: crashed or hung at launch.
 - **Stellar Blade** and other games with the PlayStation PC SDK: crashed about 30 seconds in.
@@ -30,3 +30,5 @@ Games confirmed to fail on Proton Experimental at our base tag and work with Arm
 - **Mafia: Definitive Edition**: froze on a black screen at start.
 - **Beyond Good & Evil 20th Anniversary Edition**: crashed about 10 seconds after start.
 - **Gunfire Reborn**: closed at start after a black screen.
+- **Mafia III: Definitive Edition** failed to open a game window at startup.
+- **XCOM: Enemy Unknown** quit about 40 seconds after launch.

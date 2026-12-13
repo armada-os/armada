@@ -221,18 +221,18 @@
       }
     },
     {
-      "id": "ds-forever-armada",
-      "name": "DS Forever Armada",
-      "summary": "Two-screen launcher and companion for World of Warcraft: Forever",
+      "id": "respec-forever",
+      "name": "Respec: Forever",
+      "summary": "Launcher and dual-screen companion for World of Warcraft: Forever",
       "category": "applications",
-      "icon": "https://raw.githubusercontent.com/JPyke3/DS-Forever-armada/3a93b7b4c94644981aa28cdd40b2f258f3d4c345/armada/io.github.JPyke3.DSForeverArmada.png",
+      "icon": "https://raw.githubusercontent.com/JPyke3/Respec-Forever/df01bc00ec22078c34eb251b4a650b253d6f2fb3/armada/io.github.JPyke3.Respec.png",
       "note": "Preview. Set up and play WoW from Steam Gaming Mode. Requires Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
       "install": {
         "type": "appimage",
-        "releases": "https://api.github.com/repos/JPyke3/DS-Forever-armada/releases?per_page=15",
-        "asset": "^DS-Forever-Armada-aarch64\\.AppImage$",
+        "releases": "https://api.github.com/repos/JPyke3/Respec-Forever/releases?per_page=15",
+        "asset": "^Respec-Forever-aarch64\\.AppImage$",
         "checksum": "^SHA256SUMS$",
-        "filename": "DS-Forever-Armada-aarch64.AppImage"
+        "filename": "Respec-Forever-aarch64.AppImage"
       }
     },
     {

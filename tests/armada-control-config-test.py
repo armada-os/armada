@@ -23,7 +23,7 @@ from armada_control import config, power, system, tweaks
 
 INITIAL_KEYS = {
     "tweaks", "tweaksDefaults", "installedGames", "fexProfiles", "turnipDrivers",
-    "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "hdrSupported", "autoHdrSupported",
+    "launchPlugins", "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "hdrSupported", "autoHdrSupported",
     "protonDefaults",
 }
 PROFILES_KEYS = {"power", "powerDefaults", "freqLimits"}
@@ -70,7 +70,6 @@ class ConfigLoadingTest(unittest.TestCase):
             "load_tweak_defaults": {"global": {"nice": 0}, "games": {}},
             "turnip_drivers": [{"id": "stable", "label": "Stable"}], "load_env_presets": [],
             "perf_info": {"cpuCount": 8}, "rgb_supported": False,
-            "installed_games": [{"appid": "1", "name": "Game"}],
             "parse_power": self.power, "charging_fan_supported": True, "panel_calibration": {"supported": True},
             "factory_power_defaults": self.factory,
             "bottom_screen_status": {"supported": True, "brightness": 25, "active": False},
@@ -93,7 +92,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["device_env"].assert_called_once_with()
         self.probes["perf_info"].assert_called_once_with(self.env)
         for name in (
-            "parse_power", "factory_power_defaults", "freq_limits", "installed_games", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
+            "parse_power", "factory_power_defaults", "freq_limits", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
             "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "bottom_screen_status",
             "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled",
             "desktop_mode", "desktop_modes", "sleep_modes",
@@ -123,7 +122,7 @@ class ConfigLoadingTest(unittest.TestCase):
                         probe.assert_not_called()
 
     def test_full_config_keeps_legacy_shape_and_reuses_env_power_and_brightness(self):
-        full = config.build_config(include_games=False)
+        full = config.build_config()
         self.assertEqual(set(full), INITIAL_KEYS | PROFILES_KEYS | CONTROLLER_KEYS | DEVICE_KEYS | EXPERIMENTAL_KEYS | ABOUT_KEYS)
         self.assertEqual(full["power"]["fan"]["charging_pwm"], "50")
         self.assertEqual(full["chargingFanPwm"], 50)
@@ -141,8 +140,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["inputplumber_targets"].assert_called_once_with(self.env)
         self.probes["parse_power"].assert_called_once_with()
         self.probes["bottom_screen_status"].assert_called_once_with()
-        self.probes["installed_games"].assert_not_called()
-        self.assertEqual(config.build_config()["installedGames"], [{"appid": "1", "name": "Game"}])
+        self.assertEqual(full["installedGames"], [])
 
     def test_section_reloads_observe_external_settings_changes(self):
         self.assertEqual(config.build_initial_config()["tweaks"]["global"]["nice"], -1)
@@ -201,12 +199,12 @@ class ConfigLoadingTest(unittest.TestCase):
             with patch.object(plugin, "save_tweaks") as save:
                 self.assertEqual(asyncio.run(instance.save_tweaks({"global": {}, "games": {}})), {"full": True})
                 save.assert_called_once_with({"global": {}, "games": {}})
-            builder.assert_called_once_with(False)
+            builder.assert_called_once_with()
         with patch.object(plugin, "build_config", return_value={"full": True}) as builder:
             with patch.object(plugin, "save_power_profile") as save:
                 self.assertEqual(asyncio.run(instance.save_power_profile("eco", {"cpu_max": "0.5"})), {"full": True})
                 save.assert_called_once_with("eco", {"cpu_max": "0.5"})
-            builder.assert_called_once_with(False)
+            builder.assert_called_once_with()
         with patch.object(plugin, "patch_tweaks", return_value={"global": {"nice": -2}, "games": {}}) as save:
             with patch.object(plugin, "build_config", side_effect=AssertionError("unrelated probes")):
                 changes = [{"path": ["global", "nice"], "value": -2}]

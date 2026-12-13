@@ -112,6 +112,8 @@ CONFIG_BACKLIGHT_PWM=y
 CONFIG_BACKLIGHT_QCOM_WLED=y
 
 # ============== Display panels ==============
+CONFIG_DRM_PANEL_RETROID_DUOLITE_PLUS_GH7005=y
+CONFIG_DRM_PANEL_RETROID_DUOLITE_PLUS_HX83112A=y
 CONFIG_DRM_PANEL_AR06_4INCH=y               # AYANEO Pocket ACE
 CONFIG_DRM_PANEL_AR02_3INCH=y               # AYANEO Pocket DMG
 CONFIG_DRM_PANEL_SITRONIX_ST7703=y          # AYANEO Pocket DS lower panel
@@ -134,6 +136,7 @@ CONFIG_INPUT_KONKR_SYSBTN=y               # KONKR Pocket FIT Elite system button
 CONFIG_JOYSTICK_MANGMI_POCKET_MAX=m       # MANGMI Pocket Max + Air Y Pro
 
 # ============== Touchscreens ==============
+CONFIG_TOUCHSCREEN_HIMAX_HX83112B=m
 CONFIG_TOUCHSCREEN_HYNITRON_CSTXXX=m
 CONFIG_TOUCHSCREEN_HYNITRON_ALL=m
 CONFIG_TOUCHSCREEN_HYNITRON_CST66XX=y     # MANGMI Air Y Pro
@@ -150,9 +153,11 @@ CONFIG_LEDS_HTR3212=y
 CONFIG_LEDS_AW200XX=m                    # MANGMI Pocket Max + Air Y Pro
 
 # ============== Haptics ==============
+CONFIG_INPUT_AW86927=m
 CONFIG_INPUT_QCOM_HV_HAPTICS=m              # required by SM8550/SM8750 AYN common DTSI
 
 # ============== PWM ==============
+CONFIG_PWM_CLK=y
 CONFIG_PWM_SN3112=m
 
 # ============== Panel power + backlight ==============
