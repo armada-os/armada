@@ -1,0 +1,45 @@
+From 68330441945adc0fdc1199f2777144e30bf0007e Mon Sep 17 00:00:00 2001
+From: JPyke3 <github@pyk.ee>
+Date: Sun, 13 Dec 2026 12:17:15 +1000
+Subject: [PATCH] clk: qcom: eliza: support 25 kHz PWM on GP1 and GP3
+
+The Retroid Pocket Duo Lite Plus uses GP1 for the lower LCD backlight
+and GP3 for the fan. The existing table rounds both requests to 50 MHz
+and the shared RCG operations cannot program the duty cycle.
+
+Divide the 19.2 MHz reference by 768 and use the RCG operations that
+expose the M/N/D duty cycle on these two outputs.
+---
+ drivers/clk/qcom/gcc-eliza.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/clk/qcom/gcc-eliza.c b/drivers/clk/qcom/gcc-eliza.c
+index 3e26c7a1e5b546e6cae5f8cb154f6f028e52d88d..15b9ee2a4c7ceae025e9052bf2d5f574c2daf293 100644
+--- a/drivers/clk/qcom/gcc-eliza.c
++++ b/drivers/clk/qcom/gcc-eliza.c
+@@ -357,6 +357,7 @@ static struct clk_regmap_mux gcc_usb3_prim_phy_pipe_clk_src = {
+ };
+ 
+ static const struct freq_tbl ftbl_gcc_gp1_clk_src[] = {
++	F(25000, P_BI_TCXO, 1, 1, 768),
+ 	F(50000000, P_GCC_GPLL0_OUT_EVEN, 6, 0, 0),
+ 	F(100000000, P_GCC_GPLL0_OUT_MAIN, 6, 0, 0),
+ 	F(200000000, P_GCC_GPLL0_OUT_MAIN, 3, 0, 0),
+@@ -375,7 +376,7 @@ static struct clk_rcg2 gcc_gp1_clk_src = {
+ 		.parent_data = gcc_parent_data_1,
+ 		.num_parents = ARRAY_SIZE(gcc_parent_data_1),
+ 		.flags = CLK_SET_RATE_PARENT,
+-		.ops = &clk_rcg2_shared_ops,
++		.ops = &clk_rcg2_ops,
+ 	},
+ };
+ 
+@@ -407,7 +408,7 @@ static struct clk_rcg2 gcc_gp3_clk_src = {
+ 		.parent_data = gcc_parent_data_1,
+ 		.num_parents = ARRAY_SIZE(gcc_parent_data_1),
+ 		.flags = CLK_SET_RATE_PARENT,
+-		.ops = &clk_rcg2_shared_ops,
++		.ops = &clk_rcg2_ops,
+ 	},
+ };
+ 

@@ -44,10 +44,12 @@ fi
 payload_soc=${soc}
 case "${soc}" in
     SM7750)
-        [ "${device_id}" = retroid-pocket-duo ] || {
-            echo "armada-abl-update: unsupported SM7750 device '${device_id}'" >&2; exit 7;
-        }
-        payload_soc=SM8750 ;;
+        case "${device_id}" in
+            retroid-pocket-duo|retroid-pocket-duo-lite-plus) payload_soc=SM8750 ;;
+            *)
+                echo "armada-abl-update: unsupported SM7750 device '${device_id}'" >&2
+                exit 7 ;;
+        esac ;;
     SM8250|SM8550|SM8650|SM8750) ;;
     *)
         echo "armada-abl-update: unsupported SoC '${soc:-unknown}'" >&2; exit 7 ;;
