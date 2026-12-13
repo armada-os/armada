@@ -501,3 +501,28 @@ test("retrying a failed Proton write does not reinstall a manually removed wrapp
   assert.deepEqual(app.writes, [[1, stable], [1, stable]]);
   assert.equal(app.details.get(1).strLaunchOptions, "--manual");
 });
+
+test("declared plugin wrappers are taken out of the launch options", () => {
+  const { api } = setup();
+  const lsfg = ["/home/armada/.lsfg", "/var/home/armada/.lsfg", "~/.lsfg"];
+  const opti = "/var/home/armada/.local/share/optiscaler/optiscaler-launch.sh";
+  assert.equal(api.wrapLaunchOptions(`${launcher} ~/.lsfg %command%`), null);
+  api.setPluginLaunchWrappers([lsfg, [opti]].map((wrappers) => ({ wrappers })));
+  for (const [options, expected] of [
+    [`${launcher} ~/.lsfg %command%`, `${launcher} %command%`],
+    [`~/.lsfg ${launcher} %command%`, `${launcher} %command%`],
+    [`${launcher} ~/.lsfg %command% --label=hello\\ `, `${launcher} %command% --label=hello\\ `],
+    ["~/.lsfg %command%", `${launcher} %command%`],
+    [`FOO=1 ${launcher} ${opti} "/home/armada/.lsfg" mangohud %command% -x`, `FOO=1 ${launcher} mangohud %command% -x`],
+    [`ls ~/.lsfg; ~/.lsfg ${launcher} %command%`, `ls ~/.lsfg; ${launcher} %command%`],
+    [`~/.lsfg ${launcher} env LABEL="a; ~/.lsfg b" %command%`, `${launcher} env LABEL="a; ~/.lsfg b" %command%`],
+    [`FOO="a  b" ~/.lsfg ~/.lsfg %command%`, `FOO="a  b" ${launcher} %command%`],
+  ]) {
+    assert.equal(api.wrapLaunchOptions(options), expected, options);
+    assert.equal(api.wrapLaunchOptions(expected), null, expected);
+  }
+  for (const options of [`${launcher} ~/.lsfg-other %command%`, `${launcher} %command% ~/.lsfg`, `LOG=~/.lsfg ${launcher} %command%`,
+    `LABEL="keep ~/.lsfg here" ${launcher} %command%`, `ls ~/.lsfg; ${launcher} %command%`]) {
+    assert.equal(api.wrapLaunchOptions(options), null, options);
+  }
+});

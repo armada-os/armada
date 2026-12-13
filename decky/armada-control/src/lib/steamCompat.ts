@@ -5,7 +5,7 @@ import {
 import { readCompatTools } from "./compatTools";
 import { getCompatManagerTools } from "./compatManager";
 import { runGameSettingsMutation } from "./gameSettingsQueue";
-import type { GameTweak, InstalledGame } from "../types";
+import type { GameTweak, InstalledGame, LaunchPlugin } from "../types";
 import { isManagedType, isShortcutType, localGameById, readLibrary } from "./steamLibrary";
 export { isManagedType, isShortcutType };
 export {
@@ -297,6 +297,33 @@ const DEFAULT_LAUNCH_OPTIONS = `${LAUNCH_WRAPPER} ${COMMAND_TOKEN}`;
 const launcherWord = `(?:${LAUNCH_WRAPPER}|"${LAUNCH_WRAPPER}"|'${LAUNCH_WRAPPER}')`;
 const standaloneLauncher = new RegExp(`^${launcherWord}$`);
 
+let pluginLaunchWrappers = new Set<string>();
+
+export function setPluginLaunchWrappers(plugins: LaunchPlugin[]): void {
+  pluginLaunchWrappers = new Set(plugins.flatMap(({ wrappers }) =>
+    wrappers.flatMap(path => [path, `"${path}"`, `'${path}'`])));
+}
+
+// Only remove complete words in the command prefix. Quoted values and game arguments belong to the user.
+function stripPluginWrappers(prefix: string): string {
+  if (!pluginLaunchWrappers.size) return prefix;
+  const words = /[;&|\n]|(?:[^\s"'\\;&|]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g;
+  let cleaned = "";
+  let offset = 0;
+  for (const match of prefix.matchAll(words)) {
+    const token = match[0];
+    if (/^[;&|\n]$/.test(token)) {
+      cleaned = "";
+      offset = 0;
+    } else if (pluginLaunchWrappers.has(token)) {
+      cleaned += prefix.slice(offset, match.index);
+      offset = match.index + token.length;
+      while (prefix[offset] === " " || prefix[offset] === "\t") offset++;
+    }
+  }
+  return cleaned + prefix.slice(offset);
+}
+
 export function wrapLaunchOptions(current: string): string | null {
   const opts = current || "";
   const trimmed = opts.trim();
@@ -306,8 +333,9 @@ export function wrapLaunchOptions(current: string): string | null {
     if (opts.includes(LAUNCH_WRAPPER)) return null;
     return `${DEFAULT_LAUNCH_OPTIONS} ${opts}`;
   }
-  const prefix = opts.slice(0, command);
-  if (prefix.includes(LAUNCH_WRAPPER)) return null;
+  const original = opts.slice(0, command);
+  const prefix = stripPluginWrappers(original);
+  if (prefix.includes(LAUNCH_WRAPPER)) return prefix === original ? null : prefix + opts.slice(command);
   const tail = opts.slice(command + COMMAND_TOKEN.length);
   if (prefix && !/[\s("';&|]$/.test(prefix)) return null;
   return prefix + DEFAULT_LAUNCH_OPTIONS + tail;
