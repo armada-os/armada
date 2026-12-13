@@ -73,3 +73,6 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-freedreno-a8xx-no-scalar-alu.patch`
+  source: armada
+  affects: A8xx (tested on A830)

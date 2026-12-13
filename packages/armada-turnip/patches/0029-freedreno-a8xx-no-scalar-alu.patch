@@ -1,0 +1,37 @@
+From: Raxcoms <mpaulo968@gmail.com>
+Subject: [PATCH] freedreno: a8xx: don't use the scalar ALU
+
+A8xx dispatches fragment waves as wave64 pairs instead of wave128, and
+each wave of a pair executes its own scalar ALU instructions. Uniform
+ALU work on shared registers is therefore issued twice as often per
+pixel as on A740, and the vector ALU then waits on it through (ss).
+On the A830 this makes scalar ALU code slower than running the same
+uniform math on the vector ALU, both at low and full occupancy.
+
+A fragment shader looping 8192 times with the sample sequence on the
+uniform path (the BRDF LUT warmup of AI Limit) shows it clearly:
+
+  512x512 draw, A830 @ 1100 MHz:  118 ms -> 75 ms
+  A740 @ 550 MHz, same shader:    134 ms (about 74 Mcycles)
+
+AI Limit's warmup submit goes from 2.88 s to 2.21 s at 1082 MHz
+(3.12 -> 2.39 Gcycles), which is what lets it finish within DXVK's
+5 s submit limit at lower GPU clocks.
+
+Without the scalar ALU no ALU result is shared, so scalar predicates
+are never generated either. The A8xx delay slots stay as they are:
+the A7xx values (alu_to_alu 2, non_alu 5) produce wrong results in
+fragment shaders on the A830.
+---
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1474,6 +1474,8 @@
+
+ a8xx_base = GPUProps(
+         has_dp2acc = False,
++        # Scalar ALU work runs per wave of a dual-wave pair and is slower here.
++        has_scalar_alu = False,
+         reg_size_vec4 = 96,
+         supports_double_threadsize = False,
+         has_dual_wave_dispatch = True,
