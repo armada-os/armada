@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Connor Abbott <cwabbott0@gmail.com>
+Date: Thu, 26 Sep 2024 05:15:04 -0400
+Subject: [PATCH 30/42] freedreno/decode: Support CP_INDIRECT_BUFFER_CHAIN
+
+This will be used by turnip for DGC.
+---
+ src/freedreno/decode/cffdec.c            | 35 ++++++++++++++++
+ src/freedreno/decode/crashdec-prefetch.c | 53 ++++++++++++++++++++----
+ 2 files changed, 81 insertions(+), 7 deletions(-)
+
+diff --git a/src/freedreno/decode/cffdec.c b/src/freedreno/decode/cffdec.c
+index ec4cdc7a849..77ddad55f44 100644
+--- a/src/freedreno/decode/cffdec.c
++++ b/src/freedreno/decode/cffdec.c
+@@ -2842,6 +2842,23 @@ cp_indirect(const uint32_t *dwords, uint32_t sizedwords, int level)
+    }
+ }
+ 
++static void
++cp_indirect_chain(const uint32_t *dwords, uint32_t sizedwords, int level)
++{
++   uint64_t ibaddr;
++   uint32_t ibsize;
++
++   dwords = parse_cp_indirect(dwords, sizedwords, &ibaddr, &ibsize);
++
++   if (!quiet(3)) {
++      if (is_64b()) {
++         printf("%sibaddr:%016" PRIx64 "\n", levels[level], ibaddr);
++      } else {
++         printf("%sibaddr:%08x\n", levels[level], (uint32_t)ibaddr);
++      }
++      printf("%sibsize:%08x\n", levels[level], ibsize);
++   }
++}
+ static void
+ cp_start_bin(const uint32_t *dwords, uint32_t sizedwords, int level)
+ {
+@@ -3419,6 +3436,7 @@ static const struct type3_op {
+    CP(NOP, cp_nop),
+    CP(INDIRECT_BUFFER, cp_indirect),
+    CP(INDIRECT_BUFFER_PFD, cp_indirect),
++   CP(INDIRECT_BUFFER_CHAIN, cp_indirect_chain),
+    CP(WAIT_FOR_IDLE, cp_wfi),
+    CP(REG_RMW, cp_reg_rmw),
+    CP(REG_TO_MEM, cp_reg_to_mem),
+@@ -3574,6 +3592,23 @@ dump_commands(const uint32_t *dwords, uint32_t sizedwords, int level)
+          current_pkt = NULL;
+          if (!quiet(2))
+             dump_hex(dwords, count, level + 1);
++
++         if (name && !strcmp(name, "CP_INDIRECT_BUFFER_CHAIN") &&
++             dwords_left == count) {
++            uint64_t ibaddr;
++            uint32_t ibsize;
++            parse_cp_indirect(dwords + 1, count - 1, &ibaddr, &ibsize);
++
++            dwords = hostptr(ibaddr);
++            if (!dwords) {
++               fprintf(stderr, "could not find: %016" PRIx64 " (%d)\n", ibaddr, ibsize);
++               return;
++            }
++
++            dwords_left = ibsize;
++            /* Don't subtract this packet's size from the new IB */
++            continue;
++         }
+       } else if (pkt_is_type2(dwords[0])) {
+          printl(3, "%snop\n", levels[level + 1]);
+          count = 1;
+diff --git a/src/freedreno/decode/crashdec-prefetch.c b/src/freedreno/decode/crashdec-prefetch.c
+index 7aca13e2800..91de50c3984 100644
+--- a/src/freedreno/decode/crashdec-prefetch.c
++++ b/src/freedreno/decode/crashdec-prefetch.c
+@@ -125,6 +125,35 @@ reverse_prefetch(struct prefetch_state *s, int lvl)
+    return NULL;
+ }
+ 
++/*
++ * Check if an IB ends with a chaining packet and return the next IB.
++ */
++static bool
++check_chain(const uint32_t *dwords, uint32_t sizedwords,
++            uint64_t *ibaddr, uint32_t *ibsize)
++{
++   int dwords_left = sizedwords;
++   uint32_t count = 0; /* dword count including packet header */
++   uint32_t val;
++
++   while (dwords_left > 0) {
++      if (pkt_is_opcode(dwords[0], &val, &count)) {
++         if (pktname(val) && !strcmp(pktname(val), "CP_INDIRECT_BUFFER_CHAIN")) {
++            parse_cp_indirect(&dwords[1], count - 1, ibaddr, ibsize);
++            return true;
++         }
++      } else if (pkt_is_regwrite(dwords[0], &val, &count)) {
++      } else {
++         count = find_next_packet(dwords, dwords_left);
++      }
++
++      dwords += count;
++      dwords_left -= count;
++   }
++
++   return false;
++}
++
+ /**
+  * Scan cmdstream looking for CP_INDIRECT_BUFFER packets, tracking history
+  * of consecutive CP_INDIRECT_BUFFER packets, until we find the one that
+@@ -140,18 +169,28 @@ scan_cmdstream(struct prefetch_state *s, int lvl, const uint32_t *dwords,
+ 
+    while (dwords_left > 0) {
+       if (pkt_is_opcode(dwords[0], &val, &count)) {
+-         if (!strcmp(pktname(val), "CP_INDIRECT_BUFFER")) {
++         if (pktname(val) && !strcmp(pktname(val), "CP_INDIRECT_BUFFER")) {
+             uint64_t ibaddr;
+             uint32_t ibsize;
+ 
+             parse_cp_indirect(&dwords[1], count - 1, &ibaddr, &ibsize);
+-            push_ib(s, &(struct ib){ ibaddr, ibsize });
+ 
+-            /* If we've found the IB indicated by CP_IBn_BASE, then we can
+-             * search backwards from here to find the SQE position:
+-             */
+-            if (ibaddr == options.ibs[lvl].base)
+-               return reverse_prefetch(s, lvl);
++            while (true) {
++               push_ib(s, &(struct ib){ ibaddr, ibsize });
++
++               /* If we've found the IB indicated by CP_IBn_BASE, then we can
++                * search backwards from here to find the SQE position:
++                */
++               if (ibaddr == options.ibs[lvl].base)
++                  return reverse_prefetch(s, lvl);
++
++               const uint32_t *dwords = hostptr(ibaddr);
++               if (!dwords)
++                  break;
++
++               if (!check_chain(dwords, ibsize, &ibaddr, &ibsize))
++                  break;
++            }
+ 
+             goto next_pkt;
+          }

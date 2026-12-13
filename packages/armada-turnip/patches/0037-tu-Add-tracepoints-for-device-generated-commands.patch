@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 16:44:43 +0100
+Subject: [PATCH 37/42] tu: Add tracepoints for device generated commands
+
+Preprocessing is a compute job added by the driver, so trace it
+separately from the execution of the generated commands.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_perfetto.cc    |  4 ++++
+ src/freedreno/vulkan/tu_perfetto.h     |  2 ++
+ src/freedreno/vulkan/tu_tracepoints.py | 13 +++++++++++++
+ 3 files changed, 19 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_perfetto.cc b/src/freedreno/vulkan/tu_perfetto.cc
+index 2bb84c97df0..eb039f78e99 100644
+--- a/src/freedreno/vulkan/tu_perfetto.cc
++++ b/src/freedreno/vulkan/tu_perfetto.cc
+@@ -66,6 +66,8 @@ static const struct {
+    [BLIT_STAGE_ID]           = { "Blit", "Performing a Blit operation" },
+    [DRAW_STAGE_ID]           = { "Draw", "Performing a graphics-pipeline draw" },
+    [COMPUTE_STAGE_ID]        = { "Compute", "Compute job" },
++   [DGC_PREPROCESS_STAGE_ID] = { "DGC Preprocess" },
++   [DGC_EXECUTE_STAGE_ID]    = { "DGC Execute" },
+    [CLEAR_SYSMEM_STAGE_ID]   = { "Clear Sysmem", "" },
+    [CLEAR_GMEM_STAGE_ID]     = { "Clear GMEM", "Per-tile (GMEM) clear" },
+    [GENERIC_CLEAR_STAGE_ID]  = { "Clear Sysmem/Gmem", ""},
+@@ -864,6 +866,8 @@ CREATE_EVENT_CALLBACK(draw_ib_sysmem, BYPASS_STAGE_ID)
+ CREATE_EVENT_CALLBACK(draw, DRAW_STAGE_ID)
+ CREATE_EVENT_CALLBACK(compute, COMPUTE_STAGE_ID)
+ CREATE_EVENT_CALLBACK(compute_indirect, COMPUTE_STAGE_ID)
++CREATE_EVENT_CALLBACK(dgc_preprocess, DGC_PREPROCESS_STAGE_ID)
++CREATE_EVENT_CALLBACK(dgc_execute, DGC_EXECUTE_STAGE_ID)
+ CREATE_EVENT_CALLBACK(generic_clear, GENERIC_CLEAR_STAGE_ID)
+ CREATE_EVENT_CALLBACK(gmem_clear, CLEAR_GMEM_STAGE_ID)
+ CREATE_EVENT_CALLBACK(sysmem_clear, CLEAR_SYSMEM_STAGE_ID)
+diff --git a/src/freedreno/vulkan/tu_perfetto.h b/src/freedreno/vulkan/tu_perfetto.h
+index 2fa5e9994e1..edb8e002db6 100644
+--- a/src/freedreno/vulkan/tu_perfetto.h
++++ b/src/freedreno/vulkan/tu_perfetto.h
+@@ -66,6 +66,8 @@ enum tu_stage_id {
+    BLIT_STAGE_ID,
+    DRAW_STAGE_ID,
+    COMPUTE_STAGE_ID,
++   DGC_PREPROCESS_STAGE_ID,
++   DGC_EXECUTE_STAGE_ID,
+    CLEAR_SYSMEM_STAGE_ID,
+    CLEAR_GMEM_STAGE_ID,
+    GENERIC_CLEAR_STAGE_ID,
+diff --git a/src/freedreno/vulkan/tu_tracepoints.py b/src/freedreno/vulkan/tu_tracepoints.py
+index ff73f80a94d..21fdad3a787 100644
+--- a/src/freedreno/vulkan/tu_tracepoints.py
++++ b/src/freedreno/vulkan/tu_tracepoints.py
+@@ -290,6 +290,19 @@ begin_end_tp('compute_indirect',
+                                       is_indirect=True, c_format="%ux%ux%u",
+                                       fields=['x', 'y', 'z'])])
+ 
++begin_end_tp('dgc_preprocess',
++    toggle_name='dgc',
++    args=[Arg(type='uint32_t', var='max_sequence_count', c_format='%u'),
++          Arg(type='uint32_t', var='chunk_count', c_format='%u'),
++          Arg(type='uint32_t', var='token_count', c_format='%u')])
++
++begin_end_tp('dgc_execute',
++    toggle_name='dgc',
++    args=[Arg(type='uint8_t', var='compute', c_format='%u'),
++          Arg(type='uint8_t', var='indexed', c_format='%u'),
++          Arg(type='uint8_t', var='is_preprocessed', c_format='%u'),
++          Arg(type='uint32_t', var='max_sequence_count', c_format='%u')])
++
+ # Performance warnings
+ 
+ singular_tp('warning_slow_clear_lrz', toggle_name='perf_warnings')

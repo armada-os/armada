@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 16:40:31 +0100
+Subject: [PATCH 32/42] tu: Handle the command preprocess stage and accesses in
+ barriers
+
+The preprocess shader reads the input buffer through UCHE, and the CP
+reads draw records and counts from it directly, so a preprocess read is
+both a UCHE and a sysmem read. A preprocess write is a UCHE write.
+
+Preprocessing can run as a regular dispatch or in the binning pass, so
+treat its stage conservatively, like ALL_COMMANDS.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index f7aafbd2dfe..70c6cf78f83 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -6070,6 +6070,16 @@ vk2tu_access(VkAccessFlags2 flags, VkAccessFlags3KHR flags2,
+                        VK_PIPELINE_STAGE_2_HOST_BIT))
+       mask |= TU_ACCESS_SYSMEM_READ;
+ 
++   if (gfx_read_access(flags, stages,
++                       VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_EXT,
++                       VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT))
++      mask |= TU_ACCESS_UCHE_READ | TU_ACCESS_SYSMEM_READ;
++
++   if (gfx_write_access(flags, stages,
++                        VK_ACCESS_2_COMMAND_PREPROCESS_WRITE_BIT_EXT,
++                        VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT))
++      mask |= TU_ACCESS_UCHE_WRITE;
++
+    if (gfx_write_access(flags, stages,
+                         VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
+                         VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT))
+@@ -6317,7 +6327,8 @@ vk2tu_single_stage(struct tu_device *dev,
+       return TU_STAGE_BV_CP;
+ 
+    if (vk_stage == VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT ||
+-       vk_stage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
++       vk_stage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT ||
++       vk_stage == VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT)
+       return dst ? TU_STAGE_BV_CP : TU_STAGE_BR;
+ 
+    if (vk_stage == VK_PIPELINE_STAGE_2_HOST_BIT)

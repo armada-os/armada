@@ -1,0 +1,968 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 18:07:10 +0100
+Subject: [PATCH 40/42] tu: Add the preprocess shader for device generated
+ commands
+
+The compute shader that translates the application's sequences into PM4
+packets in the preprocess buffer. It is built with nir_builder for each
+layout, so everything known from the layout is resolved at build time
+instead of interpreting tokens at runtime.
+
+Each sequence gets a fixed-size slot in each of the MAIN, CONSTS, VB and
+PARAMS buffers, so invocations are independent. The unused part of a
+MAIN slot is padded with a NOP. MAIN is split into chunks because of
+the IB size limit, chained through trampolines with
+CP_INDIRECT_BUFFER_CHAIN.
+
+Some notes:
+- The draw parameters are not copied into the preprocess buffer. A draw
+  token already has the layout of Vk*IndirectCommand, which is what
+  CP_DRAW_INDIRECT_MULTI reads, so the packet just points at the token
+  in the application's buffer.
+- Where a push constant range ends up in the emitted constants depends
+  on the shaders, so push constant tokens cannot be stored at fixed
+  offsets. The shader loops over the dwords of each range and for each
+  dword selects the token providing it, if any. A separate loop for
+  each token was simpler but made RA take minutes for layouts with many
+  tokens.
+
+Draw count tokens and indirect execution sets are not handled yet.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/meson.build              |   1 +
+ .../vulkan/tu_device_generated_commands.h     | 187 +++++
+ src/freedreno/vulkan/tu_dgc_shader.cc         | 716 ++++++++++++++++++
+ 3 files changed, 904 insertions(+)
+ create mode 100644 src/freedreno/vulkan/tu_device_generated_commands.h
+ create mode 100644 src/freedreno/vulkan/tu_dgc_shader.cc
+
+diff --git a/src/freedreno/vulkan/meson.build b/src/freedreno/vulkan/meson.build
+index 796dbf3195a..facc2a29751 100644
+--- a/src/freedreno/vulkan/meson.build
++++ b/src/freedreno/vulkan/meson.build
+@@ -42,6 +42,7 @@ libtu_files = files(
+   'tu_cs_breadcrumbs.cc',
+   'tu_cs.cc',
+   'tu_device.cc',
++  'tu_dgc_shader.cc',
+   'tu_descriptor_set.cc',
+   'tu_dynamic_rendering.cc',
+   'tu_event.cc',
+diff --git a/src/freedreno/vulkan/tu_device_generated_commands.h b/src/freedreno/vulkan/tu_device_generated_commands.h
+new file mode 100644
+index 00000000000..7eee72dbefb
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_device_generated_commands.h
+@@ -0,0 +1,187 @@
++/*
++ * Copyright © 2016 Red Hat.
++ * Copyright © 2016 Bas Nieuwenhuizen
++ * Copyright © 2026 Valve Corporation
++ *
++ * based in part on anv driver which is:
++ * Copyright © 2015 Intel Corporation
++ *
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef TU_DEVICE_GENERATED_COMMANDS_H
++#define TU_DEVICE_GENERATED_COMMANDS_H
++
++#include "tu_common.h"
++
++#include "tu_cs.h"
++#include "ir3/ir3_shader.h"
++#include "tu_descriptor_set.h"
++extern "C" {
++#include "vk_device_generated_commands.h"
++}
++
++/* The preprocess buffer is split into four buffers, each with a fixed-size
++ * slot per sequence. A buffer that the layout doesn't use has a zero-sized
++ * slot.
++ */
++enum tu_dgc_buffer : uint32_t {
++   /* Packets of each sequence, called through the trampoline. */
++   TU_DGC_MAIN = 0,
++   /* Per-sequence copy of the constants draw state. */
++   TU_DGC_CONSTS = 1,
++   /* Vertex buffer draw state, only with vertex buffer tokens. */
++   TU_DGC_VB = 2,
++   /* Compute driver params, which CP_EXEC_CS_INDIRECT also reads the
++    * workgroup counts from.
++    */
++   TU_DGC_PARAMS = 3,
++   TU_DGC_MAX_BUFFERS,
++};
++
++/* Slot sizes in dwords. */
++#define TU_DGC_MAIN_DWORDS 64
++#define TU_DGC_CONSTS_DWORDS 640
++#define TU_DGC_VB_DWORDS 192
++#define TU_DGC_PARAMS_DWORDS 16
++
++#define TU_DGC_MAX_TOKENS 128
++
++/* MAIN is called with CP_INDIRECT_BUFFER, so it runs at IB2 for dispatches
++ * and at IB3 for draws. Since the size of an IB is limited, MAIN is split
++ * into chunks chained by trampolines:
++ *
++ *    TRAMPOLINE_0 -> CP_INDIRECT_BUFFER_CHAIN to chunk 0
++ *    chunk 0: SEQUENCE_0 ... SEQUENCE_N, TRAMPOLINE_1 -> chain to chunk 1
++ *    ...
++ *
++ * The cmdstream calls the first trampoline, the following ones sit at the end
++ * of the previous chunk.
++ */
++/* TODO make this a common define and use in tu_cs */
++#define TU_DGC_MAX_IB_DWORDS 0xfffff
++/* CP_INDIRECT_BUFFER_CHAIN + address + size */
++#define TU_DGC_TRAMPOLINE_DWORDS 4
++
++/* Push constants of the preprocess shader. */
++struct tu_dgc_args {
++   uint64_t sequence_count_addr;
++   uint64_t src_indirect_addr;
++   uint64_t dst_buffer_addr[TU_DGC_MAX_BUFFERS];
++   uint64_t trampoline_addr;
++   uint32_t sequences_per_ib;
++   uint32_t max_sequence_count;
++   uint32_t ib_sequence_offset;
++};
++
++static_assert(TU_DGC_CONSTS_DWORDS >=
++              (MESA_SHADER_FRAGMENT + 1) * (MAX_PUSH_CONSTANTS_SIZE / 4 + 4 + MAX_INLINE_UBOS * 8 + 4 + MAX_SETS * 2));
++static_assert(sizeof(struct tu_dgc_args) <= MAX_PUSH_CONSTANTS_SIZE);
++static constexpr unsigned tu_dgc_const_slots = MESA_SHADER_COMPUTE + 2;
++static constexpr unsigned tu_dgc_constants_binding = 0;
++static constexpr unsigned tu_dgc_state_binding = 1;
++static constexpr unsigned tu_dgc_vertex_buffer_packet_headers = 2;
++static_assert(TU_DGC_VB_DWORDS >=
++              MAX_VBS * (tu_dgc_vertex_buffer_packet_headers + dword_sizeof(VkBindVertexBufferIndirectCommandEXT)));
++
++struct tu_dgc_push_range {
++   uint32_t offset_dwords;
++   uint32_t lo_dwords;
++   uint32_t dwords;
++};
++
++struct tu_dgc_ubo_address {
++   uint32_t offset_bytes;
++   uint32_t source_bytes;
++   uint32_t high_word_bits;
++};
++
++struct tu_dgc_pipeline_state {
++   uint32_t const_dwords;
++   struct tu_dgc_push_range push_ranges[tu_dgc_const_slots];
++   struct tu_dgc_ubo_address ubo_addresses[MESA_SHADER_COMPUTE + 1][2];
++   uint32_t draw_initiator;
++   uint32_t vs_params;
++   uint32_t nd_range[2];
++   uint32_t exec_local_size;
++   uint32_t driver_params_control;
++   uint32_t driver_params_ubo_size;
++   uint32_t subgroup_size;
++   uint32_t subgroup_id_shift;
++};
++
++struct tu_dgc_state {
++   struct tu_dgc_pipeline_state pipeline;
++   uint32_t index_address[2];
++   uint32_t max_index_count;
++   uint32_t vertex_buffers[MAX_VBS][4];
++};
++static_assert(sizeof(struct tu_dgc_state) <= MAX_UNIFORM_BUFFER_RANGE);
++static_assert(TU_DGC_CONSTS_DWORDS * sizeof(uint32_t) <= MAX_UNIFORM_BUFFER_RANGE);
++static_assert(sizeof(struct ir3_driver_params_cs) <= TU_DGC_PARAMS_DWORDS * sizeof(uint32_t));
++
++struct tu_indirect_command_layout {
++   struct vk_indirect_command_layout vk;
++   VkPipelineLayout pipeline_layout;
++   VkPipeline pipeline;
++};
++
++VK_DEFINE_NONDISP_HANDLE_CASTS(tu_indirect_command_layout,
++                               vk.base,
++                               VkIndirectCommandsLayoutEXT,
++                               VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT)
++
++struct tu_dgc_template {
++   struct tu_cs cs;
++   uint64_t iova;
++   struct tu_dgc_pipeline_state state;
++};
++
++struct tu_dgc_preprocess_layout {
++   uint64_t buffers[TU_DGC_MAX_BUFFERS];
++   uint64_t size;
++   uint32_t chunk_count;
++   uint32_t strides[TU_DGC_MAX_BUFFERS];
++   uint32_t sequences_per_ib;
++};
++
++static constexpr tu_dgc_buffer tu_dgc_buffers[] = {
++   TU_DGC_MAIN,
++   TU_DGC_CONSTS,
++   TU_DGC_VB,
++   TU_DGC_PARAMS,
++};
++static_assert(ARRAY_SIZE(tu_dgc_buffers) == TU_DGC_MAX_BUFFERS);
++
++/* Per-sequence slot size of the given buffer, in dwords. */
++static inline uint32_t
++tu_dgc_buffer_stride(const struct vk_indirect_command_layout *layout, tu_dgc_buffer buffer)
++{
++   switch (buffer) {
++   case TU_DGC_MAIN:
++      return TU_DGC_MAIN_DWORDS;
++   case TU_DGC_CONSTS:
++      return TU_DGC_CONSTS_DWORDS;
++   case TU_DGC_VB:
++      return layout->n_vb_layouts ? TU_DGC_VB_DWORDS : 0;
++   case TU_DGC_PARAMS:
++      return (layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH)) ? TU_DGC_PARAMS_DWORDS : 0;
++   default:
++      UNREACHABLE("Invalid DGC buffer");
++   }
++}
++
++static inline void
++tu_dgc_get_buffer_strides(const struct vk_indirect_command_layout *layout, uint32_t strides[TU_DGC_MAX_BUFFERS])
++{
++   for (tu_dgc_buffer buffer : tu_dgc_buffers)
++      strides[buffer] = tu_dgc_buffer_stride(layout, buffer);
++}
++
++void
++tu_dgc_get_preprocess_layout(uint32_t count, const uint32_t strides[TU_DGC_MAX_BUFFERS],
++                             struct tu_dgc_preprocess_layout *layout);
++VkResult
++tu_dgc_create_pipeline(struct tu_device *device, struct tu_indirect_command_layout *layout);
++
++#endif
+diff --git a/src/freedreno/vulkan/tu_dgc_shader.cc b/src/freedreno/vulkan/tu_dgc_shader.cc
+new file mode 100644
+index 00000000000..5b0860c8b98
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_dgc_shader.cc
+@@ -0,0 +1,716 @@
++/*
++ * Copyright © 2026 Valve Corporation
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "tu_cmd_buffer.h"
++#include "tu_device.h"
++#include "tu_device_generated_commands.h"
++#include "tu_shader.h"
++
++extern "C" {
++#include "compiler/nir/nir_builder.h"
++#include "vk_shader_module.h"
++}
++
++#include <algorithm>
++#include <initializer_list>
++
++#define load_arg(member)   load_arg_at(offsetof(struct tu_dgc_args, member), sizeof(tu_dgc_args::member) * 8)
++#define load_pipeline(member) \
++   load_pipeline_at(offsetof(struct tu_dgc_pipeline_state, member), dword_sizeof(tu_dgc_pipeline_state::member))
++#define load_state(member) \
++   load_state_at(offsetof(struct tu_dgc_state, member), dword_sizeof(tu_dgc_state::member))
++
++static constexpr uint32_t tu_dgc_dxgi_r16_uint = 57;
++static constexpr uint32_t tu_dgc_dxgi_r32_uint = 42;
++
++/* Build the compute shader that translates the application's sequences into
++ * PM4 packets. Each invocation handles one sequence of the current chunk and
++ * writes its slot in each of the preprocess buffers.
++ *
++ * Everything that depends only on the layout is resolved here on the CPU.
++ * Whatever depends on the bound state or on the pipeline is read from
++ * tu_dgc_args, tu_dgc_state and tu_dgc_pipeline_state.
++ */
++template <chip CHIP> class tu_dgc_shader_builder {
++   nir_builder b;
++   const struct vk_indirect_command_layout *layout;
++   struct tu_device *device;
++   nir_def *constants_ubo;
++   nir_def *state_ubo;
++   /* Index of the sequence in the input buffer and within the current chunk.
++    */
++   nir_def *sequence_index;
++   nir_def *chunk_sequence_index;
++   nir_def *sequence_src_addr;
++   nir_def *sequence_dst_addr[TU_DGC_MAX_BUFFERS];
++   /* Dwords written to each slot: output_offsets is the runtime value,
++    * max_dwords is the CPU-side upper bound over all branches.
++    */
++   nir_variable *output_offsets[TU_DGC_MAX_BUFFERS];
++   unsigned max_dwords[TU_DGC_MAX_BUFFERS] = {};
++
++ public:
++   tu_dgc_shader_builder(struct tu_device *device, const struct vk_indirect_command_layout *layout)
++       : b(nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, NULL, "tu-dgc-generate")), layout(layout), device(device)
++   {
++      b.shader->info.workgroup_size[0] = 128;
++      b.shader->info.num_ubos = 2;
++      constants_ubo = load_ubo_descriptor(tu_dgc_constants_binding);
++      state_ubo = load_ubo_descriptor(tu_dgc_state_binding);
++
++      for (unsigned i = 0; i < TU_DGC_MAX_BUFFERS; i++) {
++         output_offsets[i] = nir_variable_create(b.shader, nir_var_shader_temp, glsl_uint_type(), "output_offset");
++         nir_store_var(&b, output_offsets[i], imm(0), 1);
++      }
++   }
++
++   nir_shader *build()
++   {
++      chunk_sequence_index = nir_channel(&b, nir_load_global_invocation_id(&b, 32), 0);
++
++      nir_def *count = nir_umin(&b, load_global(load_arg(sequence_count_addr), 0), load_arg(max_sequence_count));
++      emit_trampoline(count);
++
++      nir_def *base = load_arg(ib_sequence_offset);
++      nir_def *remaining = nir_usub_sat(&b, count, base);
++      nir_def *capacity = load_arg(sequences_per_ib);
++
++      emit_if(nir_ult(&b, chunk_sequence_index, nir_umin(&b, remaining, capacity)), [&] {
++         init_sequence_addresses(base);
++         emit_constants();
++         if (layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH))
++            emit_compute();
++         else
++            emit_graphics();
++         pad_main();
++      });
++
++      return b.shader;
++   }
++
++ private:
++   void init_sequence_addresses(nir_def *base)
++   {
++      sequence_index = nir_iadd(&b, base, chunk_sequence_index);
++      sequence_src_addr =
++         nir_iadd(&b, load_arg(src_indirect_addr), nir_imul_imm(&b, nir_u2u64(&b, sequence_index), layout->stride));
++
++      for (tu_dgc_buffer buffer : tu_dgc_buffers) {
++         nir_def *offset_bytes =
++            nir_imul_imm(&b, nir_u2u64(&b, chunk_sequence_index), slot_dwords(buffer) * sizeof(uint32_t));
++         nir_def *base_addr = load_arg_at(
++            offsetof(struct tu_dgc_args, dst_buffer_addr) + buffer * sizeof(tu_dgc_args::dst_buffer_addr[0]),
++            sizeof(tu_dgc_args::dst_buffer_addr[0]) * 8);
++         sequence_dst_addr[buffer] = nir_iadd(&b, base_addr, offset_bytes);
++      }
++   }
++
++   /* Pad the rest of the slot with a NOP. The static asserts account for the
++    * NOP header, so there is always a dword for it.
++    */
++   void pad_main()
++   {
++      /* The largest sequence with the NOP header. Graphics: the CONST and VB
++       * draw states, PC_RESTART_INDEX and an indexed CP_DRAW_INDIRECT_MULTI.
++       * Compute: the constants IB with its NOP, CP_LOAD_STATE6 of the driver
++       * params UBO, SP_CS_NDRANGE_0/7 and CP_EXEC_CS_INDIRECT.
++       */
++      static_assert(4 + 4 + 2 + 10 + 1 <= TU_DGC_MAIN_DWORDS);
++      static_assert(5 + 6 + 2 * 2 + 5 + 1 <= TU_DGC_MAIN_DWORDS);
++
++      nir_def *used = nir_load_var(&b, output_offsets[TU_DGC_MAIN]);
++      nir_def *padding = nir_isub(&b, imm(slot_dwords(TU_DGC_MAIN)), used);
++      emit_dwords(TU_DGC_MAIN, pkt7_header(CP_NOP, nir_iadd_imm(&b, padding, -1)));
++   }
++
++   unsigned slot_dwords(tu_dgc_buffer buffer)
++   {
++      return tu_dgc_buffer_stride(layout, buffer);
++   }
++
++   nir_def *imm(uint32_t value)
++   {
++      return nir_imm_int(&b, value);
++   }
++
++   nir_def *load_ubo_descriptor(unsigned binding)
++   {
++      nir_def *index = nir_vulkan_resource_index(&b, 2, 32, imm(0), .desc_set = 0, .binding = binding,
++                                                 .desc_type = nir_descriptor_type_uniform_buffer);
++      return nir_load_vulkan_descriptor(&b, 2, 32, index, .desc_type = nir_descriptor_type_uniform_buffer);
++   }
++
++   /* Turnip takes the range to upload from the first push constant load in a
++    * block, so always declare the full range.
++    */
++   nir_def *load_arg_at(unsigned offset, unsigned bits)
++   {
++      return nir_load_push_constant(&b, 1, bits, imm(offset), .base = 0, .range = sizeof(struct tu_dgc_args));
++   }
++
++   nir_def *load_state_at(unsigned offset, unsigned count = 1)
++   {
++      return nir_load_ubo(&b, count, 32, state_ubo, imm(offset), .align_mul = 4, .align_offset = 0,
++                          .range_base = offset, .range = count * 4);
++   }
++
++   nir_def *load_pipeline_at(unsigned offset, unsigned count = 1)
++   {
++      return load_state_at(offsetof(struct tu_dgc_state, pipeline) + offset, count);
++   }
++
++   nir_def *offset_address(nir_def *base, nir_def *offset)
++   {
++      return nir_iadd(&b, base, nir_u2u64(&b, offset));
++   }
++
++   nir_def *load_global(nir_def *base, unsigned offset, unsigned count = 1)
++   {
++      return nir_load_global(&b, count, 32, nir_iadd_imm(&b, base, offset), .access = ACCESS_NON_WRITEABLE,
++                             .align_mul = 4, .align_offset = 0);
++   }
++
++   void store_global(nir_def *base, nir_def *offset, nir_def *value)
++   {
++      nir_store_global(&b, value, offset_address(base, offset), .access = ACCESS_NON_READABLE, .align_mul = 4,
++                       .align_offset = 0);
++   }
++
++   void emit_dwords(tu_dgc_buffer buffer, nir_def *value)
++   {
++      max_dwords[buffer] += value->num_components;
++      assert(max_dwords[buffer] <= slot_dwords(buffer));
++      nir_def *offset = nir_load_var(&b, output_offsets[buffer]);
++      store_global(sequence_dst_addr[buffer], nir_ishl_imm(&b, offset, 2), value);
++      nir_store_var(&b, output_offsets[buffer], nir_iadd_imm(&b, offset, value->num_components), 1);
++   }
++
++   void emit_dwords(tu_dgc_buffer buffer, std::initializer_list<nir_def *> values)
++   {
++      assert(values.size() <= 4);
++      nir_def *words[4];
++      unsigned i = 0;
++      for (nir_def *value : values)
++         words[i++] = value;
++      emit_dwords(buffer, nir_vec(&b, words, i));
++   }
++
++   void emit_registers(tu_dgc_buffer buffer, unsigned reg, std::initializer_list<nir_def *> values)
++   {
++      assert(values.size() <= 3);
++      nir_def *words[4] = { imm(pm4_pkt4_hdr(reg, values.size())) };
++      unsigned i = 1;
++      for (nir_def *value : values)
++         words[i++] = value;
++      emit_dwords(buffer, nir_vec(&b, words, i));
++   }
++
++   /* Emit the header and the first payload dwords, the caller emits the rest.
++    */
++   void emit_pkt7(unsigned opcode, unsigned payload_dwords, std::initializer_list<nir_def *> prefix = {})
++   {
++      assert(prefix.size() <= 3 && prefix.size() <= payload_dwords);
++      nir_def *header = imm(pm4_pkt7_hdr(opcode, payload_dwords));
++
++      if (prefix.size() == 0) {
++         emit_dwords(TU_DGC_MAIN, header);
++         return;
++      }
++
++      nir_def *words[4] = { header };
++      unsigned i = 1;
++      for (nir_def *value : prefix)
++         words[i++] = value;
++      emit_dwords(TU_DGC_MAIN, nir_vec(&b, words, i));
++   }
++
++   template <typename F>
++   void emit_if(nir_def *condition, F body)
++   {
++      nir_push_if(&b, condition);
++      body();
++      nir_pop_if(&b, NULL);
++   }
++
++   nir_def *in_range(nir_def *index, nir_def *first, nir_def *end)
++   {
++      return nir_iand(&b, nir_uge(&b, index, first), nir_ult(&b, index, end));
++   }
++
++   void emit_address(tu_dgc_buffer buffer, nir_def *value, nir_def *high_word_bits_or = NULL)
++   {
++      nir_def *words = nir_unpack_64_2x32(&b, value);
++      nir_def *low_word = nir_channel(&b, words, 0);
++      nir_def *high_word = nir_channel(&b, words, 1);
++      if (high_word_bits_or)
++         high_word = nir_ior(&b, high_word, high_word_bits_or);
++      emit_dwords(buffer, { low_word, high_word });
++   }
++
++   template <typename F>
++   void emit_loop(nir_def *first, nir_def *end, unsigned step, F body)
++   {
++      nir_variable *index = nir_variable_create(b.shader, nir_var_shader_temp, glsl_uint_type(), "index");
++      nir_store_var(&b, index, first, 1);
++      nir_push_loop(&b);
++      nir_def *i = nir_load_var(&b, index);
++      nir_push_if(&b, nir_uge(&b, i, end));
++      nir_jump(&b, nir_jump_break);
++      nir_pop_if(&b, NULL);
++      body(i);
++      nir_store_var(&b, index, nir_iadd_imm(&b, i, step), 1);
++      nir_pop_loop(&b, NULL);
++   }
++
++   /* pm4_pkt7_hdr() for a payload size only known at runtime. */
++   nir_def *pkt7_header(unsigned opcode, nir_def *count)
++   {
++      nir_def *odd = nir_ixor(&b, nir_iand_imm(&b, nir_bit_count(&b, count), 1), imm(1));
++      nir_def *count_with_parity = nir_ior(&b, count, nir_ishl_imm(&b, odd, 15));
++      return nir_ior_imm(&b, count_with_parity, pm4_pkt7_hdr(opcode, 0) & ~BIT(15));
++   }
++
++   /* The first invocation of a chunk writes the trampoline that jumps to it.
++    * The trampoline of the next chunk directly follows the last sequence and
++    * is included in the IB size of the chunk. An empty chunk gets a NOP
++    * instead.
++    */
++   void emit_trampoline(nir_def *count)
++   {
++      emit_if(nir_ieq_imm(&b, chunk_sequence_index, 0), [&] {
++         nir_def *offset = load_arg(ib_sequence_offset);
++         nir_def *remaining = nir_usub_sat(&b, count, offset);
++         nir_def *capacity = load_arg(sequences_per_ib);
++         nir_def *size = nir_imul_imm(&b, nir_umin(&b, remaining, capacity), slot_dwords(TU_DGC_MAIN));
++
++         nir_def *next_trampoline_dwords =
++            nir_bcsel(&b, nir_ult(&b, capacity, remaining), imm(TU_DGC_TRAMPOLINE_DWORDS), imm(0));
++         size = nir_iadd(&b, size, next_trampoline_dwords);
++
++         nir_def *words = nir_unpack_64_2x32(&b, load_arg(dst_buffer_addr[TU_DGC_MAIN]));
++         nir_def *header = nir_bcsel(&b, nir_ieq_imm(&b, remaining, 0), imm(pm4_pkt7_hdr(CP_NOP, 3)),
++                                     imm(pm4_pkt7_hdr(CP_INDIRECT_BUFFER_CHAIN, 3)));
++         store_global(load_arg(trampoline_addr), imm(0),
++                      nir_vec4(&b, header, nir_channel(&b, words, 0), nir_channel(&b, words, 1), size));
++      });
++   }
++
++   nir_def *push_constant_offset_bytes(nir_def *offset_dwords, nir_def *first_dword, nir_def *index)
++   {
++      nir_def *relative_dword = nir_isub(&b, index, first_dword);
++      nir_def *target_dword = nir_iadd(&b, offset_dwords, relative_dword);
++      return nir_ishl_imm(&b, target_dword, 2);
++   }
++
++   /* Push constant dwords [first, end) are read from the input stream at
++    * src_offset_B.
++    */
++   struct tu_dgc_push_span {
++      unsigned first, end, src_offset_B;
++   };
++
++   /* Collect the push constant tokens of the given stages sorted by
++    * destination, merging the ones that are contiguous both in the push
++    * constants and in the input stream. Returns the number of spans.
++    */
++   unsigned get_push_spans(VkShaderStageFlags stages, struct tu_dgc_push_span *spans)
++   {
++      unsigned count = 0;
++
++      for (unsigned p = 0; p < layout->n_pc_layouts; p++) {
++         const struct vk_indirect_command_push_constant_layout *pc = &layout->pc_layouts[p];
++         if (!(pc->stages & stages))
++            continue;
++         assert(count < MAX_PUSH_CONSTANTS_SIZE / sizeof(uint32_t));
++         unsigned first = pc->dst_offset_B / sizeof(uint32_t);
++         spans[count++] = { first, first + pc->size_B / (unsigned)sizeof(uint32_t), pc->src_offset_B };
++      }
++
++      std::sort(spans, spans + count, [](const tu_dgc_push_span &a, const tu_dgc_push_span &b) {
++         return a.first < b.first;
++      });
++
++      unsigned merged = 0;
++      for (unsigned i = 0; i < count; i++) {
++         struct tu_dgc_push_span *prev = merged ? &spans[merged - 1] : NULL;
++         if (prev && prev->end == spans[i].first &&
++             prev->src_offset_B + (prev->end - prev->first) * sizeof(uint32_t) == spans[i].src_offset_B)
++            prev->end = spans[i].end;
++         else
++            spans[merged++] = spans[i];
++      }
++
++      return merged;
++   }
++
++   /* Write the token data into a push constant range of the copied constants.
++    * Which part of the push constants a range covers depends on the pipeline,
++    * so it is only known at runtime: loop over the dwords of the range and
++    * select the source of each one.
++    *
++    * A loop per token would be simpler, but with many tokens RA of the
++    * resulting shader takes minutes.
++    */
++   void emit_push_range(unsigned slot, VkShaderStageFlags stages)
++   {
++      unsigned base = offsetof(struct tu_dgc_pipeline_state, push_ranges) + slot * sizeof(struct tu_dgc_push_range);
++      nir_def *offset_dwords = load_pipeline_at(base + offsetof(struct tu_dgc_push_range, offset_dwords));
++      nir_def *first_dword = load_pipeline_at(base + offsetof(struct tu_dgc_push_range, lo_dwords));
++      nir_def *end_dword = nir_iadd(&b, first_dword, load_pipeline_at(base + offsetof(struct tu_dgc_push_range, dwords)));
++
++      struct tu_dgc_push_span spans[MAX_PUSH_CONSTANTS_SIZE / sizeof(uint32_t)];
++      unsigned span_count = get_push_spans(stages, spans);
++
++      if (span_count) {
++         nir_def *first = nir_umax(&b, first_dword, imm(spans[0].first));
++         nir_def *end = nir_umin(&b, end_dword, imm(spans[span_count - 1].end));
++         emit_loop(first, end, 1, [&](nir_def *dword) {
++            nir_def *dword_bytes = nir_ishl_imm(&b, dword, 2);
++            nir_def *src_offset_bytes = imm(UINT32_MAX);
++            for (unsigned i = 0; i < span_count; i++) {
++               nir_def *offset = nir_iadd_imm(&b, dword_bytes,
++                                              spans[i].src_offset_B - spans[i].first * sizeof(uint32_t));
++               src_offset_bytes = nir_bcsel(&b, in_range(dword, imm(spans[i].first), imm(spans[i].end)),
++                                            offset, src_offset_bytes);
++            }
++
++            emit_if(nir_ine_imm(&b, src_offset_bytes, UINT32_MAX), [&] {
++               nir_def *value = load_global(offset_address(sequence_src_addr, src_offset_bytes), 0);
++               store_global(sequence_dst_addr[TU_DGC_CONSTS],
++                            push_constant_offset_bytes(offset_dwords, first_dword, dword), value);
++            });
++         });
++      }
++
++      if ((layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_SI)) && (layout->si_layout.stages & stages)) {
++         nir_def *index = imm(layout->si_layout.dst_offset_B / sizeof(uint32_t));
++         emit_if(in_range(index, first_dword, end_dword), [&] {
++            nir_def *offset_bytes = push_constant_offset_bytes(offset_dwords, first_dword, index);
++            store_global(sequence_dst_addr[TU_DGC_CONSTS], offset_bytes, sequence_index);
++         });
++      }
++   }
++
++   nir_def *load_constants_at(nir_def *offset_bytes, unsigned count)
++   {
++      return nir_load_ubo(&b, count, 32, constants_ubo, offset_bytes,
++                          .align_mul = count * sizeof(uint32_t), .align_offset = 0,
++                          .range_base = 0, .range = TU_DGC_CONSTS_DWORDS * sizeof(uint32_t));
++   }
++
++   void copy_constants_template()
++   {
++      nir_def *size = load_pipeline(const_dwords);
++      nir_def *vectors = nir_ushr_imm(&b, size, 2);
++
++      emit_loop(imm(0), vectors, 1, [&](nir_def *i) {
++         nir_def *offset = nir_ishl_imm(&b, i, 4);
++         nir_def *data = load_constants_at(offset, 4);
++         store_global(sequence_dst_addr[TU_DGC_CONSTS], offset, data);
++      });
++
++      emit_loop(nir_ishl_imm(&b, vectors, 2), size, 1, [&](nir_def *i) {
++         nir_def *offset = nir_ishl_imm(&b, i, 2);
++         nir_def *data = load_constants_at(offset, 1);
++         store_global(sequence_dst_addr[TU_DGC_CONSTS], offset, data);
++      });
++   }
++
++   /* Slot 0 is the shared range. Each other slot is the range of one stage. */
++   void emit_push_constants()
++   {
++      if (!(layout->dgc_info & (BITFIELD_BIT(MESA_VK_DGC_PC) | BITFIELD_BIT(MESA_VK_DGC_SI))))
++         return;
++
++      emit_push_range(0, layout->stages);
++      for (unsigned stage = 0; stage <= MESA_SHADER_COMPUTE; stage++) {
++         VkShaderStageFlags stage_mask = mesa_to_vk_shader_stage(static_cast<mesa_shader_stage>(stage));
++         if (layout->stages & stage_mask)
++            emit_push_range(stage + 1, stage_mask);
++      }
++   }
++
++   /* Some UBOs have their data inside the constants draw state, make them
++    * point into the copy of this sequence.
++    */
++   void relocate_ubo_address(unsigned stage, unsigned index)
++   {
++      unsigned base = offsetof(struct tu_dgc_pipeline_state, ubo_addresses) + stage * sizeof(tu_dgc_pipeline_state::ubo_addresses[0]) +
++                      index * sizeof(struct tu_dgc_ubo_address);
++      nir_def *offset = load_pipeline_at(base + offsetof(struct tu_dgc_ubo_address, offset_bytes));
++
++      emit_if(nir_ine_imm(&b, offset, UINT32_MAX), [&] {
++         nir_def *addr = offset_address(sequence_dst_addr[TU_DGC_CONSTS],
++                                        load_pipeline_at(base + offsetof(struct tu_dgc_ubo_address, source_bytes)));
++         nir_def *words = nir_unpack_64_2x32(&b, addr);
++         nir_def *low_word = nir_channel(&b, words, 0);
++         nir_def *high_word = nir_ior(&b, nir_channel(&b, words, 1),
++                                      load_pipeline_at(base + offsetof(struct tu_dgc_ubo_address, high_word_bits)));
++         store_global(sequence_dst_addr[TU_DGC_CONSTS], offset, nir_vec2(&b, low_word, high_word));
++      });
++   }
++
++   void relocate_constant_addresses()
++   {
++      bool compute = layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH);
++      unsigned first = compute ? MESA_SHADER_COMPUTE : MESA_SHADER_VERTEX;
++      unsigned last = compute ? MESA_SHADER_COMPUTE : MESA_SHADER_FRAGMENT;
++
++      for (unsigned stage = first; stage <= last; stage++) {
++         for (unsigned index = 0; index < ARRAY_SIZE(tu_dgc_pipeline_state::ubo_addresses[0]); index++)
++            relocate_ubo_address(stage, index);
++      }
++   }
++
++   void emit_constants()
++   {
++      copy_constants_template();
++      emit_push_constants();
++      relocate_constant_addresses();
++   }
++
++   /* The VB draw state always sets all the bindings, the ones without a token
++    * get the vertex buffer bound in the command buffer.
++    */
++   void emit_vertex_buffers()
++   {
++      if (!layout->n_vb_layouts)
++         return;
++
++      unsigned count = device->physical_device->info->props.vs_max_inputs_count;
++      for (unsigned binding = 0; binding < count; binding++) {
++         const struct vk_indirect_command_vertex_layout *vb = NULL;
++         for (unsigned i = 0; i < layout->n_vb_layouts; i++) {
++            if (layout->vb_layouts[i].binding == binding)
++               vb = &layout->vb_layouts[i];
++         }
++
++         nir_def *data = vb ? load_global(sequence_src_addr, vb->src_offset_B, 4)
++                            : load_state_at(offsetof(struct tu_dgc_state, vertex_buffers) +
++                                               binding * sizeof(tu_dgc_state::vertex_buffers[0]),
++                                            4);
++
++         nir_def *lo = nir_channel(&b, data, 0);
++         nir_def *hi = nir_channel(&b, data, 1);
++         nir_def *size = nir_channel(&b, data, 2);
++         if (vb)
++            size = nir_bcsel(&b, nir_ieq_imm(&b, nir_ior(&b, lo, hi), 0), imm(0), size);
++
++         emit_registers(TU_DGC_VB, REG_A6XX_VFD_VERTEX_BUFFER_BASE(binding), { lo, hi, size });
++         emit_registers(TU_DGC_VB, REG_A6XX_VFD_VERTEX_BUFFER_STRIDE(binding), { nir_channel(&b, data, 3) });
++      }
++   }
++
++   void emit_graphics_draw_state()
++   {
++      nir_def *size = load_pipeline(const_dwords);
++      emit_if(nir_ine_imm(&b, size, 0), [&] {
++         emit_pkt7(
++            CP_SET_DRAW_STATE, 3,
++            { nir_ior_imm(&b, size,
++                          CP_SET_DRAW_STATE__0_SYSMEM | CP_SET_DRAW_STATE__0_GMEM | CP_SET_DRAW_STATE__0_BINNING |
++                             CP_SET_DRAW_STATE__0_DIRTY | CP_SET_DRAW_STATE__0_GROUP_ID(TU_DRAW_STATE_CONST)) });
++         emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_CONSTS]);
++      });
++
++      if (layout->n_vb_layouts) {
++         unsigned size = device->physical_device->info->props.vs_max_inputs_count *
++                         (tu_dgc_vertex_buffer_packet_headers + dword_sizeof(VkBindVertexBufferIndirectCommandEXT));
++         emit_pkt7(CP_SET_DRAW_STATE, 3,
++                   { imm(CP_SET_DRAW_STATE__0_COUNT(size) | CP_SET_DRAW_STATE__0_SYSMEM | CP_SET_DRAW_STATE__0_GMEM |
++                         CP_SET_DRAW_STATE__0_BINNING | CP_SET_DRAW_STATE__0_DIRTY |
++                         CP_SET_DRAW_STATE__0_GROUP_ID(TU_DRAW_STATE_VB)) });
++         emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_VB]);
++      }
++   }
++
++   /* log2 of the index size in bytes, which is also the INDEX_SIZE value. */
++   nir_def *index_size_shift(nir_def *type)
++   {
++      uint32_t uint16_type = layout->index_mode_is_dx ? tu_dgc_dxgi_r16_uint : VK_INDEX_TYPE_UINT16;
++      uint32_t uint32_type = layout->index_mode_is_dx ? tu_dgc_dxgi_r32_uint : VK_INDEX_TYPE_UINT32;
++
++      nir_def *is_uint16 = nir_ieq_imm(&b, type, uint16_type);
++      nir_def *is_uint32 = nir_ieq_imm(&b, type, uint32_type);
++      nir_def *uint32_or_uint8 = nir_bcsel(&b, is_uint32, imm(2), imm(0));
++      return nir_bcsel(&b, is_uint16, imm(1), uint32_or_uint8);
++   }
++
++   nir_def *restart_index(nir_def *shift)
++   {
++      nir_def *is_uint16 = nir_ieq_imm(&b, shift, 1);
++      nir_def *is_uint32 = nir_ieq_imm(&b, shift, 2);
++      nir_def *uint32_or_uint8 = nir_bcsel(&b, is_uint32, imm(UINT32_MAX), imm(UINT8_MAX));
++      return nir_bcsel(&b, is_uint16, imm(UINT16_MAX), uint32_or_uint8);
++   }
++
++   void emit_graphics()
++   {
++      emit_vertex_buffers();
++      emit_graphics_draw_state();
++
++      bool indexed = layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DRAW_INDEXED);
++      nir_def *initiator = load_pipeline(draw_initiator);
++      nir_def *index_data = NULL;
++      nir_def *shift = NULL;
++
++      if (layout->dgc_info & BITFIELD_BIT(MESA_VK_DGC_IB)) {
++         index_data = load_global(sequence_src_addr, layout->index_src_offset_B,
++                                  dword_sizeof(VkBindIndexBufferIndirectCommandEXT));
++         shift = index_size_shift(nir_channel(&b, index_data, 3));
++         initiator = nir_ior(&b, initiator, nir_ishl_imm(&b, shift, CP_DRAW_INDX_OFFSET_0_INDEX_SIZE__SHIFT));
++         emit_registers(TU_DGC_MAIN, PC_RESTART_INDEX(CHIP, 0).reg, { restart_index(shift) });
++      }
++
++      auto emit_index_buffer = [&] {
++         if (!indexed)
++            return;
++         if (index_data)
++            emit_dwords(TU_DGC_MAIN, { nir_channel(&b, index_data, 0), nir_channel(&b, index_data, 1),
++                                       nir_ushr(&b, nir_channel(&b, index_data, 2), shift) });
++         else
++            emit_dwords(TU_DGC_MAIN,
++                        { load_state(index_address[0]), load_state(index_address[1]), load_state(max_index_count) });
++      };
++
++      nir_def *params_offset = nir_ishl_imm(&b, load_pipeline(vs_params), A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF__SHIFT);
++      a6xx_draw_indirect_opcode opcode = indexed ? INDIRECT_OP_INDEXED : INDIRECT_OP_NORMAL;
++      nir_def *draw_control = nir_ior_imm(&b, params_offset, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(opcode));
++      unsigned payload_dwords = 3 + (indexed ? 3 : 0) + 3;
++
++      emit_pkt7(CP_DRAW_INDIRECT_MULTI, payload_dwords, { initiator, draw_control, imm(1) });
++      emit_index_buffer();
++
++      /* The token already is a Vk*IndirectCommand, let the CP read the draw
++       * straight from the input stream.
++       */
++      emit_address(TU_DGC_MAIN, nir_iadd_imm(&b, sequence_src_addr, layout->draw_src_offset_B));
++      emit_dwords(TU_DGC_MAIN, imm(0));
++   }
++
++   void emit_compute_driver_params()
++   {
++      nir_def *groups = load_global(sequence_src_addr, layout->dispatch_src_offset_B, 3);
++
++      for (unsigned i = 0; i < TU_DGC_PARAMS_DWORDS; i += 4) {
++         nir_def *words[4];
++         for (unsigned j = 0; j < 4; j++) {
++            unsigned offset = i + j;
++            if (offset < dword_sizeof(VkDispatchIndirectCommand))
++               words[j] = nir_channel(&b, groups, offset);
++            else if (offset == IR3_DP_CS(subgroup_size))
++               words[j] = load_pipeline(subgroup_size);
++            else if (offset == IR3_DP_CS(subgroup_id_shift))
++               words[j] = load_pipeline(subgroup_id_shift);
++            else
++               words[j] = imm(0);
++         }
++
++         store_global(sequence_dst_addr[TU_DGC_PARAMS], imm(i * sizeof(uint32_t)), nir_vec(&b, words, 4));
++      }
++   }
++
++   void emit_compute_driver_params_load()
++   {
++      nir_def *control = load_pipeline(driver_params_control);
++      emit_if(nir_ine_imm(&b, control, 0), [&] {
++         if (device->physical_device->info->props.load_shader_consts_via_preamble) {
++            emit_pkt7(tu6_stage2opcode(MESA_SHADER_COMPUTE), 5, { control, imm(0), imm(0) });
++            emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_PARAMS], load_pipeline(driver_params_ubo_size));
++         } else {
++            emit_pkt7(tu6_stage2opcode(MESA_SHADER_COMPUTE), 3, { control });
++            emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_PARAMS]);
++         }
++      });
++   }
++
++   /* Another IB must not directly follow this one, see
++    * tu_CmdExecuteGeneratedCommandsEXT().
++    */
++   void emit_compute_constants()
++   {
++      nir_def *size = load_pipeline(const_dwords);
++      emit_if(nir_ine_imm(&b, size, 0), [&] {
++         emit_pkt7(CP_INDIRECT_BUFFER, 3);
++         emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_CONSTS]);
++         emit_dwords(TU_DGC_MAIN, { size, imm(pm4_pkt7_hdr(CP_NOP, 0)) });
++      });
++   }
++
++   void emit_compute()
++   {
++      emit_compute_constants();
++      emit_compute_driver_params();
++      emit_compute_driver_params_load();
++
++      emit_registers(TU_DGC_MAIN, SP_CS_NDRANGE_0(CHIP).reg, { load_pipeline(nd_range[0]) });
++      if (CHIP >= A7XX)
++         emit_registers(TU_DGC_MAIN, SP_CS_NDRANGE_7(CHIP).reg, { load_pipeline(nd_range[1]) });
++
++      emit_pkt7(CP_EXEC_CS_INDIRECT, 4, { imm(0) });
++      emit_address(TU_DGC_MAIN, sequence_dst_addr[TU_DGC_PARAMS]);
++      emit_dwords(TU_DGC_MAIN, load_pipeline(exec_local_size));
++   }
++};
++
++#undef load_arg
++#undef load_state
++#undef load_pipeline
++
++template <chip CHIP>
++static nir_shader *
++tu_dgc_build_shader(struct tu_device *device, const struct vk_indirect_command_layout *layout)
++{
++   tu_dgc_shader_builder<CHIP> builder(device, layout);
++   return builder.build();
++}
++TU_GENX(tu_dgc_build_shader);
++
++VkResult
++tu_dgc_create_pipeline(struct tu_device *device, struct tu_indirect_command_layout *layout)
++{
++   const char key[] = "tu-dgc-generate";
++   const VkPushConstantRange pc_range = {
++      .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
++      .size = sizeof(struct tu_dgc_args),
++   };
++   const VkDescriptorSetLayoutBinding bindings[] = {
++      { tu_dgc_constants_binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
++      { tu_dgc_state_binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
++   };
++   const VkDescriptorSetLayoutCreateInfo desc_info = {
++      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
++      .bindingCount = ARRAY_SIZE(bindings),
++      .pBindings = bindings,
++   };
++
++   VkResult result = vk_meta_get_pipeline_layout(&device->vk, &device->meta, &desc_info, &pc_range, key, sizeof(key),
++                                                 &layout->pipeline_layout);
++   if (result != VK_SUCCESS)
++      return result;
++
++   nir_shader *shader = TU_CALLX(device, tu_dgc_build_shader)(device, &layout->vk);
++   struct vk_shader_module module = {};
++   module.base.type = VK_OBJECT_TYPE_SHADER_MODULE;
++   module.nir = shader;
++
++   const VkComputePipelineCreateInfo info = {
++      .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
++      .stage =
++         {
++            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++            .stage = VK_SHADER_STAGE_COMPUTE_BIT,
++            .module = vk_shader_module_to_handle(&module),
++            .pName = "main",
++         },
++      .layout = layout->pipeline_layout,
++   };
++
++   result = TU_CALLX(device, tu_CreateComputePipelines)(tu_device_to_handle(device), device->meta.pipeline_cache, 1,
++                                                        &info, NULL, &layout->pipeline);
++
++   ralloc_free(shader);
++   return result;
++}
