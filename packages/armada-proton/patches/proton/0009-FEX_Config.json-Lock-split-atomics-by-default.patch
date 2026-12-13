@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 10 Dec 2026 01:30:00 -0500
+Subject: [PATCH] FEX_Config.json: Lock split atomics by default
+
+ARM64 has no atomic that crosses a 16-byte boundary, so it is emulated
+as two halves that tear when threads race on it: the update is lost
+and the halves can disagree. Games do these atomics often; a lock
+counter that straddles the boundary can then read as held with no
+owner, which froze Mafia: Definitive Edition at start.
+
+Turn on StrictInProcessSplitLocks, which serialises only these atomics.
+A game's own FEX config can still turn it off.
+---
+ FEX_Config.json | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/FEX_Config.json b/FEX_Config.json
+index f088cfa..b90461d 100755
+--- a/FEX_Config.json
++++ b/FEX_Config.json
+@@ -7,6 +7,7 @@
+         "MemcpySetTSOEnabled": "0",
+         "HalfBarrierTSOEnabled":"1",
+         "MaxInst": "500",
+-        "Multiblock": "1"
++        "Multiblock": "1",
++        "StrictInProcessSplitLocks": "1"
+     }
+ }
+-- 
+2.56.0
+

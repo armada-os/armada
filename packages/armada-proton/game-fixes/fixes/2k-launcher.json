@@ -1,0 +1,16 @@
+{
+  "id": "2k-launcher",
+  "title": "Start the game instead of 2K's launcher",
+  "why": "Under Wine, 2K's launcher never starts the game",
+  "when": {
+    "program.name": [
+      "launcher.exe"
+    ],
+    "game.files": [
+      "Launcher.Content.dll"
+    ]
+  },
+  "change": {
+    "skip_launcher": "2k"
+  }
+}

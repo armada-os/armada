@@ -25,6 +25,45 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/FEX/0005-Windows-Keep-Wine-s-processor-count.patch`
   source: armada; partly reverts FEX eb7a9f23, keeping its CPUID HTT bit
   notes: Divinity: Original Sin Enhanced Edition crashed at start when games are limited to some of the CPUs, as Armada Control's Cores setting does
+- `patches/FEX/0006-OpcodeDispatcher-Leave-the-block-on-a-jump-to-itself.patch`
+  source: armada
+  notes: Java games (HotSpot) hung on Steam's launch screen, such as Slay the Spire
+- `patches/FEX/0007-Frontend-Write-protect-code-pages-before-decoding-them.patch`
+  source: armada
+  notes: Java games (HotSpot) crashed in compiled code, such as Slay the Spire
+- `patches/FEX/0008-DiskCache-Write-protect-guest-code-before-hashing-it.patch`
+  source: armada
+  notes: the cache path of 0007
+- `patches/FEX/0009-DiskCache-Key-the-machine-bucket-on-the-build-hash.patch`
+  source: armada
+  notes: without it, code cached before 0006 and 0007 kept the hang and the crash; `build.sh` commits the FEX patches so the hash changes with them; a game's cache is pruned when it starts under a different FEX build
+- `patches/FEX/0010-JIT-Don-t-link-an-exit-to-an-invalidated-block.patch`
+  source: armada
+  notes: closes the remaining hole in 0006: a link to a block invalidated while it was being linked
+- `patches/FEX/0011-Windows-Let-a-process-write-to-code-pages-FEX-write-protected.patch`
+  source: armada
+- `patches/FEX/0012-wow64-Lock-the-JIT-context-when-holding-the-ThreadCreationMutex.patch`
+  source: https://github.com/FEX-Emu/FEX/commit/74270a77e87baa1d5b0b82c1405154f970c8ade8
+- `patches/FEX/0013-WOW64-Lock-the-JIT-context-around-the-self-write-notification.patch`
+  source: armada
+- `patches/FEX/0014-WOW64-Leave-the-JIT-context-locked-for-notifications-run-during-compilation.patch`
+  source: armada
+- `patches/FEX/0015-WOW64-Take-a-due-suspend-while-a-notification-waits-for-the-thread-creation-mutex.patch`
+  source: armada
+- `patches/FEX/0016-JIT-Drop-the-guest-opcode-map-of-an-abandoned-compile-attempt.patch`
+  source: armada
+- `patches/FEX/0017-Frontend-Match-execute-breakpoints-at-instruction-boundaries.patch`
+  source: armada
+- `patches/FEX/0018-Core-Isolate-translations-for-threads-with-breakpoints.patch`
+  source: armada
+- `patches/FEX/0019-ARM64EC-Exchange-x64-debug-registers-with-Wine.patch`
+  source: armada
+- `patches/FEX/0020-Core-Resume-past-an-execute-breakpoint-with-EFLAGS.RF.patch`
+  source: armada
+- `patches/FEX/0021-OpcodeDispatcher-Keep-string-indices-relative-to-their-segments.patch`
+  source: armada
+- `patches/FEX/0022-Core-Raise-data-breakpoints-when-guest-instructions-retire.patch`
+  source: armada
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
@@ -48,6 +87,11 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/proton/0007-Makefile.in-Build-the-GStreamer-plugins-that-games-media-can-need.patch`
   source: armada
   notes: plugin set from Proton-CachyOS, without adaptivedemux2
+- `patches/proton/0008-proton-Install-game-fix-prerequisites-before-the-game.patch`
+  source: armada
+- `patches/proton/0009-FEX_Config.json-Lock-split-atomics-by-default.patch`
+  source: armada
+  notes: the kernel's unaligned-atomic emulation takes the lock; kernel patch 0505 makes it cheap under contention
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
 - `patches/vkd3d-proton/0002-vkd3d-Enable-fair-scheduling-for-UE5-Nanite-culling.patch`
@@ -122,3 +166,12 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/wine/0025-ntdll-Redirect-native-exports-of-hybrid-modules-in-x64-processes.patch`
   source: armada
   notes: Star Wars Jedi: Fallen Order: EA's Steam launcher started its overlay thread at kernel32's native LoadLibraryW, read from the DLL file, once 0001 reports an AMD64 machine; PROTON_NO_EXPORT_REDIRECT=1 turns it off
+- `patches/wine/0026-ntdll-Do-not-write-above-rsp-in-ARM64EC-system-calls.patch`
+  source: armada
+  notes: Beyond Good & Evil 20th Anniversary Edition: Denuvo's inline syscalls lost their return slot above rsp and jumped to 0
+- `patches/wine/0027-ntdll-Notify-the-emulator-of-writes-to-the-current-process.patch`
+  source: armada
+- `patches/wine/0028-ntdll-Pass-x64-debug-registers-to-the-emulator-on-ARM64EC.patch`
+  source: armada
+- `patches/wine/0029-ntdll-Don-t-raise-with-stale-debug-registers-under-wow64.dll.patch`
+  source: armada

@@ -1,5 +1,5 @@
 [Unit]
-Description=Seed Decky Loader and plugins into homebrew
+Description=Seed Decky plugins into homebrew
 After=local-fs.target
 Before=plugin_loader.service
 
