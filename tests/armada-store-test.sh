@@ -34,10 +34,23 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Categories: every one shown here. A name in a language the UI lacks is
+# ignored, but English is required and no name may be empty.
 categories = doc["categories"]
 for category in categories:
     assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+# name is English only: older Stores hide a section named in a language they
+# lack, so every other language goes in nameTranslations.
+for category in categories:
+    assert isinstance(category["name"], str), (category["id"], "name other languages in nameTranslations")
+merged = catalog._with_translations({"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+                                     "nameTranslations": {"pt-BR": "P", "en": "Wrong", "pt-PT": ""}})
+assert merged["name"] == {"pt-BR": "P", "en": "X", "zh-CN": "Z"}, merged
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": {"pt-BR": "P"}})["name"] == {"en": "X", "pt-BR": "P"}
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": ["bad"]})["name"] == "X"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:
@@ -743,7 +756,7 @@ assert rc.source() == rc.DEFAULT_SOURCE, "followed a symlinked override"
 override.unlink()
 os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
 
-APPS = {"id": "applications", "name": {"en": "Applications", "zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
+APPS = {"id": "applications", "name": "Applications", "nameTranslations": {"zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
 ANDROID = {"id": "android", "name": "Android Apps", "icon": "android.svg"}
 def entry(app_id, **extra):
     app = {"id": app_id, "name": app_id.title(), "summary": "", "category": "applications", "icon": "",
