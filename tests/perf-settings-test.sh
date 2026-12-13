@@ -752,9 +752,27 @@ check("device-env non-SM8250 Proton defaults",
 thor = run_device_env("AYN Thor")
 check("device-env SM8550 irq littles", thor.get("ARMADA_IRQ_CORES") == "0-2")
 duo = run_device_env("Retroid Pocket Duo")
-check("device-env SM7750 big", duo.get("ARMADA_BIG_CORES") == "3-7")
-check("device-env SM7750 prime", duo.get("ARMADA_PRIME_CORES") == "7")
-check("device-env SM7750 irq littles", duo.get("ARMADA_IRQ_CORES") == "0-2")
+duo_lite_plus = run_device_env("Retroid Pocket Duo Lite Plus")
+check("device-env Duo OLED backlights",
+      duo.get("ARMADA_PRIMARY_BACKLIGHT") == "ae94000.dsi.0" and
+      duo.get("ARMADA_SECONDARY_BACKLIGHT") == "ae96000.dsi.0")
+check("device-env Duo Lite Plus LCD backlights",
+      duo_lite_plus.get("ARMADA_DEVICE_ID") == "retroid-pocket-duo-lite-plus" and
+      duo_lite_plus.get("ARMADA_PRIMARY_BACKLIGHT") == "backlight-top" and
+      duo_lite_plus.get("ARMADA_SECONDARY_BACKLIGHT") == "backlight-bottom")
+for profile in (duo, duo_lite_plus):
+    check(f"device-env {profile['ARMADA_DEVICE_ID']} SM7750",
+          profile.get("ARMADA_SOC_CLASS") == "SM7750" and
+          profile.get("ARMADA_BIG_CORES") == "3-7" and
+          profile.get("ARMADA_PRIME_CORES") == "7" and
+          profile.get("ARMADA_IRQ_CORES") == "0-2")
+    check(f"device-env {profile['ARMADA_DEVICE_ID']} display routing",
+          profile.get("ARMADA_PRIMARY_CONNECTOR") == "DSI-1" and
+          profile.get("ARMADA_SECONDARY_CONNECTOR") == "DSI-2" and
+          profile.get("ARMADA_PRIMARY_TOUCHSCREEN") == "top_touchscreen" and
+          profile.get("ARMADA_SECONDARY_TOUCHSCREEN") == "bottom_touchscreen" and
+          profile.get("ARMADA_PANEL_ORIENTATION") == "left" and
+          profile.get("ARMADA_SECONDARY_PANEL_ORIENTATION") == "normal")
 thor_override = run_device_env("AYN Thor", {"ARMADA_IRQ_CORES": ""})
 check("device-env explicit-empty override honored",
       thor_override.get("ARMADA_IRQ_CORES") == "''")
