@@ -390,6 +390,16 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch
 1307-input-pm8941-pwrkey-ignore-presses-while-lid-is-closed.patch
+1309-clk-qcom-eliza-support-pwm-on-gp1-and-gp3.patch
+1310-dt-bindings-describe-retroid-pocket-duo-lite-plus-and-touch.patch
+1311-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch
+1312-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch
+1313-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch
+1314-input-himax_hx83112b-add-hx83112a.patch
+1315-input-himax-hx83112b-follow-the-panel.patch
+1316-input-himax-support-vdd-and-label.patch
+1317-input-rsinput-add-digital-triggers.patch
+1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
 
 # ============== Build host tools ==============
 0000-tools-linux-types.h-Add-128-bit-integer-types-for-arm64-UAPI-structures.patch
