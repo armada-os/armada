@@ -57,24 +57,37 @@ def start(app_id, action, tag=None):
 
 
 def rollback(app_id, tag):
-    """Installs the given earlier release over the one on the device."""
-    app = catalog.find_app(app_id)
-    if app is None or not catalog.rollbackable(app):
-        raise ValueError("This app has no other releases")
+    """Installs one of the releases list_releases offers over the installed
+    copy. The installed release can be chosen too, so a stale version record
+    never hides the way back to it."""
     if not tag or not isinstance(tag, str):
         raise ValueError("No release chosen")
-    if not catalog.installed_map().get(app_id, {}).get("installed"):
-        raise ValueError("Not installed")
-    return start(app_id, "install", tag)
+    app = catalog.find_app(app_id)
+    if (app is None or not catalog.rollbackable(app) or not app.get("canInstall", True)
+            or app.get("retired")):
+        raise ValueError("This app has no other releases")
+    if tag not in {release["tag"] for release in _releases(app)}:
+        raise ValueError("Release " + tag + " is not offered")
+    # Checked under the lock and queued with this same definition, so an
+    # uninstall or catalog change in between is not undone or swapped in.
+    with _lock:
+        if _active(app_id):
+            raise ValueError("Already in progress")
+        if not catalog.installed_map().get(app_id, {}).get("installed"):
+            raise ValueError("Not installed")
+        return _enqueue(app_id, "install", app, tag).snapshot()
+
+
+def _releases(app):
+    install = app["install"]
+    return installers.list_releases(install["releases"], install["asset"], install.get("checksum"))
 
 
 def list_releases(app_id):
     app = catalog.find_app(app_id)
     if app is None or not catalog.rollbackable(app):
         return []
-    install = app["install"]
-    found = installers.list_releases(install["releases"], install["asset"], install.get("checksum"))
-    return [{**release, "version": catalog.version_label(app, release["tag"])} for release in found]
+    return [{**release, "version": catalog.version_label(app, release["tag"])} for release in _releases(app)]
 
 
 def _active(app_id):

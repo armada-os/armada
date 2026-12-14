@@ -401,7 +401,7 @@ assert listed(more[0], r"^T-v\d\.zip$", None) == []
 
 
 # Rollback through the jobs layer: it needs an installed app with a release
-# feed and a chosen tag, and carries the tag into the job.
+# feed and a tag the feed lists, and queues the definition it checked.
 feed_app = {"id": "feed", "name": "Feed", "install": {
     "type": "proton", "releases": "https://api.github.com/repos/o/r/releases?per_page=5",
     "asset": r"^T-v\d\.zip$", "version": "^v(.+)$"}}
@@ -409,17 +409,34 @@ pinned_app = {"id": "pinned", "name": "Pinned", "install": {
     "type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
 found_apps = {"feed": feed_app, "pinned": pinned_app}
 real_find_app, real_installed_map, real_list_releases = catalog.find_app, catalog.installed_map, installers.list_releases
+real_enqueue = jobs._enqueue
 catalog.find_app = lambda app_id: found_apps.get(app_id)
 catalog.installed_map = lambda current=None: {"feed": {"installed": True}, "pinned": {"installed": True}}
+installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False},
+                                       {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False}]
 started = []
-real_start = jobs.start
-jobs.start = lambda app_id, action, tag=None: started.append((app_id, action, tag)) or {"appId": app_id}
-for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
+
+
+class Queued:
+    def snapshot(self):
+        return {}
+
+
+jobs._enqueue = lambda app_id, action, app, tag=None: started.append((app_id, action, app, tag)) or Queued()
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7), ("feed", "v9")):
     try:
         jobs.rollback(*args)
         raise AssertionError("rollback accepted " + repr(args))
     except ValueError:
         pass
+for blocked in ({**feed_app, "canInstall": False}, {**feed_app, "retired": True}):
+    found_apps["feed"] = blocked
+    try:
+        jobs.rollback("feed", "v1")
+        raise AssertionError("rolled back an app the Store cannot install")
+    except ValueError:
+        pass
+found_apps["feed"] = feed_app
 catalog.installed_map = lambda current=None: {"feed": {"installed": False}}
 try:
     jobs.rollback("feed", "v1")
@@ -428,10 +445,18 @@ except ValueError:
     pass
 catalog.installed_map = lambda current=None: {"feed": {"installed": True}}
 jobs.rollback("feed", "v1")
-assert started == [("feed", "install", "v1")], started
-jobs.start = real_start
-installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False}]
-assert jobs.list_releases("feed") == [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"}]
+assert started == [("feed", "install", feed_app, "v1")], started
+jobs._jobs["feed"] = jobs.Job("feed", "uninstall")
+try:
+    jobs.rollback("feed", "v3")
+    raise AssertionError("rolled back while another job runs")
+except ValueError:
+    pass
+del jobs._jobs["feed"]
+jobs._enqueue = real_enqueue
+assert jobs.list_releases("feed") == [
+    {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"},
+    {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False, "version": "1"}]
 assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
 catalog.find_app, catalog.installed_map, installers.list_releases = real_find_app, real_installed_map, real_list_releases
 
