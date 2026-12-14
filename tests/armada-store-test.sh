@@ -1261,10 +1261,29 @@ for plugin in ("armada-store", "armada-emulation"):
     for category in doc["categories"]:
         assert icons.name_problem(category["icon"]) is None, category
         assert (folder / "icons" / category["icon"]).is_file(), category["icon"]
+    # An app's icon is a URL; iconFile names a file in the same folder.
+    for listed in doc["apps"]:
+        assert icons.name_problem(listed.get("icon")) is not None, listed["id"]
+        if "iconFile" in listed:
+            assert (folder / "icons" / listed["iconFile"]).is_file(), listed["id"]
 assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,")
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "nothing.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "../x.svg"}) == "" and icons.app_icon({}) == ""
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, {"c"}) == "bad iconFile"
+# A recorded entry an older Store kept stays removable whatever its iconFile says.
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, removal=True) is None
+armada_logo = base64.b64decode(icons.app_icon({"iconFile": "armada.svg"}).split(",", 1)[1]).decode()
+assert 'fill="white"' in armada_logo and 'fill="black"' in armada_logo, "the logo is a white tile with a black mark"
+shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
+for armada_id in ("armada-proton", "armada-turnip"):
+    assert next(a for a in shipped if a["id"] == armada_id)["iconFile"] == "armada.svg", armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1305,6 +1324,40 @@ asked.clear()
 rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
+# An app's icon named by file is fetched like a section's; a URL is left alone.
+(remote / "icons" / "tile.svg").write_bytes(svg("M4 4"))
+asked.clear()
+rc.fetch = lambda base, rel, limit, etag=None: (asked.append(rel), real_fetch(base, rel, limit, etag))[1]
+publish([entry("a", iconFile="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
+rc.fetch = real_fetch
+assert "icons/tile.svg" in asked and not [r for r in asked if "example.org" in r or r.endswith("x.png")], asked
+assert icons.load("tile.svg") == svg("M4 4")
+# A failure is one icon's problem: malformed names are skipped, a storage error
+# keeps the others, and spent time leaves the rest for the next refresh.
+real_store = icons._store
+icons._store = lambda name, data: (_ for _ in ()).throw(OSError(36, "too long")) if name == "full.svg" else real_store(name, data)
+assert icons.fetch([["x.svg"], {"y": 1}, None, "full.svg", "ok.svg"], lambda name: svg("M5 5")) == {"ok.svg"}
+icons._store = real_store
+assert icons.fetch(["later.svg"], lambda name: svg("M5 5"), budget=0) == set()
+# Failed names go after the others and take turns, so slow failures cannot hold back the rest.
+icons._failed.clear()
+tried = []
+def slow(name):
+    tried.append(name)
+    time.sleep(0.05)
+    raise OSError("timed out")
+for _ in range(6):
+    icons.fetch(["a.svg", "b.svg", "c.svg"], slow, budget=0.01)
+assert tried == ["a.svg", "b.svg", "c.svg"] * 2, tried
+tried.clear()
+icons.fetch(["a.svg", "next.svg"], lambda name: tried.append(name) or svg("M6 6"))
+assert tried == ["next.svg", "a.svg"], tried
+# A failed fetch keeps the cached icon for the same source, but not one cached for another source.
+def down(name):
+    raise OSError("unreachable")
+assert icons.fetch(["ok.svg"], down) == set() and icons.load("ok.svg") == svg("M5 5")
+assert icons.fetch(["ok.svg"], down, replace=True) == set() and icons.load("ok.svg") is None
+assert icons.fetch(["ok.svg"], lambda name: svg("M9 9"), done={"ok.svg"}, replace=True) == {"ok.svg"}
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 

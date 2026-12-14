@@ -268,6 +268,8 @@ def refresh():
     """Fetch once now. True when the active catalog changed."""
     base = source()
     cache = _read_cache()
+    # Icons cached for another source can share names with this one's.
+    other_source = bool(cache) and cache.get("source") != base
     # The file name too: after an image moves to a new schema, a 304 must not
     # relabel the old file's body as the new one.
     if not (cache and cache.get("source") == base and cache.get("file") == CATALOG_FILE):
@@ -288,10 +290,12 @@ def refresh():
     done = cache.get("iconsStored") if cache and cache.get("body") == body else None
     done = [n for n in done if isinstance(n, str)] if isinstance(done, list) else []
     try:
-        categories = json.loads(body).get("categories") or []
-        stored = icons.fetch([c.get("icon") for c in categories if isinstance(c, dict)],
+        doc = json.loads(body)
+        names = [c.get("icon") for c in doc.get("categories") or [] if isinstance(c, dict)]
+        names += [a.get("iconFile") for a in doc.get("apps") or [] if isinstance(a, dict)]
+        stored = icons.fetch(names,
                              lambda name: fetch(base, icons.FOLDER + "/" + name, icons.MAX_ICON_BYTES)[0],
-                             done)
+                             done, replace=other_source)
     except (ValueError, AttributeError):
         stored = set(done)
     record = {"source": base, "file": CATALOG_FILE, "etag": etag,
