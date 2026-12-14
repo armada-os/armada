@@ -16,6 +16,12 @@ const { restoreMenuFocus } = await import(pathToFileURL(join(dir, "focus.mjs")).
 const { captureModalReturnFocus } = await import(pathToFileURL(join(dir, "menuReturn.mjs")).href);
 await rm(dir, { recursive: true, force: true });
 
+// Queued so the test sees focus wait for both the frame and the timer.
+const frames = [];
+const timers = [];
+const flush = () => {
+  while (frames.length || timers.length) (frames.shift() ?? timers.shift())();
+};
 let focused = false;
 let scrolled = false;
 const control = {
@@ -31,7 +37,7 @@ const root = {
   },
   ownerDocument: {
     activeElement: null,
-    defaultView: { requestAnimationFrame: (callback) => callback(), setTimeout: (callback) => callback() },
+    defaultView: { requestAnimationFrame: (callback) => frames.push(callback), setTimeout: (callback) => timers.push(callback) },
   },
 };
 const target = { dataset: { focusId: "app:proton" } };
@@ -40,14 +46,22 @@ globalThis.document = { activeElement: { closest: (selector) => selector === "[d
 const returnFocus = captureModalReturnFocus();
 returnFocus();
 restoreMenuFocus(root);
+assert.equal(focused, false);
+assert.equal(frames.length, 1);
+frames.shift()();
+assert.equal(focused, false);
+assert.equal(timers.length, 1);
+timers.shift()();
 assert.equal(focused, true);
 assert.equal(scrolled, true);
 focused = false;
 restoreMenuFocus(root);
+flush();
 assert.equal(focused, false);
 
 globalThis.document.activeElement = { closest: () => null };
 captureModalReturnFocus()();
 restoreMenuFocus(root);
+flush();
 assert.equal(focused, false);
 console.log("focus tests passed: modal dismissal restores the previous panel control");
