@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, heldByGame, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Release, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
@@ -310,12 +310,19 @@ export function useAppManager(title: string) {
     const label = displayVersion(locale, release.version, release.stamp);
     const date = release.stamp ? new Date(release.stamp) : null;
     const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
-    const text = [label, release.prerelease ? t("status.prerelease") : "", when].filter(Boolean).join("  ");
+    // The installed release stays selectable, so a stale version record
+    // never hides the way back to it.
+    const installedNow = release.version === status?.installed?.[app.id]?.version;
+    const text = [label, release.prerelease ? t("status.prerelease") : "", installedNow ? t("common.installed") : "", when]
+      .filter(Boolean).join("  ");
     return (
       <MenuItem
         key={release.tag}
-        disabled={release.version === status?.installed?.[app.id]?.version}
-        onSelected={() => run(backend.rollbackApp(app.id, release.tag))}
+        onSelected={() => {
+          // A game may have started while the menu was open.
+          if (heldByGame(app, !!Router.MainRunningApp)) toast(app.name, t("updates.gameRunning"));
+          else run(backend.rollbackApp(app.id, release.tag));
+        }}
       >
         {menuText(text)}
       </MenuItem>
@@ -391,7 +398,7 @@ export function useAppManager(title: string) {
           </MenuItem>,
         );
       }
-      if (installed && app.rollback && app.canInstall !== false) {
+      if (installed && app.rollback && app.canInstall !== false && !heldByGame(app, !!Router.MainRunningApp)) {
         items.push(
           <MenuGroup key="rollback" label={t("actions.rollback")}>
             <ReleaseItems load={() => backend.listReleases(app.id)} item={releaseItem(app)} note={menuText} />
