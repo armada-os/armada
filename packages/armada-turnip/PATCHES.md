@@ -73,3 +73,15 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-ir3-implement-QCTDD07824087-quirk-on-a7xx-gen1.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/51310ddae8b374d1867ec062eb323eb22c01150b.patch
+  affects: A710, A720, A722, A725, A730 (a7xx gen1)
+  notes: context rebased for Mesa main pin
+- `patches/0030-tu-always-use-linear-fsr-attachments-on-a7xx-gen1.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/34ac5bb887d433d44b41193beafaaa910f52bf8b.patch
+  affects: A710, A720, A722, A725, A730 (a7xx gen1)
+  notes: context rebased for Mesa main pin
+- `patches/0031-tu-use-subpass-fence-only-on-a7xx-gen2-plus.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/b3068ad7f048cfb68f4da8515b9a39b64b09627b.patch
+  affects: A710, A720, A722, A725, A730 (a7xx gen1)
+  notes: context rebased for Mesa main pin

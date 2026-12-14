@@ -1,0 +1,128 @@
+From 51310ddae8b374d1867ec062eb323eb22c01150b Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Fri, 30 Oct 2026 15:25:37 +0100
+Subject: [PATCH] ir3: Implement QCTDD07824087 quirk on a7xx gen1
+
+On a7xx gen1 alias.tex gives wrong results when a tex instruction has a
+half and a full alias register with the same number, e.g. hr40.x and
+r40.x. Allocate half alias registers from the same set as full ones, so
+the numbers never match.
+
+Fixes on A725:
+```
+dEQP-VK.binding_model.descriptorset_random.*.unifindexed.*
+dEQP-VK.binding_model.mutable_descriptor.*.index_push_constant.*
+dEQP-VK.pipeline.fast_linked_library.descriptor_limits.fragment_shader.samplers_199
+```
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47178>
+---
+ src/freedreno/common/freedreno_dev_info.h  |  4 ++++
+ src/freedreno/common/freedreno_dev_info.py |  1 +
+ src/freedreno/common/freedreno_devices.py  |  1 +
+ src/freedreno/ir3/ir3_alias.c              | 23 +++++++++++++++++------
+ 4 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 62a6afb..81b8c05 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -577,6 +577,10 @@ struct fd_dev_info {
+        * of dst_type
+        */
+       bool QCTDD06363318_movs_half : 1;
++      /* alias.tex gives wrong results when a tex instruction has a half and
++       * a full alias register with the same number, e.g. hr40.x and r40.x.
++       */
++      bool QCTDD07824087_alias_fp_hp : 1;
+       /* On a7xx gen1/gen2, when the FS varyings in VPC take an odd number of
+        * vec4 slots (+ some conditions about number of contexts and visible
+        * prims that are impossible to detect), VPC_PS_CNTL::NUMNONPOSVAR has to
+diff --git a/src/freedreno/common/freedreno_dev_info.py b/src/freedreno/common/freedreno_dev_info.py
+index 94c26bb..8ddb8a5 100644
+--- a/src/freedreno/common/freedreno_dev_info.py
++++ b/src/freedreno/common/freedreno_dev_info.py
+@@ -44,6 +44,7 @@ class CCUColorCacheFraction(Enum):
+ quirk_names = {
+     "QCTDD05884411": "stencil_toggle",
+     "QCTDD06363318": "movs_half",
++    "QCTDD07824087": "alias_fp_hp",
+     "QCTDD08049535": "numnonposvar_alignment",
+     "QCTDD08407086": "cs_lock_unlock",
+     "QCTDD08517960": "fs_constlen",
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 8253f12..d137fa3 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -829,6 +829,7 @@ a7xx_gen1 = GPUProps(
+         max_desc_prefetches_binning_vs = 16,
+         enable_tp_ubwc_flag_hint = True,
+         reading_shading_rate_requires_smask_quirk = True,
++        QCTDD07824087 = True,
+         QCTDD08049535 = True,
+         QCTDD08407086 = True,
+         QCTDD08517960 = True,
+diff --git a/src/freedreno/ir3/ir3_alias.c b/src/freedreno/ir3/ir3_alias.c
+index 6f0cdbd..6517722 100644
+--- a/src/freedreno/ir3/ir3_alias.c
++++ b/src/freedreno/ir3/ir3_alias.c
+@@ -222,6 +222,9 @@ struct alias_table_state {
+     */
+    reg_bitset full_alloc;
+    reg_bitset half_alloc;
++
++   /* QCTDD07824087: allocate half registers from full_alloc as well. */
++   bool share_half_full_alloc;
+ };
+ 
+ static void
+@@ -242,6 +245,14 @@ clear_table(struct alias_table_state *state)
+    state->num_entries = 0;
+ }
+ 
++static reg_bitset *
++get_alloc_regs(struct alias_table_state *state, struct ir3_register *reg)
++{
++   if ((reg->flags & IR3_REG_HALF) && !state->share_half_full_alloc)
++      return &state->half_alloc;
++   return &state->full_alloc;
++}
++
+ static unsigned
+ lookup_alias(struct alias_table_state *state, struct ir3_register *alias)
+ {
+@@ -363,8 +374,7 @@ alloc_alias(struct alias_table_state *state, struct ir3_instruction *instr,
+ 
+    assert(num_aliases > 0);
+ 
+-   reg_bitset *alloc_regs =
+-      (src0->flags & IR3_REG_HALF) ? &state->half_alloc : &state->full_alloc;
++   reg_bitset *alloc_regs = get_alloc_regs(state, src0);
+ 
+    /* All the GPRs used by this alias group that aren't already allocated by
+     * previous alias groups.
+@@ -540,9 +550,7 @@ alloc_aliases(struct alias_table_state *state, struct ir3_instruction *instr,
+     */
+    foreach_src (src, instr) {
+       if (can_alias_src(src) && !(src->flags & IR3_REG_ALIAS)) {
+-         reg_bitset *alloc_regs = (src->flags & IR3_REG_HALF)
+-                                     ? &state->half_alloc
+-                                     : &state->full_alloc;
++         reg_bitset *alloc_regs = get_alloc_regs(state, src);
+          BITSET_SET(*alloc_regs, src->num);
+       }
+    }
+@@ -573,7 +581,10 @@ insert_aliases(struct ir3_instruction *instr)
+ {
+    bool progress = false;
+ 
+-   struct alias_table_state state = {0};
++   struct alias_table_state state = {
++      .share_half_full_alloc =
++         IR3_QUIRK(instr->block->shader->compiler, QCTDD07824087_alias_fp_hp),
++   };
+    struct ir3_cursor cursor = ir3_before_instr(instr);
+ 
+    unsigned regs[instr->srcs_count];
