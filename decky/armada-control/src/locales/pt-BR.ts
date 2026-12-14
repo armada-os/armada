@@ -185,6 +185,7 @@ export const ptBR = {
   "compatibility.defaultProton": "Proton padrão",
   "compatibility.chooseProton": "Selecione um Proton",
   "compatibility.missingTool": "{tool} não está mais instalado. Selecione um novo padrão para os seus jogos.",
+  "compatibility.toolNotInstalled": "{tool} (não instalado)",
   "compatibility.applyToNewGames": "Aplicar a novos jogos",
   "compatibility.gameResolution": "Resolução do jogo",
   "compatibility.autoHdr": "HDR automático",
