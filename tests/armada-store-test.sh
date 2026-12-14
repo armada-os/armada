@@ -506,10 +506,12 @@ tool_dir = work / "tools" / "foo-proton"
 (proc / "10").mkdir(parents=True)
 (proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"/proton\0waitforexitandrun\0")
 (proc / "20").mkdir()
-os.symlink(str(tool_dir / "files/bin/wine64"), proc / "20" / "exe")
 (proc / "self").mkdir()
+# Each match counts on its own: the command line first, then the executable.
 assert installers.tool_in_use(tool_dir, str(proc))
 (proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"-other/proton\0")
+assert not installers.tool_in_use(tool_dir, str(proc))
+os.symlink(str(tool_dir / "files/bin/wine64"), proc / "20" / "exe")
 assert installers.tool_in_use(tool_dir, str(proc))
 os.unlink(proc / "20" / "exe")
 assert not installers.tool_in_use(tool_dir, str(proc))
