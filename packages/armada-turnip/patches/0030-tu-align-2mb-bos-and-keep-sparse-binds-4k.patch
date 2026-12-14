@@ -1,0 +1,83 @@
+From 9d1856cbaccbdc45b6dfee4489b5e0d24afaef65 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 14:17:28 -0500
+Subject: [PATCH] tu: align >= 2 MiB non-sparse BOs to 2 MiB and keep sparse
+ binds 4K
+
+Align non-sparse BO IOVAs of 2 MiB or larger to 2 MiB in msm_bo_init()
+and msm_bo_init_dmabuf() when no explicit client IOVA is requested, so
+drm/msm can install 2 MiB LPAE Level-2 SMMU block descriptors for
+transparent hugepage folios.
+
+Sparse VMA allocations stay unaligned, and msm_submit_add_bind() splits
+any whole-BO >= 2 MiB sparse map at a 2 MiB-aligned IOVA into two
+contiguous ops. This keeps sparse bindings strictly on 4K pages even
+without SPARSE_RESIDENCY or PRR, so a later partial sparse rebind
+cannot trigger a 2 MiB block split while the GPU reads neighboring
+pages.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ src/freedreno/vulkan/tu_knl_drm.cc     | 15 +++++++++++++++
+ src/freedreno/vulkan/tu_knl_drm_msm.cc | 10 ++++++++--
+ 2 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_knl_drm.cc b/src/freedreno/vulkan/tu_knl_drm.cc
+index c2c2b34..bbf8b55 100644
+--- a/src/freedreno/vulkan/tu_knl_drm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm.cc
+@@ -178,6 +178,21 @@ msm_submit_add_bind(struct tu_device *device,
+       .range = size,
+    };
+ 
++   /* Keep sparse bindings on 4K pages even without SPARSE_RESIDENCY so a
++    * later partial sparse rebind cannot split a 2 MiB SMMU block while the
++    * GPU accesses neighboring pages.
++    */
++   if (bo && bo_offset == 0 && size == bo->size &&
++       size >= UINT64_C(2 * 1024 * 1024) &&
++       (bind.iova & (UINT64_C(2 * 1024 * 1024) - 1)) == 0) {
++      struct drm_msm_vm_bind_op first = bind;
++      first.range = os_page_size;
++      bind.iova += os_page_size;
++      bind.obj_offset += os_page_size;
++      bind.range -= os_page_size;
++      util_dynarray_append(&submit->binds, first);
++   }
++
+    util_dynarray_append(&submit->binds, bind);
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+index 13f121a..eb76471 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -653,10 +653,13 @@ msm_bo_init(struct tu_device *dev,
+    VkResult result = VK_SUCCESS;
+    uint64_t iova;
+ 
+-   if (lazy_vma)
++   if (lazy_vma) {
+       iova = lazy_vma->msm.iova;
+-   else
++   } else {
++      if (!client_iova && size >= UINT64_C(2 * 1024 * 1024))
++         align = MAX2(align, UINT64_C(2 * 1024 * 1024));
+       result = tu_allocate_iova(dev, 0, size, align, client_iova, flags, &iova);
++   }
+ 
+    if (result != VK_SUCCESS)
+       return result;
+@@ -782,6 +785,9 @@ msm_bo_init_dmabuf(struct tu_device *dev,
+       return VK_SUCCESS;
+    }
+ 
++   if (size >= UINT64_C(2 * 1024 * 1024))
++      align = MAX2(align, UINT64_C(2 * 1024 * 1024));
++
+    VkResult result =
+       tu_allocate_iova(dev, gem_handle, size, align, 0, flags, &iova);
+ 
+-- 
+2.56.1
+

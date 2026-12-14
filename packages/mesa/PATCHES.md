@@ -87,3 +87,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0030-tu-align-2mb-bos-and-keep-sparse-binds-4k.patch`
+  source: armada
+  affects: all GPUs (Turnip; aligns >= 2 MiB non-sparse BOs to 2 MiB for drm/msm SMMU L2 blocks and keeps sparse binds on 4K pages)

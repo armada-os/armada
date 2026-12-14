@@ -1,0 +1,108 @@
+From 68a48eaafc80621cc4cac82133b0b2e3ccea49cf Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 12:13:25 -0500
+Subject: [PATCH] drm/msm: Enable transparent hugepage shmem backing for GEM
+ objects
+
+Create a dedicated huge=within_size tmpfs mountpoint on the DRM device
+via drm_gem_huge_mnt_create(), gated by a transparent_hugepage module
+parameter (default enabled), matching panthor/panfrost/v3d.
+
+Because drm_gem_object_init() automatically backs new GEM objects from
+dev->huge_mnt and drm_gem_get_pages()/drm_gem_put_pages()/
+drm_prime_pages_to_sg() already handle multi-order folios and
+scatterlist coalescing, BOs >= 2 MB get physically contiguous 2 MB
+folios without bloating smaller objects.
+
+For kernel-managed VMs, also attempt 2 MB IOVA alignment in
+drm_mm_insert_node_in_range() for >= 2 MB BOs when an exact IOVA is not
+requested, falling back to PAGE_SIZE if space is fragmented.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ drivers/gpu/drm/msm/msm_drv.c     | 21 +++++++++++++++++++++
+ drivers/gpu/drm/msm/msm_gem_vma.c | 15 ++++++++++++---
+ 2 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+index 32d5ebea2..6ea8718d8 100644
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -13,6 +13,7 @@
+ 
+ #include <drm/drm_drv.h>
+ #include <drm/drm_file.h>
++#include <drm/drm_gem.h>
+ #include <drm/drm_ioctl.h>
+ #include <drm/drm_of.h>
+ 
+@@ -58,6 +59,10 @@ static bool separate_gpu_kms;
+ MODULE_PARM_DESC(separate_gpu_drm, "Use separate DRM device for the GPU (0=single DRM device for both GPU and display (default), 1=two DRM devices)");
+ module_param(separate_gpu_kms, bool, 0400);
+ 
++static bool transparent_hugepage = true;
++MODULE_PARM_DESC(transparent_hugepage, "Use transparent hugepages for GEM objects (1=on (default), 0=disable)");
++module_param(transparent_hugepage, bool, 0400);
++
+ DECLARE_FAULT_ATTR(fail_gem_alloc);
+ DECLARE_FAULT_ATTR(fail_gem_iova);
+ 
+@@ -103,6 +108,20 @@ static int msm_drm_uninit(struct device *dev, const struct component_ops *gpu_op
+ 	return 0;
+ }
+ 
++static void msm_gem_huge_mnt_init(struct drm_device *ddev)
++{
++	int err;
++
++	if (!IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE) || !transparent_hugepage)
++		return;
++
++	err = drm_gem_huge_mnt_create(ddev, "within_size");
++	if (drm_gem_get_huge_mnt(ddev))
++		drm_info(ddev, "Using Transparent Hugepage\n");
++	else if (err)
++		drm_warn(ddev, "Can't use Transparent Hugepage (%d)\n", err);
++}
++
+ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
+ 			const struct component_ops *gpu_ops)
+ {
+@@ -149,6 +168,8 @@ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
+ 
+ 	dma_set_max_seg_size(dev, UINT_MAX);
+ 
++	msm_gem_huge_mnt_init(ddev);
++
+ 	/* Bind all our sub-components: */
+ 	if (gpu_ops)
+ 		ret = gpu_ops->bind(dev, dev, NULL);
+diff --git a/drivers/gpu/drm/msm/msm_gem_vma.c b/drivers/gpu/drm/msm/msm_gem_vma.c
+index 7441d4a01..eecc1368f 100644
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -388,9 +388,18 @@ msm_gem_vma_new(struct drm_gpuvm *gpuvm, struct drm_gem_object *obj,
+ 	if (vm->managed) {
+ 		BUG_ON(offset != 0);
+ 		BUG_ON(!obj);  /* NULL mappings not valid for kernel managed VM */
+-		ret = drm_mm_insert_node_in_range(&vm->mm, &vma->node,
+-						obj->size, PAGE_SIZE, 0,
+-						range_start, range_end, 0);
++		ret = -ENOSPC;
++		if (drm_gem_get_huge_mnt(gpuvm->drm) &&
++		    obj->size >= SZ_2M && (range_end - range_start) > obj->size) {
++			ret = drm_mm_insert_node_in_range(&vm->mm, &vma->node,
++							  obj->size, SZ_2M, 0,
++							  range_start, range_end, 0);
++		}
++		if (ret) {
++			ret = drm_mm_insert_node_in_range(&vm->mm, &vma->node,
++							  obj->size, PAGE_SIZE, 0,
++							  range_start, range_end, 0);
++		}
+ 
+ 		if (ret)
+ 			goto err_free_vma;
+-- 
+2.56.1
+
