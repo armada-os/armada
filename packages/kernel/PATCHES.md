@@ -525,6 +525,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1038-media-iris-allow-larger-capture-buffer-pools-on-HFI-gen2.patch`
   source: https://github.com/radxa-pkg/qcom-va-driver/blob/38b59e5ed90dc64520ac550f05f6230e48d9f441/patches/0002-media-iris-allow-larger-capture-buffer-pools-on-HFI-.patch
   upstream: unknown
+  notes: Extend the 64-buffer CAPTURE limit to gen1 decoders for VA-API surface pools.
 - `patches/1039-media-iris-add-deblocking-filter-controls-for-HFI-gen2.patch`
   source: https://github.com/radxa-pkg/qcom-va-driver/blob/38b59e5ed90dc64520ac550f05f6230e48d9f441/patches/0003-media-iris-Add-deblocking-filter-controls-for-HFI-ge.patch
   upstream: unknown
@@ -536,6 +537,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/radxa-pkg/qcom-va-driver/blob/38b59e5ed90dc64520ac550f05f6230e48d9f441/patches/0005-media-iris-Recycle-decoder-buffers-for-non-display-p.patch
   upstream: unknown
   notes: Rebased onto 1370: the empty-buffer check tests V4L2_BUF_FLAG_LAST, which already covers PSC_LAST.
+- `patches/1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch`
+  source: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  upstream: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  notes: Adapted to Linux 7.2.6 to retain progressive-only decoding, update BIT_DEPTH, serialize the negotiated plane constraints and reject undersized capture buffers.
+- `patches/1091-media-iris-support-decode-order-on-HFI-gen1.patch`
+  source: armada
+  upstream: local
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0500-ROCKNIX-set-boot-fanspeed.patch
   upstream: unknown
