@@ -73,3 +73,9 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-autotune-fix-profiled-race-and-edge-cases.patch`
+  source: armada
+  affects: all GPUs (Turnip profiled autotune)
+- `patches/0030-tu-use-profiled-autotune-for-dxvk-and-vkd3d.patch`
+  source: armada
+  affects: all GPUs (Turnip, DXVK and vkd3d-proton)

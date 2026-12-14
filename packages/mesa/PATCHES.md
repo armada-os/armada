@@ -87,3 +87,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-autotune-fix-profiled-race-and-edge-cases.patch`
+  source: armada
+  affects: all GPUs (Turnip profiled autotune)
+- `patches/0030-tu-use-profiled-autotune-for-dxvk-and-vkd3d.patch`
+  source: armada
+  affects: all GPUs (Turnip, DXVK and vkd3d-proton)

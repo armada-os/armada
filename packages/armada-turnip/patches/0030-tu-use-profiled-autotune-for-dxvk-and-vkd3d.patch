@@ -1,0 +1,46 @@
+From feb19c6c9672d64a6bcb099ce8fc37e91d935491 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Wed, 9 Dec 2026 02:14:47 -0500
+Subject: [PATCH] tu: use profiled autotune for DXVK and VKD3D-Proton
+
+Upstream commit 3002d77dfdd2 hardcoded tu_autotune_algorithm=prefer_sysmem
+for DXVK and vkd3d-proton as a temporary policy until profiled mode
+matured. In tu_autotune::get_optimal_mode(), PREFER_SYSMEM returns SYSMEM
+unconditionally for all regular render passes, leaving bandwidth-limited
+GPUs such as Adreno 722 unable to use GMEM on high-overdraw and MRT passes.
+
+Mesa 26.3.1 and Mesa main now include binning-pass duration tracking
+(79e16e72), 99% max probability (c725f2ae), 30-second lock-in (da089bf7),
+and stable render-pass hashing (af16b1ce) in profiled mode. Measuring both
+modes per render pass lets bandwidth-limited GPUs pick GMEM where it wins
+while letting high-bandwidth GPUs converge on SYSMEM where SYSMEM wins.
+
+On Retroid Pocket Duo (Adreno 722, Balanced profile):
+- Valheim DXVK (D3D11): 15.73 -> 18.42 FPS (+17.1%), GPU 63.12 -> 54.14 ms/f (-14.2%)
+- Risk of Rain 2 DXVK (D3D11): late-intro GPU 40.3-41.6 -> 37.95 ms/f (-6.5%)
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ src/freedreno/vulkan/00-turnip-defaults.conf | 6 +-----
+ 1 file changed, 1 insertion(+), 5 deletions(-)
+
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index 8cce04e..063735a 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -41,11 +41,7 @@
+             -->
+             <option name="tu_emulate_alpha_to_coverage" value="true" />
+ 
+-            <!--
+-                DX games almost always tend to prefer SYSMEM over GMEM, so we just hardcode
+-                this for DXVK and VKD3D-Proton.
+-            -->
+-            <option name="tu_autotune_algorithm" value="prefer_sysmem" />
++            <option name="tu_autotune_algorithm" value="profiled" />
+         </engine>
+         <engine engine_name_match="vkd3d">
+             <option name="tu_enable_softfloat32" value="true" />
+-- 
+2.56.1
+
