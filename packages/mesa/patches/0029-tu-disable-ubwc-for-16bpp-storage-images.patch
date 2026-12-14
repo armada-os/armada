@@ -1,0 +1,123 @@
+From 087d3660b08accfbea6380f8374d607743418900 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Tue, 8 Dec 2026 19:09:22 -0500
+Subject: [PATCH] tu: disable UBWC for <=16bpp storage images
+
+On Adreno 7xx/8xx GPUs with supports_uav_ubwc, single-plane <=16bpp images
+use wide UBWC compression blocks (16x4 pixels for 16bpp, 16x8 for R8G8,
+32x4 for 8bpp). Standard 8x8 compute workgroups and scattered storage
+writes (stib) therefore hit partial UBWC blocks and serialize on UCHE
+UBWC read-modify-write without meaningful compression gains.
+
+Adreno 722 (Retroid Pocket Duo) measurements:
+- Vulkan compute/graphics microbenchmark (UBWC=1 vs UBWC=0 TILE6_3):
+  - R16F 1920x1080 2D write (smooth / noise): 0.400/0.701 -> 0.352/0.352 ms (1.14x-2.0x)
+  - R16F 1920x1080 2D read (smooth / noise): 0.340/0.353 -> 0.340/0.340 ms (neutral)
+  - R16F 240x135x16 array write (smooth / noise / scattered):
+    0.099/0.138/1.616 -> 0.090/0.090/0.166 ms (1.1x-9.7x)
+  - R16F 160x90x64 3D write (smooth / noise): 0.173/0.294 -> 0.162/0.162 ms (1.07x-1.81x)
+  - >=32bpp storage images (R32F, RGBA8, RGBA16F across 2D/array/3D) remain
+    UBWC-enabled, preserving their 1.2x-4.3x UBWC speedup
+- Megabonk (Unity MSVO/ASSAO), paired ABBA:
+  - Menu: 43.07 -> 48.56 FPS (+12.7%), GPU 22.82 -> 20.49 ms/f (-10.2%)
+  - Play: GPU 19.35 -> 15.69 ms/f (-18.9%), 1% low 18.13 -> 23.55 FPS (+29.9%),
+    p95 27.41 -> 22.40 ms (-18.3%)
+
+Disable UBWC (keeping TILE6_3) for VK_IMAGE_TILING_OPTIMAL single-plane
+<=16bpp storage images that are not external memory handles, evaluated
+right after ubwc_possible() so mutable copy tracking is not armed on
+uncompressed images. Mirror the same predicate in
+tu_GetPhysicalDeviceImageFormatProperties2() so VK_EXT_image_compression_control
+queries match actual image layouts while keeping explicit
+DRM_FORMAT_MOD_QCOM_COMPRESSED modifiers unaffected.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ src/freedreno/vulkan/tu_formats.cc |  6 +++++-
+ src/freedreno/vulkan/tu_image.cc   | 21 ++++++++++++++++++++-
+ src/freedreno/vulkan/tu_image.h    |  6 ++++++
+ 3 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_formats.cc b/src/freedreno/vulkan/tu_formats.cc
+index d750f10..afa4a67 100644
+--- a/src/freedreno/vulkan/tu_formats.cc
++++ b/src/freedreno/vulkan/tu_formats.cc
+@@ -962,6 +962,8 @@ tu_GetPhysicalDeviceImageFormatProperties2(
+       compression_props->imageCompressionFixedRateFlags =
+          VK_IMAGE_COMPRESSION_FIXED_RATE_NONE_EXT;
+ 
++      VkExternalMemoryHandleTypeFlags ext_handle_type =
++         external_info ? external_info->handleType : 0;
+       bool ubwc_supported =
+          !is_linear_tiling &&
+          base_info->type != VK_IMAGE_TYPE_1D &&
+@@ -969,7 +971,9 @@ tu_GetPhysicalDeviceImageFormatProperties2(
+          ubwc_possible(NULL, base_info->format, base_info->type,
+                        base_info->flags, base_info->usage, base_info->usage,
+                        physical_device->info, VK_SAMPLE_COUNT_1_BIT, 1,
+-                       physical_device->info->props.has_z24uint_s8uint);
++                       physical_device->info->props.has_z24uint_s8uint) &&
++         !tu_storage_image_disable_ubwc(base_info->format, base_info->tiling,
++                                        base_info->usage, ext_handle_type);
+ 
+       if (compression_control &&
+           (compression_control->flags & VK_IMAGE_COMPRESSION_DISABLED_EXT))
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 61052c3..0c6e928 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -452,6 +452,22 @@ ubwc_possible(struct tu_device *device,
+    return true;
+ }
+ 
++/* Wide UBWC blocks on <=16bpp images (16x4, 16x8 for R8G8, 32x4 for 8bpp)
++ * serialize partial-block storage writes on UCHE RMW without compression gains.
++ */
++bool
++tu_storage_image_disable_ubwc(VkFormat format,
++                              VkImageTiling tiling,
++                              VkImageUsageFlags usage,
++                              VkExternalMemoryHandleTypeFlags external_handle_types)
++{
++   return tiling == VK_IMAGE_TILING_OPTIMAL &&
++          external_handle_types == 0 &&
++          (usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
++          vk_format_get_blocksizebits(format) <= 16 &&
++          vk_format_get_plane_count(format) == 1;
++}
++
+ /* R8G8 have a different block width/height and height alignment from other
+  * formats that would normally be compatible (like R16), and so if we are
+  * trying to, for example, sample R16 as R8G8 we need to demote to linear.
+@@ -632,7 +648,10 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+                       pCreateInfo->flags, pCreateInfo->usage,
+                       image->vk.stencil_usage,
+                       device->physical_device->info, pCreateInfo->samples,
+-                      pCreateInfo->mipLevels, device->use_z24uint_s8uint))
++                      pCreateInfo->mipLevels, device->use_z24uint_s8uint) ||
++       tu_storage_image_disable_ubwc(image->vk.format, pCreateInfo->tiling,
++                                     pCreateInfo->usage | image->vk.stencil_usage,
++                                     image->vk.external_handle_types))
+       ubwc_enabled = false;
+ 
+    /* Mutable images can be reinterpreted as any other compatible format.
+diff --git a/src/freedreno/vulkan/tu_image.h b/src/freedreno/vulkan/tu_image.h
+index 132ce2f..e089de9 100644
+--- a/src/freedreno/vulkan/tu_image.h
++++ b/src/freedreno/vulkan/tu_image.h
+@@ -171,6 +171,12 @@ ubwc_possible(struct tu_device *device,
+               uint32_t mip_levels,
+               bool use_z24uint_s8uint);
+ 
++bool
++tu_storage_image_disable_ubwc(VkFormat format,
++                              VkImageTiling tiling,
++                              VkImageUsageFlags usage,
++                              VkExternalMemoryHandleTypeFlags external_handle_types);
++
+ struct tu_frag_area {
+    float width;
+    float height;
+-- 
+2.56.1
+
