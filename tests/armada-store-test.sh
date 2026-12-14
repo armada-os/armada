@@ -408,10 +408,12 @@ feed_app = {"id": "feed", "name": "Feed", "install": {
 pinned_app = {"id": "pinned", "name": "Pinned", "install": {
     "type": "proton", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
 found_apps = {"feed": feed_app, "pinned": pinned_app}
-real_find_app, real_installed_map, real_list_releases = catalog.find_app, catalog.installed_map, installers.list_releases
+real_find_app, real_installed_info, real_list_releases = catalog.find_app, catalog.installed_info, installers.list_releases
 real_enqueue = jobs._enqueue
 catalog.find_app = lambda app_id: found_apps.get(app_id)
-catalog.installed_map = lambda current=None: {"feed": {"installed": True}, "pinned": {"installed": True}}
+# Installed only for the definitions the test lists here.
+installed_defs = [feed_app, pinned_app]
+catalog.installed_info = lambda app, state, refs: {"installed": any(app is d for d in installed_defs)}
 installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False},
                                        {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False}]
 started = []
@@ -437,13 +439,25 @@ for blocked in ({**feed_app, "canInstall": False}, {**feed_app, "retired": True}
     except ValueError:
         pass
 found_apps["feed"] = feed_app
-catalog.installed_map = lambda current=None: {"feed": {"installed": False}}
+installed_defs = [pinned_app]
 try:
     jobs.rollback("feed", "v1")
     raise AssertionError("rolled back an app that is not installed")
 except ValueError:
     pass
-catalog.installed_map = lambda current=None: {"feed": {"installed": True}}
+# The check follows the definition that gets queued, not whatever the
+# catalog now has under the same id.
+replaced = {**feed_app, "install": {**feed_app["install"], "type": "turnip"}}
+found_apps["feed"] = replaced
+installed_defs = [feed_app]
+real_find = catalog.find_app
+calls = []
+catalog.find_app = lambda app_id: calls.append(app_id) or (feed_app if len(calls) == 1 else replaced)
+jobs.rollback("feed", "v1")
+assert started[-1][2] is feed_app, started
+started.clear()
+catalog.find_app = real_find
+found_apps["feed"] = feed_app
 jobs.rollback("feed", "v1")
 assert started == [("feed", "install", feed_app, "v1")], started
 jobs._jobs["feed"] = jobs.Job("feed", "uninstall")
@@ -504,7 +518,7 @@ assert jobs.list_releases("feed") == [
     {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"},
     {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False, "version": "1"}]
 assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
-catalog.find_app, catalog.installed_map, installers.list_releases = real_find_app, real_installed_map, real_list_releases
+catalog.find_app, catalog.installed_info, installers.list_releases = real_find_app, real_installed_info, real_list_releases
 
 
 def serve(path, digest=None):
