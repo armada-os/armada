@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 07 Dec 2026 18:05:19 -0500
+Subject: [PATCH] ntdll: Follow x64 jumps to EC code in the ARM64EC call checker.
+
+Detours, built for ARM64EC, hooks a hybrid patchable function by
+writing an x64 jmp over its fast-forward sequence, and its trampoline
+to the original is the copied sequence plus a jmp back. The call
+checker recognized only an intact sequence and jmp *disp32(%rip), so
+a call through such a hook went through the emulator twice, about
+420 ns instead of 30 ns. Vela's OptiScaler hooks most of winevulkan
+this way once its functions are hybrid patchable. Through the
+emulator, the hook also sees its own entry thunk as the caller, and
+Vela's OptiScaler release then faults in
+vkGetPhysicalDeviceQueueFamilyProperties in Cyberpunk 2077.
+
+When the target is neither EC code, an intact sequence nor a syscall
+stub, follow jmp rel8, jmp rel32 and jmp *disp32(%rip), and step over
+the fast-forward sequence's own instructions, until EC code is
+reached. If the chain ends in x64 code, emulate from the last address
+reached by jumps alone, so stepped-over instructions still run.
+---
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1961,6 +1961,168 @@
+ }
+ 
+ /**************************************************************************
++ *		arm64x_check_call_slow
++ *
++ * Follows x64 jumps and fast-forward sequence instructions to EC code, so a
++ * hook over a fast-forward sequence and its trampoline run without emulation.
++ */
++static void __attribute__((naked,used)) arm64x_check_call_slow(void)
++{
++    asm( ".seh_proc \"#arm64x_check_call_slow\"\n\t"
++         "sub sp, sp, #16\n\t"
++         ".seh_stackalloc 16\n\t"
++         ".seh_endprologue\n\t"
++         "stp x12, x15, [sp]\n\t"
++         "mov x12, x11\n\t"                 /* x64 address to emulate */
++         "mov w15, #16\n"                   /* step limit, bit 8: instruction skipped */
++         /* check for EC code */
++         "1:\tldr x16, [x18, #0x60]\n\t"    /* peb */
++         "lsr x17, x11, #18\n\t"            /* dest / page_size / 64 */
++         "ldr x16, [x16, #0x368]\n\t"       /* peb->EcCodeBitMap */
++         "lsr x9, x11, #12\n\t"             /* dest / page_size */
++         "ldr x16, [x16, x17, lsl #3]\n\t"
++         "lsr x16, x16, x9\n\t"
++         "tbnz x16, #0, .Lslow_done\n\t"
++         /* check if dest is aligned */
++         "tst x11, #15\n\t"                 /* dest & 15 */
++         "b.ne .Lslow_jmp\n\t"
++         "ldr x16, [x11]\n\t"               /* dest code */
++         /* check for fast-forward sequence */
++         "ldr x17, .Lslow_ffwd_seq\n\t"
++         "cmp x16, x17\n\t"
++         "b.ne .Lslow_syscall\n\t"
++         "ldr x16, [x11, #8]\n\t"
++         "ldr x17, .Lslow_ffwd_seq + 8\n\t"
++         "eor x17, x16, x17\n\t"            /* compare only first two bytes */
++         "tst x17, #0xffff\n\t"
++         "b.ne .Lslow_jmp\n\t"
++         "add x11, x11, #14\n\t"            /* address after jump */
++         "lsr x9, x16, #16\n\t"
++         "add x11, x11, w9, sxtw\n\t"       /* add offset */
++         "b .Lslow_done\n"
++         /* check for syscall sequence */
++         ".Lslow_syscall:\n\t"
++         "ldr w17, .Lslow_syscall_seq\n\t"
++         "cmp w16, w17\n\t"
++         "b.ne .Lslow_jmp\n\t"
++         "ubfx x9, x16, #32, #12\n\t"       /* syscall number */
++         "ldr x16, [x11, #8]\n\t"
++         "ldr x17, .Lslow_syscall_seq + 8\n\t"
++         "cmp x16, x17\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldr x16, [x11, #16]\n\t"
++         "ldr x17, .Lslow_syscall_seq + 16\n\t"
++         "cmp x16, x17\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "cmp x9, #%0\n\t"
++         "b.hs .Lslow_exit\n\t"
++         "adr x11, arm64ec_syscalls\n\t"
++         "ldr x11, [x11, x9, lsl #3]\n\t"
++         "b .Lslow_done\n"
++         /* check for jumps and fast-forward sequence instructions */
++         ".Lslow_jmp:\n\t"
++         "sub w15, w15, #1\n\t"
++         "tst w15, #0xff\n\t"
++         "b.eq .Lslow_exit\n\t"
++         "ldrb w16, [x11]\n\t"
++         "cmp w16, #0xe9\n\t"               /* e9 jmp rel32 */
++         "b.eq .Lslow_jmp_rel32\n\t"
++         "cmp w16, #0xeb\n\t"               /* eb jmp rel8 */
++         "b.eq .Lslow_jmp_rel8\n\t"
++         "cmp w16, #0xff\n\t"
++         "b.eq .Lslow_ff\n\t"
++         "cmp w16, #0x55\n\t"
++         "b.eq .Lslow_push\n\t"
++         "cmp w16, #0x48\n\t"
++         "b.ne .Lslow_exit\n\t"
++         /* mov %rsp,%rax; mov %rbx,0x20(%rax), a byte at a time so that
++          * nothing past a shorter instruction is read */
++         "ldrb w16, [x11, #1]\n\t"
++         "cmp w16, #0x8b\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldrb w16, [x11, #2]\n\t"
++         "cmp w16, #0xc4\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldrb w16, [x11, #3]\n\t"
++         "cmp w16, #0x48\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldrb w16, [x11, #4]\n\t"
++         "cmp w16, #0x89\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldrb w16, [x11, #5]\n\t"
++         "cmp w16, #0x58\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "ldrb w16, [x11, #6]\n\t"
++         "cmp w16, #0x20\n\t"
++         "b.ne .Lslow_exit\n\t"
++         "add x11, x11, #7\n\t"
++         "orr w15, w15, #0x100\n\t"
++         "b 1b\n"
++         ".Lslow_push:\n\t"
++         "ldrb w16, [x11, #1]\n\t"
++         "cmp w16, #0x5d\n\t"               /* push %rbp; pop %rbp */
++         "b.ne .Lslow_exit\n\t"
++         "add x11, x11, #2\n\t"
++         "orr w15, w15, #0x100\n\t"
++         "b 1b\n"
++         ".Lslow_ff:\n\t"
++         "ldrb w16, [x11, #1]\n\t"
++         "cmp w16, #0x25\n\t"               /* ff 25 jmp *xxx(%rip) */
++         "b.ne .Lslow_exit\n"
++         ".Lslow_jmp_ind:\n\t"
++         "ldrsw x9, [x11, #2]\n\t"
++         "add x16, x11, #6\n\t"             /* address after jump */
++         "ldr x11, [x16, x9]\n\t"
++         "b .Lslow_followed\n"
++         ".Lslow_jmp_rel32:\n\t"
++         "ldur w9, [x11, #1]\n\t"
++         "add x11, x11, #5\n\t"             /* address after jump */
++         "add x11, x11, w9, sxtw\n\t"
++         "b .Lslow_followed\n"
++         ".Lslow_jmp_rel8:\n\t"
++         "ldrsb x9, [x11, #1]\n\t"
++         "add x11, x11, #2\n\t"             /* address after jump */
++         "add x11, x11, x9\n"
++         ".Lslow_followed:\n\t"
++         /* keep the emulation address once something was skipped */
++         "tbnz w15, #8, 1b\n\t"
++         "mov x12, x11\n\t"
++         "b 1b\n"
++         /* not a special sequence, call the exit thunk */
++         ".Lslow_exit:\n\t"
++         "mov x9, x12\n\t"
++         "mov x11, x10\n"
++         ".Lslow_done:\n\t"
++         "ldp x12, x15, [sp]\n\t"
++         ".seh_startepilogue\n\t"
++         "add sp, sp, #16\n\t"
++         ".seh_stackalloc 16\n\t"
++         ".seh_endepilogue\n\t"
++         "ret\n"
++         ".seh_endproc\n\t"
++
++         ".Lslow_ffwd_seq:\n\t"
++         ".byte 0x48, 0x8b, 0xc4\n\t"       /* mov  %rsp,%rax */
++         ".byte 0x48, 0x89, 0x58, 0x20\n\t" /* mov  %rbx,0x20(%rax) */
++         ".byte 0x55\n"                     /* push %rbp */
++         ".byte 0x5d\n\t"                   /* pop  %rbp */
++         ".byte 0xe9\n\t"                   /* jmp  arm_code */
++         ".byte 0, 0, 0, 0, 0, 0\n"
++
++         ".Lslow_syscall_seq:\n\t"
++         ".byte 0x4c, 0x8b, 0xd1\n\t"       /* mov  %rcx,%r10 */
++         ".byte 0xb8, 0, 0, 0, 0\n\t"       /* mov  $xxx,%eax */
++         ".byte 0xf6, 0x04, 0x25, 0x08\n\t" /* testb $0x1,0x7ffe0308 */
++         ".byte 0x03, 0xfe, 0x7f, 0x01\n\t"
++         ".byte 0x75, 0x03\n\t"             /* jne 1f */
++         ".byte 0x0f, 0x05\n\t"             /* syscall */
++         ".byte 0xc3\n\t"                   /* ret */
++         ".byte 0xcd, 0x2e\n\t"             /* 1: int $0x2e */
++         ".byte 0xc3"                       /* ret */
++         :: "i" (__nb_syscalls) );
++}
++
++/**************************************************************************
+  *		arm64x_check_call
+  *
+  * Implementation of __os_arm64x_check_call.
+@@ -1989,7 +2151,7 @@
+          "ldr x17, .Lffwd_seq + 8\n\t"
+          "eor x17, x16, x17\n\t"            /* compare only first two bytes */
+          "tst x17, #0xffff\n\t"
+-         "b.ne .Lexit\n\t"
++         "b.ne .Ljmp\n\t"
+          "add x11, x11, #14\n\t"            /* address after jump */
+          "lsr x9, x16, #16\n\t"
+          "add x11, x11, w9, sxtw\n\t"       /* add offset */
+@@ -2013,18 +2175,9 @@
+          "adr x11, arm64ec_syscalls\n\t"
+          "ldr x11, [x11, x9, lsl #3]\n\t"
+          "ret\n"
+-         /* check for jmp sequence */
++         /* check for jumps */
+          ".Ljmp:\n\t"
+-         "ldrb w16, [x11]\n\t"
+-         "cmp w16, #0xff\n\t"
+-         "b.ne .Lexit\n\t"
+-         "ldrb w16, [x11, #1]\n\t"
+-         "cmp w16, #0x25\n\t"               /* ff 25 jmp *xxx(%rip) */
+-         "b.ne .Lexit\n\t"
+-         "ldr w9, [x11, #2]\n\t"
+-         "add x16, x11, #6\n\t"             /* address after jump */
+-         "ldr x11, [x16, w9, sxtw]\n\t"
+-         "b \"#arm64x_check_call\"\n"       /* restart checks with jump destination */
++         "b \"#arm64x_check_call_slow\"\n"
+          /* not a special sequence, call the exit thunk */
+          ".Lexit:\n\t"
+          "mov x9, x11\n\t"

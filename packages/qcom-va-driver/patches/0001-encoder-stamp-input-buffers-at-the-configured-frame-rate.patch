@@ -1,0 +1,56 @@
+From 9f6e1acfc87e5d1cbbada041603ccbc91257e293 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 22:57:17 -0500
+Subject: [PATCH] fix(encoder): stamp input buffers at the configured frame
+ rate
+
+The encoder used a frame counter as the OUTPUT buffer timestamp,
+so frames were 1 microsecond apart. Iris firmware rate control
+takes frame timing from these timestamps, so CBR and VBR ignored the
+requested bitrate: 2, 8 and 20 Mbps all produced the same ~1.8 Mbps
+H.264 stream. FFmpeg's h264_v4l2m2m shows the same behaviour when
+fed timestamps 1 microsecond apart.
+
+Space the timestamps by the period of the configured frame rate. They
+stay unique and increasing, so they still identify each job. The
+token is derived from the frame count, which relies on encode()
+rejecting a frame rate change within a context.
+---
+ src/encoder.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+index 2ab6bc4..3892444 100644
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -342,7 +342,8 @@ struct Encoder::Impl {
+     std::unique_ptr<SurfaceCopier> copier;
+     unsigned width, height, stride = 0, storage_height = 0, input_size = 0, input_count = 0;
+     bool output_on = false, capture_on = false, failed = false;
+-    uint64_t token = 0;
++    // Iris rate control reads frame timing from buffer timestamps.
++    uint64_t token = 0, frames = 0;
+     VASurfaceID last_reference = VA_INVALID_SURFACE;
+     EncodeSettings settings;
+     unsigned entropy;
+@@ -864,7 +865,8 @@ std::shared_ptr<EncodeTask> Encoder::encode(const EncodeSettings &s, const Encod
+             q.plane.m.fd = memory->fd;
+         q.plane.length = memory->size;
+         q.plane.bytesused = e.input_size;
+-        const uint64_t token = e.token + 1;
++        const uint64_t token = uint64_t((unsigned __int128)(e.frames + 1) * 1000000 *
++                                        e.settings.fps_den / e.settings.fps_num);
+         q.buffer.timestamp.tv_sec = token / 1000000;
+         q.buffer.timestamp.tv_usec = token % 1000000;
+         auto job = std::make_shared<Impl::Job>();
+@@ -878,6 +880,7 @@ std::shared_ptr<EncodeTask> Encoder::encode(const EncodeSettings &s, const Encod
+         output.coded = {};
+         checked(e.fd, VIDIOC_QBUF, &q.buffer, "encoder QBUF OUTPUT");
+         e.token = token;
++        ++e.frames;
+         e.last_reference = p.reconstruction(s.hevc);
+         trace("encoder queued token=%llu depth=%zu", (unsigned long long)token, e.jobs.size());
+         return job->task;
+-- 
+2.56.0
+

@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from . import icons, records
+from . import icons, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
@@ -271,6 +271,10 @@ def entry_problem(app, categories=None, removal=False):
     problem = _too_new(app)
     if problem:
         return problem
+    if "devices" in app:
+        problem = target.shape_problem(app["devices"])
+        if problem:
+            return problem
     if install["type"] == "system" and not _executable(install["exec"]):
         return "not in this image: " + install["exec"]
     return None
@@ -310,6 +314,9 @@ def catalog_apps(current=None):
         problem = "hidden here" if (
             isinstance(app, dict) and isinstance(app.get("id"), str)
             and app["id"] in profile.hidden_ids) else entry_problem(app, categories)
+        if problem is None and "devices" in app:
+            reason = target.mismatch(app["devices"])
+            problem = reason and "not for this device: " + reason
         if problem is None:
             apps.append(app)
         else:

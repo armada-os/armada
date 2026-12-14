@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 10 Dec 2026 23:45:00 -0500
+Subject: [PATCH] ntdll: Notify the emulator of writes to the current process.
+
+An ARM64 emulator write-protects the x86 code pages it translated.
+NtWriteVirtualMemory on the current process, which the server performs
+with process_vm_writev, failed on such a page although the page is
+writable for the process. Gunfire Reborn hooks ntdll with it and closed
+at start.
+
+When the emulator exports BTCpu64NotifyMemoryWrite or
+BTCpuNotifyMemoryWrite, call it before and after the write in ntdll and
+wow64, so it can make those pages writable for the write and drop their
+translated code.
+---
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -52,6 +52,7 @@ C_ASSERT( sizeof(struct xcontext) == 0x670 );
+ static void     (WINAPI *pBTCpu64FlushInstructionCache)(const void*,SIZE_T);
+ static BOOLEAN  (WINAPI *pBTCpu64IsProcessorFeaturePresent)(UINT);
+ static void     (WINAPI *pBTCpu64NotifyMemoryDirty)(void*,SIZE_T);
++static void     (WINAPI *pBTCpu64NotifyMemoryWrite)(void*,SIZE_T,BOOL,NTSTATUS);
+ static void     (WINAPI *pBTCpu64NotifyReadFile)(HANDLE,void*,SIZE_T,BOOL,NTSTATUS);
+ static void     (WINAPI *pBeginSimulation)(void);
+ static void     (WINAPI *pFlushInstructionCacheHeavy)(const void*,SIZE_T);
+@@ -212,6 +213,7 @@ NTSTATUS arm64ec_process_init( HMODULE module )
+     GET_PTR( BTCpu64FlushInstructionCache );
+     GET_PTR( BTCpu64IsProcessorFeaturePresent );
+     GET_PTR( BTCpu64NotifyMemoryDirty );
++    GET_PTR( BTCpu64NotifyMemoryWrite );
+     GET_PTR( BTCpu64NotifyReadFile );
+     GET_PTR( BeginSimulation );
+     GET_PTR( FlushInstructionCacheHeavy );
+@@ -617,7 +619,7 @@ DEFINE_SYSCALL(NtWorkerFactoryWorkerReady, (HANDLE handle))
+ DEFINE_SYSCALL(NtWriteFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_user, IO_STATUS_BLOCK *io, const void *buffer, ULONG length, LARGE_INTEGER *offset, ULONG *key))
+ DEFINE_SYSCALL(NtWriteFileGather, (HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, void *apc_user, IO_STATUS_BLOCK *io, FILE_SEGMENT_ELEMENT *segments, ULONG length, LARGE_INTEGER *offset, ULONG *key))
+ DEFINE_SYSCALL(NtWriteRequestData, (HANDLE handle, LPC_MESSAGE *request, ULONG id, void *buffer, ULONG len, ULONG *retlen))
+-DEFINE_SYSCALL(NtWriteVirtualMemory, (HANDLE process, void *addr, const void *buffer, SIZE_T size, SIZE_T *bytes_written))
++DEFINE_WRAPPED_SYSCALL(NtWriteVirtualMemory, (HANDLE process, void *addr, const void *buffer, SIZE_T size, SIZE_T *bytes_written))
+ DEFINE_SYSCALL(NtYieldExecution, (void))
+ 
+ NTSTATUS SYSCALL_API NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,
+@@ -859,6 +861,23 @@ NTSTATUS SYSCALL_API NtReadFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+     return status;
+ }
+ 
++NTSTATUS SYSCALL_API NtWriteVirtualMemory( HANDLE process, void *addr, const void *buffer, SIZE_T size,
++                                           SIZE_T *bytes_written )
++{
++    NTSTATUS status;
++
++    /* the emulator may have write-protected code it translated from the target pages */
++    if (!pBTCpu64NotifyMemoryWrite || !RtlIsCurrentProcess( process ) || !enter_syscall_callback())
++        return syscall_NtWriteVirtualMemory( process, addr, buffer, size, bytes_written );
++
++    /* one callback section, so the thread is not suspended while the emulator holds its locks */
++    pBTCpu64NotifyMemoryWrite( addr, size, FALSE, 0 );
++    status = syscall_NtWriteVirtualMemory( process, addr, buffer, size, bytes_written );
++    pBTCpu64NotifyMemoryWrite( addr, size, TRUE, status );
++    leave_syscall_callback();
++    return status;
++}
++
+ NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
+ {
+     ARM64_NT_CONTEXT arm_ctx;
+diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -112,6 +112,7 @@ void     (WINAPI *pBTCpuNotifyMemoryAlloc)( void *, SIZE_T, ULONG, ULONG, BOOL,
+ void     (WINAPI *pBTCpuNotifyMemoryDirty)( void *, SIZE_T ) = NULL;
+ void     (WINAPI *pBTCpuNotifyMemoryFree)( void *, SIZE_T, ULONG, BOOL, NTSTATUS ) = NULL;
+ void     (WINAPI *pBTCpuNotifyMemoryProtect)( void *, SIZE_T, ULONG, BOOL, NTSTATUS ) = NULL;
++void     (WINAPI *pBTCpuNotifyMemoryWrite)( void *, SIZE_T, BOOL, NTSTATUS ) = NULL;
+ void     (WINAPI *pBTCpuNotifyProcessExecuteFlagsChange)(ULONG) = NULL;
+ void     (WINAPI *pBTCpuNotifyReadFile)( HANDLE, void *, SIZE_T, BOOL, NTSTATUS ) = NULL;
+ void     (WINAPI *pBTCpuNotifyUnmapViewOfSection)( void *, BOOL, NTSTATUS ) = NULL;
+@@ -871,6 +872,7 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
+     GET_PTR( BTCpuNotifyMemoryDirty );
+     GET_PTR( BTCpuNotifyMemoryFree );
+     GET_PTR( BTCpuNotifyMemoryProtect );
++    GET_PTR( BTCpuNotifyMemoryWrite );
+     GET_PTR( BTCpuNotifyProcessExecuteFlagsChange );
+     GET_PTR( BTCpuNotifyReadFile );
+     GET_PTR( BTCpuNotifyUnmapViewOfSection );
+diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
+--- a/dlls/wow64/virtual.c
++++ b/dlls/wow64/virtual.c
+@@ -893,6 +893,19 @@ NTSTATUS WINAPI wow64_NtWow64ReadVirtualMemory64( UINT *args )
+ }
+ 
+ 
++/* the emulator may have write-protected code it translated from the target pages */
++static NTSTATUS write_virtual_memory( HANDLE process, void *addr, const void *buffer, SIZE_T size, SIZE_T *ret_size )
++{
++    BOOL notify = pBTCpuNotifyMemoryWrite && RtlIsCurrentProcess( process );
++    NTSTATUS status;
++
++    if (notify) pBTCpuNotifyMemoryWrite( addr, size, FALSE, 0 );
++    status = NtWriteVirtualMemory( process, addr, buffer, size, ret_size );
++    if (notify) pBTCpuNotifyMemoryWrite( addr, size, TRUE, status );
++    return status;
++}
++
++
+ /**********************************************************************
+  *           wow64_NtWow64WriteVirtualMemory64
+  */
+@@ -904,7 +917,7 @@ NTSTATUS WINAPI wow64_NtWow64WriteVirtualMemory64( UINT *args )
+     SIZE_T size = get_ulong64( &args );
+     SIZE_T *ret_size = get_ptr( &args );
+ 
+-    return NtWriteVirtualMemory( process, addr, buffer, size, ret_size );
++    return write_virtual_memory( process, addr, buffer, size, ret_size );
+ }
+ 
+ 
+@@ -922,7 +935,7 @@ NTSTATUS WINAPI wow64_NtWriteVirtualMemory( UINT *args )
+     SIZE_T ret_size;
+     NTSTATUS status;
+ 
+-    status = NtWriteVirtualMemory( process, addr, buffer, size, &ret_size );
++    status = write_virtual_memory( process, addr, buffer, size, &ret_size );
+     put_size( retlen, ret_size );
+     return status;
+ }
+diff --git a/dlls/wow64/wow64_private.h b/dlls/wow64/wow64_private.h
+--- a/dlls/wow64/wow64_private.h
++++ b/dlls/wow64/wow64_private.h
+@@ -46,6 +46,7 @@ extern void     (WINAPI *pBTCpuNotifyMemoryAlloc)( void *, SIZE_T, ULONG, ULONG,
+ extern void     (WINAPI *pBTCpuNotifyMemoryDirty)( void *, SIZE_T );
+ extern void     (WINAPI *pBTCpuNotifyMemoryFree)( void *, SIZE_T, ULONG, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuNotifyMemoryProtect)( void *, SIZE_T, ULONG, BOOL, NTSTATUS );
++extern void     (WINAPI *pBTCpuNotifyMemoryWrite)( void *, SIZE_T, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuNotifyProcessExecuteFlagsChange)(ULONG);
+ extern void     (WINAPI *pBTCpuNotifyReadFile)( HANDLE, void *, SIZE_T, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuNotifyUnmapViewOfSection)( void *, BOOL, NTSTATUS );

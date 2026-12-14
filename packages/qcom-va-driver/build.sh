@@ -16,6 +16,7 @@ cat >/etc/rpm/macros.armada <<EOF
 %vendor Armada
 EOF
 cp /work/qcom-va-driver.spec ~/rpmbuild/SPECS/
+cp /work/patches/*.patch ~/rpmbuild/SOURCES/
 sed -i "s/^Version:.*/Version:        ${VERSION}/" ~/rpmbuild/SPECS/qcom-va-driver.spec
 spectool -g -R --define "commit ${COMMIT}" ~/rpmbuild/SPECS/qcom-va-driver.spec
 dnf -y builddep --define "commit ${COMMIT}" ~/rpmbuild/SPECS/qcom-va-driver.spec

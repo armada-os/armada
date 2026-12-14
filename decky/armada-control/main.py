@@ -20,7 +20,13 @@ from armada_control.config import (
 from armada_control.controller import set_controller_type
 from armada_control.power import save_power_config, save_power_profile
 from armada_control.rgb import get_rgb, set_rgb
-from armada_control.steam import compat_mapped_appids, installed_games
+from armada_control.steam import (
+    clear_fex_cache,
+    clear_shader_cache,
+    compat_mapped_appids,
+    delete_game_prefix,
+    game_maintenance,
+)
 from armada_control.system import (
     bottom_screen_active,
     reapply_perf,
@@ -53,7 +59,7 @@ from armada_control.fan_sensors import get_current_temp
 class Plugin:
     # Offload blocking work to a thread so a slow call can't stall Decky's asyncio loop.
     async def get_config(self):
-        return await asyncio.to_thread(build_config, False)
+        return await asyncio.to_thread(build_config)
 
     async def get_initial_config(self):
         return await asyncio.to_thread(build_initial_config)
@@ -73,11 +79,20 @@ class Plugin:
     async def get_about_config(self):
         return await asyncio.to_thread(build_about_config)
 
-    async def get_installed_games(self):
-        return await asyncio.to_thread(installed_games)
-
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)
+
+    async def get_game_maintenance(self, appid):
+        return await asyncio.to_thread(game_maintenance, appid)
+
+    async def clear_shader_cache(self, appid):
+        return await asyncio.to_thread(clear_shader_cache, appid)
+
+    async def clear_fex_cache(self, appid):
+        return await asyncio.to_thread(clear_fex_cache, appid)
+
+    async def delete_game_prefix(self, appid):
+        return await asyncio.to_thread(delete_game_prefix, appid)
 
     async def save_power_config(self, data):
         await asyncio.to_thread(save_power_config, data)

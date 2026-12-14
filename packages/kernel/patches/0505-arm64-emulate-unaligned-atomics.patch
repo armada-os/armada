@@ -80,12 +80,12 @@ diff --git a/arch/arm64/kernel/unaligned_atomic.c b/arch/arm64/kernel/unaligned_
 new file mode 100644
 --- /dev/null
 +++ b/arch/arm64/kernel/unaligned_atomic.c
-@@ -0,0 +1,2056 @@
+@@ -0,0 +1,2237 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/compiler.h>
 +#include <linux/errno.h>
-+#include <linux/semaphore.h>
++#include <linux/mutex.h>
 +#include <linux/kernel.h>
 +#include <linux/init.h>
 +#include <linux/uaccess.h>
@@ -165,7 +165,64 @@ new file mode 100644
 +#define GetReg(GPRs, Reg) (Reg == 31 ? 0 : GPRs[Reg])
 +#define SetReg(GPRs, Reg, Val) do { if (Reg != 31) GPRs[Reg] = Val; } while (0)
 +
-+static DEFINE_SEMAPHORE(buslock_sem, 1);
++// Waiters spin while the holder runs; it is held for one emulated atomic.
++static DEFINE_MUTEX(buslock_mutex);
++
++// A page-in under the lock would stall every other split atomic, so faults fail fast instead.
++static void BusLock(void) {
++  mutex_lock(&buslock_mutex);
++  pagefault_disable();
++}
++
++static void BusUnlock(bool FaultsOn) {
++  if (!FaultsOn) {
++    pagefault_enable();
++  }
++  mutex_unlock(&buslock_mutex);
++}
++
++// Once half the operation is stored it can't restart, so from then on faults are taken normally, under the lock.
++static bool BusLockAllowFaults(bool* FaultsOn) {
++  if (*FaultsOn) {
++    return false;
++  }
++  pagefault_enable();
++  *FaultsOn = true;
++  return true;
++}
++
++#define BUSLOCK_ALLOW_FAULTS(Locked, Stored, fi) \
++  ((Locked) && (Stored) && (fi).error == -EFAULT && BusLockAllowFaults(&FaultsOn))
++
++// x86 locked operations always write, so both halves' pages must be writable before either is stored.
++static struct fault_info ProbeWrite8(u64 Addr) {
++  u64 OrigAddr = Addr;
++  Addr = (u64)__uaccess_mask_ptr((void __user*)Addr);
++
++  if (!access_ok((void __user*)OrigAddr, 1)) {
++    return (struct fault_info) {.error = -EFAULT, .addr = OrigAddr, .size = 1};
++  }
++
++  u32 tmp, val;
++  int ret = 0;
++
++  uaccess_enable_privileged();
++  asm volatile("1: ldxrb %w[val], [%[Addr]]\n"
++               "2: stxrb %w[tmp], %w[val], [%[Addr]]\n"
++               "   cbnz  %w[tmp], 1b\n"
++               "3:\n"
++               _ASM_EXTABLE_UACCESS_ERR(1b, 3b, %w[ret])
++               _ASM_EXTABLE_UACCESS_ERR(2b, 3b, %w[ret])
++               : [tmp] "=&r"(tmp), [val] "=&r"(val), [ret] "+r"(ret)
++               : [Addr] "r"(Addr)
++               : "memory");
++  uaccess_disable_privileged();
++
++  if (ret) {
++    return (struct fault_info) {.error = ret, .addr = OrigAddr, .size = 1};
++  }
++  return (struct fault_info) {0};
++}
 +
 +static struct fault_info LoadAcquire128(u64 Addr, u128* Result) {
 +  u64 OrigAddr = Addr;
@@ -705,6 +762,7 @@ new file mode 100644
 +                                   u32 AddressReg) {
 +
 +  bool SplitLockMutexLocked = false;
++  bool FaultsOn = false;
 +  struct fault_info fi = {0};
 +  if (Size == 0) {
 +    // 32bit
@@ -726,7 +784,7 @@ new file mode 100644
 +    // Check for Split lock across a cacheline
 +    if ((Addr & 63) > 56) {
 +      if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS)) {
-+        down(&buslock_sem);
++        BusLock();
 +        SplitLockMutexLocked = true;
 +      }
 +    }
@@ -734,7 +792,7 @@ new file mode 100644
 +    u64 AlignmentMask = 0b1111;
 +    if ((Addr & AlignmentMask) > 8) {
 +      if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS) && !SplitLockMutexLocked) {
-+        down(&buslock_sem);
++        BusLock();
 +        SplitLockMutexLocked = true;
 +      }
 +
@@ -760,14 +818,28 @@ new file mode 100644
 +      Expected |= ExpectedLower;
 +      Expected <<= Alignment * 8;
 +
++      fi = ProbeWrite8(AddrUpper);
++      if (!fi.error && (Addr ^ AddrUpper) & PAGE_MASK) {
++        fi = ProbeWrite8(Addr);
++      }
++      if (fi.error) {
++        goto unlock_fault;
++      }
++      bool Stored = false;
 +      while (1) {
 +        u64 LoadOrderUpperVal, LoadOrderLowerVal;
 +        fi = LoadAcquire64(AddrUpper, &LoadOrderUpperVal);
 +        if (fi.error) {
++          if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            continue;
++          }
 +          goto unlock_fault;
 +        }
 +        fi = LoadAcquire64(Addr, &LoadOrderLowerVal);
 +        if (fi.error) {
++          if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            continue;
++          }
 +          goto unlock_fault;
 +        }
 +        u128 LoadOrderUpper = (u128)LoadOrderUpperVal << 64;
@@ -792,10 +864,26 @@ new file mode 100644
 +        if (TmpExpected == TmpActual) {
 +          fi = StoreCAS64(&TmpExpectedUpper, TmpDesiredUpper, AddrUpper);
 +          if (fi.error && fi.error != -EAGAIN) {
++            if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++              continue;
++            }
 +            goto unlock_fault;
 +          }
 +          if (fi.error == 0) { // CAS succeeded
 +            fi = StoreCAS64(&TmpExpectedLower, TmpDesiredLower, Addr);
++            bool FirstStore = !Stored;
++            Stored = true;
++            while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++              fi = StoreCAS64(&TmpExpectedLower, TmpDesiredLower, Addr);
++            }
++            if (fi.error == -EFAULT && FirstStore) {
++              // The lower half can't be made writable: undo the upper half so the rerun instruction applies once.
++              u64 Undo = TmpDesiredUpper;
++              struct fault_info UndoFault;
++              do {
++                UndoFault = StoreCAS64(&Undo, TmpExpectedUpper, AddrUpper);
++              } while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, UndoFault));
++            }
 +            if (fi.error && fi.error != -EAGAIN) {
 +              goto unlock_fault;
 +            }
@@ -909,7 +997,7 @@ new file mode 100644
 +  fi = (struct fault_info) {0};
 +unlock_fault:
 +  if (SplitLockMutexLocked) {
-+    up(&buslock_sem);
++    BusUnlock(FaultsOn);
 +  }
 +  return fi;
 +}
@@ -932,11 +1020,12 @@ new file mode 100644
 +static struct fault_info DoCAS16(bool Retry, u16 DesiredSrc, u16 ExpectedSrc, u64 Addr, CASExpectedFn16 ExpectedFunction,
 +                                 CASDesiredFn16 DesiredFunction, u16* Result) {
 +  bool SplitLockMutexLocked = false;
++  bool FaultsOn = false;
 +  struct fault_info fi;
 +
 +  if ((Addr & 63) == 63) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS)) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +  }
@@ -945,7 +1034,7 @@ new file mode 100644
 +  u64 AlignmentMask = 0b1111;
 +  if ((Addr & AlignmentMask) == 15) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS) && !SplitLockMutexLocked) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +
@@ -953,16 +1042,30 @@ new file mode 100644
 +    // Need a dual 8bit CAS loop
 +    u64 AddrUpper = Addr + 1;
 +
++    fi = ProbeWrite8(AddrUpper);
++    if (!fi.error && (Addr ^ AddrUpper) & PAGE_MASK) {
++      fi = ProbeWrite8(Addr);
++    }
++    if (fi.error) {
++      goto unlock_fault;
++    }
++    bool Stored = false;
 +    while (1) {
 +      u8 ActualUpper = 0;
 +      u8 ActualLower = 0;
 +      // Careful ordering here
 +      fi = LoadAcquire8(AddrUpper, &ActualUpper);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +      fi = LoadAcquire8(Addr, &ActualLower);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +
@@ -980,10 +1083,26 @@ new file mode 100644
 +      if (ActualUpper == ExpectedUpper && ActualLower == ExpectedLower) {
 +        fi = StoreCAS8(&ExpectedUpper, DesiredUpper, AddrUpper);
 +        if (fi.error && fi.error != -EAGAIN) {
++          if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            continue;
++          }
 +          goto unlock_fault;
 +        }
 +        if (fi.error == 0) { // CAS succeeded
 +          fi = StoreCAS8(&ExpectedLower, DesiredLower, Addr);
++          bool FirstStore = !Stored;
++          Stored = true;
++          while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            fi = StoreCAS8(&ExpectedLower, DesiredLower, Addr);
++          }
++          if (fi.error == -EFAULT && FirstStore) {
++            // The lower half can't be made writable: undo the upper half so the rerun instruction applies once.
++            u8 Undo = DesiredUpper;
++            struct fault_info UndoFault;
++            do {
++              UndoFault = StoreCAS8(&Undo, ExpectedUpper, AddrUpper);
++            } while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, UndoFault));
++          }
 +          if (fi.error && fi.error != -EAGAIN) {
 +            goto unlock_fault;
 +          }
@@ -1241,7 +1360,7 @@ new file mode 100644
 +  fi = (struct fault_info) {0};
 +unlock_fault:
 +  if (SplitLockMutexLocked) {
-+    up(&buslock_sem);
++    BusUnlock(FaultsOn);
 +  }
 +  return fi;
 +}
@@ -1253,11 +1372,12 @@ new file mode 100644
 +static struct fault_info DoCAS32(bool Retry, u32 DesiredSrc, u32 ExpectedSrc, u64 Addr, CASExpectedFn32 ExpectedFunction,
 +                                 CASDesiredFn32 DesiredFunction, u32* Result) {
 +  bool SplitLockMutexLocked = false;
++  bool FaultsOn = false;
 +  struct fault_info fi;
 +
 +  if ((Addr & 63) > 60) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS)) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +  }
@@ -1266,7 +1386,7 @@ new file mode 100644
 +  u64 AlignmentMask = 0b1111;
 +  if ((Addr & AlignmentMask) > 12) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS) && !SplitLockMutexLocked) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +
@@ -1282,16 +1402,30 @@ new file mode 100644
 +    u64 NegMask = ~Mask;
 +
 +    // Careful ordering here
++    fi = ProbeWrite8(AddrUpper);
++    if (!fi.error && (Addr ^ AddrUpper) & PAGE_MASK) {
++      fi = ProbeWrite8(Addr);
++    }
++    if (fi.error) {
++      goto unlock_fault;
++    }
++    bool Stored = false;
 +    while (1) {
 +      u32 LoadOrderUpper = 0;
 +      u32 LoadOrderLower = 0;
 +
 +      fi = LoadAcquire32(AddrUpper, &LoadOrderUpper);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +      fi = LoadAcquire32(Addr, &LoadOrderLower);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +      u64 TmpActual = ((u64)LoadOrderUpper << 32) | LoadOrderLower;
@@ -1317,10 +1451,26 @@ new file mode 100644
 +
 +        fi = StoreCAS32(&TmpExpectedUpper, TmpDesiredUpper, AddrUpper);
 +        if (fi.error && fi.error != -EAGAIN) {
++          if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            continue;
++          }
 +          goto unlock_fault;
 +        }
 +        if (fi.error == 0) { // CAS succeeded
 +          fi = StoreCAS32(&TmpExpectedLower, TmpDesiredLower, Addr);
++          bool FirstStore = !Stored;
++          Stored = true;
++          while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            fi = StoreCAS32(&TmpExpectedLower, TmpDesiredLower, Addr);
++          }
++          if (fi.error == -EFAULT && FirstStore) {
++            // The lower half can't be made writable: undo the upper half so the rerun instruction applies once.
++            u32 Undo = TmpDesiredUpper;
++            struct fault_info UndoFault;
++            do {
++              UndoFault = StoreCAS32(&Undo, TmpExpectedUpper, AddrUpper);
++            } while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, UndoFault));
++          }
 +          if (fi.error && fi.error != -EAGAIN) {
 +            goto unlock_fault;
 +          }
@@ -1521,7 +1671,7 @@ new file mode 100644
 +  fi = (struct fault_info) {0};
 +unlock_fault:
 +  if (SplitLockMutexLocked) {
-+    up(&buslock_sem);
++    BusUnlock(FaultsOn);
 +  }
 +  return fi;
 +}
@@ -1533,11 +1683,12 @@ new file mode 100644
 +static struct fault_info DoCAS64(bool Retry, u64 DesiredSrc, u64 ExpectedSrc, u64 Addr, CASExpectedFn64 ExpectedFunction,
 +                                 CASDesiredFn64 DesiredFunction, u64* Result) {
 +  bool SplitLockMutexLocked = false;
++  bool FaultsOn = false;
 +  struct fault_info fi;
 +
 +  if ((Addr & 63) > 56) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS)) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +  }
@@ -1546,7 +1697,7 @@ new file mode 100644
 +  u64 AlignmentMask = 0b1111;
 +  if ((Addr & AlignmentMask) > 8) {
 +    if (test_thread_flag(TIF_UNALIGN_ATOMIC_STRICT_SPLIT_LOCKS) && !SplitLockMutexLocked) {
-+      down(&buslock_sem);
++      BusLock();
 +      SplitLockMutexLocked = true;
 +    }
 +
@@ -1562,15 +1713,29 @@ new file mode 100644
 +    u128 TmpExpected = 0;
 +    u128 TmpDesired = 0;
 +
++    fi = ProbeWrite8(AddrUpper);
++    if (!fi.error && (Addr ^ AddrUpper) & PAGE_MASK) {
++      fi = ProbeWrite8(Addr);
++    }
++    if (fi.error) {
++      goto unlock_fault;
++    }
++    bool Stored = false;
 +    while (1) {
 +      u64 LoadOrderUpper = 0;
 +      u64 LoadOrderLower = 0;
 +      fi = LoadAcquire64(AddrUpper, &LoadOrderUpper);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +      fi = LoadAcquire64(Addr, &LoadOrderLower);
 +      if (fi.error) {
++        if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++          continue;
++        }
 +        goto unlock_fault;
 +      }
 +      u128 TmpActual = (u128)LoadOrderUpper << 64 | LoadOrderLower;
@@ -1598,10 +1763,26 @@ new file mode 100644
 +      if (TmpExpected == TmpActual) {
 +        fi = StoreCAS64(&TmpExpectedUpper, TmpDesiredUpper, AddrUpper);
 +        if (fi.error && fi.error != -EAGAIN) {
++          if (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            continue;
++          }
 +          goto unlock_fault;
 +        }
 +        if (fi.error == 0) { // CAS succeeded
 +          fi = StoreCAS64(&TmpExpectedLower, TmpDesiredLower, Addr);
++          bool FirstStore = !Stored;
++          Stored = true;
++          while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, fi)) {
++            fi = StoreCAS64(&TmpExpectedLower, TmpDesiredLower, Addr);
++          }
++          if (fi.error == -EFAULT && FirstStore) {
++            // The lower half can't be made writable: undo the upper half so the rerun instruction applies once.
++            u64 Undo = TmpDesiredUpper;
++            struct fault_info UndoFault;
++            do {
++              UndoFault = StoreCAS64(&Undo, TmpExpectedUpper, AddrUpper);
++            } while (BUSLOCK_ALLOW_FAULTS(SplitLockMutexLocked, Stored, UndoFault));
++          }
 +          if (fi.error && fi.error != -EAGAIN) {
 +            goto unlock_fault;
 +          }
@@ -1726,7 +1907,7 @@ new file mode 100644
 +  fi = (struct fault_info) {0};
 +unlock_fault:
 +  if (SplitLockMutexLocked) {
-+    up(&buslock_sem);
++    BusUnlock(FaultsOn);
 +  }
 +  return fi;
 +}

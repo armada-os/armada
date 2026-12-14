@@ -84,6 +84,11 @@ pkgs=(
     # Patched hexagonrpc: sns_registry for the Portal's sensors PD
     /packages/hexagonrpc/hexagonrpc-[0-9]*.rpm
 
+    # cDSP offload (NPU) for apps that bring their own runtime
+    /packages/fastrpc/fastrpc-[0-9]*.rpm
+    /packages/fastrpc/fastrpc-services-[0-9]*.rpm
+    /packages/fastrpc/fastrpc-devel-[0-9]*.rpm
+
     # VA-API over the iris video decoder, also into GL.host for Flatpak apps
     /packages/qcom-va-driver/qcom-va-driver-[0-9]*.rpm
 

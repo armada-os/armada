@@ -51,6 +51,18 @@ while read -r name; do
     echo "- ${name} ${label}: ${url} at ${head}" >>"${notes}"
 done < <(printf '%s\n' FEX dxvk vkd3d-proton wine "${!COMPONENT_COMMITS[@]}" | LC_ALL=C sort -u)
 
+# A base bump that moves Proton's pin fails here, so a replacement cannot go backwards.
+for name in $(printf '%s\n' "${!REPLACED_COMPONENTS[@]}" | LC_ALL=C sort); do
+    read -r pin commit release <<<"${REPLACED_COMPONENTS[${name}]}"
+    tree=${src}/${name}
+    [[ "$(git -C "${tree}" rev-parse HEAD)" == "${pin}" ]] ||
+        { echo "${name} is not at Proton's pin ${pin}; recheck its replacement" >&2; exit 1; }
+    git -C "${tree}" fetch -q --filter=tree:0 origin "${commit}"
+    git -C "${tree}" checkout -q "${commit}"
+    git -C "${tree}" submodule update -q --init --recursive --filter=tree:0
+    echo "- ${name} ${release}: $(git -C "${tree}" remote get-url origin) at ${commit}" >>"${notes}"
+done
+
 sarek=${src}/dxvk-sarek
 git init -q "${sarek}"
 git -C "${sarek}" remote add origin "${SAREK_REPO}"
@@ -72,6 +84,11 @@ while read -r patch; do
     echo "- \`${patch}\`" >>"${notes}"
 done <<<"${patches}"
 
+# FEX keys its code caches on its commit, so a change to its patches must change the commit.
+git -C "${src}/FEX" add -A
+GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "${src}/FEX" -c user.name=Armada -c user.email=noreply@armada \
+    commit -q -m "Armada patches"
+
 # Game fixes: fail before the long build if one is wrong.
 python3 -B game-fixes/compile.py game-fixes/fixes /tmp/game_fixes.json
 echo -e "\nGame fixes: $(ls game-fixes/fixes/*.json | wc -l) in \`game-fixes/fixes/\`." >>"${notes}"
@@ -89,19 +106,25 @@ export CARGO_HOME=/tmp/cargo
 # Build time, not the tag's: a rebuild must not reuse a release's PE timestamps.
 make -C "${obj}" CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$(date +%s)" -j"$(nproc)" all
 
+# A base bump that stops Proton passing FEX the patched commit fails here, before caches go stale.
+[[ "$(<"${obj}/src-fex/.git_rev")" == "$(git -C "${src}/FEX" rev-parse --short=7 HEAD)" ]]
+
 mv "${obj}/dist" "${dist}"
-install -m 0644 game-fixes/game_fixes.py game-fixes/eac.py /tmp/game_fixes.json "${dist}/"
+install -m 0644 game-fixes/game_fixes.py game-fixes/eac.py game-fixes/launcher2k.py game-fixes/prereqs.py /tmp/game_fixes.json "${dist}/"
 
 read -r stamp name <"${dist}/version"
 echo "${stamp} ${name}-armada-${VERSION}" >"${dist}/version"
 
-for f in proton game_fixes.py game_fixes.json eac.py toolmanifest.vdf compatibilitytool.vdf \
+for f in proton game_fixes.py game_fixes.json eac.py launcher2k.py prereqs.py toolmanifest.vdf compatibilitytool.vdf \
     files/bin-arm64/{wine,wineserver} \
     files/lib/wine/aarch64-unix/{ntdll.so,libarm64ecfex.so} \
     files/lib/wine/aarch64-windows/{ntdll,libarm64ecfex,libwow64fex}.dll \
     files/share/fex-emu/Config.json \
+    files/lib/aarch64-linux-gnu/{libavcodec.so.61,libavformat.so.61,libavutil.so.59} \
+    files/lib/aarch64-linux-gnu/gstreamer-1.0/{libgstlibav,libgstasf,libgstrealmedia,libgstmpegpsdemux,libgstmxf,libgstflv,libgstdash}.so \
     files/lib/wine/{dxvk,dxvk-sarek}/{aarch64,i386}-windows/d3d11.dll \
     files/lib/wine/vkd3d-proton/{aarch64,i386}-windows/d3d12core.dll \
     files/lib/wine/nvapi/aarch64-windows/nvapi64.dll; do
     [[ -s "${dist}/${f}" ]] || { echo "missing ${f}" >&2; exit 1; }
 done
+python3 -B game-fixes/prereqs.py --check-wine-gameinput "${dist}/files/lib/wine/aarch64-windows/gameinput.dll"

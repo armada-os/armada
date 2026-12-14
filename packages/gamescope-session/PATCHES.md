@@ -39,5 +39,7 @@ to a commit, or `armada` if it is original; a URL source with no `notes` is verb
   source: armada
 - `patches/0013-add-odin-2-portal-v2-display.patch`
   source: armada
-- `patches/0014-offer-ayaneo-pocket-evo-and-ds-refresh-rates.patch`
+- `patches/0014-add-duo-lite-plus-60-hz-display-quirks.patch`
+  source: armada
+- `patches/0015-offer-ayaneo-pocket-evo-and-ds-refresh-rates.patch`
   source: armada

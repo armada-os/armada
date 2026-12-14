@@ -13,6 +13,7 @@ from armada_apps.paths import plugin_dir
 TEMPLATES = {
     "melonds": ("melonds", (".config", "melonDS"), ("melonDS.toml",)),
     "azahar": ("azahar", (".config", "azahar-emu"), ("qt-config.ini",)),
+    "azahar-rf": ("azahar-rf", (".config", "azahar-emu"), ("qt-config.ini",)),
     "es-de": ("es-de", ("ES-DE", "custom_systems"), ("es_find_rules.xml", "es_systems.xml")),
 }
 

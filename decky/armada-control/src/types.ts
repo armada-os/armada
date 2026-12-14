@@ -72,6 +72,13 @@ export interface CompatAppliedState {
   protonDefault: string;
 }
 
+export interface GameMaintenanceState {
+  shaderCache: number;
+  fexCache: number;
+  prefix: number;
+  busy: boolean;
+}
+
 export interface InstalledGame {
   appid: string;
   name: string;
@@ -160,6 +167,10 @@ export interface GameRef {
   nonSteam?: boolean;
 }
 
+export interface LaunchPlugin {
+  wrappers: string[];
+}
+
 export interface PerfInfo {
   governors: string[];
   schedulers: string[];
@@ -173,6 +184,7 @@ export interface InitialConfig {
   installedGames: InstalledGame[];
   fexProfiles: Record<string, FexProfile>;
   turnipDrivers?: TurnipDriver[];
+  launchPlugins?: LaunchPlugin[];
   envPresets: EnvPreset[];
   perf?: PerfInfo;
   cpuDeviceClass: string;

@@ -1,0 +1,43 @@
+From 39ab13b6159fea9831c1b7521f3ac72c3ce4e5e0 Mon Sep 17 00:00:00 2001
+From: Artem Peshkov <slimstalker@gmail.com>
+Date: Wed, 18 Nov 2026 17:16:27 +0500
+Subject: [PATCH] tu: make all descriptor sets available to vkd3d-proton
+
+vkd3d-proton 3.0 started using push descriptors for root CBVs on
+Qualcomm. On A6XX, the three bindless layouts together with static
+sampler and root descriptor layouts can require all five hardware sets,
+while Turnip normally advertises four because one is reserved for
+dynamic buffer offsets.
+
+vkd3d-proton does not create dynamic buffer descriptor types and binds
+descriptor sets with zero dynamic offsets, so it does not need the
+reserved set. Enable the existing driconf option in the general vkd3d
+engine rule.
+
+Generated-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46441>
+---
+ src/freedreno/vulkan/00-turnip-defaults.conf | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index da85f99413ad..ae06a8a9a479 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -49,6 +49,13 @@
+         </engine>
+         <engine engine_name_match="vkd3d">
+             <option name="tu_enable_softfloat32" value="true" />
++            <!--
++                vkd3d-proton 3.0 uses push descriptors for root CBVs on Qualcomm.
++                Together with static samplers, this can require all five descriptor
++                sets on A6XX. It does not use dynamic buffer descriptor offsets, so
++                make all HW descriptor sets available.
++            -->
++            <option name="tu_dont_reserve_descriptor_set" value="true" />
+         </engine>
+         <engine engine_name_match="vkd3d"
+                 application_versions="&VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_5;:&VKD3D_APPLICATION_VERSION_ENGINE_UNREAL_ENGINE_UNKNOWN;">
+-- 
+GitLab
+
