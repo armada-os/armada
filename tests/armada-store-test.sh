@@ -695,6 +695,12 @@ job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinsta
 jobs._execute(job)
 assert job.phase == "done", job.error
 assert not dest.exists() and dest.parent.is_dir()
+# Ended jobs are logged in order and only the latest are kept.
+for index in range(jobs._ended.maxlen + 2):
+    with jobs._lock:
+        jobs._finish(jobs.Job("log-{}".format(index), "install"))
+logged = jobs.ended()
+assert len(logged) == jobs._ended.maxlen and logged[-1]["appId"] == "log-{}".format(jobs._ended.maxlen + 1)
 print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
@@ -1106,6 +1112,10 @@ try:
 except ValueError:
     pass
 assert "retroarch" in records.load_state()["entries"], "dropped a moved app's record"
+
+# A snapshot names its app and type from the job's own definition, so a removal outlives the catalog entry.
+snapshot = jobs.Job("p", "uninstall", {"name": "P Proton", "install": {"type": "compattool"}}).snapshot()
+assert (snapshot["name"], snapshot["installType"]) == ("P Proton", "compattool"), snapshot
 
 # A plugin the image ships has a fixed folder, is never removable, and updates
 # by its own version against the release tag.

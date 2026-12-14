@@ -1,6 +1,7 @@
+import itertools
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from . import catalog, installers, paths, records, updates
 from .profile import profile
@@ -13,6 +14,9 @@ _lock = threading.Lock()
 _jobs = OrderedDict()
 _queue = []
 _worker = None
+_job_ids = itertools.count(1)
+# Ended jobs in order, so a panel that polls late or reloads still reports each one once.
+_ended = deque(maxlen=50)
 
 
 class Job:
@@ -26,10 +30,16 @@ class Job:
         self.cancel = threading.Event()
         self.app = app
         self.batch = False
+        self.id = next(_job_ids)
 
     def snapshot(self):
+        app = self.app or {}
         return {
+            "id": self.id,
             "appId": self.app_id,
+            # From the definition the job runs, so a removal is reported after the catalog drops the app.
+            "name": app.get("name") or self.app_id,
+            "installType": (app.get("install") or {}).get("type") or "",
             "action": self.action,
             "phase": self.phase,
             "percent": self.percent,
@@ -107,7 +117,7 @@ def _cancel(app_id):
     if job.phase == "queued" and app_id in _queue:
         _queue.remove(app_id)
         job.phase = "cancelled"
-        job.finished_at = time.monotonic()
+        _finish(job)
     else:
         job.cancel.set()
     return True
@@ -118,6 +128,16 @@ def dismiss(app_id):
         job = _jobs.get(app_id)
         if job is not None and job.phase not in ACTIVE_PHASES:
             del _jobs[app_id]
+
+
+def _finish(job):
+    job.finished_at = time.monotonic()
+    _ended.append(job.snapshot())
+
+
+def ended():
+    with _lock:
+        return list(_ended)
 
 
 def status():
@@ -147,7 +167,8 @@ def _run():
             job = _jobs.get(app_id)
         if job is not None:
             _execute(job)
-            job.finished_at = time.monotonic()
+            with _lock:
+                _finish(job)
 
 
 # Plugin installs download then extract; each phase reports 0-100 of itself,
@@ -357,6 +378,7 @@ def status_payload():
     return {
         "catalogRevision": current["revision"],
         "jobs": active,
+        "ended": ended(),
         "installed": catalog.installed_map(current),
         "shortcuts": {key: value for key, value in records.shortcuts().items() if key not in hidden},
         "pending": [app_id for app_id in records.pending_shortcuts() if app_id not in hidden],

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, isActive, isCompatTool, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { flagComponent } from "./lib/removedComponents";
+import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
@@ -48,6 +49,47 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+// The last ended job reported; jobs that ended before the first status are not reported again.
+let reportedThrough: number | null = null;
+
+function notify(title: string, body?: string) {
+  try {
+    toaster.toast({ title, body });
+  } catch (error) {
+  }
+}
+
+function reportEnded(job: Job) {
+  const name = job.name || job.appId;
+  if (job.phase === "error") notify(name, job.error || t("common.failed"));
+  if (job.phase !== "done") return;
+  if (job.action === "uninstall") {
+    notify(name, t("common.uninstalled"));
+  } else if (job.installType === "compattool") {
+    // Steam lists compatibility tools only at startup.
+    notify(name, t("notifications.restartSteamToUse"));
+  } else {
+    notify(name, t("common.installed"));
+  }
+}
+
+// Reports jobs that ended since the last status, once each and in order, from the panel
+// or the background watcher alike; an older status reports nothing. The first status only
+// brings the removal flags in line. Returns whether a job finished.
+function reportJobs(status: Status): boolean {
+  const first = reportedThrough === null;
+  const fresh = (status.ended || []).filter((job) => first || (job.id ?? 0) > (reportedThrough ?? 0));
+  reportedThrough = Math.max(reportedThrough ?? 0, ...fresh.map((job) => job.id ?? 0));
+  for (const job of fresh) {
+    if (job.phase === "done" && (job.installType === "compattool" || job.installType === "turnip")) {
+      // Armada Control knows compatibility tools as "proton".
+      flagComponent(job.installType === "turnip" ? "turnip" : "proton", job.appId, job.action === "uninstall");
+    }
+  }
+  if (first) return false;
+  fresh.forEach(reportEnded);
+  return fresh.some((job) => job.phase === "done");
+}
 
 export function useAppManager(title: string) {
   const locale = useLocale();
@@ -78,7 +120,6 @@ export function useAppManager(title: string) {
     keptUpdates.clear();
     setViewState(next);
   }, []);
-  const prevJobs = useRef(new Map<string, Job>());
   const unmounted = useRef(false);
   const statusInFlight = useRef(false);
   // One fetch at a time, across panel reopenings, so an older reply never lands
@@ -152,37 +193,14 @@ export function useAppManager(title: string) {
     return () => window.clearTimeout(retry);
   }, [catalogRevision, catalogRetry, refreshCatalog]);
 
-  const toast = useCallback((title: string, body?: string) => {
-    try {
-      toaster.toast({ title, body });
-    } catch (error) {
-    }
-  }, []);
+  const toast = useCallback(notify, []);
 
   useEffect(() => {
-    if (!status || !catalog) return;
-    let finished = false;
-    for (const job of status.jobs) {
-      const prev = prevJobs.current.get(job.appId);
-      if (!isActive(prev) || isActive(job)) continue;
-      const app = catalog.apps.find((entry) => entry.id === job.appId);
-      if (!app) continue;
-      if (job.phase === "error") {
-        toast(app.name, job.error || t("common.failed"));
-      } else if (job.phase === "done") {
-        finished = true;
-        if (job.action !== "uninstall") {
-          // Steam lists compatibility tools only at startup.
-          toast(app.name, isCompatTool(app) ? t("notifications.restartSteamToUse") : t("common.installed"));
-        } else {
-          toast(app.name, t("common.uninstalled"));
-        }
-      }
-    }
-    prevJobs.current = new Map(status.jobs.map((job) => [job.appId, job]));
-    // A retired app is listed only while something of it is installed.
+    if (!status || !catalog || status === staleStatus.current) return;
+    const finished = reportJobs(status);
+    // Joining a fetch in flight avoids queueing one per status tick.
     if (finished) refreshCatalog().catch(() => {});
-  }, [status, catalog, toast]);
+  }, [status, catalog]);
 
   // Decky reloads a plugin only through its own update path; this is that
   // path's route. It is internal to Decky, and the image installs Decky's
