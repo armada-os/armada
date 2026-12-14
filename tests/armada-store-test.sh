@@ -408,7 +408,7 @@ for case, folder in (("checksum mismatch", "linux"), ("android build", "android"
 app = {"id": "dd-turnip", "install": install}
 records.record_component("dd-turnip", "v1.0.0", "2026-11-26T04:08:30Z")
 assert catalog.installed_info(app, records.load_state(), set()) == {
-    "installed": True, "version": "v1.0.0", "date": "2026-11-26T04:08:30Z"}
+    "installed": True, "owned": True, "version": "v1.0.0", "date": "2026-11-26T04:08:30Z"}
 assert catalog.launch_spec(app) is None, "a driver is not something Steam launches"
 assert catalog.removable(app)
 
@@ -445,6 +445,38 @@ vdf = (dest / "compatibilitytool.vdf").read_text()
 assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+# A name that VDF would need escaped is never written.
+assert installers.vdf_safe("Foo Proton") == "Foo Proton"
+for unsafe in ('Foo "X"', "Foo\\X", "Foo\nX", "", None, "Foo \udc80"):
+    assert installers.vdf_safe(unsafe) is None, unsafe
+# An installed tool keeps its folder and internal name; only the display name
+# is replaced, and a second run changes nothing.
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton", "absent": "X", "../x": "Y"}) == ["foo-proton"]
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert '"foo-proton"' in vdf and '"display_name" "Foo Proton"' in vdf and "1.2" not in vdf, vdf
+assert installers.rename_proton_tools({"foo-proton": "Foo Proton"}) == []
+assert not list(dest.glob(".compatibilitytool.vdf*")), "a temporary manifest was left"
+assert installers.rename_proton_tools({"foo-proton": 'Bad "Name"'}) == []
+# A manifest that is not a regular file, or is oversized, is skipped without blocking.
+(dest.parent / "fifo-proton").mkdir()
+os.mkfifo(dest.parent / "fifo-proton" / "compatibilitytool.vdf")
+(dest.parent / "big-proton").mkdir()
+(dest.parent / "big-proton" / "compatibilitytool.vdf").write_text('"display_name" "Old"\n' + " " * installers.MANIFEST_LIMIT)
+assert installers.rename_proton_tools({"fifo-proton": "Fifo", "big-proton": "Big"}) == []
+real_all_apps = catalog.all_apps
+catalog.all_apps = lambda current=None, state=None: [
+    {"id": "foo-proton", "name": "Foo Proton", "install": pinstall},
+    {"id": "hand-proton", "name": "Hand Proton", "install": pinstall},
+    {"id": "dd-turnip", "name": "DD", "install": {"type": "turnip"}}]
+records.record_component("foo-proton", "v1.2", "")
+assert catalog.owned_proton_names() == {"foo-proton": "Foo Proton"}, catalog.owned_proton_names()
+# A folder installed by hand under a catalog id is reported as not the Store's, so it keeps its own name.
+(dest.parent / "hand-proton").mkdir(exist_ok=True)
+state = records.load_state()
+assert catalog.installed_info({"id": "foo-proton", "install": pinstall}, state, set()).get("owned") is True
+assert catalog.installed_info({"id": "hand-proton", "install": pinstall}, state, set()).get("owned") is False
+catalog.all_apps = real_all_apps
+assert '"display_name" "Foo Proton"' in (dest / "compatibilitytool.vdf").read_text()
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"

@@ -1,9 +1,14 @@
 import { definePlugin } from "@decky/api";
 import { Content } from "./Content";
+import { restoreCompatToolLabels, stopWatchingCompatTools } from "./armada-apps/lib/compatTools";
+
+// The labels must be back before the panel is first opened.
+void restoreCompatToolLabels();
 
 export default definePlugin(() => ({
   name: "Armada Store",
   content: <Content />,
+  onDismount: stopWatchingCompatTools,
   icon: (
     <svg
       xmlns="http://www.w3.org/2000/svg"

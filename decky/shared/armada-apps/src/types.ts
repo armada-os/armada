@@ -59,6 +59,8 @@ export interface Conflict {
 
 export interface InstalledInfo {
   installed: boolean;
+  // False for a component folder the Store did not install.
+  owned?: boolean;
   version?: string;
   // When the installed release asset was uploaded.
   date?: string;

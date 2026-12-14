@@ -439,6 +439,9 @@ def installed_info(app, state, refs):
     if kind in COMPONENT_TYPES:
         installed = (component_dir(kind) / app.get("id", "")).is_dir()
         info = {"installed": installed}
+        # A folder installed by hand can use a catalog id; only the Store's own gets its name.
+        if installed:
+            info["owned"] = app.get("id") in (state.get("components") or {})
         record = (state.get("components") or {}).get(app.get("id")) or {}
         if installed and record.get("tag"):
             info["version"] = record["tag"]
@@ -498,6 +501,15 @@ def version_label(app, tag):
         if found and found.group(1):
             return found.group(1)
     return tag
+
+
+def owned_proton_names():
+    """{app id: display name} for the Proton tools the Store installed. A tool
+    installed by hand can use a catalog id as its folder name, so the folder
+    alone does not make it the Store's to rewrite."""
+    owned = records.load_state().get("components") or {}
+    return {app["id"]: app.get("name") for app in all_apps()
+            if (app.get("install") or {}).get("type") == "proton" and app.get("id") in owned}
 
 
 def installed_map(current=None):
