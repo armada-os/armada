@@ -5,10 +5,10 @@ import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
-import { forgetMenuFocus, type PageFocus } from "./lib/focus";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
+import { forgetMenuFocus, type PageFocus } from "./lib/focus";
 import { useLocale } from "./hooks/useLocale";
 
 // Catalog, status and job handling shared by every Armada app panel: polling,
