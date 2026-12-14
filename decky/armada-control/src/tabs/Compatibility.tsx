@@ -1033,6 +1033,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     try {
       await mutateAndSave(async () => {
         const oldTool = currentGlobalTool();
+        // A removed saved tool leaves games pinned to it and to the fallback that stood in for it.
+        const savedTool = String(tweaksRef.current.global.windowsCompatTool || "");
         const pinned = await pinnedToMissingTool();
         const installed = installedGames();
         const appids = Array.from(new Set([
@@ -1049,11 +1051,11 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         }
         await migrateWindowsCompatTool(
           appids,
-          oldTool,
+          Array.from(new Set([savedTool, oldTool])),
           name,
           pinned,
         );
-        persistHandledGames();
+        await persistCompatHandledGames((handled) => saveCompatApplied(handled, null, name, { for: "", appids: [] })).catch(() => {});
       });
     } catch (error) {
       setRetryDefault(name);

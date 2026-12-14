@@ -1029,7 +1029,7 @@ test("retry after a library read failure migrates from the original Proton defau
   app.openDefault();
   const read = app.library.installedGames;
   app.library.installedGames = () => { throw new Error("library loading"); };
-  const migrations: string[][] = [];
+  const migrations: Array<[string | string[], string]> = [];
   app.compat.migrateWindowsCompatTool = async (_ids, old, next) => { migrations.push([old, next]); };
   await app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
   await app.settle();
@@ -1039,7 +1039,7 @@ test("retry after a library read failure migrates from the original Proton defau
   app.library.installedGames = read;
   app.control(null, "ButtonRow", "common.retry").props.onClick();
   await app.settle();
-  assert.deepEqual(migrations, [["stable", "preview"]]);
+  assert.equal(JSON.stringify(migrations), JSON.stringify([[["stable"], "preview"]]));
   assert.equal(app.config.tweaks.global.windowsCompatTool, "preview");
 });
 
