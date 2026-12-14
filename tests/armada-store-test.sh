@@ -1430,6 +1430,15 @@ assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
 assert check(entry("none", ["SM8250", "SM8750"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+def check_name(name, **extra):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": name, **extra}], "apps": []}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path)
+assert check_name({"en": "Applications", "zh-CN": "Z"}) == []
+assert check_name("Applications", nameTranslations={"pt-BR": "P"}) == []
+assert check_name({"en": "Applications", "pt-BR": "P"}) == [
+    "category applications: name has languages older Stores lack, use nameTranslations: pt-BR"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
 
