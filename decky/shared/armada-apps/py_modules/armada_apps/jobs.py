@@ -129,10 +129,12 @@ def cancel(app_id):
 
 
 def cancel_updates(app_ids):
-    # One lock hold, so no queued update starts mid-cancel.
+    # One lock hold, so no queued update starts mid-cancel. A rollback chosen
+    # after the request was sent is not an update, so it is left alone.
     with _lock:
         return [app_id for app_id in app_ids
-                if _active(app_id) and _jobs[app_id].action == "install" and _cancel(app_id)]
+                if _active(app_id) and _jobs[app_id].action == "install" and _jobs[app_id].tag is None
+                and _cancel(app_id)]
 
 
 def _cancel(app_id):
@@ -314,8 +316,9 @@ def _execute_install(job, app, install, kind):
         except Exception as error:
             print("{}: desktop entry skipped: {}".format(profile.name, error))
         # An app with no launch spec can never become a shortcut, so a pending
-        # record for it would never clear.
-        if catalog.launch_spec(app) and not job.batch:
+        # record for it would never clear. Updates and rollbacks keep the
+        # user's choice of shortcut.
+        if catalog.launch_spec(app) and not job.batch and not job.tag:
             records.add_pending_shortcut(job.app_id)
     elif kind == "deckyplugin":
         job.phase = "resolving"

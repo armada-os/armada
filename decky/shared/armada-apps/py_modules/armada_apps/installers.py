@@ -752,6 +752,9 @@ def install_component(app_id, install, cancel, on_download, on_extract, tag=None
         source = os.path.relpath(os.path.realpath(payload), os.path.realpath(userfs.proc_path(staging_fd)))
         os.rename(source, "out/" + app_id, src_dir_fd=staging_fd, dst_dir_fd=staging_fd)
         userfs.lchown_tree(userfs.proc_path(staging_fd, "out/" + app_id))
+        # Checked last, right before the swap: the old tree is deleted after it.
+        if kind == "proton" and tool_in_use(paths.component_dir(kind) / app_id):
+            raise RuntimeError("Close the running game to update Proton")
         dest_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS[kind]), create=True)
         _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved_staging, "out/" + app_id)
         return tag, stamp
@@ -766,6 +769,29 @@ def install_component(app_id, install, cancel, on_download, on_extract, tag=None
                     pass
         else:
             userfs.cleanup_staging(home_fd, staging_name, staging_fd)
+
+
+def tool_in_use(path, proc="/proc"):
+    """Whether a running process was started from the tool folder, such as
+    the proton script or a Wine binary of a game using it."""
+    prefix = os.fsencode(os.path.realpath(path)) + b"/"
+    try:
+        pids = [name for name in os.listdir(proc) if name.isdigit()]
+    except OSError:
+        return False
+    for pid in pids:
+        try:
+            if os.fsencode(os.readlink(os.path.join(proc, pid, "exe"))).startswith(prefix):
+                return True
+        except OSError:
+            pass
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as fh:
+                if any(arg.startswith(prefix) for arg in fh.read().split(b"\0")):
+                    return True
+        except OSError:
+            pass
+    return False
 
 
 def remove_component(kind, app_id):

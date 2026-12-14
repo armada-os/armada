@@ -454,6 +454,52 @@ except ValueError:
     pass
 del jobs._jobs["feed"]
 jobs._enqueue = real_enqueue
+
+# Cancel All leaves a rollback alone, even one queued after it was sent.
+for job in (jobs.Job("feed", "install", tag="v1"), jobs.Job("other", "install")):
+    jobs._jobs[job.app_id] = job
+    jobs._queue.append(job.app_id)
+assert jobs.cancel_updates(["feed", "other"]) == ["other"]
+assert jobs._jobs["feed"].phase == "queued" and jobs._queue == ["feed"]
+jobs._queue.clear()
+jobs._jobs.clear()
+
+# A rollback, like an update, keeps the user's choice of Steam shortcut.
+shortcut_app = {"id": "emu", "name": "Emu", "install": {"type": "appimage", "releases": "x", "asset": "y"}}
+stubbed = {name: getattr(installers, name) for name in ("install_appimage", "write_desktop_entry")}
+stubbed_records = {name: getattr(records, name) for name in ("record_appimage", "record_entry", "add_pending_shortcut")}
+real_launch_spec = catalog.launch_spec
+pending = []
+installers.install_appimage = lambda *a: ("Emu.AppImage", "v1", "")
+installers.write_desktop_entry = lambda *a: None
+records.record_appimage = records.record_entry = lambda *a: None
+records.add_pending_shortcut = pending.append
+catalog.launch_spec = lambda app: {"exe": "x"}
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app, tag="v1"), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == [], pending
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == ["emu"], pending
+for name, value in stubbed.items():
+    setattr(installers, name, value)
+for name, value in stubbed_records.items():
+    setattr(records, name, value)
+catalog.launch_spec = real_launch_spec
+
+# A Proton tree that a running process was started from is in use.
+proc = work / "proc"
+tool_dir = work / "tools" / "foo-proton"
+(tool_dir / "files/bin").mkdir(parents=True)
+(proc / "10").mkdir(parents=True)
+(proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"/proton\0waitforexitandrun\0")
+(proc / "20").mkdir()
+os.symlink(str(tool_dir / "files/bin/wine64"), proc / "20" / "exe")
+(proc / "self").mkdir()
+assert installers.tool_in_use(tool_dir, str(proc))
+(proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"-other/proton\0")
+assert installers.tool_in_use(tool_dir, str(proc))
+os.unlink(proc / "20" / "exe")
+assert not installers.tool_in_use(tool_dir, str(proc))
+assert not installers.tool_in_use(tool_dir, str(work / "missing"))
 assert jobs.list_releases("feed") == [
     {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"},
     {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False, "version": "1"}]
