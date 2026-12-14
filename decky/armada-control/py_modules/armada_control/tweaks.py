@@ -143,30 +143,45 @@ def patch_tweaks(changes):
         return load_tweaks()
 
 
+def _clean_appids(appids):
+    if not isinstance(appids, list):
+        return []
+    return sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
+
+
+def _clean_stand_ins(value):
+    value = value if isinstance(value, dict) else {}
+    tool = value.get("for")
+    appids = _clean_appids(value.get("appids"))
+    # The tool is kept without games, so its return still restores only what Armada moved.
+    return {"for": tool, "appids": appids} if isinstance(tool, str) and tool else {"for": "", "appids": []}
+
+
+def _clean_compat_applied(loaded):
+    loaded = loaded if isinstance(loaded, dict) else {}
+    text = lambda key: loaded.get(key) if isinstance(loaded.get(key), str) else ""
+    return {
+        "appids": _clean_appids(loaded.get("appids")),
+        "protonDefault": text("protonDefault"),
+        "appliedTool": text("appliedTool"),
+        "standIns": _clean_stand_ins(loaded.get("standIns")),
+    }
+
+
 def load_compat_applied():
     try:
         with COMPAT_APPLIED_STATE.open(encoding="utf-8") as f:
-            loaded = json.load(f)
+            return _clean_compat_applied(json.load(f))
     except (OSError, ValueError):
-        loaded = {}
-    appids = loaded.get("appids") if isinstance(loaded, dict) else None
-    if not isinstance(appids, list):
-        appids = []
-    proton_default = loaded.get("protonDefault") if isinstance(loaded, dict) else ""
-    return {
-        "appids": sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int),
-        "protonDefault": proton_default if isinstance(proton_default, str) else "",
-    }
+        return _clean_compat_applied({})
 
 
-def save_compat_applied(appids, proton_default=None):
-    clean = sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
-    if proton_default is None:
-        proton_default = load_compat_applied()["protonDefault"]
-    state = {
-        "appids": clean,
-        "protonDefault": proton_default if isinstance(proton_default, str) else "",
-    }
+# None keeps the saved value.
+def save_compat_applied(appids, proton_default=None, applied_tool=None, stand_ins=None):
+    changes = {"protonDefault": proton_default, "appliedTool": applied_tool, "standIns": stand_ins}
+    state = load_compat_applied() if None in changes.values() else {}
+    state.update({key: value for key, value in changes.items() if value is not None}, appids=appids)
+    state = _clean_compat_applied(state)
     text = json.dumps(state, indent=2, sort_keys=True) + "\n"
     call("write_config", name="compat-applied", text=text)
     return state
