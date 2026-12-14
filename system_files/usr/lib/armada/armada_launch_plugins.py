@@ -48,4 +48,6 @@ def launch_option_tokens(plugin):
         tokens.add(path.removeprefix("/var"))
     elif path.startswith("/home/"):
         tokens.add("/var" + path)
+    if plugin["wrapper"] == "~/.lsfg":
+        tokens |= {str(pathlib.Path(token).with_name("lsfg")) for token in tokens}
     return sorted(tokens)

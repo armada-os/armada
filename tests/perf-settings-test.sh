@@ -645,9 +645,10 @@ check("a plugin disabled in Decky is skipped", launch.plugin_wrappers(plugin_hom
 loader.write_text(json.dumps({"disabled_plugins": None}))
 check("a bad disabled list skips nothing", launch.plugin_wrappers(plugin_home) == [vela, lsfg])
 
-check("launch option tokens cover ~, /home and /var/home",
+check("LSFG cleanup covers both wrapper names under ~, /home and /var/home",
       armada_launch_plugins.launch_option_tokens({"wrapper": "~/.lsfg", "path": "/var/home/armada/.lsfg"})
-      == ["/home/armada/.lsfg", "/var/home/armada/.lsfg", "~/.lsfg"])
+      == ["/home/armada/.lsfg", "/home/armada/lsfg", "/var/home/armada/.lsfg",
+          "/var/home/armada/lsfg", "~/.lsfg", "~/lsfg"])
 check("a relative wrapper has no bare token",
       armada_launch_plugins.launch_option_tokens({"wrapper": "wrap", "path": "/home/armada/homebrew/plugins/x/wrap"})
       == ["/home/armada/homebrew/plugins/x/wrap", "/var/home/armada/homebrew/plugins/x/wrap"])
