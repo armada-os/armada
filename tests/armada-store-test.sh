@@ -607,7 +607,7 @@ assert catalog.version_label(labeled, "GE-Proton11-14") == "11-14"
 assert catalog.version_label(labeled, "nightly") == "nightly"
 assert catalog.version_label({"install": {}}, "v1.0") == "v1.0"
 for bad in ("^GE-Proton.+$", "(", ""):
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "",
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "",
              "install": {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y", "version": bad}}
     assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
 # A compatibility tool names the one platform it runs games for.
@@ -615,7 +615,7 @@ for bad in (None, "", "Windows", "windows,macos", 1):
     install = {"type": "compattool", "releases": "https://x", "asset": "y"}
     if bad is not None:
         install["from"] = bad
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "", "install": install}
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
     assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
 (home / ".local/share/armada/turnip/droiddeck-turnip").mkdir(parents=True)
 records.record_component("droiddeck-turnip", "DD-Turnip-v1.0.0", "2026-11-26T04:08:30Z")
@@ -650,7 +650,7 @@ for install, problem in (({"type": "turnip", "releases": "https://x", "asset": "
                           "unsupported install field from"),
                          ({"type": "proton", "releases": "https://x", "asset": "y"},
                           "unsupported install type proton")):
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "", "install": install}
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
     assert catalog.entry_problem(entry) == problem, (install, catalog.entry_problem(entry))
 
 # Uninstall through the job runner removes exactly the app's folder.
