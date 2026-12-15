@@ -606,9 +606,17 @@ def _inside(tree, path):
     return folder
 
 
-def _proton_payload(tree, names, app_id, path):
+def _vdf_value(text, key):
+    found = re.search(r'"{}"\s+"([^"\n]*)"'.format(re.escape(key)), text)
+    return found.group(1) if found else None
+
+
+def _compat_tool_payload(tree, names, app_id, install):
     """The tool folder, re-registered under app_id: Steam stores each game's
-    pick by the tool's internal name, and releases put the version in it."""
+    pick by the tool's internal name, and releases put the version in it. The
+    tool must run games for the catalog's platform on Linux: a Windows tool
+    given a macOS game's pick makes Steam swap the game's depot."""
+    path = install.get("path")
     if path:
         folder = _inside(tree, path)
     else:
@@ -617,18 +625,30 @@ def _proton_payload(tree, names, app_id, path):
         if len(top) != 1:
             raise RuntimeError("Unexpected archive layout: " + ", ".join(sorted(top)[:4]))
         folder = os.path.join(tree, top.pop())
-    manifest = os.path.join(folder, "compatibilitytool.vdf")
-    if not (os.path.isfile(os.path.join(folder, "proton")) and os.path.isfile(manifest)):
-        raise RuntimeError("Release is not a Proton build")
-    with open(manifest, encoding="utf-8", errors="replace") as fh:
-        found = re.search(r'"display_name"\s+"([^"\n]*)"', fh.read())
-    display = found.group(1) if found else app_id
-    with open(manifest, "w", encoding="utf-8") as fh:
-        fh.write(PROTON_MANIFEST.format(name=app_id, display=display))
+    try:
+        with open(os.path.join(folder, "compatibilitytool.vdf"), encoding="utf-8", errors="replace") as fh:
+            tool = fh.read()
+        with open(os.path.join(folder, "toolmanifest.vdf"), encoding="utf-8", errors="replace") as fh:
+            command = (_vdf_value(fh.read(), "commandline") or "").split()
+    except OSError:
+        raise RuntimeError("Release is not a compatibility tool")
+    # Steam runs the command line from the tool folder.
+    program = command[0].lstrip("/") if command else ""
+    entry = os.path.join(folder, program)
+    if not (program and os.path.isfile(entry) and os.access(entry, os.X_OK)):
+        raise RuntimeError("Release has no tool program")
+    platforms = (_vdf_value(tool, "from_oslist"), _vdf_value(tool, "to_oslist"))
+    if platforms != (install["from"], "linux"):
+        raise RuntimeError("Release is a tool from {} to {}, not from {} to linux".format(
+            *(name or "no platform" for name in platforms), install["from"]))
+    # A trailing backslash would escape the closing quote.
+    display = (_vdf_value(tool, "display_name") or app_id).replace("\\", "")
+    with open(os.path.join(folder, "compatibilitytool.vdf"), "w", encoding="utf-8") as fh:
+        fh.write(COMPAT_TOOL_MANIFEST.format(name=app_id, display=display, source=install["from"]))
     return folder
 
 
-PROTON_MANIFEST = """"compatibilitytools"
+COMPAT_TOOL_MANIFEST = """"compatibilitytools"
 {{
   "compat_tools"
   {{
@@ -636,7 +656,7 @@ PROTON_MANIFEST = """"compatibilitytools"
     {{
       "install_path" "."
       "display_name" "{display}"
-      "from_oslist" "windows"
+      "from_oslist" "{source}"
       "to_oslist" "linux"
     }}
   }}
@@ -660,8 +680,8 @@ def _turnip_payload(tree, install):
 
 
 def install_component(app_id, install, cancel, on_download, on_extract):
-    """A Proton build or Turnip driver, unpacked into its kind's folder under
-    the name app_id, so an update replaces it in place."""
+    """A Steam compatibility tool or Turnip driver, unpacked into its kind's
+    folder under the name app_id, so an update replaces it in place."""
     kind = install["type"]
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
     asset_name = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])
@@ -677,8 +697,8 @@ def install_component(app_id, install, cancel, on_download, on_extract):
         tree = userfs.proc_path(staging_fd, "tree")
         names = _extract_archive(archive, tree, asset_name, cancel, on_extract)
         os.unlink("archive", dir_fd=staging_fd)
-        if kind == "proton":
-            payload = _proton_payload(tree, names, app_id, install.get("path"))
+        if kind == "compattool":
+            payload = _compat_tool_payload(tree, names, app_id, install)
         else:
             payload = _turnip_payload(tree, install)
         os.mkdir("out", dir_fd=staging_fd)
