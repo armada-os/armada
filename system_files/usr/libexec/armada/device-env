@@ -41,6 +41,7 @@ case "$model" in
     "Retroid Pocket 6 TOP-DPAD") profile=retroid-pocket-6 ;;
     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
     "Retroid Pocket Duo") profile=retroid-pocket-duo ;;
+    "Retroid Pocket Duo Lite Plus") profile=retroid-pocket-duo-lite-plus ;;
     *) profile= ;;
 esac
 

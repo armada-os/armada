@@ -1339,6 +1339,7 @@ assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu
 assert tags("AYN Odin 3 Portal") == ["ayn", "ayn-odin-3-portal", "SM8750", "hdr", "rgb"]
 assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
 assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "gyro"]
+assert tags("Retroid Pocket Duo Lite Plus") == ["retroid", "retroid-pocket-duo-lite-plus", "SM7750", "dual-screen"]
 # A model only partly matching a listed one is not that board.
 assert tags("AYN Odin") == []
 # An unknown device has no tags at all, never a literal "unknown".

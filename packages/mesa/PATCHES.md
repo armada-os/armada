@@ -87,3 +87,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-flush-when-ending-a-command-buffer-in-a-suspended-chain.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/8a494f248a708673dad59b149132a700d07f8eb1.patch
+  affects: all GPUs (Turnip, rendering suspended across command buffers)

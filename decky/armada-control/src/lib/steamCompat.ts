@@ -5,7 +5,9 @@ import {
 import { readCompatTools } from "./compatTools";
 import { getCompatManagerTools } from "./compatManager";
 import { runGameSettingsMutation } from "./gameSettingsQueue";
-import type { GameTweak } from "../types";
+import type { GameTweak, InstalledGame, LaunchPlugin } from "../types";
+import { isManagedType, isShortcutType, localGameById, readLibrary } from "./steamLibrary";
+export { isManagedType, isShortcutType };
 export {
   defaultWindowsCompatTool,
 } from "./protonPolicy";
@@ -18,20 +20,12 @@ export interface CompatState {
 
 type CompatRoute = "windows" | "linux";
 
-const STEAM_SHORTCUT_APP_TYPE = 1073741824;
-// EAppType 1 Game, 2 Application, 8 Demo. Tool (4) stays out so Proton, the Steam
-// Linux Runtimes and FEX never get launch options or a compat pin.
-const MANAGED_APP_TYPES = new Set([1, 2, 8]);
-
-export function isManagedType(type: number | null): boolean {
-  return type !== null && MANAGED_APP_TYPES.has(type);
-}
-
 const apps = () => window.SteamClient?.Apps;
 
 export const USE_DEFAULT_COMPAT = "__armada_default__";
 export const FOLLOW_STEAM_COMPAT = "__steam_default__";
 let windowsCompatTool = "";
+const lateMigration = new Map<string, string>();
 let compatPolicyRevision = 0;
 let windowsCompatDefaults: string[] = [];
 let autoApplyCompat = true;
@@ -97,6 +91,7 @@ export function subscribeCompatState(appid: string, listener: (state: CompatStat
 }
 
 export function setWindowsCompatTool(toolName: string | undefined): void {
+  lateMigration.clear();
   windowsCompatTool = toolName || "";
   if (pendingPolicy) pendingPolicy.tool = windowsCompatTool;
   compatPolicyRevision++;
@@ -259,7 +254,7 @@ function appDetails(appid: string): any {
 }
 
 export async function resolveCompatState(appid: string): Promise<CompatState | null> {
-  return compatState(appid, await resolveDetails(appid, "strCompatToolName"));
+  return compatState(appid, await resolveCompatDetails(appid));
 }
 
 export function compatSelection(state: CompatState | null, defaultTool?: string): string {
@@ -299,38 +294,81 @@ const LAUNCH_WRAPPER = "/usr/libexec/armada/armada-game-launch";
 const COMMAND_TOKEN = "%command%";
 const DEFAULT_LAUNCH_OPTIONS = `${LAUNCH_WRAPPER} ${COMMAND_TOKEN}`;
 
-// null when already wrapped (idempotent); preserves user options around %command%.
-export function wrapLaunchOptions(current: string): string | null {
-  const opts = current || "";
-  if (opts.includes(LAUNCH_WRAPPER)) return null;
-  if (opts.includes(COMMAND_TOKEN)) {
-    return opts.replace(COMMAND_TOKEN, DEFAULT_LAUNCH_OPTIONS);
-  }
-  // No %command%: Steam appends bare options as args, so keep them after it.
-  const trimmed = opts.trim();
-  return trimmed
-    ? `${DEFAULT_LAUNCH_OPTIONS} ${trimmed}`
-    : DEFAULT_LAUNCH_OPTIONS;
+const launcherWord = `(?:${LAUNCH_WRAPPER}|"${LAUNCH_WRAPPER}"|'${LAUNCH_WRAPPER}')`;
+const standaloneLauncher = new RegExp(`^${launcherWord}$`);
+
+let pluginLaunchWrappers = new Set<string>();
+let pluginWrapperRevision = 0;
+
+export function setPluginLaunchWrappers(plugins: LaunchPlugin[]): void {
+  const next = new Set(plugins.flatMap(({ wrappers }) =>
+    wrappers.flatMap(path => [path, `"${path}"`, `'${path}'`])));
+  // Games already checked can still hold a newly declared wrapper.
+  if ([...next].some(token => !pluginLaunchWrappers.has(token))) pluginWrapperRevision++;
+  pluginLaunchWrappers = next;
 }
 
-async function resolveDetails(appid: string, field: "strLaunchOptions" | "strCompatToolName" = "strLaunchOptions"): Promise<any> {
-  const key = `${appid}:${field}`;
+// Only remove complete words in the command prefix. Quoted values and game arguments belong to the user.
+function stripPluginWrappers(prefix: string): string {
+  if (!pluginLaunchWrappers.size) return prefix;
+  const words = /[;&|\n]|(?:[^\s"'\\;&|]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g;
+  let cleaned = "";
+  let offset = 0;
+  for (const match of prefix.matchAll(words)) {
+    const token = match[0];
+    if (/^[;&|\n]$/.test(token)) {
+      cleaned = "";
+      offset = 0;
+    } else if (pluginLaunchWrappers.has(token)) {
+      cleaned += prefix.slice(offset, match.index);
+      offset = match.index + token.length;
+      while (prefix[offset] === " " || prefix[offset] === "\t") offset++;
+    }
+  }
+  return cleaned + prefix.slice(offset);
+}
+
+export function wrapLaunchOptions(current: string): string | null {
+  const opts = current || "";
+  const trimmed = opts.trim();
+  if (!trimmed || standaloneLauncher.test(trimmed)) return DEFAULT_LAUNCH_OPTIONS;
+  const command = opts.indexOf(COMMAND_TOKEN);
+  if (command < 0) {
+    if (opts.includes(LAUNCH_WRAPPER)) return null;
+    return `${DEFAULT_LAUNCH_OPTIONS} ${opts}`;
+  }
+  const original = opts.slice(0, command);
+  const prefix = stripPluginWrappers(original);
+  if (prefix.includes(LAUNCH_WRAPPER)) return prefix === original ? null : prefix + opts.slice(command);
+  const tail = opts.slice(command + COMMAND_TOKEN.length);
+  if (prefix && !/[\s("';&|]$/.test(prefix)) return null;
+  return prefix + DEFAULT_LAUNCH_OPTIONS + tail;
+}
+
+async function resolveCompatDetails(appid: string): Promise<any> {
   const cached = appDetails(appid);
-  if (typeof cached?.[field] === "string") return cached;
-  const pending = detailsRequests.get(key);
+  if (typeof cached?.strCompatToolName === "string") return cached;
+  const pending = detailsRequests.get(appid);
   if (pending) return pending;
   const request = (async () => {
-    const waiter = waitForAppDetails(appid, (details) => typeof details[field] === "string", 1500, 250);
+    const waiter = waitForAppDetails(appid, (details) => typeof details.strCompatToolName === "string", 1500, 250);
     requestAppDetails(appid);
     const loaded = await waiter.promise || appDetails(appid);
-    return typeof loaded?.[field] === "string" ? loaded : null;
+    return typeof loaded?.strCompatToolName === "string" ? loaded : null;
   })();
-  detailsRequests.set(key, request);
+  detailsRequests.set(appid, request);
   try {
     return await request;
   } finally {
-    if (detailsRequests.get(key) === request) detailsRequests.delete(key);
+    if (detailsRequests.get(appid) === request) detailsRequests.delete(appid);
   }
+}
+
+// appDetailsStore can retain the value from before a shortcut edit.
+async function resolveCurrentLaunchOptions(appid: string): Promise<any> {
+  const waiter = waitForAppDetails(appid, (details) => typeof details.strLaunchOptions === "string", 1500, 250);
+  requestAppDetails(appid);
+  return waiter.promise;
 }
 
 function resolveSettledCompatDetails(appid: string): Promise<any> {
@@ -449,13 +487,10 @@ async function applyCompatDefaultForRoute(appid: string, route: CompatRoute | nu
   return repinToTool(appid, tool);
 }
 
-// Trust allowShortcut only for IDs discovered in shortcuts.vdf; other app types stay untouched.
-export async function applyLaunchWrapperToGame(appid: string, allowShortcut = false): Promise<boolean> {
-  const type = await resolveOverviewType(appid);
-  if (type === null) return false;
-  if (!isManagedType(type) && !(allowShortcut && type === STEAM_SHORTCUT_APP_TYPE)) return true;
-  const details = await resolveDetails(appid);
-  if (!details) return false;
+export async function applyLaunchWrapperToGame(appid: string, active = () => true): Promise<boolean> {
+  if (!active() || !localGameById(appid)) return false;
+  const details = await resolveCurrentLaunchOptions(appid);
+  if (!details || !active() || !localGameById(appid)) return false;
   const next = wrapLaunchOptions(String(details.strLaunchOptions || ""));
   if (next === null) return true;
   const store = apps();
@@ -469,6 +504,7 @@ export async function applyLaunchWrapperToGame(appid: string, allowShortcut = fa
 }
 
 export async function snapshotGameCompat(appid: string, knownPin?: string): Promise<() => Promise<void>> {
+  if (isNonSteamApp(appid)) return async () => {};
   const state = await resolveCompatState(appid);
   if (!state) throw new Error("Steam compatibility settings are unavailable");
   const wasHandled = handledAppids.has(appid);
@@ -479,44 +515,45 @@ export async function snapshotGameCompat(appid: string, knownPin?: string): Prom
   };
 }
 
-export async function snapshotGameLaunchOptions(appid: string): Promise<() => Promise<void>> {
+export async function resetLaunchOptionsForGame(appid: string, mode: "reset" | "delete"): Promise<() => Promise<void>> {
   const type = await resolveOverviewType(appid);
-  if (type === STEAM_SHORTCUT_APP_TYPE) return async () => {};
+  const shortcut = isShortcutType(type);
+  if (shortcut && mode === "delete") return async () => {};
   const store = apps();
-  const details = await resolveDetails(appid);
-  if (!isManagedType(type) || typeof details?.strLaunchOptions !== "string" || !store?.SetAppLaunchOptions) {
+  if ((!shortcut && !isManagedType(type)) || !store?.SetAppLaunchOptions) {
+    throw new Error("Steam launch options are unavailable");
+  }
+  const details = await resolveCurrentLaunchOptions(appid);
+  if (typeof details?.strLaunchOptions !== "string" || (shortcut && !localGameById(appid)?.nonSteam)) {
     throw new Error("Steam launch options are unavailable");
   }
   const options = details.strLaunchOptions;
+  const next = shortcut ? wrapLaunchOptions(options) : DEFAULT_LAUNCH_OPTIONS;
+  if (next === null || next === options) return async () => {};
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await store.SetAppLaunchOptions(Number(appid), next);
+      break;
+    } catch (error) {
+      if (shortcut || attempt >= 3) throw error;
+      await delay(500);
+    }
+  }
   return async () => { await store.SetAppLaunchOptions(Number(appid), options); };
 }
 
-export async function resetLaunchOptionsForGame(appid: string, attempts = 3): Promise<boolean> {
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    const type = await resolveOverviewType(appid);
-    if (type !== null) {
-      if (!isManagedType(type)) return true;
-      const store = apps();
-      if (store?.SetAppLaunchOptions) {
-        try {
-          await store.SetAppLaunchOptions(Number(appid), DEFAULT_LAUNCH_OPTIONS);
-          return true;
-        } catch (error) {
-        }
-      }
-    }
-    if (attempt + 1 < attempts) await delay(500);
-  }
-  return false;
-}
-
 async function applyWindowsCompatDefault(appid: string): Promise<boolean> {
-  const type = await resolveOverviewType(appid);
-  if (type === null) return false;
-  if (!isManagedType(type)) return true;
-  if (handledAppids.has(appid)) return true;
-  const state = await resolveCompatState(appid);
+  const oldTool = lateMigration.get(appid);
+  if (!oldTool && handledAppids.has(appid)) return true;
+  const state = oldTool
+    ? compatState(appid, await resolveSettledCompatDetails(appid))
+    : await resolveCompatState(appid);
   if (!state) return false;
+  if (oldTool && lateMigration.has(appid)) {
+    if (state.priority >= 250 && state.tool === oldTool && !(await repinToTool(appid, windowsCompatTool))) return false;
+    lateMigration.delete(appid);
+    if (handledAppids.has(appid)) return true;
+  }
   if (!autoApplyCompat || handledHistoryLoaded === false || windowsCompatTool === FOLLOW_STEAM_COMPAT || state.priority >= 250) {
     markCompatHandled(appid);
     return true;
@@ -525,29 +562,22 @@ async function applyWindowsCompatDefault(appid: string): Promise<boolean> {
   return applyCompatDefaultForRoute(appid, route);
 }
 
-async function applyGamePolicy(appid: string, nonSteam = false): Promise<boolean> {
-  const type = await resolveOverviewType(appid);
-  if (type === null || !(await resolveDetails(appid))) return false;
-  // Settling takes up to 500 ms per game, so it happens before the queue rather than serializing the sweep.
-  const settled = nonSteam || !isManagedType(type) || handledAppids.has(appid) || explicitCompatAppids.has(appid)
-    || !!(await resolveSettledCompatDetails(appid));
-  return runGameSettingsMutation(async () => {
-    const wrapped = await applyLaunchWrapperToGame(appid, nonSteam);
-    if (nonSteam || explicitCompatAppids.has(appid)) return wrapped;
-    // An unsettled game still gets the wrapper; the retry rounds handle its compat step.
-    return settled && await applyWindowsCompatDefault(appid) && wrapped;
-  }, "background");
+function needsCompat(appid: string): boolean {
+  return !explicitCompatAppids.has(appid) && (!handledAppids.has(appid) || lateMigration.has(appid));
 }
 
-async function applyGamePolicyWithRetries(appid: string, onHandledChange: () => void): Promise<void> {
-  const before = handledAppids.size;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    if (await applyGamePolicy(appid)) {
-      if (handledAppids.size !== before) onHandledChange();
-      return;
+async function applyGamePolicy(appid: string, active: () => boolean, wrapped: Set<string>, wrapOnly: boolean): Promise<void> {
+  const game = localGameById(appid);
+  if (!game) return;
+  // Settle before taking the queue so concurrent reads do not serialize.
+  const applyCompat = !wrapOnly && !game.nonSteam && needsCompat(appid)
+    && (lateMigration.has(appid) || !!(await resolveSettledCompatDetails(appid)));
+  await runGameSettingsMutation(async () => {
+    if (!wrapped.has(appid) && await applyLaunchWrapperToGame(appid, active)) wrapped.add(appid);
+    if (applyCompat && active() && needsCompat(appid) && localGameById(appid)?.nonSteam === false) {
+      await applyWindowsCompatDefault(appid);
     }
-    await delay(5000);
-  }
+  }, "background");
 }
 
 // Steam reports an unresolvable tool as unset, so oldTool matches nothing; pinnedAppids carries those games.
@@ -612,7 +642,7 @@ export async function migrateWindowsCompatTool(
 export async function resetCompatToolToDefault(appid: string, pinnedAppids?: string[] | null): Promise<string> {
   const type = await resolveOverviewType(appid);
   // A shortcut has no Armada default, and its tool (Proton, Lepton) is often what makes it launch.
-  if (type === STEAM_SHORTCUT_APP_TYPE) return "";
+  if (isShortcutType(type)) return "";
   if (!isManagedType(type)) throw new Error("Steam game details are unavailable");
   const tool = await effectiveWindowsCompatTool();
   if (tool === FOLLOW_STEAM_COMPAT) {
@@ -634,20 +664,6 @@ export async function resetCompatToolToDefault(appid: string, pinnedAppids?: str
   return route === "windows" ? tool : "";
 }
 
-export function isShortcutType(type: number | null | undefined): boolean {
-  return type === STEAM_SHORTCUT_APP_TYPE;
-}
-
-// Unknown app_type (overview not loaded yet) is treated as a game so a real game is never hidden.
-export function isGameApp(appid: string): boolean {
-  try {
-    const type = (window as any).appStore?.GetAppOverviewByAppID?.(Number(appid))?.app_type;
-    return type == null || MANAGED_APP_TYPES.has(type);
-  } catch (error) {
-    return true;
-  }
-}
-
 export function isNonSteamApp(appid: string): boolean {
   try {
     return isShortcutType(window.appStore?.GetAppOverviewByAppID?.(Number(appid))?.app_type);
@@ -663,69 +679,80 @@ export async function resolveProfileAppids(appids: string[]): Promise<string[]> 
     while (next < appids.length) {
       const appid = appids[next++];
       const type = await resolveOverviewType(appid);
-      if (isManagedType(type) || type === STEAM_SHORTCUT_APP_TYPE) games.push(appid);
+      if (isManagedType(type) || isShortcutType(type)) games.push(appid);
     }
   };
   await Promise.all(Array.from({ length: Math.min(10, appids.length) }, worker));
   return games;
 }
 
-// Manifests include tools/runtimes, so type-check each; cold overviews are retried across rounds, not dropped.
-export async function sweepInstalledGames(games: Array<{ appid: string; nonSteam?: boolean }>): Promise<void> {
-  const steamAppids = games.filter((game) => !game.nonSteam).map((game) => String(game.appid));
-  const installed = new Set(steamAppids);
-  for (const appid of handledAppids) {
-    if (!installed.has(appid)) handledAppids.delete(appid);
-  }
-  let pending = games
-    .map((game) => ({ appid: String(game.appid), nonSteam: Boolean(game.nonSteam) }))
-    .filter((game) => game.nonSteam || isGameApp(game.appid));
-  for (let round = 0; round < 6 && pending.length; round++) {
-    if (round > 0) await delay(5000);
-    const unresolved: typeof pending = [];
-    let next = 0;
-    const worker = async () => {
-      while (next < pending.length) {
-        const game = pending[next++];
-        if (!(await applyGamePolicy(game.appid, game.nonSteam))) unresolved.push(game);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(10, pending.length) }, worker));
-    pending = unresolved;
-  }
+export async function sweepInstalledGames(games: { appid: string }[], active = () => true, wrapOnly = false, wrapped = new Set<string>()): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (active() && next < games.length) {
+      const { appid } = games[next++];
+      await applyGamePolicy(appid, active, wrapped, wrapOnly);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(10, games.length) }, worker));
 }
 
-export function registerDownloadWatcher(onHandledChange: () => void): () => void {
-  const downloads = window.SteamClient?.Downloads;
-  if (!downloads?.RegisterForDownloadItems) return () => {};
-  let timer: number | undefined;
-  const pending = new Set<string>();
-  const flush = () => {
-    timer = undefined;
-    for (const appid of pending) {
-      applyGamePolicyWithRetries(appid, onHandledChange);
-    }
-    pending.clear();
-  };
-  // Each queue item is { remote_client_id, item_data: [{ appid, ... }] } - the
-  // appids live in the item_data entries, not on the item itself.
-  const handle = downloads.RegisterForDownloadItems((_paused: boolean, items: any[]) => {
-    if (!Array.isArray(items)) return;
-    for (const item of items) {
-      const entries = item?.item_data;
-      if (!entries || typeof entries !== "object") continue;
-      for (const entry of Object.values(entries) as any[]) {
-        const appid = String(entry?.appid ?? "");
-        if (appid && appid !== "0" && isGameApp(appid)) pending.add(appid);
-      }
-    }
-    if (timer === undefined) timer = window.setTimeout(flush, 1500);
-  });
-  return () => {
-    if (timer !== undefined) window.clearTimeout(timer);
+export function registerLibraryWatcher(
+  onStartup?: (games: InstalledGame[]) => Promise<void | "retry" | { oldTool: string }>,
+  onHandledChange?: () => void,
+): () => void {
+  const wrapOnly = !onStartup;
+  const wrapped = new Set<string>();
+  let stopped = false;
+  let running = false;
+  let previous: Set<string> | undefined;
+  let savedCount = handledAppids.size;
+  let wrapperRevision = pluginWrapperRevision;
+  const reconcile = async () => {
+    if (running || stopped) return;
+    running = true;
     try {
-      handle?.unregister?.();
-    } catch (error) {
+      if (wrapperRevision !== pluginWrapperRevision) {
+        wrapperRevision = pluginWrapperRevision;
+        wrapped.clear();
+      }
+      const { games, complete, missingLocal } = readLibrary();
+      const present = new Set(games.map(game => game.appid));
+      if (complete) {
+        for (const id of lateMigration.keys()) {
+          if (!missingLocal.has(id) && !present.has(id)) lateMigration.delete(id);
+        }
+        for (const id of wrapped) if (!present.has(id)) wrapped.delete(id);
+      }
+      const pending = games.filter(game => !wrapped.has(game.appid) || (!wrapOnly && !game.nonSteam && needsCompat(game.appid)));
+      await sweepInstalledGames(pending, () => !stopped, wrapOnly, wrapped);
+      if (stopped) return;
+      // Local client records can arrive after the overviews.
+      if (onStartup && complete && previous?.size === present.size && games.every(game => previous?.has(game.appid))) {
+        const result = await onStartup(games);
+        if (result !== "retry") {
+          if (result && !stopped) {
+            for (const id of missingLocal) lateMigration.set(id, result.oldTool);
+          }
+          onStartup = undefined;
+        }
+        if (onStartup && handledAppids.size !== savedCount) onHandledChange?.();
+        savedCount = handledAppids.size;
+      } else if (!onStartup && handledAppids.size !== savedCount) {
+        onHandledChange?.();
+        savedCount = handledAppids.size;
+      }
+      previous = onStartup && complete ? present : undefined;
+    } catch {
+      previous = undefined;
+    } finally {
+      running = false;
     }
+  };
+  const timer = window.setInterval(reconcile, 2000);
+  void reconcile();
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
   };
 }
