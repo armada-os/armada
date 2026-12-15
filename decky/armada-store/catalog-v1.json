@@ -243,20 +243,22 @@
       "icon": "https://raw.githubusercontent.com/xXJSONDeruloXx/decky-lsfg-vk/main/assets/decky-lossless-logo.png",
       "install": {
         "type": "deckyplugin",
-        "releases": "https://api.github.com/repos/xXJSONDeruloXx/decky-lsfg-vk/releases/364422297",
+        "releases": "https://api.github.com/repos/xXJSONDeruloXx/decky-lsfg-vk/releases/latest",
         "asset": "^Decky\\.LSFG-VK\\.zip$"
       }
     },
     {
-      "id": "optiscaler",
-      "name": "OptiScaler (ARM64EC)",
-      "summary": "Plugin for installing OptiScaler into games with minimal effort",
+      "id": "vela",
+      "name": "Vela",
+      "summary": "Game upscaling and frame generation for Snapdragon devices",
       "category": "plugins",
-      "icon": "https://github.com/user-attachments/assets/c7dad5da-0b29-4710-8a57-b58e4e407abd",
+      "icon": "https://raw.githubusercontent.com/zrprod9-cmyk/vela/v0.27.3/docs/icon.png",
       "install": {
         "type": "deckyplugin",
-        "releases": "https://api.github.com/repos/justradical/decky-optiscaler-arm64ec/releases/394141296",
-        "asset": "^OptiScaler\\.zip$"
+        "releases": "https://api.github.com/repos/zrprod9-cmyk/vela/releases/latest",
+        "asset": "^vela-[0-9.]+\\.zip$",
+        "checksum": "^vela-[0-9.]+\\.zip\\.sha256$",
+        "dir": "upscale"
       }
     },
     {
