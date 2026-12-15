@@ -526,3 +526,29 @@ test("declared plugin wrappers are taken out of the launch options", () => {
     assert.equal(api.wrapLaunchOptions(options), null, options);
   }
 });
+
+test("a wrapper declared after discovery is removed without a reload, and an unchanged list rescans nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.game(2);
+  app.details.get(1).strLaunchOptions = "~/lsfg %command%";
+  const stop = app.api.registerLibraryWatcher();
+  await settle();
+  assert.equal(app.details.get(1).strLaunchOptions, `~/lsfg ${launcher} %command%`);
+  app.details.get(2).strLaunchOptions = "--manual";
+  const declared = [{ wrappers: ["~/.lsfg", "~/lsfg"] }];
+  app.api.setPluginLaunchWrappers(declared);
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.equal(app.details.get(1).strLaunchOptions, `${launcher} %command%`);
+  assert.equal(app.details.get(2).strLaunchOptions, `${launcher} %command% --manual`);
+  const count = app.launchWrites.length;
+  app.details.get(2).strLaunchOptions = "--manual";
+  app.api.setPluginLaunchWrappers(declared);
+  app.api.setPluginLaunchWrappers([]);
+  t.mock.timers.tick(2000);
+  await settle();
+  stop();
+  assert.equal(app.launchWrites.length, count);
+});

@@ -298,10 +298,14 @@ const launcherWord = `(?:${LAUNCH_WRAPPER}|"${LAUNCH_WRAPPER}"|'${LAUNCH_WRAPPER
 const standaloneLauncher = new RegExp(`^${launcherWord}$`);
 
 let pluginLaunchWrappers = new Set<string>();
+let pluginWrapperRevision = 0;
 
 export function setPluginLaunchWrappers(plugins: LaunchPlugin[]): void {
-  pluginLaunchWrappers = new Set(plugins.flatMap(({ wrappers }) =>
+  const next = new Set(plugins.flatMap(({ wrappers }) =>
     wrappers.flatMap(path => [path, `"${path}"`, `'${path}'`])));
+  // Games already checked can still hold a newly declared wrapper.
+  if ([...next].some(token => !pluginLaunchWrappers.has(token))) pluginWrapperRevision++;
+  pluginLaunchWrappers = next;
 }
 
 // Only remove complete words in the command prefix. Quoted values and game arguments belong to the user.
@@ -703,10 +707,15 @@ export function registerLibraryWatcher(
   let running = false;
   let previous: Set<string> | undefined;
   let savedCount = handledAppids.size;
+  let wrapperRevision = pluginWrapperRevision;
   const reconcile = async () => {
     if (running || stopped) return;
     running = true;
     try {
+      if (wrapperRevision !== pluginWrapperRevision) {
+        wrapperRevision = pluginWrapperRevision;
+        wrapped.clear();
+      }
       const { games, complete, missingLocal } = readLibrary();
       const present = new Set(games.map(game => game.appid));
       if (complete) {
