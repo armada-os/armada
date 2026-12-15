@@ -50,6 +50,20 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
 - `patches/FEX/0015-WOW64-Take-a-due-suspend-while-a-notification-waits-for-the-thread-creation-mutex.patch`
   source: armada
+- `patches/FEX/0016-JIT-Drop-the-guest-opcode-map-of-an-abandoned-compile-attempt.patch`
+  source: armada
+- `patches/FEX/0017-Frontend-Match-execute-breakpoints-at-instruction-boundaries.patch`
+  source: armada
+- `patches/FEX/0018-Core-Isolate-translations-for-threads-with-breakpoints.patch`
+  source: armada
+- `patches/FEX/0019-ARM64EC-Exchange-x64-debug-registers-with-Wine.patch`
+  source: armada
+- `patches/FEX/0020-Core-Resume-past-an-execute-breakpoint-with-EFLAGS.RF.patch`
+  source: armada
+- `patches/FEX/0021-OpcodeDispatcher-Keep-string-indices-relative-to-their-segments.patch`
+  source: armada
+- `patches/FEX/0022-Core-Raise-data-breakpoints-when-guest-instructions-retire.patch`
+  source: armada
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
@@ -156,4 +170,8 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
   notes: Beyond Good & Evil 20th Anniversary Edition: Denuvo's inline syscalls lost their return slot above rsp and jumped to 0
 - `patches/wine/0027-ntdll-Notify-the-emulator-of-writes-to-the-current-process.patch`
+  source: armada
+- `patches/wine/0028-ntdll-Pass-x64-debug-registers-to-the-emulator-on-ARM64EC.patch`
+  source: armada
+- `patches/wine/0029-ntdll-Don-t-raise-with-stale-debug-registers-under-wow64.dll.patch`
   source: armada

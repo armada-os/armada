@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+version: 1
+kind: CompositeDevice
+name: Retroid Pocket Duo Lite Plus
+
+options:
+  auto_manage: true
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: Retroid Pocket Duo Lite Plus
+
+source_devices:
+  - group: gamepad
+    evdev:
+      name: Retroid Pocket Duo Gamepad
+      phys_path: rsinput-gamepad/input0
+      vendor_id: "2022"
+      product_id: "3001"
+      handler: event*
+    capability_map_id: sm7750_rp_duo_lite_plus_mcu
+  - group: gamepad
+    evdev:
+      name: aw86927-haptics
+      handler: event*
+
+target_devices:
+  - xbox-elite

@@ -213,6 +213,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0029-Input-edt-ft5x06-add-no_regmap_bulk_read-option.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0029-Input-edt-ft5x06-add-no_regmap_bulk_read-option.patch
   upstream: https://lore.kernel.org/r/20260723-b4-ft5426-v1-3-d4b4e32be042@gmail.com
+- `patches/0030-input-edt-ft5x06-thor-release-contacts-a-frame-leaves-out.patch`
+  source: https://github.com/hashtagbasit/SteamOS-ARM-Port/blob/e54dac93afccf76e5fefe998399b6c1b1a23f3a1/external-and-mods/kernel-sm8550/patches/0030-input-edt-ft5x06-thor-release-contacts-a-frame-leaves-out.patch
+  upstream: local
+  notes: Scoped to focaltech,ft5452 on ayn,thor (lower touchscreen only) instead of all edt-ft5x06 devices on ayn,thor.
 - `patches/0059_AYN-Odin2-Mini--hynitron--cstxxx.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0059_AYN-Odin2-Mini--hynitron--cstxxx.patch
   upstream: unknown
@@ -1106,6 +1110,70 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Standalone Duo board description using the shared IL97680A driver for the bottom panel, with three supplies and normal orientation.
+
+- `dts/sm7750-retroidpocket-duo-lite-plus.dts`
+  source: https://github.com/spycat88/os-build/blob/a1d66cddb35e90c4160afcb53f1ff874a9bfcdbd/kernel/dts/qcom/sm7750-retroidpocket-duo-lite-plus.dts
+  upstream: unknown
+  notes: Use Armada's Duo fallback, Android panel supply limits, a driver-managed touchscreen supply and distinct backlight names.
+
+- `patches/1309-clk-qcom-eliza-support-pwm-on-gp1-and-gp3.patch`
+  source: armada
+  upstream: local
+
+- `patches/1310-dt-bindings-describe-retroid-pocket-duo-lite-plus-and-touch.patch`
+  source: armada
+  upstream: local
+
+- `patches/1311-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0563-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch
+  upstream: unknown
+  notes: Rebase panel registration and orientation lookup onto Linux 7.2.6 and shorten the vendor sequence comments.
+
+- `patches/1312-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0564-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch
+  upstream: unknown
+  notes: Rebase panel registration and orientation lookup onto Linux 7.2.6 and shorten the vendor sequence comments.
+
+- `patches/1313-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0695-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch
+  upstream: unknown
+
+- `patches/1314-input-himax_hx83112b-add-hx83112a.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/19d2594377f2a5bc529918278f33d40edf2c2c62/projects/ROCKNIX/devices/SM6115/patches/linux/0064-input-himax_hx83112b-add-hx83112a.patch
+  upstream: unknown
+
+- `patches/1315-input-himax-hx83112b-follow-the-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/a1d66cddb35e90c4160afcb53f1ff874a9bfcdbd/kernel/patches/0734-input-himax-hx83112b-follow-the-panel.patch
+  upstream: unknown
+
+- `patches/1316-input-himax-support-vdd-and-label.patch`
+  source: armada
+  upstream: local
+
+- `patches/1317-input-rsinput-add-digital-triggers.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/19d2594377f2a5bc529918278f33d40edf2c2c62/projects/ROCKNIX/devices/SM4450/patches/linux/0059-input-rsinput-add-digital-triggers.patch
+  upstream: unknown
+  notes: Rebase the receive buffer and force feedback context onto Armada's rsinput stack.
+
+- `patches/1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0772-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+  upstream: unknown
+
+- `patches/1321-input-rsinput-optional-motion-sensors-node.patch`
+  source: armada
+  upstream: local
+
+- `patches/1322-input-rsinput-optional-xbox-face-codes.patch`
+  source: armada
+  upstream: local
+
+- `patches/1323-input-rsinput-optionally-forward-the-back-paddles.patch`
+  source: armada
+  upstream: local
+
+- `patches/1324-input-rsinput-optionally-send-the-quick-access-chord.patch`
+  source: armada
+  upstream: local
 
 - `patches/1100-drm-msm-a6xx-fix-a730-hwcg.patch`
   source: https://git.kernel.org/torvalds/c/01bcc0398f43099acb407a6067481e635c3e1b84

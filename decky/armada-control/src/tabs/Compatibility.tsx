@@ -12,7 +12,7 @@ import {
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
+import { getCompatMappedAppids, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { GameMaintenanceButton } from "../components/GameMaintenance";
@@ -25,8 +25,9 @@ import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../
 import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
+import { installedGames } from "../lib/steamLibrary";
 import { availableGames, isGameLocallyInstalled } from "../lib/games";
-import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, steamCompatSelection } from "../lib/gameSettings";
+import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, restoreGameProfile, steamCompatSelection } from "../lib/gameSettings";
 import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
@@ -927,12 +928,16 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        await changeNativeGameProfile(appid, true, async (patch) => {
+        await restoreGameProfile(appid, {
+          pinned: await pinnedToMissingTool(),
+          tool: String(tweaksRef.current.global.windowsCompatTool || ""),
+        }, async () => {
+          const patch = { enabled: true, steamCompatTool: USE_DEFAULT_COMPAT, steamResolution: "Default" };
           markConfigFieldChange(setConfig, "tweaks", [["games", appid]]);
           const saved = await saveTweaksNow((current) => ({ ...current, games: { ...current.games, [appid]: { name: game.name, ...patch } } }));
           tweaksRef.current = saved.tweaks;
           updateGameCompatProfile(appid, patch);
-        }, {});
+        });
         setResolution("Default");
         setCurrentTool(USE_DEFAULT_COMPAT);
         setMappingVersion((version) => version + 1);
@@ -997,17 +1002,21 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       if (!pendingDefaultResolution.current) setDefaultResolution(getGlobalResolution());
     }
   };
-  const confirmResetGame = () => {
+  const confirmResetGame = (mode: "reset" | "delete") => {
     if (!game?.appid || resetting || changingProfile) return;
     const appid = game.appid;
+    const action = mode === "delete" ? t("gameLibrary.deleteConfig") : t("common.resetToDefault");
+    const description = mode === "delete"
+      ? (game.nonSteam ? "compatibility.deleteShortcutDescription" : "compatibility.deleteGameDescription")
+      : (game.nonSteam ? "compatibility.resetShortcutDescription" : "compatibility.resetGameDescription");
     showArmadaModal(
       <ArmadaConfirmModal
-        title={t("gameLibrary.deleteConfig")}
-        description={t("compatibility.resetGameDescription", { game: game.name || t("games.thisGame") })}
-        confirmText={t("gameLibrary.deleteConfig")}
+        title={action}
+        description={t(description, { game: game.name || t("games.thisGame") })}
+        confirmText={action}
         cancelText={t("common.cancel")}
         closeBeforeConfirm
-        onConfirm={() => { void resetGame(appid); }}
+        onConfirm={() => { void (mode === "delete" ? resetGame(appid) : restoreGameDefaults()); }}
       />,
     );
   };
@@ -1025,6 +1034,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       await mutateAndSave(async () => {
         const oldTool = currentGlobalTool();
         const pinned = await pinnedToMissingTool();
+        const installed = installedGames();
+        const appids = Array.from(new Set([
+          ...installed.filter((game) => !game.nonSteam).map((game) => game.appid),
+          ...config.installedGames.filter((game) => !game.nonSteam).map((game) => game.appid),
+          ...Object.keys(tweaksRef.current.games),
+        ]));
         setWindowsCompatTool(name);
         try {
           await persistSettings({ windowsCompatTool: name });
@@ -1032,12 +1047,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           setWindowsCompatTool(oldTool);
           throw error;
         }
-        const installed = await getStartupInstalledGames();
-        const appids = Array.from(new Set([
-          ...installed.filter((game) => !game.nonSteam).map((game) => game.appid),
-          ...config.installedGames.filter((game) => !game.nonSteam).map((game) => game.appid),
-          ...Object.keys(tweaksRef.current.games),
-        ]));
         await migrateWindowsCompatTool(
           appids,
           oldTool,
@@ -1564,8 +1573,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           <Subsection title={t("compatibility.advanced")}>
             <ButtonRow layout="below" bottomSeparator={editingDefault ? "none" : "standard"} onClick={openAdvanced}>{t("compatibility.advancedSettings")}</ButtonRow>
             {!editingDefault && <>
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={() => { void restoreGameDefaults(); }}>{t("common.resetToDefault")}</ButtonRow>
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} bottomSeparator="none" onClick={confirmResetGame}>
+              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={() => confirmResetGame("reset")}>{t("common.resetToDefault")}</ButtonRow>
+              <ButtonRow layout="below" disabled={!!resetting || changingProfile} bottomSeparator="none" onClick={() => confirmResetGame("delete")}>
                 {resettingGame ? t("common.resetting") : t("gameLibrary.deleteConfig")}
               </ButtonRow>
             </>}

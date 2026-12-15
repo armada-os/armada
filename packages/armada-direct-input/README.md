@@ -6,9 +6,9 @@ userspace process sits between any button and the game.
 
 | Input | Sent by rsinput as |
 |---|---|
-| Left back paddle (`BTN_Z` on `gpio-keys-paddles`) | `BTN_SOUTH` (A), patch 1312 `forward_paddles` |
-| Right back paddle (`BTN_C` on `gpio-keys-paddles`) | `BTN_EAST` (B), patch 1312 `forward_paddles` |
-| Bottom right button (`BTN_BACK`) | Guide, then A 80 ms later, patch 1313 `qam_chord` |
+| Left back paddle (`BTN_Z` on `gpio-keys-paddles`) | `BTN_SOUTH` (A), patch 1323 `forward_paddles` |
+| Right back paddle (`BTN_C` on `gpio-keys-paddles`) | `BTN_EAST` (B), patch 1323 `forward_paddles` |
+| Bottom right button (`BTN_BACK`) | Guide, then A 80 ms later, patch 1324 `qam_chord` |
 
 SDL maps no gamepad button to `BTN_BACK`, so Steam ignores that button on the
 raw node. Guide plus A is Steam's Quick Access Menu chord; the order and the
@@ -23,14 +23,14 @@ Gyro and accelerometer for the raw gamepad. The IMU sits behind the Snapdragon
 Sensor Core, so it reads it through libssc (loaded at runtime, the same calls
 as InputPlumber's SSC driver) and writes the samples into the motion sensors
 node that rsinput registers when loaded with `motion_sensors=1`
-(kernel patch 1308). SDL and Steam pair that node with the gamepad because
+(kernel patch 1321). SDL and Steam pair that node with the gamepad because
 both report the same uniq.
 
 `controller-type set direct` writes `/etc/modprobe.d/armada-direct.conf` and
-reloads rsinput. It always sets `xbox_face_codes=1` (kernel patch 1311; without
+reloads rsinput. It always sets `xbox_face_codes=1` (kernel patch 1322; without
 InputPlumber SDL would otherwise swap X and Y) and `forward_paddles=1` (patch
-1312; the paddles reach the gamepad inside the kernel) and `qam_chord=1` (patch
-1313), with the paddle buttons from
+1323; the paddles reach the gamepad inside the kernel) and `qam_chord=1` (patch
+1324), with the paddle buttons from
 `/etc/armada/direct-paddles.conf`. `controller-type paddles <left> <right>`
 sets them by name (a, b, x, y, lb, rb, select, start, guide, l3, r3, up, down,
 left, right; default a and b) and reloads rsinput when direct mode is on. The
