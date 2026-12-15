@@ -33,6 +33,7 @@ CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5", "direct"}
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+DIRECT_INPUT_FLAG = Path("/etc/armada/direct-input")
 SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
@@ -579,9 +580,11 @@ def write_gyro_conf(**changes):
         previous = None
     values = {**gyro_conf(), **changes}
     atomic_write(GYRO_CONFIG, "".join(f"{key}={values[key]}\n" for key in GYRO_KEYS if values.get(key) is not None))
-    # InputPlumber reads the gyro settings when it starts.
+    # InputPlumber reads the gyro settings when it starts; in direct mode it is masked and
+    # armada-direct-motion reads them instead.
+    service = "armada-direct-motion" if DIRECT_INPUT_FLAG.exists() else "inputplumber"
     try:
-        run(["/usr/bin/systemctl", "restart", "inputplumber"])
+        run(["/usr/bin/systemctl", "restart", service])
     except Exception:
         if previous is None:
             GYRO_CONFIG.unlink(missing_ok=True)

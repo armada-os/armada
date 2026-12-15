@@ -26,18 +26,18 @@ node that rsinput registers when loaded with `motion_sensors=1`
 (kernel patch 1321). SDL and Steam pair that node with the gamepad because
 both report the same uniq.
 
-`controller-type set direct` writes `/etc/modprobe.d/armada-direct.conf` and
+`/usr/libexec/armada/controller-type set direct` writes `/etc/modprobe.d/armada-direct.conf` and
 reloads rsinput. It always sets `xbox_face_codes=1` (kernel patch 1322; without
 InputPlumber SDL would otherwise swap X and Y) and `forward_paddles=1` (patch
 1323; the paddles reach the gamepad inside the kernel) and `qam_chord=1` (patch
 1324), with the paddle buttons from
-`/etc/armada/direct-paddles.conf`. `controller-type paddles <left> <right>`
+`/etc/armada/direct-paddles.conf`. `/usr/libexec/armada/controller-type paddles <left> <right>`
 sets them by name (a, b, x, y, lb, rb, select, start, guide, l3, r3, up, down,
 left, right; default a and b) and reloads rsinput when direct mode is on. The
 paddles stay real gamepad buttons, so they work in every game and app, with or
 without Steam Input. It adds `motion_sensors=1` on devices
 whose profile sets `ARMADA_DIRECT_IMU_MATRIX`. That row-major matrix rotates the sensor axes into SDL's (X right, Y top, Z
-toward the player). Run `armada-direct-motion --raw` with the device flat,
+toward the player). Run `/usr/libexec/armada/armada-direct-motion --raw` with the device flat,
 upright and on its left edge to measure it for a new board.
 
 An optional per-unit accelerometer correction goes in
@@ -50,3 +50,10 @@ ARMADA_DIRECT_ACCEL_SCALE=1.0152,1.0089,0.9955
 
 Both are sensor-axis values from a six-position calibration (each axis up and
 down), applied as `(reading - offset) * scale` before the matrix.
+
+Armada Control's gyro settings in `/etc/armada/gyro.conf` apply here too, read
+as `armada-ssc` reads them: `ARMADA_GYRO=0` forwards the accelerometer only
+(desktop rotation keeps working), and `ARMADA_GYRO_CORRECTION`, the gyro
+orientation, turns the gyro samples before the matrix. The accelerometer is not
+turned by it, because it also turns the desktop. Changing either in Armada
+Control restarts `armada-direct-motion` instead of the masked InputPlumber.

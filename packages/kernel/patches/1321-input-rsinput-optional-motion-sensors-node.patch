@@ -48,7 +48,7 @@ Without the parameter the driver behaves exactly as before.
      struct regulator *vdd;
      bool vdd_off;
      u32 trigger_release;
-@@ -488,6 +505,41 @@
+@@ -496,6 +513,41 @@
      return 0;
  }
  
@@ -90,14 +90,16 @@ Without the parameter the driver behaves exactly as before.
  static int rsinput_probe(struct serdev_device *serdev) {
      struct rsinput_driver *drv;
      u32 gamepad_bus = 0;
-@@ -669,6 +721,12 @@
+@@ -683,6 +735,14 @@
          drv->input->ff->playback = rsinput_rumble_play;
      }
  
 +    if (motion_sensors) {
 +        error = rsinput_sensors_register(drv);
-+        if (error)
++        if (error) {
++            serdev_device_close(serdev);
 +            return error;
++        }
 +    }
 +
      error = input_register_device(drv->input);

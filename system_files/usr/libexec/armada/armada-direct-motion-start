@@ -18,4 +18,11 @@ fi
 args=(--matrix "$ARMADA_DIRECT_IMU_MATRIX")
 [[ -z "${ARMADA_DIRECT_ACCEL_OFFSET:-}" ]] || args+=(--accel-offset "$ARMADA_DIRECT_ACCEL_OFFSET")
 [[ -z "${ARMADA_DIRECT_ACCEL_SCALE:-}" ]] || args+=(--accel-scale "$ARMADA_DIRECT_ACCEL_SCALE")
+
+# Armada Control's gyro settings, read as armada-ssc reads them (the first line of each key):
+# gyro off keeps the accelerometer for desktop rotation, the orientation turns the gyro only.
+gyro=$(sed -n 's/^ARMADA_GYRO=//p' /etc/armada/gyro.conf 2>/dev/null | head -1 || true)
+correction=$(sed -n 's/^ARMADA_GYRO_CORRECTION=//p' /etc/armada/gyro.conf 2>/dev/null | head -1 || true)
+[[ "${gyro:-1}" == 1 ]] || args+=(--no-gyro)
+[[ -z "$correction" ]] || args+=(--gyro-correction "$correction")
 exec /usr/libexec/armada/armada-direct-motion "${args[@]}"

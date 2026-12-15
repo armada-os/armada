@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Keep Waydroid's controller nodes aligned with InputPlumber's shared sources."""
+"""Keep Waydroid's controller nodes aligned with InputPlumber's shared sources, or in direct
+controller mode with the raw gamepad."""
 
 import contextlib
 import os
@@ -32,7 +33,12 @@ def shared_devices():
     for record in output.split("\n\n"):
         properties = dict(line[3:].split("=", 1) for line in record.splitlines()
                           if line.startswith("E: ") and "=" in line)
-        if properties.get("INPUTPLUMBER_SHARED_GAMEPAD") != "1":
+        # InputPlumber's shared sources are hidden from the host (mode 0). In direct mode the
+        # host reads the gamepad itself (65-armada-direct-input.rules, mode 0660), so that node
+        # is taken with whatever mode its rule gave it.
+        shared = properties.get("INPUTPLUMBER_SHARED_GAMEPAD") == "1"
+        direct = properties.get("ARMADA_DIRECT_GAMEPAD") == "1"
+        if not (shared or direct):
             continue
         path = Path(properties.get("DEVNAME", ""))
         if path.parent != Path("/dev/input") or not EVENT_NAME.fullmatch(path.name):
@@ -42,7 +48,7 @@ def shared_devices():
         except FileNotFoundError:
             continue
         device = os.makedev(int(properties["MAJOR"]), int(properties["MINOR"]))
-        if stat.S_ISCHR(info.st_mode) and info.st_rdev == device and stat.S_IMODE(info.st_mode) == 0:
+        if stat.S_ISCHR(info.st_mode) and info.st_rdev == device and (direct or stat.S_IMODE(info.st_mode) == 0):
             devices[path.name] = (device, properties["DEVPATH"])
     return devices
 

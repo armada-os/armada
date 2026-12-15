@@ -19,11 +19,58 @@ assert ct.target_devices("ds5") == ["ds5", "keyboard", "mouse"]
 assert ct.target_devices("xbox-series") == ["xbox-series", "keyboard", "mouse", "touchpad"]
 assert ct.target_devices("xb360") == ["xb360", "keyboard", "mouse", "touchpad"]
 
+import subprocess
+
 calls = []
+# What fake_run simulates: the loaded rsinput's parameters (None while unloaded), whether
+# InputPlumber is masked, and commands that fail once.
+sim = {"params": {}, "masked": False, "fail": set(), "calibration_rc": 0}
+
+
+def module_options():
+    """The options modprobe would pass, from the direct-mode file."""
+    options = {}
+    if ct.DIRECT_MODPROBE.exists():
+        for word in ct.DIRECT_MODPROBE.read_text(encoding="utf-8").split()[2:]:
+            name, _, value = word.partition("=")
+            options[name] = value
+    return options
 
 
 def fake_run(command, **kwargs):
     calls.append(command)
+    key = " ".join(command)
+    if key in sim["fail"]:
+        sim["fail"].discard(key)
+        raise subprocess.CalledProcessError(1, command)
+    stdout = ""
+    if command[:2] == ["modprobe", "-r"]:
+        sim["params"] = None
+    elif command[0] == "modprobe":
+        sim["params"] = {name: {"1": "Y", "0": "N"}.get(value, value) if name not in ("paddle_left", "paddle_right") else value
+                         for name, value in {**ct.DIRECT_OFF, **module_options()}.items()}
+    elif command[:2] == ["systemctl", "mask"]:
+        sim["masked"] = True
+    elif command[:2] == ["systemctl", "unmask"]:
+        sim["masked"] = False
+    elif command[:2] == ["systemctl", "is-enabled"]:
+        stdout = "masked\n" if sim["masked"] else "enabled\n"
+    elif command == [ct.CALIBRATION]:
+        return subprocess.CompletedProcess(command, sim["calibration_rc"], "", "")
+    if sim["params"] is not None and RSINPUT_DIR is not None:
+        RSINPUT_DIR.mkdir(parents=True, exist_ok=True)
+        for f in RSINPUT_DIR.iterdir():
+            f.unlink()
+        for name, value in sim["params"].items():
+            (RSINPUT_DIR / name).write_text(value + "\n", encoding="utf-8")
+    elif RSINPUT_DIR is not None and RSINPUT_DIR.exists():
+        for f in RSINPUT_DIR.iterdir():
+            f.unlink()
+        RSINPUT_DIR.rmdir()
+    return subprocess.CompletedProcess(command, 0, stdout, "")
+
+
+RSINPUT_DIR = None
 
 
 ct.composite_paths = lambda: ["/org/shadowblip/InputPlumber/CompositeDevice0"]
@@ -42,6 +89,10 @@ with tempfile.TemporaryDirectory() as tmp:
     ct.PADDLES_CONFIG = tmp / "direct-paddles.conf"
     ct.device_env_value = lambda name: "0,-1,0,1,0,0,0,0,1" if name == "ARMADA_DIRECT_IMU_MATRIX" else ""
     ct.CONFIG = tmp / "controller.conf"
+    RSINPUT_DIR = ct.RSINPUT_PARAMETERS = tmp / "rsinput-parameters"
+    sim.update(params=dict(ct.DIRECT_OFF), masked=False)
+    fake_run(["true"])
+    calls.clear()
     ct.INPUTPLUMBER_RULES = tmp / "rules.d"
     ct.INPUTPLUMBER_RULES.mkdir()
     stale = ct.INPUTPLUMBER_RULES / "50-inputplumber-hide-event5-early.rules"
@@ -86,6 +137,62 @@ with tempfile.TemporaryDirectory() as tmp:
     assert calls[-1][0] == "busctl", calls
     assert ct.load_type(ct.available_types()) == "deck-uhid"
 
+    # A reload is checked against the loaded module, not the options file: rsinput comes back
+    # without the options (modprobe fails after the removal), so the next set reloads again.
+    sim["fail"].add("modprobe rsinput")
+    try:
+        ct.main(["controller-type", "set", "direct"])
+        raise AssertionError("set direct succeeded with rsinput not loaded")
+    except subprocess.CalledProcessError:
+        pass
+    assert ct.DIRECT_MODPROBE.exists() and sim["params"] is None
+    calls.clear()
+    assert ct.main(["controller-type", "set", "direct"]) == 0
+    assert ["modprobe", "rsinput"] in calls, calls
+    assert ct.rsinput_runs_with(ct.direct_options())
+
+    # Every reload puts the saved calibration back; one that fails does not stop the switch.
+    assert calls.index(["modprobe", "rsinput"]) < calls.index([ct.CALIBRATION]), calls
+    sim["calibration_rc"] = 1
+    calls.clear()
+    assert ct.main(["controller-type", "paddles", "x", "y"]) == 0
+    assert [ct.CALIBRATION] in calls and ct.rsinput_runs_with({"paddle_left": "307"}), calls
+    sim["calibration_rc"] = 0
+    # Nothing changed: no reload.
+    calls.clear()
+    assert ct.main(["controller-type", "paddles", "x", "y"]) == 0
+    assert ["modprobe", "rsinput"] not in calls, calls
+
+    # A teardown cut short after the flag went: the next selection finishes it.
+    sim["fail"].add("udevadm control --reload")
+    try:
+        ct.main(["controller-type", "set", "deck-uhid"])
+        raise AssertionError("set deck-uhid succeeded although the teardown failed")
+    except subprocess.CalledProcessError:
+        pass
+    assert not ct.DIRECT_FLAG.exists() and sim["masked"]
+    calls.clear()
+    assert ct.main(["controller-type", "set", "xb360"]) == 0
+    assert not sim["masked"] and ["systemctl", "start", "inputplumber.service"] in calls, calls
+    assert ct.load_type(ct.available_types()) == "xb360"
+
+    # The same at boot: the saved type is not direct, so apply finishes the teardown.
+    assert ct.main(["controller-type", "set", "direct"]) == 0
+    sim["fail"].add("udevadm control --reload")
+    try:
+        ct.main(["controller-type", "set", "ds5"])
+    except subprocess.CalledProcessError:
+        pass
+    ct.save_type("ds5")
+    calls.clear()
+    assert ct.main(["controller-type", "apply"]) == 0
+    assert not sim["masked"] and ["systemctl", "start", "inputplumber.service"] in calls, calls
+
+    # Nothing of direct mode left: no teardown steps.
+    calls.clear()
+    assert ct.main(["controller-type", "set", "deck-uhid"]) == 0
+    assert not any(c[:2] in (["systemctl", "stop"], ["systemctl", "unmask"]) for c in calls), calls
+
 # A device without ARMADA_DIRECT_IMU_MATRIX gets the face codes and paddles but no motion node.
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
@@ -96,6 +203,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ct.DIRECT_MODPROBE = tmp / "modprobe.d" / "armada-direct.conf"
     ct.PADDLES_CONFIG = tmp / "direct-paddles.conf"
     ct.device_env_value = lambda name: ""
+    RSINPUT_DIR = ct.RSINPUT_PARAMETERS = tmp / "rsinput-parameters"
+    sim.update(params=dict(ct.DIRECT_OFF), masked=False)
+    fake_run(["true"])
     calls.clear()
     assert ct.main(["controller-type", "set", "direct"]) == 0
     assert ct.DIRECT_MODPROBE.read_text(encoding="utf-8") == "options rsinput xbox_face_codes=1 forward_paddles=1 qam_chord=1 paddle_left=304 paddle_right=305\n"

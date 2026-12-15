@@ -13,8 +13,17 @@
  *
  * Usage: armada-direct-motion [--raw] [--rate HZ] [--matrix a,b,c,d,e,f,g,h,i]
  *                       [--accel-offset x,y,z] [--accel-scale x,y,z]
+ *                       [--gyro-correction "a,b,c;d,e,f;g,h,i"] [--no-gyro]
  *   --raw           print unrotated samples instead of writing them
  *   --matrix        row-major 3x3 matrix, output = matrix * libssc vector
+ *   --gyro-correction  a rotation of the sensor axes applied to gyro samples
+ *                   before the matrix: Armada Control's gyro orientation
+ *                   (ARMADA_GYRO_CORRECTION, the layout and the rotation check
+ *                   of InputPlumber's INPUTPLUMBER_SSC_MOUNT_CORRECTION, Armada
+ *                   patch 0009). Not applied to the accelerometer, which also
+ *                   turns the desktop. A value that is not a rotation is ignored.
+ *   --no-gyro       forward the accelerometer only (gyro switched off in
+ *                   Armada Control); desktop rotation keeps working
  *   --accel-offset  per-axis accelerometer offset in m/s^2, sensor axes
  *   --accel-scale   per-axis accelerometer gain, sensor axes; applied as
  *                   (reading - offset) * scale before the matrix. Both come
@@ -51,6 +60,8 @@ static int raw_mode;
 static double matrix[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 static double accel_offset[3] = { 0, 0, 0 };
 static double accel_scale[3] = { 1, 1, 1 };
+static double gyro_correction[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+static int gyro_off;
 
 static void *load(const char *soname)
 {
@@ -132,6 +143,11 @@ static void on_measurement(void *sensor, float x, float y, float z, void *data)
     if (kind == ACCEL)
         for (int i = 0; i < 3; i++)
             in[i] = (in[i] - accel_offset[i]) * accel_scale[i];
+    if (kind == GYRO) {
+        double v[3] = { in[0], in[1], in[2] };
+        for (int r = 0; r < 3; r++)
+            in[r] = gyro_correction[r * 3] * v[0] + gyro_correction[r * 3 + 1] * v[1] + gyro_correction[r * 3 + 2] * v[2];
+    }
     for (int r = 0; r < 3; r++) {
         out[r] = matrix[r * 3] * in[0] + matrix[r * 3 + 1] * in[1] + matrix[r * 3 + 2] * in[2];
         out[r] *= kind == ACCEL ? ACCEL_RES_PER_G / STANDARD_GRAVITY : GYRO_RES_PER_DPS * 180.0 / M_PI;
@@ -145,6 +161,24 @@ static void parse_vector(const char *text, double vec[3], const char *option)
         fprintf(stderr, "%s needs 3 comma-separated numbers\n", option);
         exit(2);
     }
+}
+
+/* "a,b,c;d,e,f;g,h,i" as InputPlumber's parse_mount_matrix takes it: three rows, orthonormal
+ * within 1e-3, determinant above 0 (no reflection). 1 when m holds such a rotation. */
+static int parse_rotation(const char *text, double m[9])
+{
+    char tail;
+    if (sscanf(text, "%lf,%lf,%lf;%lf,%lf,%lf;%lf,%lf,%lf%c", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5],
+               &m[6], &m[7], &m[8], &tail) != 9)
+        return 0;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            double dot = m[i * 3] * m[j * 3] + m[i * 3 + 1] * m[j * 3 + 1] + m[i * 3 + 2] * m[j * 3 + 2];
+            if (fabs(dot - (i == j)) > 1e-3)
+                return 0;
+        }
+    double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    return det > 0;
 }
 
 static void parse_args(int argc, char **argv, float *rate)
@@ -164,14 +198,24 @@ static void parse_args(int argc, char **argv, float *rate)
             parse_vector(argv[++i], accel_offset, "--accel-offset");
         } else if (strcmp(argv[i], "--accel-scale") == 0 && i + 1 < argc) {
             parse_vector(argv[++i], accel_scale, "--accel-scale");
+        } else if (strcmp(argv[i], "--gyro-correction") == 0 && i + 1 < argc) {
+            double m[9];
+            if (parse_rotation(argv[++i], m))
+                memcpy(gyro_correction, m, sizeof m);
+            else
+                fprintf(stderr, "ignoring --gyro-correction %s: not a rotation matrix\n", argv[i]);
+        } else if (strcmp(argv[i], "--no-gyro") == 0) {
+            gyro_off = 1;
         } else {
             fprintf(stderr, "usage: %s [--raw] [--rate HZ] [--matrix a,b,c,d,e,f,g,h,i] "
-                            "[--accel-offset x,y,z] [--accel-scale x,y,z]\n", argv[0]);
+                            "[--accel-offset x,y,z] [--accel-scale x,y,z] "
+                            "[--gyro-correction \"a,b,c;d,e,f;g,h,i\"] [--no-gyro]\n", argv[0]);
             exit(2);
         }
     }
 }
 
+#ifndef ARMADA_DIRECT_MOTION_TEST
 int main(int argc, char **argv)
 {
     float rate = 200.0f;
@@ -191,7 +235,7 @@ int main(int argc, char **argv)
         { "ssc_sensor_accelerometer_new_sync", "ssc_sensor_accelerometer_open_sync" },
         { "ssc_sensor_gyroscope_new_sync", "ssc_sensor_gyroscope_open_sync" },
     };
-    for (long kind = ACCEL; kind <= GYRO; kind++) {
+    for (long kind = ACCEL; kind <= (gyro_off ? ACCEL : GYRO); kind++) {
         GError *error = NULL;
         void *sensor = ((FnSensorNew)symbol(ssc, names[kind][0], 1))(NULL, &error);
         if (!sensor) {
@@ -206,7 +250,9 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    fprintf(stderr, "armada-direct-motion: accelerometer and gyroscope open at %.0f Hz%s\n", rate, raw_mode ? " (raw)" : "");
+    fprintf(stderr, "armada-direct-motion: accelerometer%s open at %.0f Hz%s\n", gyro_off ? "" : " and gyroscope",
+            rate, raw_mode ? " (raw)" : "");
     for (;;)
         iterate(NULL, 1);
 }
+#endif
