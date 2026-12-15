@@ -64,9 +64,17 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
 - `patches/FEX/0022-Core-Raise-data-breakpoints-when-guest-instructions-retire.patch`
   source: armada
+- `patches/FEX/0023-Windows-Skip-code-invalidation-for-zero-length-reads.patch`
+  source: armada, based on K11MCH1's diagnosis in https://github.com/K11MCH1/DDO-Mobile/commit/f44e22a6ea523c444138234f5f0d8b33df52a018
+- `patches/FEX/0024-FEXCore-Release-block-link-pages-on-allocator-destruction.patch`
+  source: armada
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds
+- `patches/dxvk/0001-dxvk-Buffer-shader-cache-reads.patch`
+  source: armada
+- `patches/dxvk/0002-dxvk-Rebuild-the-shader-cache-after-a-read-failure.patch`
+  source: armada
 - `patches/proton/0001-proton-Add-DXVK-Sarek-fallback-for-GPUs-current-DXVK.patch`
   source: https://github.com/CachyOS/proton-cachyos/tree/cffffad374a5ed5b40ebe3aea6d6c2b5a0cfed23
   notes: only the DXVK-Sarek build rules, `vulkan.py`, the GPU probe and its `proton` hooks, ported
