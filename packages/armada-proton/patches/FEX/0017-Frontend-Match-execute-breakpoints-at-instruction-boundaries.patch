@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:33 -0500
+Subject: [PATCH] Frontend: Match breakpoints at instruction starts
+
+Checking every byte the decoder fetches can trigger a breakpoint on an
+operand byte or a byte read ahead of the instruction.
+
+Match only the first byte and report all matching slots in DR6. Use
+BreakOp to end the block because setting BlockSetRIP directly leaves the
+next block in a trace without an exit.
+---
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -715,12 +715,8 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+               LogMan::Msg::EFmt("Invalid or Unknown instruction: {} 0x{:x}", TableInfo->Name ?: "UND", Block.Entry - GuestRIP);
+             }
+ 
+-            if (Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BREAKPOINT_0 ||
+-                Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BREAKPOINT_1 ||
+-                Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BREAKPOINT_2 ||
+-                Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BREAKPOINT_3) {
+-              Thread->OpDispatcher->BreakpointOp(DecodedInfo, FEXCore::ToUnderlying(Block.BlockStatus) -
+-                                                                FEXCore::ToUnderlying(Frontend::Decoder::DecodedBlockStatus::BREAKPOINT_0));
++            if (Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BREAKPOINT) {
++              Thread->OpDispatcher->BreakpointOp(DecodedInfo);
+             } else if (Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::INVALID_INST ||
+                        Block.BlockStatus == Frontend::Decoder::DecodedBlockStatus::BAD_RELOCATION) {
+               Thread->OpDispatcher->InvalidOp(DecodedInfo);
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -95,19 +95,6 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+     return -(Address + Size);
+   }
+ 
+-  if (Thread->CurrentFrame->State.Dr7) [[unlikely]] {
+-    // If Dr7 has anything enabled then check it.
+-    for (size_t i = 0; i < Core::CPUState::NUM_DEBUG_ADDRESSES; ++i) {
+-      if (Core::CPUState::IsInstructionBPEnabled(i, Thread->CurrentFrame->State.Dr7)) {
+-        size_t DrSize = Core::CPUState::BreakpointSize(i, Thread->CurrentFrame->State.Dr7);
+-        if (Address >= Thread->CurrentFrame->State.Dr[i] && (Address + Size - 1) < (Thread->CurrentFrame->State.Dr[i] + DrSize)) {
+-          HitBreakpoint = i;
+-          return false;
+-        }
+-      }
+-    }
+-  }
+-
+   uint64_t RemainingSize = Size;
+   while (Address < ExecutableRangeBase || Address + RemainingSize > ExecutableRangeEnd) {
+     auto RangeInfo = CTX->SyscallHandler->QueryGuestExecutableRange(Thread, Address);
+@@ -1117,7 +1104,13 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+   // Will be set if DecodeInstructionImpl tries to read non-executable memory
+   HitNonExecutableRange = false;
+   HitBadRelocation = false;
+-  HitBreakpoint = ~0U;
++  if (Thread->CurrentFrame->State.ExecuteBreakpointsAt(PC)) [[unlikely]] {
++    DecodeInst = &DecodedBuffer[DecodedSize];
++    memset(DecodeInst, 0, sizeof(DecodedInst));
++    DecodeInst->PC = PC;
++    return DecodedBlockStatus::BREAKPOINT;
++  }
++
+   auto ErrorDuringDecoding = DecodeInstructionImpl(PC);
+ 
+   if (ErrorDuringDecoding != DecodedBlockStatus::SUCCESS || HitNonExecutableRange || HitBadRelocation) [[unlikely]] {
+@@ -1125,10 +1118,6 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+     // Error while decoding instruction. We don't know the table or instruction size
+     DecodeInst->TableInfo = nullptr;
+ 
+-    if (HitBreakpoint != ~0U) {
+-      return static_cast<Decoder::DecodedBlockStatus>(FEXCore::ToUnderlying(DecodedBlockStatus::BREAKPOINT_0) + HitBreakpoint);
+-    }
+-
+     // A decode error can be caused by substituting zero for an inaccessible
+     // instruction byte, so the instruction fetch fault takes priority.
+     if (HitNonExecutableRange) {
+@@ -1698,10 +1687,7 @@ void Decoder::DecodeLoop(const uint8_t* _InstStream, uint64_t GuestSizePause) {
+           EraseBlock = true;
+         } else {
+           LogMan::Msg::EFmt("{} instruction in entry block: {:X}",
+-                            BlockIt->BlockStatus == DecodedBlockStatus::BREAKPOINT_0       ? "Breakpoint" :
+-                            BlockIt->BlockStatus == DecodedBlockStatus::BREAKPOINT_1       ? "Breakpoint" :
+-                            BlockIt->BlockStatus == DecodedBlockStatus::BREAKPOINT_2       ? "Breakpoint" :
+-                            BlockIt->BlockStatus == DecodedBlockStatus::BREAKPOINT_3       ? "Breakpoint" :
++                            BlockIt->BlockStatus == DecodedBlockStatus::BREAKPOINT         ? "Breakpoint" :
+                             BlockIt->BlockStatus == DecodedBlockStatus::INVALID_INST       ? "Invalid" :
+                             BlockIt->BlockStatus == DecodedBlockStatus::NOEXEC_INST        ? "NoExec" :
+                             BlockIt->BlockStatus == DecodedBlockStatus::BAD_RELOCATION     ? "BadRelocation" :
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -30,10 +30,7 @@ public:
+     PARTIAL_DECODE_INST,
+     BAD_RELOCATION,
+     UNIMPLEMENTED_INST,
+-    BREAKPOINT_0,
+-    BREAKPOINT_1,
+-    BREAKPOINT_2,
+-    BREAKPOINT_3,
++    BREAKPOINT,
+   };
+ 
+   enum class DataMaskType : uint8_t { NONE, MOV, BRANCH, DISP, NOP };
+@@ -169,7 +166,6 @@ private:
+   // Offset of the first inaccessible byte from the start of the instruction, if `HitNonExecutableRange`.
+   uint8_t NonExecutableOffset {};
+   bool HitBadRelocation {};
+-  uint32_t HitBreakpoint {~0U};
+ 
+   struct DecodeStream {
+     // Original instruction stream RIP location.
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -5307,23 +5307,15 @@ void OpDispatchBuilder::BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDe
+   }
+ }
+ 
+-void OpDispatchBuilder::BreakpointOp(OpcodeArgs, uint32_t BP) {
+-  const auto GPRSize = GetGPROpSize();
+-  auto NewRIP = GetRelocatedPC(Op, -Op->InstSize);
+-  _StoreContextGPR(GPRSize, NewRIP, offsetof(FEXCore::Core::CPUState, rip));
+-
+-  uint32_t DR6Value {1U << BP};
+-  _StoreContextGPR(GPRSize, _Constant(DR6Value), offsetof(FEXCore::Core::CPUState, Dr6));
+-
+-  IR::BreakDefinition Reason;
+-  Reason.ErrorRegister = 0;
+-  Reason.Signal = Core::FAULT_SIGTRAP;
+-  Reason.TrapNumber = X86State::X86_TRAPNO_DB;
+-  Reason.si_code = 0x80;
+-
+-  Break(Reason);
+-
+-  BlockSetRIP = true;
++void OpDispatchBuilder::BreakpointOp(OpcodeArgs) {
++  const auto Hits = Thread->CurrentFrame->State.ExecuteBreakpointsAt(Op->PC);
++  _StoreContextGPR(GetGPROpSize(), _Constant(Hits), offsetof(FEXCore::Core::CPUState, Dr6));
++  BreakOp(Op, FEXCore::IR::BreakDefinition {
++                .ErrorRegister = 0,
++                .Signal = Core::FAULT_SIGTRAP,
++                .TrapNumber = X86State::X86_TRAPNO_DB,
++                .si_code = 0x80,
++              });
+ }
+ 
+ void OpDispatchBuilder::UnimplementedOp(OpcodeArgs) {
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -908,7 +908,7 @@ public:
+   void Insertq(OpcodeArgs);
+ 
+   void BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDefinition, Ref RelocatedPC = nullptr);
+-  void BreakpointOp(OpcodeArgs, uint32_t BP);
++  void BreakpointOp(OpcodeArgs);
+   void UnimplementedOp(OpcodeArgs);
+   void PermissionRestrictedOp(OpcodeArgs);
+ 
+diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
+--- a/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -217,6 +217,16 @@ struct alignas(64) CPUState {
+     }
+   }
+ 
++  uint32_t ExecuteBreakpointsAt(uint64_t Address) const {
++    uint32_t Mask = 0;
++    for (size_t i = 0; Dr7 && i < NUM_DEBUG_ADDRESSES; ++i) {
++      if (IsInstructionBPEnabled(i, Dr7) && Address == Dr[i]) {
++        Mask |= 1U << i;
++      }
++    }
++    return Mask;
++  }
++
+   uint16_t FCW {0x37F};
+   uint8_t AbridgedFTW {};
+ 

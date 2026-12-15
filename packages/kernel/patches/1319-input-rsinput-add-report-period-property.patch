@@ -11,15 +11,15 @@ the test knob in that branch.
 
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
-@@ -144,6 +144,7 @@
-     bool invert_y;
+@@ -145,6 +145,7 @@
      bool invert_rx;
      bool invert_ry;
+     bool digital_triggers;
 +    u32 report_period;
      uint8_t rx_buf[1024];
      size_t rx_len;
      uint8_t sequence_number;
-@@ -237,7 +238,8 @@
+@@ -238,7 +239,8 @@
          DATA_COMMOD_SET_PAR,
          0x01,
          0x00, 0x00, 0x00, 0x06,
@@ -29,7 +29,7 @@ the test knob in that branch.
      };
      error = rsinput_send_command(drv, CMD_COMMOD, mcu_params, sizeof(mcu_params));
      if (error < 0) {
-@@ -562,6 +564,12 @@
+@@ -571,6 +573,12 @@
  
      drv->trigger_release = RSINPUT_TRIGGER_RELEASE;
      device_property_read_u32(&serdev->dev, "trigger-release", &drv->trigger_release);

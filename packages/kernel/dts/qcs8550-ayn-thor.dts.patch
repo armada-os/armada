@@ -118,7 +118,7 @@ suspended with the lid closed do not wake the device.
 From: cerroverb <84094990+cerroverb@users.noreply.github.com>
 Subject: [PATCH] arm64: dts: qcom: ayn-thor: run the gamepad MCU at its maximum report rate
 
-report-period 0 (rsinput patch 1309) takes the Thor gamepad from about 167
+report-period 0 (rsinput patch 1319) takes the Thor gamepad from about 167
 to about 215 reports per second. The Thor UART line still goes idle between
 frames at that rate, so it needs no shorter RX DMA transfer.
 

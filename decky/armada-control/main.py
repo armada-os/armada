@@ -26,7 +26,6 @@ from armada_control.steam import (
     compat_mapped_appids,
     delete_game_prefix,
     game_maintenance,
-    installed_games,
 )
 from armada_control.system import (
     bottom_screen_active,
@@ -60,7 +59,7 @@ from armada_control.fan_sensors import get_current_temp
 class Plugin:
     # Offload blocking work to a thread so a slow call can't stall Decky's asyncio loop.
     async def get_config(self):
-        return await asyncio.to_thread(build_config, False)
+        return await asyncio.to_thread(build_config)
 
     async def get_initial_config(self):
         return await asyncio.to_thread(build_initial_config)
@@ -79,9 +78,6 @@ class Plugin:
 
     async def get_about_config(self):
         return await asyncio.to_thread(build_about_config)
-
-    async def get_installed_games(self):
-        return await asyncio.to_thread(installed_games)
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)

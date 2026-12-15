@@ -9,6 +9,7 @@ from .privileged import call
 
 sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_turnip
 from armada_auto_hdr import auto_hdr_supported, hdr_supported
 
@@ -45,6 +46,13 @@ def fex_profile_labels(contract):
 
 def turnip_drivers():
     return armada_turnip.list_drivers(USER_HOME)
+
+
+def launch_plugins():
+    return [
+        {"wrappers": armada_launch_plugins.launch_option_tokens(plugin)}
+        for plugin in armada_launch_plugins.declared(USER_HOME)
+    ]
 
 
 def load_env_presets():
