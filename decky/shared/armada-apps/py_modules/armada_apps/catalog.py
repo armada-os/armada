@@ -48,7 +48,7 @@ INSTALL_FIELDS = {
 CONFLICT_FIELDS = {"flatpak": {"type", "ref"}, "appimage": {"type", "filename"}}
 # Where retired apps go when their own section is gone.
 OTHER_CATEGORY = "other"
-CATEGORY_LANGUAGES = ("en", "zh-CN")
+CATEGORY_LANGUAGES = ("en", "zh-CN", "pl")
 
 # No ":" so catalog ids can never collide with "android:" and "android-local:".
 APP_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")

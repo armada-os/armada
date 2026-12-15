@@ -5,7 +5,8 @@
       "id": "emulators",
       "name": {
         "en": "Emulators",
-        "zh-CN": "模拟器"
+        "zh-CN": "模拟器",
+        "pl": "Emulatory"
       },
       "icon": "gamepad-2.svg"
     },
@@ -13,7 +14,8 @@
       "id": "frontends",
       "name": {
         "en": "Frontends",
-        "zh-CN": "前端"
+        "zh-CN": "前端",
+        "pl": "Interfejsy"
       },
       "icon": "library.svg"
     },
@@ -21,7 +23,8 @@
       "id": "tools",
       "name": {
         "en": "Tools",
-        "zh-CN": "工具"
+        "zh-CN": "工具",
+        "pl": "Narzędzia"
       },
       "icon": "wrench.svg"
     }

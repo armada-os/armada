@@ -16,7 +16,7 @@ import sys
 root = pathlib.Path(sys.argv[1])
 work = pathlib.Path(sys.argv[2])
 
-LOCALES = ("en", "pt-BR", "pt-PT", "zh-CN")
+LOCALES = ("en", "pt-BR", "pt-PT", "zh-CN", "pl")
 factory_path = root / "system_files/usr/share/armada/env-presets.json"
 factory = json.loads(factory_path.read_text(encoding="utf-8"))["presets"]
 

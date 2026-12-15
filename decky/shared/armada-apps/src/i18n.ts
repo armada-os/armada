@@ -1,5 +1,6 @@
 import { en, type TranslationKey } from "./locales/en";
 import { zhCN } from "./locales/zh-CN";
+import { pl } from "./locales/pl";
 
 export type { TranslationKey } from "./locales/en";
 type Variables = Record<string, string | number>;
@@ -7,6 +8,7 @@ type Variables = Record<string, string | number>;
 export const localeStrings = {
   en,
   "zh-CN": zhCN,
+  pl,
 } as const satisfies Record<string, Record<TranslationKey, string>>;
 
 export type Locale = keyof typeof localeStrings;
@@ -15,6 +17,7 @@ export function localeFromLanguage(language: unknown): Locale | null {
   if (typeof language !== "string") return null;
   const normalized = language.trim().toLowerCase().split("_").join("-");
   if (["schinese", "steamchina-schinese", "zh", "zh-cn", "zh-hans", "zh-sg"].includes(normalized)) return "zh-CN";
+  if (["pl", "pl-pl", "polish"].includes(normalized)) return "pl";
   return normalized ? "en" : null;
 }
 

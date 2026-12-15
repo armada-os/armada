@@ -5,7 +5,8 @@
       "id": "applications",
       "name": {
         "en": "Applications",
-        "zh-CN": "应用程序"
+        "zh-CN": "应用程序",
+        "pl": "Aplikacje"
       },
       "icon": "layout-grid.svg"
     },
@@ -13,7 +14,8 @@
       "id": "android",
       "name": {
         "en": "Android Apps",
-        "zh-CN": "安卓应用"
+        "zh-CN": "安卓应用",
+        "pl": "Aplikacje na Androida"
       },
       "icon": "android.svg"
     },
@@ -21,7 +23,8 @@
       "id": "plugins",
       "name": {
         "en": "Decky Plugins",
-        "zh-CN": "Decky 插件"
+        "zh-CN": "Decky 插件",
+        "pl": "Wtyczki Decky"
       },
       "icon": "plug.svg"
     },
@@ -29,7 +32,8 @@
       "id": "proton",
       "name": {
         "en": "Proton",
-        "zh-CN": "Proton"
+        "zh-CN": "Proton",
+        "pl": "Proton"
       },
       "icon": "layers.svg"
     },
@@ -37,7 +41,8 @@
       "id": "turnip",
       "name": {
         "en": "Turnip Drivers",
-        "zh-CN": "Turnip 驱动"
+        "zh-CN": "Turnip 驱动",
+        "pl": "Sterowniki Turnip"
       },
       "icon": "cpu.svg"
     }

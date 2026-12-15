@@ -15,7 +15,7 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN"].map(async (locale) => [
+  ["en", "zh-CN", "pl"].map(async (locale) => [
     `./locales/${locale}`,
     await compileModule(`../src/armada-apps/locales/${locale}.ts`),
   ]),
@@ -47,6 +47,20 @@ for (const key of Object.keys(localeStrings.en)) {
     `placeholder mismatch for ${key}`,
   );
 }
+
+assert.deepEqual(Object.keys(localeStrings.pl), Object.keys(localeStrings.en));
+for (const key of Object.keys(localeStrings.en)) {
+  assert.deepEqual(
+    placeholders(localeStrings.pl[key]),
+    placeholders(localeStrings.en[key]),
+    `pl placeholder mismatch for ${key}`,
+  );
+}
+assert.equal(localeFromLanguage("polish"), "pl");
+assert.equal(localeFromLanguage("pl_PL"), "pl");
+assert.equal(resolveLocale({ steamLanguage: "polish", deckyLocales: ["en-US"] }), "pl");
+assert.equal(translate("pl", "android.page", { page: 2 }), "Strona 2");
+assert.equal(translate("pl", "actions.replaceVersion", { kind: "Flatpak" }), "Zamień wersję Flatpak");
 
 // Simplified Chinese aliases, casing, and underscore separators.
 assert.equal(localeFromLanguage("english"), "en");
