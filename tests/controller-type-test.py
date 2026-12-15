@@ -113,9 +113,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not any(c[0] == "busctl" for c in calls), calls
     assert ct.load_type(ct.available_types()) == "direct"
 
+    # At boot an intact direct mode is only checked, nothing is changed.
     calls.clear()
     assert ct.main(["controller-type", "apply"]) == 0
-    assert calls == [], calls
+    assert calls == [["systemctl", "is-enabled", "inputplumber.service"]], calls
 
     # Rebinding the paddles in direct mode rewrites the options and reloads rsinput once.
     calls.clear()
@@ -176,17 +177,46 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not sim["masked"] and ["systemctl", "start", "inputplumber.service"] in calls, calls
     assert ct.load_type(ct.available_types()) == "xb360"
 
-    # The same at boot: the saved type is not direct, so apply finishes the teardown.
+    # The same at boot: the choice was saved before the teardown failed, so apply finishes it.
     assert ct.main(["controller-type", "set", "direct"]) == 0
     sim["fail"].add("udevadm control --reload")
     try:
         ct.main(["controller-type", "set", "ds5"])
     except subprocess.CalledProcessError:
         pass
-    ct.save_type("ds5")
+    assert ct.load_type(ct.available_types()) == "ds5"
     calls.clear()
     assert ct.main(["controller-type", "apply"]) == 0
     assert not sim["masked"] and ["systemctl", "start", "inputplumber.service"] in calls, calls
+
+    # A teardown whose rsinput reload fails after the removal: the next selection loads it again.
+    assert ct.main(["controller-type", "set", "direct"]) == 0
+    sim["fail"].add("modprobe rsinput")
+    try:
+        ct.main(["controller-type", "set", "xb360"])
+    except subprocess.CalledProcessError:
+        pass
+    assert sim["params"] is None and sim["masked"]
+    calls.clear()
+    assert ct.main(["controller-type", "set", "xb360"]) == 0
+    assert ["modprobe", "rsinput"] in calls and ct.rsinput_runs_with(ct.DIRECT_OFF), calls
+    assert not sim["masked"]
+
+    # Direct saved but not in place (its rsinput reload failed): boot puts it in place.
+    sim["fail"].add("modprobe rsinput")
+    try:
+        ct.main(["controller-type", "set", "direct"])
+    except subprocess.CalledProcessError:
+        pass
+    assert ct.load_type(ct.available_types()) == "direct" and not ct.direct_intact()
+    calls.clear()
+    assert ct.main(["controller-type", "apply"]) == 0
+    assert ct.direct_intact(), calls
+    # and an intact direct mode is left alone at boot
+    calls.clear()
+    assert ct.main(["controller-type", "apply"]) == 0
+    assert not any(c[0] in ("modprobe", "udevadm") or c[:2] == ["systemctl", "restart"] for c in calls), calls
+    assert ct.main(["controller-type", "set", "deck-uhid"]) == 0
 
     # Nothing of direct mode left: no teardown steps.
     calls.clear()

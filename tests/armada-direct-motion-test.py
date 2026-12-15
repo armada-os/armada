@@ -26,6 +26,10 @@ int main(void) {
     assert(check_rotation("-1,0,0;0,-1,0;0,0,1"));
     assert(check_rotation("-1,0,0;0,1,0;0,0,-1"));
     assert(check_rotation("1,0,0;0,1,0;0,0,1"));
+    /* InputPlumber trims each number: spaces around them are accepted */
+    assert(check_rotation("1 ,0,0; 0, -1 ,0 ;0,0, -1 "));
+    assert(check_rotation(" 1, 0, 0; 0, 1, 0; 0, 0, 1"));
+    assert(!check_rotation("1,0,0;0,1,0;0,0,1 x"));
     /* InputPlumber's rejects_everything_else */
     const char *bad[] = {"", "1,0,0;0,1,0", "1,0,0;0,1,0;0,0,1;1,0,0", "1,0,0,0;0,1,0;0,0,1", "1,0,0;0,1,0;0,0,x",
                          "1,0,0;0,1,0;0,0,-1", "2,0,0;0,1,0;0,0,1", "1,0,0;1,0,0;0,0,1"};

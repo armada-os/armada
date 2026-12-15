@@ -17,7 +17,9 @@ or a paddle sending A, is not released by the chord and the other way
 round. The steps are queued in due order, and a press while an earlier
 chord runs starts one step after it ends, so two chords never share a
 step. A press is queued only with room for its whole chord; pressed
-faster than chords drain, the press and its release are dropped. A probe that fails after the gamepad started reporting cancels a
+faster than chords drain, the press and its release are dropped.
+The worker sends one step per run, and after a late run the remaining
+steps move later so each keeps its step from the one before. A probe that fails after the gamepad started reporting cancels a
 chord still queued.
 
 --- a/drivers/input/joystick/rsinput.c
@@ -87,7 +89,7 @@ chord still queued.
      return (drv->paddle_held[0] && code == paddle_left) ||
             (drv->paddle_held[1] && code == paddle_right);
  }
-@@ -243,6 +276,76 @@
+@@ -243,6 +276,88 @@
      input_report_key(drv->input, code, rsinput_code_held(drv, code));
  }
  
@@ -102,15 +104,27 @@ chord still queued.
 +    input_sync(drv->input);
 +}
 +
-+/* Called with report_lock held. Sends the steps that are due, in order. */
++/*
++ * Called with report_lock held. Sends the first step when it is due, one per call. A
++ * worker that ran late does not send the next steps early: they move later so each
++ * stays one step after the one before, in the same order.
++ */
 +static void rsinput_chord_send_due(struct rsinput_driver *drv)
 +{
-+    unsigned int sent = 0;
++    unsigned long step = msecs_to_jiffies(RSINPUT_CHORD_STEP_MS);
 +
-+    while (sent < drv->chord_len && time_after_eq(jiffies, drv->chord[sent].due))
-+        rsinput_chord_send(drv, &drv->chord[sent++]);
-+    drv->chord_len -= sent;
-+    memmove(drv->chord, drv->chord + sent, drv->chord_len * sizeof(drv->chord[0]));
++    if (!drv->chord_len || time_before(jiffies, drv->chord[0].due))
++        return;
++    rsinput_chord_send(drv, &drv->chord[0]);
++    drv->chord_len--;
++    memmove(drv->chord, drv->chord + 1, drv->chord_len * sizeof(drv->chord[0]));
++    if (drv->chord_len && time_before(drv->chord[0].due, jiffies + step)) {
++        unsigned long late = jiffies + step - drv->chord[0].due;
++
++        for (unsigned int i = 0; i < drv->chord_len; i++)
++            drv->chord[i].due += late;
++        drv->chord_last_due += late;
++    }
 +}
 +
 +/*
@@ -164,7 +178,7 @@ chord still queued.
  static uint8_t compute_checksum(const uint8_t *data, size_t len) {
      uint8_t checksum = 0;
  
-@@ -394,7 +497,10 @@
+@@ -394,7 +509,10 @@
      spin_lock_irqsave(&drv->report_lock, flags);
      drv->buttons = current_states;
      for_each_set_bit(i, &changes, ARRAY_SIZE(keymap)) {
@@ -176,7 +190,7 @@ chord still queued.
      }
  
      int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));
-@@ -769,6 +875,8 @@
+@@ -769,6 +887,8 @@
      if (!drv)
      return -ENOMEM;
      spin_lock_init(&drv->report_lock);
@@ -185,7 +199,7 @@ chord still queued.
  
      drv->invert_x = device_property_present(&serdev->dev, "invert-x");
      drv->invert_y = device_property_present(&serdev->dev, "invert-y");
-@@ -901,7 +1009,8 @@
+@@ -901,7 +1021,8 @@
  
      __set_bit(EV_KEY, drv->input->evbit);
      for (int i = 0; i < ARRAY_SIZE(keymap); i++)
@@ -195,7 +209,7 @@ chord still queued.
      if (forward_paddles) {
          rsinput_paddle_codes_check(&serdev->dev);
          input_set_capability(drv->input, EV_KEY, paddle_left);
-@@ -967,6 +1076,8 @@
+@@ -967,6 +1088,8 @@
      error = rsinput_init_commands(drv);
      if (error < 0) {
          serdev_device_close(serdev);
@@ -204,7 +218,7 @@ chord still queued.
          if (drv->enable_gpio)
              gpiod_set_value_cansleep(drv->enable_gpio, 0);
          if (drv->reset_gpio)
-@@ -991,6 +1102,7 @@
+@@ -991,6 +1114,7 @@
  
      rsinput_paddles_stop();
      serdev_device_close(serdev);

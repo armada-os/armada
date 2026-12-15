@@ -163,13 +163,14 @@ static void parse_vector(const char *text, double vec[3], const char *option)
     }
 }
 
-/* "a,b,c;d,e,f;g,h,i" as InputPlumber's parse_mount_matrix takes it: three rows, orthonormal
- * within 1e-3, determinant above 0 (no reflection). 1 when m holds such a rotation. */
+/* "a,b,c;d,e,f;g,h,i" as InputPlumber's parse_mount_matrix takes it: three rows, each number
+ * with any whitespace around it, orthonormal within 1e-3, determinant above 0 (no reflection).
+ * 1 when m holds such a rotation. (A space in a scanf format matches any whitespace, or none.) */
 static int parse_rotation(const char *text, double m[9])
 {
     char tail;
-    if (sscanf(text, "%lf,%lf,%lf;%lf,%lf,%lf;%lf,%lf,%lf%c", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5],
-               &m[6], &m[7], &m[8], &tail) != 9)
+    if (sscanf(text, " %lf , %lf , %lf ; %lf , %lf , %lf ; %lf , %lf , %lf %c", &m[0], &m[1], &m[2], &m[3], &m[4],
+               &m[5], &m[6], &m[7], &m[8], &tail) != 9)
         return 0;
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) {

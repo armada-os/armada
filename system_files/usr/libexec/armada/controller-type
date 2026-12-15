@@ -288,12 +288,22 @@ def direct_left_over():
             or (rsinput_loaded() and not rsinput_runs_with(DIRECT_OFF)))
 
 
+def direct_intact():
+    """Whether every part of direct mode is in place, as enable_direct leaves it."""
+    options = direct_options()
+    return (DIRECT_FLAG.exists() and DIRECT_MODPROBE.exists()
+            and DIRECT_MODPROBE.read_text(encoding="utf-8") == modprobe_line(options)
+            and inputplumber_masked() and rsinput_runs_with({**DIRECT_OFF, **options}))
+
+
 def disable_direct():
     """Every step checks or repeats its own work, so an interrupted teardown finishes on the next call."""
     systemctl("stop", MOTION_SERVICE)
     DIRECT_FLAG.unlink(missing_ok=True)
     DIRECT_MODPROBE.unlink(missing_ok=True)
-    if rsinput_loaded() and not rsinput_runs_with(DIRECT_OFF):
+    # Also when rsinput is not loaded at all: a reload cut short after its removal leaves no gamepad.
+    # (Only where direct mode exists: other devices may have no rsinput.)
+    if not (rsinput_loaded() and rsinput_runs_with(DIRECT_OFF)) and DIRECT in available_types():
         reload_rsinput(DIRECT_OFF)
     reload_direct_nodes()
     systemctl("unmask", INPUTPLUMBER_SERVICE)
@@ -321,21 +331,21 @@ def main(argv):
         if argv[2] not in types:
             print(f"invalid controller type: {argv[2]}", file=sys.stderr)
             return 2
+        # The choice is saved first, so a switch cut short is finished at boot (apply) towards it.
+        save_type(argv[2])
         if argv[2] == DIRECT:
             enable_direct()
-            save_type(DIRECT)
             return 0
         if direct_left_over():
             disable_direct()
-        if not apply_with_retry(argv[2]):
-            return 1
-        save_type(argv[2])
-        return 0
+        return 0 if apply_with_retry(argv[2]) else 1
     if command == "apply":
         value = load_type(available_types())
+        # A switch cut short (a failed step, power lost) is finished at boot, towards the saved choice.
         if value == DIRECT:
+            if not direct_intact():
+                enable_direct()
             return 0
-        # A teardown cut short (power lost mid-switch) is finished at boot.
         if direct_left_over():
             disable_direct()
         return 0 if apply_with_retry(value) else 1
