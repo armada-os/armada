@@ -85,6 +85,7 @@ assert calls == [[
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     ct.DIRECT_FLAG = tmp / "direct-input"
+    ct.DIRECT_PENDING = tmp / "direct-input.pending"
     ct.DIRECT_MODPROBE = tmp / "modprobe.d" / "armada-direct.conf"
     ct.PADDLES_CONFIG = tmp / "direct-paddles.conf"
     ct.device_env_value = lambda name: "0,-1,0,1,0,0,0,0,1" if name == "ARMADA_DIRECT_IMU_MATRIX" else ""
@@ -212,6 +213,18 @@ with tempfile.TemporaryDirectory() as tmp:
     calls.clear()
     assert ct.main(["controller-type", "apply"]) == 0
     assert ct.direct_intact(), calls
+    # A switch to direct cut short after rsinput reloaded (udev failed): everything else is in place,
+    # but it is not taken as complete, and boot finishes it.
+    assert ct.main(["controller-type", "set", "deck-uhid"]) == 0
+    sim["fail"].add("udevadm control --reload")
+    try:
+        ct.main(["controller-type", "set", "direct"])
+    except subprocess.CalledProcessError:
+        pass
+    assert ct.DIRECT_FLAG.exists() and sim["masked"] and ct.rsinput_runs_with(ct.direct_options()) and not ct.direct_intact()
+    calls.clear()
+    assert ct.main(["controller-type", "apply"]) == 0
+    assert ["systemctl", "restart", "armada-direct-motion.service"] in calls and ct.direct_intact(), calls
     # and an intact direct mode is left alone at boot
     calls.clear()
     assert ct.main(["controller-type", "apply"]) == 0
@@ -227,6 +240,7 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     ct.DIRECT_FLAG = tmp / "direct-input"
+    ct.DIRECT_PENDING = tmp / "direct-input.pending"
     ct.CONFIG = tmp / "controller.conf"
     ct.INPUTPLUMBER_RULES = tmp / "rules.d"
     ct.INPUTPLUMBER_RULES.mkdir()

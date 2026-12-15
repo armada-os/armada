@@ -21,6 +21,9 @@ CONTROLLER_TYPES = {
 # 65-armada-direct-input.rules acts only while this exists.
 DIRECT = "direct"
 DIRECT_FLAG = Path("/etc/armada/direct-input")
+# Present from the start of a switch to direct until its last step is done, so a switch cut short
+# between steps that leave no other trace (udev, the motion service) is not taken as complete.
+DIRECT_PENDING = Path("/etc/armada/direct-input.pending")
 # rsinput options for direct mode: Xbox face codes (SDL would swap X and Y without
 # InputPlumber), back paddles forwarded in the kernel, the Quick Access chord for the
 # bottom right button sent by the kernel, and on devices whose profile sets
@@ -259,6 +262,7 @@ def modprobe_line(options):
 
 def enable_direct():
     DIRECT_FLAG.parent.mkdir(parents=True, exist_ok=True)
+    DIRECT_PENDING.touch()
     DIRECT_FLAG.touch()
     systemctl("mask", "--now", INPUTPLUMBER_SERVICE)
     for rule in INPUTPLUMBER_RULES.glob("*-inputplumber-hide-*.rules"):
@@ -274,6 +278,7 @@ def enable_direct():
         reload_rsinput(wanted)
     reload_direct_nodes()
     systemctl("restart", MOTION_SERVICE)
+    DIRECT_PENDING.unlink(missing_ok=True)
 
 
 def inputplumber_masked():
@@ -284,14 +289,14 @@ def inputplumber_masked():
 
 def direct_left_over():
     """Whether any part of direct mode is still in place, as an interrupted teardown leaves it."""
-    return (DIRECT_FLAG.exists() or DIRECT_MODPROBE.exists() or inputplumber_masked()
+    return (DIRECT_FLAG.exists() or DIRECT_PENDING.exists() or DIRECT_MODPROBE.exists() or inputplumber_masked()
             or (rsinput_loaded() and not rsinput_runs_with(DIRECT_OFF)))
 
 
 def direct_intact():
     """Whether every part of direct mode is in place, as enable_direct leaves it."""
     options = direct_options()
-    return (DIRECT_FLAG.exists() and DIRECT_MODPROBE.exists()
+    return (DIRECT_FLAG.exists() and not DIRECT_PENDING.exists() and DIRECT_MODPROBE.exists()
             and DIRECT_MODPROBE.read_text(encoding="utf-8") == modprobe_line(options)
             and inputplumber_masked() and rsinput_runs_with({**DIRECT_OFF, **options}))
 
@@ -300,6 +305,7 @@ def disable_direct():
     """Every step checks or repeats its own work, so an interrupted teardown finishes on the next call."""
     systemctl("stop", MOTION_SERVICE)
     DIRECT_FLAG.unlink(missing_ok=True)
+    DIRECT_PENDING.unlink(missing_ok=True)
     DIRECT_MODPROBE.unlink(missing_ok=True)
     # Also when rsinput is not loaded at all: a reload cut short after its removal leaves no gamepad.
     # (Only where direct mode exists: other devices may have no rsinput.)
