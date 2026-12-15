@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 18:04:27 +0100
+Subject: [PATCH 36/42] tu: Export tu_draw_initiator() and
+ tu_vs_params_offset()
+
+DGC writes CP_DRAW_INDIRECT_MULTI packets on the GPU and needs the draw
+initiator and the offset of the VS driver params for them.
+
+vs_params_offset() gets the tu_ prefix now that it is not static.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 20 ++++++++++----------
+ src/freedreno/vulkan/tu_cmd_buffer.h  |  6 ++++++
+ 2 files changed, 16 insertions(+), 10 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index ade739a9145..7c00fb16772 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9102,7 +9102,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+    return VK_SUCCESS;
+ }
+ 
+-static uint32_t
++uint32_t
+ tu_draw_initiator(struct tu_cmd_buffer *cmd, enum pc_di_src_sel src_sel)
+ {
+    enum pc_di_primtype primtype = tu6_primtype(tu_primitive_topology(cmd));
+@@ -9141,8 +9141,8 @@ tu_draw_initiator(struct tu_cmd_buffer *cmd, enum pc_di_src_sel src_sel)
+ }
+ 
+ 
+-static uint32_t
+-vs_params_offset(struct tu_cmd_buffer *cmd)
++uint32_t
++tu_vs_params_offset(struct tu_cmd_buffer *cmd)
+ {
+    const struct tu_program_descriptor_linkage *link =
+       &cmd->state.program->link[MESA_SHADER_VERTEX];
+@@ -9265,7 +9265,7 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+                    uint32_t draw_id_offset = 0,
+                    bool indirect = false)
+ {
+-   uint32_t offset = vs_params_offset(cmd);
++   uint32_t offset = tu_vs_params_offset(cmd);
+ 
+    const bool lower_draw_id = cmd->device->compiler->options.lower_draw_id;
+    const bool load_shader_consts_via_preamble =
+@@ -9382,7 +9382,7 @@ template <chip CHIP>
+ static void
+ tu6_emit_empty_vs_params(struct tu_cmd_buffer *cmd)
+ {
+-   if (cmd->state.sw_multiview && vs_params_offset(cmd)) {
++   if (cmd->state.sw_multiview && tu_vs_params_offset(cmd)) {
+       /* We still have to upload the view index of the current replay. Skip the
+        * VFD registers though: CP_DRAW_INDIRECT_MULTI sources VFD_INDEX_OFFSET
+        * and VFD_INSTANCE_START_OFFSET from the indirect buffer, and a draw
+@@ -9617,7 +9617,7 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
+ 
+    tu6_draw_common<CHIP>(cmd, cs, false, 0);
+ 
+-   const uint32_t dst_off = vs_params_offset(cmd);
++   const uint32_t dst_off = tu_vs_params_offset(cmd);
+    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
+    uint32_t remaining = drawCount;
+    uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+@@ -9664,7 +9664,7 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
+ 
+    tu6_draw_common<CHIP>(cmd, cs, true, 0);
+ 
+-   const uint32_t dst_off = vs_params_offset(cmd);
++   const uint32_t dst_off = tu_vs_params_offset(cmd);
+    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
+    uint32_t remaining = drawCount;
+    uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+@@ -9820,7 +9820,7 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
+ 
+    tu6_draw_common<CHIP>(cmd, cs, false, 0);
+ 
+-   const uint32_t dst_off = vs_params_offset(cmd);
++   const uint32_t dst_off = tu_vs_params_offset(cmd);
+    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
+    const uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+    const uint64_t count_va = vk_buffer_address(&count_buf->vk, countBufferOffset);
+@@ -9870,7 +9870,7 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
+ 
+    tu6_draw_common<CHIP>(cmd, cs, true, 0);
+ 
+-   const uint32_t dst_off = vs_params_offset(cmd);
++   const uint32_t dst_off = tu_vs_params_offset(cmd);
+    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
+    const uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+    const uint64_t count_va = vk_buffer_address(&count_buf->vk, countBufferOffset);
+@@ -10881,7 +10881,7 @@ tu_mesh_emit_chunk(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 6);
+       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_NORMAL) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(vs_params_offset(cmd)));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_vs_params_offset(cmd)));
+       tu_cs_emit(cs, 1);
+       tu_cs_emit_qw(cs, args + TU_MESH_ARG_DRAW);
+       tu_cs_emit(cs, 0);
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 581708d4452..19fddb0d790 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -877,6 +877,12 @@ tu_emit_consts(struct tu_cs *cs,
+                bool compute,
+                struct tu_consts_layout *layout);
+ 
++uint32_t
++tu_draw_initiator(struct tu_cmd_buffer *cmd, enum pc_di_src_sel src_sel);
++
++uint32_t
++tu_vs_params_offset(struct tu_cmd_buffer *cmd);
++
+ template <chip CHIP>
+ void
+ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,

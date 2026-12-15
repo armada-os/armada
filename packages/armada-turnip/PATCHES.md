@@ -73,3 +73,65 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-freedreno-cffdec-Handle-IB3.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/e380a52cbe211e553f4d2a8b856b92a8ffa04b2b.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0030-freedreno-decode-Support-CP_INDIRECT_BUFFER_CHAIN.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/9aec2a28fa8c1798d3f91148c156615fe899bfd9.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0031-tu-Allow-dumps-of-indirect-and-preprocess-buffers.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/7c32e2439bed570f6a62d8dfeb2f2164de56af14.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0032-tu-Handle-the-command-preprocess-stage-and-accesses-.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/feb983b8ffa8afaeff12cdc0d0b771874b08d9c1.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0033-tu-Let-tu_emit_consts-report-the-location-of-the-emi.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/5ea46f37b6a076360376931f1f501d2207f6bef9.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: rebased onto the Mesa main pin, keeping the pin's compute constant helper for mesh draws
+- `patches/0034-tu-Allow-a-compute-dispatch-in-a-render-pass.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/0d8b3e10e302a6117e8072a6d60a916a7c50aa6c.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: rebased onto the Mesa main pin
+- `patches/0035-tu-Export-tu_set_render_mode-and-tu6_emit_descriptor.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/7f139ff5404ad91c5874b4ed50bca0076692f6a0.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0036-tu-Export-tu_draw_initiator-and-tu_vs_params_offset.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/e5ce809a0b5acfa004120e9ba9fa7e5bbaedb8b2.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: also renames the vs_params_offset() call in the mesh draw path of the Mesa main pin
+- `patches/0037-tu-Add-tracepoints-for-device-generated-commands.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/d7dbc4b3f2e517bfa638fce469c47818b370e935.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0038-tu-Add-a-helper-to-prepare-generated-draws.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/b80b3881ddec49c715d7da7843bd34d4e0922655.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0039-tu-Add-render-pass-state-for-DGC-preprocessing.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/a4dbbb712bf1840f4eff0909f8de78c961e8960d.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: rebased onto the Mesa main pin
+- `patches/0040-tu-Add-the-preprocess-shader-for-device-generated-co.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/c148a7a6d58385e776661d29321864947a9019d9.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+- `patches/0041-tu-Implement-VK_EXT_device_generated_commands.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/6cc33a4fa34913f187e414b862ec03b11625981a.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: adapted to tu_cmd_state.program being a pointer on the Mesa main pin
+- `patches/0042-tu-Expose-VK_EXT_device_generated_commands-on-A7XX.patch`
+  source: https://gitlab.freedesktop.org/Danil/mesa/-/commit/052d70d94f577cd8ac8faefd7b18acbd59af8456.patch
+  upstream: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46204
+  affects: A7xx and A8xx (VK_EXT_device_generated_commands, used by vkd3d-proton for ExecuteIndirect)
+  notes: release notes hunk dropped

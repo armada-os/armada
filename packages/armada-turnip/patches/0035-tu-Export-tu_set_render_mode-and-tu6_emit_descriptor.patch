@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 16:44:19 +0100
+Subject: [PATCH 35/42] tu: Export tu_set_render_mode() and
+ tu6_emit_descriptor_sets()
+
+DGC emits the state for generated dispatches itself, since the dispatch
+packet is in the preprocess buffer and tu_dispatch() cannot be used.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 15 ++++++---------
+ src/freedreno/vulkan/tu_cmd_buffer.h  | 14 ++++++++++++++
+ 2 files changed, 20 insertions(+), 9 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 74d388e3b4f..ade739a9145 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -367,15 +367,9 @@ tu_emit_vsc(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    }
+ }
+ 
+-struct tu_set_render_mode {
+-   enum a6xx_marker mode;
+-   bool uses_gmem;
+-   bool shader_uses_rt;
+-};
+-
+ template <chip CHIP>
+-static void
+-tu_set_render_mode(struct tu_cs *cs, tu_set_render_mode args)
++void
++tu_set_render_mode(struct tu_cs *cs, struct tu_set_render_mode args)
+ {
+    tu_cs_emit_pkt7(cs, CP_SET_MARKER, 1);
+    if (CHIP >= A8XX) {
+@@ -388,6 +382,8 @@ tu_set_render_mode(struct tu_cs *cs, tu_set_render_mode args)
+    }
+ }
+ 
++TU_GENX(tu_set_render_mode);
++
+ /* This workaround, copied from the blob, seems to ensure that the BVH node
+  * cache is invalidated so that we don't read stale values when multiple BVHs
+  * share the same address.
+@@ -4886,7 +4882,7 @@ tu6_emit_bindless_bases(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+ }
+ 
+ template <chip CHIP>
+-static void
++void
+ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+                          VkPipelineBindPoint bind_point)
+ {
+@@ -4930,6 +4926,7 @@ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+       }
+    }
+ }
++TU_GENX(tu6_emit_descriptor_sets);
+ 
+ /* We lazily emit the draw state for desciptor sets at draw time, so that we can
+  * batch together multiple tu_CmdBindDescriptorSets() calls.  ANGLE and zink
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index cd37d1c11dc..581708d4452 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -877,6 +877,20 @@ tu_emit_consts(struct tu_cs *cs,
+                bool compute,
+                struct tu_consts_layout *layout);
+ 
++template <chip CHIP>
++void
++tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
++                         VkPipelineBindPoint bind_point);
++
++struct tu_set_render_mode {
++   enum a6xx_marker mode;
++   bool uses_gmem;
++   bool shader_uses_rt;
++};
++
++template <chip CHIP>
++void tu_set_render_mode(struct tu_cs *cs, struct tu_set_render_mode args);
++
+ template <chip CHIP>
+ void tu_emit_cache_flush_renderpass(struct tu_cmd_buffer *cmd_buffer);
+ 

@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 16:44:19 +0100
+Subject: [PATCH 34/42] tu: Allow a compute dispatch in a render pass
+
+vkCmdExecuteGeneratedCommandsEXT() without explicit preprocessing has
+to run the DGC preprocess shader inside the render pass. Make
+tu_dispatch() use the draw cs, the render pass cache state and the
+render pass trace in this case.
+
+RM6_COMPUTE is not set in a render pass since the following draws and
+CP_COND_REG_EXEC rely on the current binning/GMEM/sysmem marker.
+
+It is up to the caller to limit the dispatch to a single pass.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 26 +++++++++++++++++---------
+ 1 file changed, 17 insertions(+), 9 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 25d053a2577..74d388e3b4f 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4913,7 +4913,7 @@ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+       cs = &state_cs;
+    } else {
+       assert(bind_point == VK_PIPELINE_BIND_POINT_COMPUTE);
+-      cs = &cmd->cs;
++      cs = cmd->state.pass ? &cmd->draw_cs : &cmd->cs;
+    }
+ 
+    tu6_emit_bindless_bases<CHIP>(cmd, cs, descriptors_state,
+@@ -10269,7 +10269,11 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+        (info->blocks[0] == 0 || info->blocks[1] == 0 || info->blocks[2] == 0))
+       return;
+ 
+-   struct tu_cs *cs = &cmd->cs;
++   /* Dispatch inside a render pass only happens when
++    * CmdExecuteGeneratedCommandsEXT() runs the DGC preprocess shader.
++    */
++   struct tu_cs *cs = cmd->state.pass ? &cmd->draw_cs : &cmd->cs;
++   struct u_trace *trace = cmd->state.pass ? &cmd->rp_trace : &cmd->trace;
+    struct tu_shader *shader = cmd->state.shaders[MESA_SHADER_COMPUTE];
+ 
+    bool emit_instrlen_workaround =
+@@ -10282,7 +10286,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+     */
+    if (cmd->device->dbg_renderpass_stomp_cs ||
+        cmd->state.compute_program_stale) {
+-      tu_cs_emit_state_ib(&cmd->cs, shader->state);
++      tu_cs_emit_state_ib(cs, shader->state);
+       cmd->state.dirty |= TU_CMD_DIRTY_COMPUTE_DESC_SETS;
+       cmd->state.compute_program_stale = false;
+    }
+@@ -10312,7 +10316,10 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+    /* TODO: We could probably flush less if we add a compute_flush_bits
+     * bitfield.
+     */
+-   tu_emit_cache_flush<CHIP>(cmd);
++   if (cmd->state.pass)
++      tu_emit_cache_flush_renderpass<CHIP>(cmd);
++   else
++      tu_emit_cache_flush<CHIP>(cmd);
+ 
+    /* note: no reason to have this in a separate IB */
+    tu_cs_emit_state_ib(cs, tu_emit_consts<CHIP>(cmd, true));
+@@ -10326,7 +10333,8 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+ 
+    cmd->state.dirty &= ~TU_CMD_DIRTY_COMPUTE_DESC_SETS;
+ 
+-   tu_set_render_mode<CHIP>(cs, {RM6_COMPUTE});
++   if (!cmd->state.pass)
++      tu_set_render_mode<CHIP>(cs, {RM6_COMPUTE});
+ 
+    const uint16_t *local_size = shader->variant->local_size;
+    const uint32_t *num_groups = info->blocks;
+@@ -10479,7 +10487,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+    }
+ 
+    if (info->indirect) {
+-      trace_start_compute_indirect(&cmd->trace, cs, cmd, info->unaligned,
++      trace_start_compute_indirect(trace, cs, cmd, info->unaligned,
+                                    const_cast<char *>(shader->variant->blake3_str));
+ 
+       if (info->unaligned) {
+@@ -10496,13 +10504,13 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+ 
+       }
+ 
+-      trace_end_compute_indirect(&cmd->trace, cs,
++      trace_end_compute_indirect(trace, cs,
+                                  (struct u_trace_address) {
+                                     .bo = NULL,
+                                     .offset = info->indirect,
+                                  });
+    } else {
+-      trace_start_compute(&cmd->trace, cs, cmd, info->indirect != 0,
++      trace_start_compute(trace, cs, cmd, info->indirect != 0,
+                           info->unaligned, local_size[0], local_size[1],
+                           local_size[2], info->blocks[0], info->blocks[1],
+                           info->blocks[2], const_cast<char *>(shader->variant->blake3_str));
+@@ -10524,7 +10532,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+          tu_cs_emit(cs, CP_EXEC_CS_3_NGROUPS_Z(info->blocks[2]));
+       }
+ 
+-      trace_end_compute(&cmd->trace, cs);
++      trace_end_compute(trace, cs);
+    }
+ 
+    /* For the workaround above, because it's using the "wrong" context for

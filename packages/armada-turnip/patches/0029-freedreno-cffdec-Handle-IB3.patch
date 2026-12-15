@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Connor Abbott <cwabbott0@gmail.com>
+Date: Fri, 7 Jun 2024 13:51:19 -0400
+Subject: [PATCH 29/42] freedreno/cffdec: Handle IB3
+
+It will be used with DGC.
+---
+ src/freedreno/decode/cffdec.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/decode/cffdec.c b/src/freedreno/decode/cffdec.c
+index 7b27a90a004..ec4cdc7a849 100644
+--- a/src/freedreno/decode/cffdec.c
++++ b/src/freedreno/decode/cffdec.c
+@@ -58,7 +58,7 @@ is_64b(void)
+    return options->info->chip >= 5;
+ }
+ 
+-static int draws[4];
++static int draws[5];
+ static struct {
+    uint64_t base;
+    uint32_t *host_base;
+@@ -84,7 +84,7 @@ static struct {
+     */
+    bool triggered : 1;
+    bool base_seen : 1;
+-} ibs[4];
++} ibs[5];
+ static int ib;
+ 
+ static int draw_count;
+@@ -206,6 +206,9 @@ get_shader_stats(enum mesa_shader_stage stage)
+ static bool
+ highlight_addr(const uint32_t *hostaddr)
+ {
++   if (ib >= ARRAY_SIZE(options->ibs))
++      return false;
++
+    if (!options->ibs[ib].base && (ib != 0 || !options->rb_host_base))
+       return false;
+ 

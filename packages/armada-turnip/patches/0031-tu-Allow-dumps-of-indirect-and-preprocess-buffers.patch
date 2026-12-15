@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 16:39:22 +0100
+Subject: [PATCH 31/42] tu: Allow dumps of indirect and preprocess buffers
+
+With DGC the generated packets live in the application's preprocess
+buffer and the CP reads draw records straight from its indirect buffer,
+so a GPU dump is not decodable without them. Mark such BOs as dumpable,
+like descriptor buffers.
+
+The indirect buffer usage is not DGC specific, so this also dumps the
+indirect buffers of regular indirect draws.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_buffer.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_buffer.cc b/src/freedreno/vulkan/tu_buffer.cc
+index 1ff45db2d2f..f86b6cf975d 100644
+--- a/src/freedreno/vulkan/tu_buffer.cc
++++ b/src/freedreno/vulkan/tu_buffer.cc
+@@ -208,7 +208,9 @@ tu_BindBufferMemory2(VkDevice device,
+          buffer->vk.device_address = mem->bo->iova + pBindInfos[i].memoryOffset;
+          if (buffer->vk.usage &
+              (VK_BUFFER_USAGE_2_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT |
+-              VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT))
++              VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
++              VK_BUFFER_USAGE_2_PREPROCESS_BUFFER_BIT_EXT |
++              VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT))
+             tu_bo_allow_dump(dev, mem->bo);
+ #ifdef HAVE_PERFETTO
+          tu_perfetto_log_bind_buffer(dev, buffer);

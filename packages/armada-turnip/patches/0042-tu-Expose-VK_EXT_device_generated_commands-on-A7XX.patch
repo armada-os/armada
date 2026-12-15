@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 18:07:29 +0100
+Subject: [PATCH 42/42] tu: Expose VK_EXT_device_generated_commands on A7XX+
+
+Draw count tokens and indirect execution sets are not supported yet,
+which is allowed by Vulkan and is enough for vkd3d-proton.
+
+Note that vkd3d-proton doesn't use RAW_VA_CBV on Adreno and so cannot
+update root descriptors from the indirect buffer. Some games, e.g.
+Teardown, then don't take the DGC path unless
+VKD3D_CONFIG=force_raw_va_cbv is set.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ docs/features.txt                 |  2 +-
+ src/freedreno/vulkan/tu_device.cc | 23 +++++++++++++++++++++++
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/docs/features.txt b/docs/features.txt
+index b2d283a7c2f..db608e750a3 100644
+--- a/docs/features.txt
++++ b/docs/features.txt
+@@ -637,7 +637,7 @@ Khronos extensions that are not part of any Vulkan version:
+   VK_EXT_descriptor_heap                                DONE (anv, lvp, radv, vn)
+   VK_EXT_device_address_binding_report                  DONE (anv, panvk, radv, tu)
+   VK_EXT_device_fault                                   DONE (radv)
+-  VK_EXT_device_generated_commands                      DONE (anv, lvp, nvk/Turing+, radv/gfx8+)
++  VK_EXT_device_generated_commands                      DONE (anv, lvp, nvk/Turing+, radv/gfx8+, tu/a7xx+)
+   VK_EXT_device_memory_report                           DONE (anv, panvk, pvr, radv, tu, v3dv, vn)
+   VK_EXT_direct_mode_display                            DONE (anv, hasvk, hk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
+   VK_EXT_discard_rectangles                             DONE (nvk, radv)
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 1fc4e1a78d5..948eda47458 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -44,6 +44,7 @@
+ #include "tu_cmd_buffer.h"
+ #include "tu_cs.h"
+ #include "tu_descriptor_set.h"
++#include "tu_device_generated_commands.h"
+ #include "tu_dynamic_rendering.h"
+ #include "tu_image.h"
+ #include "tu_pass.h"
+@@ -360,6 +361,7 @@ get_device_extensions(const struct tu_physical_device *device,
+       .EXT_descriptor_buffer = true,
+       .EXT_descriptor_indexing = true,
+       .EXT_device_address_binding_report = true,
++      .EXT_device_generated_commands = device->info->chip >= 7,
+       .EXT_device_memory_report = true,
+ #ifdef VK_USE_PLATFORM_DISPLAY_KHR
+       .EXT_display_control = true,
+@@ -749,6 +751,9 @@ tu_get_features(struct tu_physical_device *pdevice,
+    /* VK_EXT_depth_clip_control */
+    features->depthClipControl = true;
+ 
++   /* VK_EXT_device_generated_commands */
++   features->deviceGeneratedCommands = pdevice->info->chip >= 7;
++
+    /* VK_EXT_depth_clip_enable */
+    features->depthClipEnable = true;
+ 
+@@ -1252,6 +1257,24 @@ tu_get_properties(struct tu_physical_device *pdevice,
+          ? TU_D3D12_MAX_STORAGE_BUFFER_RANGE_BYTES
+          : pdevice->info->props.max_storage_buffer_range_bytes;
+    props->maxPushConstantsSize = MAX_PUSH_CONSTANTS_SIZE;
++
++   /* VK_EXT_device_generated_commands */
++   props->maxIndirectPipelineCount = 4096;
++   props->maxIndirectShaderObjectCount = 0;
++   props->maxIndirectSequenceCount = 1u << 20;
++   props->maxIndirectCommandsTokenCount = TU_DGC_MAX_TOKENS;
++   props->maxIndirectCommandsTokenOffset = UINT32_MAX;
++   props->maxIndirectCommandsIndirectStride = UINT32_MAX;
++   props->supportedIndirectCommandsInputModes =
++      VK_INDIRECT_COMMANDS_INPUT_MODE_VULKAN_INDEX_BUFFER_EXT |
++      VK_INDIRECT_COMMANDS_INPUT_MODE_DXGI_INDEX_BUFFER_EXT;
++   props->supportedIndirectCommandsShaderStages = VK_SHADER_STAGE_ALL_GRAPHICS |
++      VK_SHADER_STAGE_COMPUTE_BIT;
++   props->supportedIndirectCommandsShaderStagesPipelineBinding = 0;
++   props->supportedIndirectCommandsShaderStagesShaderBinding = 0;
++   props->deviceGeneratedCommandsTransformFeedback = true;
++   props->deviceGeneratedCommandsMultiDrawIndirectCount = false;
++
+    props->maxMemoryAllocationCount = UINT32_MAX;
+    props->maxSamplerAllocationCount = 64 * 1024;
+    props->bufferImageGranularity = 64;          /* A cache line */

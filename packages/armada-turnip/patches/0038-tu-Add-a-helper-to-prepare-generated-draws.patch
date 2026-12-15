@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 11 Nov 2026 18:05:07 +0100
+Subject: [PATCH 38/42] tu: Add a helper to prepare generated draws
+
+Generated draws are CP_DRAW_INDIRECT_MULTI packets in the preprocess
+buffer, and need the same state as tu_CmdDrawIndirect() emits before its
+draw packet.
+
+CP_DRAW_INDIRECT_MULTI only writes the first vec4 of the VS driver
+params. draw_id_offset, which A8XX adds to the draw ID, and the view
+index have to be loaded by the driver, otherwise the VS reads stale
+values.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 16 ++++++++++++++++
+ src/freedreno/vulkan/tu_cmd_buffer.h  |  3 +++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 7c00fb16772..94c2d809f3a 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9598,6 +9598,22 @@ tu_indirect_draw_max_count(uint32_t stride)
+    return MAX2(max_fetch_size / stride, 1);
+ }
+ 
++template <chip CHIP>
++void
++tu_prepare_generated_draw(struct tu_cmd_buffer *cmd, bool indexed)
++{
++   tu6_emit_empty_vs_params<CHIP>(cmd);
++   draw_wfm(cmd);
++   tu6_draw_common<CHIP>(cmd, &cmd->draw_cs, indexed, 0);
++
++   /* CP_DRAW_INDIRECT_MULTI doesn't write draw_id_offset and the view index,
++    * load them like the other indirect draws do.
++    */
++   if (tu_vs_params_offset(cmd))
++      tu6_emit_vs_params(cmd, &cmd->draw_cs, 0, 0, 0, 0, /* indirect = */ true);
++}
++TU_GENX(tu_prepare_generated_draw);
++
+ template <chip CHIP>
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 19fddb0d790..472ad6ea593 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -888,6 +888,9 @@ void
+ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+                          VkPipelineBindPoint bind_point);
+ 
++template <chip CHIP>
++void tu_prepare_generated_draw(struct tu_cmd_buffer *cmd, bool indexed);
++
+ struct tu_set_render_mode {
+    enum a6xx_marker mode;
+    bool uses_gmem;
