@@ -90,3 +90,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0029-tu-flush-when-ending-a-command-buffer-in-a-suspended-chain.patch`
   source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/8a494f248a708673dad59b149132a700d07f8eb1.patch
   affects: all GPUs (Turnip, rendering suspended across command buffers)
+- `patches/0030-tu-apply-the-ubwc-coherency-quirk-to-a7xx-gen2.patch`
+  source: armada
+  affects: a7xx gen2 (A740, A32, A735, X1-85, X1-45; tested on A740 only)

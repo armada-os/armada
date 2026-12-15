@@ -73,3 +73,6 @@ copies, so each tracks its own Mesa.
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-apply-the-ubwc-coherency-quirk-to-a7xx-gen2.patch`
+  source: armada
+  affects: a7xx gen2 (A740, A32, A735, X1-85, X1-45; tested on A740 only)
