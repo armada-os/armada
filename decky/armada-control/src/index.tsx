@@ -1,5 +1,5 @@
 import { definePlugin } from "@decky/api";
-import { getCompatApplied, getStartupConfig, saveCompatApplied } from "./backend";
+import { getCompatApplied, getInitialConfig, getStartupConfig, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
 import {
   configureCompatPolicy,
@@ -29,6 +29,13 @@ export default definePlugin(() => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
   let cancelled = false;
+  // Internal to Decky. Without this event, newly declared wrappers wait for the next start.
+  const decky = (window as any).DeckyBackend;
+  const onPluginLoaded = decky?.addEventListener?.("loader/import_plugin", () => {
+    getInitialConfig()
+      .then((config) => { if (!cancelled && config.launchPlugins) setPluginLaunchWrappers(config.launchPlugins); })
+      .catch(() => {});
+  });
   const startupPolicyRevision = getCompatPolicyRevision();
   const handledRequest = getCompatApplied()
     .then((state) => {
@@ -98,6 +105,7 @@ export default definePlugin(() => {
     content: <Content />,
     onDismount() {
       cancelled = true;
+      decky?.removeEventListener?.("loader/import_plugin", onPluginLoaded);
       unregisterLibraryWatcher();
       unregisterProfileLocalization();
       unregisterLockWatcher();

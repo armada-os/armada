@@ -5,16 +5,17 @@ import * as protonPolicy from "../src/lib/protonPolicy.ts";
 import * as settingsQueue from "../src/lib/gameSettingsQueue.ts";
 import { createSteamFixture as setup, experimental, stable } from "./helpers/steam.ts";
 
-function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, previousTool = experimental) {
+function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, previousTool = experimental, decky?: any, reread?: () => Promise<any>) {
   const ready = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
   const saved: Array<string | undefined> = [];
   // Run the delayed startup task without waiting on a real timer.
   let start!: () => void;
-  loadModule("index.tsx", (id: string) => {
+  const plugin = loadModule("index.tsx", (id: string) => {
     if (id === "@decky/api") return { definePlugin: (create: () => any) => create() };
     if (id === "./Content") return { Content: "Content" };
     if (id === "./backend") return {
       getStartupConfig: async () => config,
+      getInitialConfig: reread,
       getCompatApplied: async () => ({ appids: [], protonDefault: previousTool }),
       saveCompatApplied: async (_appids: string[], defaultTool?: string) => {
         saved.push(defaultTool);
@@ -29,10 +30,12 @@ function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, p
     if (id === "./lib/protonPolicy") return protonPolicy;
     if (id === "./lib/gameSettingsQueue") return settingsQueue;
   }, { window: {
+    DeckyBackend: decky,
     App: { WaitForServicesInitialized: async () => {} },
     setTimeout: (callback: () => void) => { start = callback; ready.resolve(); },
   } });
   return {
+    plugin: plugin.default,
     ready: ready.promise, finished: finished.promise, saved,
     start: async () => {
       await ready.promise;
@@ -173,4 +176,33 @@ test("local records arriving after migration move only matching pins while the d
   app.remoteApps.delete(5);
   await tick();
   assert.deepEqual(app.writes, [[1, experimental]]);
+});
+
+test("a plugin Decky loads later has its declared wrapper removed, until dismount", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.details.get(1).strLaunchOptions = "~/lsfg %command%";
+  const listeners = new Set<() => void>();
+  const decky = {
+    addEventListener: (event: string, listener: () => void) => {
+      if (event === "loader/import_plugin") listeners.add(listener);
+      return listener;
+    },
+    removeEventListener: (_event: string, listener: () => void) => { listeners.delete(listener); },
+  };
+  let declared: any[] = [];
+  const config = { tweaks: { global: {}, games: {} }, protonDefaults: [], launchPlugins: [] };
+  const startup = bootstrap(t, app, config, experimental, decky, async () => ({ ...config, launchPlugins: declared }));
+  await startup.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.details.get(1).strLaunchOptions, /^~\/lsfg .* %command%$/);
+  declared = [{ wrappers: ["~/.lsfg", "~/lsfg"] }];
+  for (const listener of listeners) listener();
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(app.details.get(1).strLaunchOptions, /lsfg/);
+  startup.plugin.onDismount();
+  assert.equal(listeners.size, 0);
 });
