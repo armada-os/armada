@@ -11,3 +11,9 @@ submission.
 - `patches/0002-ci-linux-test-cloud-sync-between-two-devices-against.patch`
   source: https://github.com/K1rAQu/Machlator/commit/a0e23de78636e87799533bfe902fe53fe06a7755
   upstream: https://github.com/K1rAQu/Machlator/pull/23
+- `patches/0003-linux-keep-the-user-s-Vulkan-layers-visible-to-the-r.patch`
+  source: armada
+- `patches/0004-linux-offer-HDR-output-when-the-panel-supports-it.patch`
+  source: armada
+- `patches/0005-graphics-no-indexed-draw-split-for-Turnip-on-msm.patch`
+  source: armada
