@@ -79,3 +79,7 @@ copies, so each tracks its own Mesa.
 - `patches/0030-tu-enable-8-bit-storage-on-a6xx-gen3.patch`
   source: https://github.com/retroforge-linux/os-build/blob/cb95fda0b40ce9e3ed6da2c35efc047fa5cdcf4b/packages/mesa/patches/0026-tu-enable-8-bit-storage-on-a6xx-gen3.patch
   affects: A650, FD621, A623 (a6xx gen3)
+  notes: rebased onto the Mesa main pin; the freedreno_devices.py hunk otherwise lands in a6xx_gen4
+- `patches/0031-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3); D3D12 through vkd3d-proton

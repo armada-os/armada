@@ -21,7 +21,7 @@ diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/fr
 index a7337ff..69d2e8f 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -250,6 +250,7 @@ a6xx_gen3 = GPUProps(
+@@ -194,6 +194,7 @@ a6xx_gen3 = GPUProps(
          has_z24uint_s8uint = True,
          tess_use_shared = True,
          storage_16bit = True,
