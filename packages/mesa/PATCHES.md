@@ -93,3 +93,12 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0030-tu-apply-the-ubwc-coherency-quirk-to-a7xx-gen2.patch`
   source: armada
   affects: a7xx gen2 (A740, A32, A735, X1-85, X1-45; tested on A740 only)
+- `patches/0031-tu-enable-8-bit-storage-on-a6xx-gen3.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/cb95fda0b40ce9e3ed6da2c35efc047fa5cdcf4b/packages/mesa/patches/0026-tu-enable-8-bit-storage-on-a6xx-gen3.patch
+  affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0032-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3); D3D12 through vkd3d-proton
+- `patches/0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3)
