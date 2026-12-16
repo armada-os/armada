@@ -3,7 +3,7 @@ Description=Gyro for the direct controller mode (Snapdragon Sensor Core into the
 ConditionPathExists=/etc/armada/direct-input
 After=armada-ssc.service
 Wants=armada-ssc.service
-# Retry while the motion node or the sensor core is not ready yet; no start rate limit.
+# The motion node and the sensor core can come up late.
 StartLimitIntervalSec=0
 
 [Service]

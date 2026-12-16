@@ -1,5 +1,8 @@
+From ea4fbb11f0375c86d69ca3842b200748c264d294 Mon Sep 17 00:00:00 2001
 From: cerroverb <84094990+cerroverb@users.noreply.github.com>
-Subject: [PATCH] input: rsinput: optionally forward the back paddles in the kernel
+Date: Wed, 16 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optionally forward the back paddles in the
+ kernel
 
 On the Odin 3 the back paddles are a separate gpio-keys device
 (gpio-keys-paddles: BTN_Z left, BTN_C right). Without InputPlumber a
@@ -16,55 +19,49 @@ the driver keeps what each source holds (the MCU's buttons, the digital
 triggers, each paddle) and reports a code as held while any source holds
 it. Otherwise releasing one source would release a code another source
 still holds. Frames and paddle events report under one lock.
+---
+ drivers/input/joystick/rsinput.c | 197 ++++++++++++++++++++++++++++++-
+ 1 file changed, 194 insertions(+), 3 deletions(-)
 
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 63d6139..5e13f29 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
-@@ -47,6 +47,20 @@
- static bool xbox_face_codes;
+@@ -39,6 +39,16 @@ static bool xbox_face_codes;
  module_param(xbox_face_codes, bool, 0444);
+ MODULE_PARM_DESC(xbox_face_codes, "Send BTN_Y for the top and BTN_X for the left face button");
  
-+/*
-+ * Off by default. When set, the gpio-keys-paddles back paddles (BTN_Z left,
-+ * BTN_C right) are forwarded into the gamepad inside the kernel, so no
-+ * userspace injector sits between a paddle press and the gamepad node.
-+ * paddle_left and paddle_right pick the button code each paddle sends
-+ * (default A and B); the driver advertises the chosen codes on the gamepad.
-+ */
 +static bool forward_paddles;
 +module_param(forward_paddles, bool, 0444);
++MODULE_PARM_DESC(forward_paddles, "Report the gpio-keys-paddles back paddles on the gamepad");
 +static unsigned int paddle_left = BTN_SOUTH;
 +module_param(paddle_left, uint, 0444);
++MODULE_PARM_DESC(paddle_left, "Button code of the left paddle (BTN_Z)");
 +static unsigned int paddle_right = BTN_EAST;
 +module_param(paddle_right, uint, 0444);
++MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
 +
  #define RSINPUT_ACCEL_RES_PER_G   4096
  #define RSINPUT_ACCEL_RANGE       32768
  #define RSINPUT_GYRO_RES_PER_DPS  16
-@@ -178,6 +192,15 @@
+@@ -170,6 +180,12 @@ struct rsinput_driver {
      struct work_struct rumble_work;
      int rumble_effect_id;
      int rumble_val;
-+    /* Held while a frame or a forwarded paddle is reported, so neither splits the other. */
++    /* Keeps frames, paddle events and chord steps from interleaving. */
 +    spinlock_t report_lock;
-+    /*
-+     * The sources that can hold a button code, as last reported: the MCU's buttons
-+     * (keymap bits), the digital triggers and the back paddles.
-+     */
++    /* What each source holds; see rsinput_code_held(). */
 +    unsigned long buttons;
 +    bool trigger_held[2];
 +    bool paddle_held[2];
  };
  
  static const unsigned int keymap[] = {
-@@ -198,6 +221,28 @@
+@@ -190,6 +206,24 @@ static unsigned int rsinput_keycode(unsigned int index)
      return code;
  }
  
-+/*
-+ * Called with report_lock held. A code can be held by more than one source (a back
-+ * paddle that sends A while the A button is down): it is down while any source holds
-+ * it, so one source letting go does not release another one's hold.
-+ */
++/* Called with report_lock held. A paddle can send the same code as a held button. */
 +static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int code)
 +{
 +    for (unsigned int i = 0; i < ARRAY_SIZE(keymap); i++)
@@ -85,7 +82,7 @@ still holds. Frames and paddle events report under one lock.
  static uint8_t compute_checksum(const uint8_t *data, size_t len) {
      uint8_t checksum = 0;
  
-@@ -317,6 +362,7 @@
+@@ -309,6 +343,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
      static unsigned long prev_states;
      unsigned long keys = data[FRAME_POS_DATA_1] | (data[FRAME_POS_DATA_2] << 8);
      unsigned long current_states = keys, changes;
@@ -93,7 +90,7 @@ still holds. Frames and paddle events report under one lock.
      int i;
  
      if (update_params) {
-@@ -345,8 +391,10 @@
+@@ -337,8 +372,10 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
  
      bitmap_xor(&changes, &current_states, &prev_states, ARRAY_SIZE(keymap));
  
@@ -105,7 +102,7 @@ still holds. Frames and paddle events report under one lock.
      }
  
      int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));
-@@ -374,8 +422,10 @@
+@@ -366,8 +403,10 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
      ry = ( abs(ry) < axis_righty_deadzone ) ? 0 : INT_SIGN(ry) * ( abs(ry) - axis_righty_antideadzone );
  
      if (drv->digital_triggers) {
@@ -118,7 +115,7 @@ still holds. Frames and paddle events report under one lock.
      } else {
          input_report_abs(drv->input, ABS_Z, z);
          input_report_abs(drv->input, ABS_RZ, rz);
-@@ -386,6 +436,7 @@
+@@ -378,6 +417,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
      input_report_abs(drv->input, ABS_RY, drv->invert_ry ? ry * (-1) : ry);
  
      input_sync(drv->input);
@@ -126,11 +123,11 @@ still holds. Frames and paddle events report under one lock.
      prev_states = keys;
  
      } else {
-@@ -534,6 +585,143 @@
+@@ -526,6 +566,143 @@ static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
      return 0;
  }
  
-+/* The driver the paddles are forwarded into; NULL while none is bound. Lock order: this lock, then report_lock. */
++/* Lock order: rsinput_paddle_lock, then report_lock. */
 +static struct rsinput_driver *rsinput_paddle_drv;
 +static DEFINE_SPINLOCK(rsinput_paddle_lock);
 +static bool rsinput_paddles_active;
@@ -270,7 +267,7 @@ still holds. Frames and paddle events report under one lock.
  static int rsinput_sensors_register(struct rsinput_driver *drv)
  {
      struct device *dev = &drv->serdev->dev;
-@@ -580,6 +768,7 @@
+@@ -572,6 +749,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
      drv = devm_kzalloc(&serdev->dev, sizeof(*drv), GFP_KERNEL);
      if (!drv)
      return -ENOMEM;
@@ -278,7 +275,7 @@ still holds. Frames and paddle events report under one lock.
  
      drv->invert_x = device_property_present(&serdev->dev, "invert-x");
      drv->invert_y = device_property_present(&serdev->dev, "invert-y");
-@@ -713,6 +902,11 @@
+@@ -705,6 +883,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
      __set_bit(EV_KEY, drv->input->evbit);
      for (int i = 0; i < ARRAY_SIZE(keymap); i++)
          input_set_capability(drv->input, EV_KEY, keymap[i]);
@@ -290,7 +287,7 @@ still holds. Frames and paddle events report under one lock.
  
      __set_bit(EV_ABS, drv->input->evbit);
      input_set_abs_params(drv->input, ABS_X,
-@@ -782,12 +976,20 @@
+@@ -774,12 +957,20 @@ static int rsinput_probe(struct serdev_device *serdev) {
          return error;
      }
  

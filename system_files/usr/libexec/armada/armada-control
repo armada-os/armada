@@ -580,8 +580,7 @@ def write_gyro_conf(**changes):
         previous = None
     values = {**gyro_conf(), **changes}
     atomic_write(GYRO_CONFIG, "".join(f"{key}={values[key]}\n" for key in GYRO_KEYS if values.get(key) is not None))
-    # InputPlumber reads the gyro settings when it starts; in direct mode it is masked and
-    # armada-direct-motion reads them instead.
+    # InputPlumber is masked in direct mode; armada-direct-motion reads the settings there.
     service = "armada-direct-motion" if DIRECT_INPUT_FLAG.exists() else "inputplumber"
     try:
         run(["/usr/bin/systemctl", "restart", service])

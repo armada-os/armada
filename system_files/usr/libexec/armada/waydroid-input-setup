@@ -33,9 +33,7 @@ def shared_devices():
     for record in output.split("\n\n"):
         properties = dict(line[3:].split("=", 1) for line in record.splitlines()
                           if line.startswith("E: ") and "=" in line)
-        # InputPlumber's shared sources are hidden from the host (mode 0). In direct mode the
-        # host reads the gamepad itself (65-armada-direct-input.rules, mode 0660), so that node
-        # is taken with whatever mode its rule gave it.
+        # The direct-mode node is host-readable by design; the mode-0 check is for InputPlumber's nodes.
         shared = properties.get("INPUTPLUMBER_SHARED_GAMEPAD") == "1"
         direct = properties.get("ARMADA_DIRECT_GAMEPAD") == "1"
         if not (shared or direct):

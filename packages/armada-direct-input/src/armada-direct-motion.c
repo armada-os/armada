@@ -1,33 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * armada-direct-motion - feed the Snapdragon Sensor Core IMU into the rsinput
- * "Motion Sensors" node (rsinput motion_sensors=1).
- *
- * libssc and GLib are loaded at runtime with the same sonames and calls as
- * InputPlumber's src/drivers/ssc/bindings.rs and runtime.rs
- * (ShadowBlip/InputPlumber PR #590 as patched by Armada,
- * packages/inputplumber/patches/0005). libssc reports m/s^2 and rad/s.
- * Samples are rotated by a mount matrix into SDL's axes (X right, Y top,
- * Z toward the player) and written as EV_ABS events into the motion node,
- * scaled by the resolutions rsinput sets (4096 per g, 16 per deg/s).
- *
- * Usage: armada-direct-motion [--raw] [--rate HZ] [--matrix a,b,c,d,e,f,g,h,i]
- *                       [--accel-offset x,y,z] [--accel-scale x,y,z]
- *                       [--gyro-correction "a,b,c;d,e,f;g,h,i"] [--no-gyro]
- *   --raw           print unrotated samples instead of writing them
- *   --matrix        row-major 3x3 matrix, output = matrix * libssc vector
- *   --gyro-correction  a rotation of the sensor axes applied to gyro samples
- *                   before the matrix: Armada Control's gyro orientation
- *                   (ARMADA_GYRO_CORRECTION, the layout and the rotation check
- *                   of InputPlumber's INPUTPLUMBER_SSC_MOUNT_CORRECTION, Armada
- *                   patch 0009). Not applied to the accelerometer, which also
- *                   turns the desktop. A value that is not a rotation is ignored.
- *   --no-gyro       forward the accelerometer only (gyro switched off in
- *                   Armada Control); desktop rotation keeps working
- *   --accel-offset  per-axis accelerometer offset in m/s^2, sensor axes
- *   --accel-scale   per-axis accelerometer gain, sensor axes; applied as
- *                   (reading - offset) * scale before the matrix. Both come
- *                   from a six-position calibration (each axis up and down).
+ * Feeds the Snapdragon Sensor Core IMU into the rsinput motion node (motion_sensors=1). libssc and
+ * GLib are loaded at runtime with the calls InputPlumber's SSC driver uses (Armada inputplumber 0005).
  */
 #include <dirent.h>
 #include <dlfcn.h>
@@ -163,9 +137,7 @@ static void parse_vector(const char *text, double vec[3], const char *option)
     }
 }
 
-/* "a,b,c;d,e,f;g,h,i" as InputPlumber's parse_mount_matrix takes it: three rows, each number
- * with any whitespace around it, orthonormal within 1e-3, determinant above 0 (no reflection).
- * 1 when m holds such a rotation. (A space in a scanf format matches any whitespace, or none.) */
+/* Same rules as InputPlumber's parse_mount_matrix (Armada inputplumber 0009). */
 static int parse_rotation(const char *text, double m[9])
 {
     char tail;

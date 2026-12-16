@@ -17,38 +17,27 @@ CONTROLLER_TYPES = {
     "ds5": "DualSense",
     "direct": "Direct (no InputPlumber)",
 }
-# Direct mode: InputPlumber masked, the raw rsinput gamepad goes to SDL and Steam.
 # 65-armada-direct-input.rules acts only while this exists.
 DIRECT = "direct"
 DIRECT_FLAG = Path("/etc/armada/direct-input")
-# Present from the start of a switch to direct until its last step is done, so a switch cut short
-# between steps that leave no other trace (udev, the motion service) is not taken as complete.
+# Present until every step of a switch to direct has run.
 DIRECT_PENDING = Path("/etc/armada/direct-input.pending")
-# rsinput options for direct mode: Xbox face codes (SDL would swap X and Y without
-# InputPlumber), back paddles forwarded in the kernel, the Quick Access chord for the
-# bottom right button sent by the kernel, and on devices whose profile sets
-# ARMADA_DIRECT_IMU_MATRIX a motion node that armada-direct-motion fills from the
-# Snapdragon Sensor Core.
 MOTION_SERVICE = "armada-direct-motion.service"
 DIRECT_MODPROBE = Path("/etc/modprobe.d/armada-direct.conf")
-# What the loaded rsinput runs with. A reload is judged by these, not by the options file:
-# a failed modprobe leaves the file written and the old module (or none) loaded.
+# A failed modprobe leaves the options file written, so reloads are judged by these.
 RSINPUT_PARAMETERS = Path("/sys/module/rsinput/parameters")
-# The direct-mode options as the driver defaults them, for leaving direct mode.
 DIRECT_OFF = {"xbox_face_codes": "0", "forward_paddles": "0", "qam_chord": "0", "motion_sensors": "0"}
 CALIBRATION = "/usr/libexec/armada/apply-input-calibration"
-# What the back paddles send in direct mode ("left=a", "right=b"). They are real
-# gamepad buttons, so they work in every game and app, with or without Steam Input.
 PADDLES_CONFIG = Path("/etc/armada/direct-paddles.conf")
 DEFAULT_PADDLES = {"left": "a", "right": "b"}
-# Button names to evdev codes, as SDL reads them with xbox_face_codes=1.
+# evdev codes as SDL reads them with xbox_face_codes=1.
 PADDLE_BUTTONS = {
     "a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137,
     "select": 0x13A, "start": 0x13B, "guide": 0x13C, "l3": 0x13D, "r3": 0x13E,
     "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223,
 }
 INPUTPLUMBER_SERVICE = "inputplumber.service"
-# InputPlumber's hide rules; a stopped InputPlumber can leave them behind until reboot.
+# A stopped InputPlumber can leave its hide rules behind until reboot.
 INPUTPLUMBER_RULES = Path("/run/udev/rules.d")
 GAMEPAD_PHYS = "rsinput-gamepad/input0"
 PADDLES_NAME = "gpio-keys-paddles"
@@ -206,8 +195,7 @@ def rsinput_loaded():
 
 
 def rsinput_runs_with(options):
-    """True when the loaded rsinput has every option (name -> value as modprobe takes it).
-    A parameter this kernel's rsinput lacks counts as its default, 0."""
+    """A parameter this kernel's rsinput lacks counts as its default, 0."""
     for name, value in options.items():
         try:
             live = (RSINPUT_PARAMETERS / name).read_text(encoding="utf-8").strip()
@@ -225,9 +213,7 @@ def reload_rsinput(options):
     subprocess.run(["modprobe", "rsinput"], check=True, timeout=30)
     if not rsinput_runs_with(options):
         raise RuntimeError("rsinput did not load with the controller options")
-    # A load starts from the driver's default calibration; the boot unit applies the saved one
-    # only at boot. A calibration that does not apply leaves the controls uncalibrated, not dead,
-    # so it does not stop the switch.
+    # A reload resets the calibration. Failing to apply it leaves the controls usable, so it does not stop the switch.
     result = subprocess.run([CALIBRATION], check=False, timeout=30)
     if result is not None and result.returncode != 0:
         print("controller-type: the saved input calibration did not apply", file=sys.stderr)
@@ -272,7 +258,6 @@ def enable_direct():
     if not DIRECT_MODPROBE.exists() or DIRECT_MODPROBE.read_text(encoding="utf-8") != line:
         DIRECT_MODPROBE.parent.mkdir(parents=True, exist_ok=True)
         DIRECT_MODPROBE.write_text(line, encoding="utf-8")
-    # (a device without the motion node must not keep one from an earlier load)
     wanted = {**DIRECT_OFF, **options}
     if not rsinput_runs_with(wanted):
         reload_rsinput(wanted)
@@ -288,13 +273,13 @@ def inputplumber_masked():
 
 
 def direct_left_over():
-    """Whether any part of direct mode is still in place, as an interrupted teardown leaves it."""
+    """Whether any part of direct mode is still in place."""
     return (DIRECT_FLAG.exists() or DIRECT_PENDING.exists() or DIRECT_MODPROBE.exists() or inputplumber_masked()
             or (rsinput_loaded() and not rsinput_runs_with(DIRECT_OFF)))
 
 
 def direct_intact():
-    """Whether every part of direct mode is in place, as enable_direct leaves it."""
+    """Whether every part of direct mode is in place."""
     options = direct_options()
     return (DIRECT_FLAG.exists() and not DIRECT_PENDING.exists() and DIRECT_MODPROBE.exists()
             and DIRECT_MODPROBE.read_text(encoding="utf-8") == modprobe_line(options)
@@ -302,13 +287,12 @@ def direct_intact():
 
 
 def disable_direct():
-    """Every step checks or repeats its own work, so an interrupted teardown finishes on the next call."""
+    """Every step is safe to repeat, so an interrupted teardown finishes on the next call."""
     systemctl("stop", MOTION_SERVICE)
     DIRECT_FLAG.unlink(missing_ok=True)
     DIRECT_PENDING.unlink(missing_ok=True)
     DIRECT_MODPROBE.unlink(missing_ok=True)
-    # Also when rsinput is not loaded at all: a reload cut short after its removal leaves no gamepad.
-    # (Only where direct mode exists: other devices may have no rsinput.)
+    # Also when rsinput is not loaded, on devices that offer direct mode.
     if not (rsinput_loaded() and rsinput_runs_with(DIRECT_OFF)) and DIRECT in available_types():
         reload_rsinput(DIRECT_OFF)
     reload_direct_nodes()
@@ -337,7 +321,7 @@ def main(argv):
         if argv[2] not in types:
             print(f"invalid controller type: {argv[2]}", file=sys.stderr)
             return 2
-        # The choice is saved first, so a switch cut short is finished at boot (apply) towards it.
+        # Saved first, so apply finishes an interrupted switch at boot.
         save_type(argv[2])
         if argv[2] == DIRECT:
             enable_direct()
@@ -347,7 +331,6 @@ def main(argv):
         return 0 if apply_with_retry(argv[2]) else 1
     if command == "apply":
         value = load_type(available_types())
-        # A switch cut short (a failed step, power lost) is finished at boot, towards the saved choice.
         if value == DIRECT:
             if not direct_intact():
                 enable_direct()
@@ -365,7 +348,6 @@ def main(argv):
             return 2
         PADDLES_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         PADDLES_CONFIG.write_text(f"left={argv[2]}\nright={argv[3]}\n", encoding="utf-8")
-        # In direct mode the new codes take effect with one rsinput reload.
         if DIRECT_FLAG.exists():
             enable_direct()
         return 0
