@@ -1,0 +1,135 @@
+From 89c27a3e77c00bee38ceddde7d948edcf1cb17eb Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 09:52:24 -0500
+Subject: [PATCH] cpu: run acquire loads as LDAR
+
+Apple's clang compiles C++ acquire loads for Apple M1 to LDAPR. A
+core may complete an LDAPR before an earlier STLR; an LDAR it may
+not. Unity 2021.3's threaded command stream announces "I sleep"
+with a release store and then checks for work with an acquire
+load, which needs that order. On Snapdragon cores the two threads
+missed each other and both slept: A Short Hike froze at its first
+frame on most launches. A litmus test of the same handshake on an
+SM8750 lost up to 7,262 handshakes per run with LDAPR (cores 6 and
+7) and none with LDAR.
+
+Every LDAPR in an image's code is rewritten to LDAR (same operands)
+when the image is mapped, after the profile's own patches, which
+find their places by the original instructions. One mprotect pair
+per section. LDAPUR (with an offset) has no one-word equivalent;
+those are counted and logged as a warning.
+---
+ runtime/game/cpu_compat.cpp  | 64 ++++++++++++++++++++++++++++++++++++
+ runtime/game/cpu_compat.hpp  |  4 +++
+ runtime/game/game_runner.cpp |  2 ++
+ 3 files changed, 70 insertions(+)
+
+diff --git a/runtime/game/cpu_compat.cpp b/runtime/game/cpu_compat.cpp
+index 01ca4d5..df671fd 100644
+--- a/runtime/game/cpu_compat.cpp
++++ b/runtime/game/cpu_compat.cpp
+@@ -435,4 +435,68 @@ void apply_cpu_compat_patches(loader::LoadedImage* img) {
+     patch_tpidrro_reads(img);
+ }
+ 
++// Clang compiles C++ acquire loads for Apple M1 to LDAPR, which a core may complete before an earlier STLR; an LDAR it
++// may not. Unity 2021.3's threaded command stream announces that it sleeps with a release store, then checks for work
++// with an acquire load: reordered, both threads sleep for ever (A Short Hike freezes at its first frame). LDAR takes
++// the same operands. LDAPUR (with an offset) has no one-word equivalent and is only counted.
++void strengthen_acquire_loads(loader::LoadedImage* img) {
++#if defined(__aarch64__)
++    const DataInCode data(img);
++    const uintptr_t page_sz = static_cast<uintptr_t>(getpagesize());
++    size_t rewritten = 0, refused = 0, with_offset = 0;
++    std::vector<uint32_t*> sites;
++    for (const auto& seg : img->parsed.segments) {
++        // Mach-O r-x (VM_PROT_READ | VM_PROT_EXECUTE, the same bits): its pages are given r-x back below.
++        if (seg.initprot != (PROT_READ | PROT_EXEC)) continue;
++        for (const auto& sec : seg.sections) {
++            if ((sec.flags & 0x80000400u) == 0 || sec.size < 4) continue;  // S_ATTR_(PURE|SOME)_INSTRUCTIONS
++            auto* host = static_cast<uint32_t*>(img->vm_to_host(sec.addr));
++            if (!host) continue;
++            const size_t n = static_cast<size_t>(sec.size / 4);
++            sites.clear();
++            for (size_t i = 0; i < n; ++i) {
++                const uint32_t w = host[i];
++                // LDAPR / LDAPRB / LDAPRH: size 111000 101 11111 110000 Rn Rt
++                const bool ldapr = (w & 0x3FFFFC00u) == 0x38BFC000u;
++                // LDAPUR and its byte, halfword and signed forms: size 011001 opc 0 imm9 00 Rn Rt, opc 00 is STLUR
++                const bool ldapur = (w & 0x3F200C00u) == 0x19000000u && (w & 0x00C00000u) != 0;
++                if ((!ldapr && !ldapur) || data.covers(host + i)) continue;
++                if (ldapr) {
++                    sites.push_back(host + i);
++                } else {
++                    ++with_offset;
++                }
++            }
++            if (sites.empty()) continue;
++            // One mprotect pair for the section; apply_patch_group would make one per page.
++            const uintptr_t lo = reinterpret_cast<uintptr_t>(host) & ~(page_sz - 1);
++            const uintptr_t hi = (reinterpret_cast<uintptr_t>(host + n) + page_sz - 1) & ~(page_sz - 1);
++            auto* range = reinterpret_cast<void*>(lo);
++            if (mprotect(range, hi - lo, PROT_READ | PROT_WRITE) == 0) {
++                // LDAR / LDARB / LDARH: size 001000 110 11111 111111 Rn Rt
++                for (uint32_t* p : sites) *p = (*p & 0xC00003FFu) | 0x08DFFC00u;
++                rewritten += sites.size();
++            } else {
++                MLR_LOGW(kTag, "Acquire loads: mprotect(%s, RW) failed (errno %d)", sec.sectname.c_str(), errno);
++                refused += sites.size();
++            }
++            if (mprotect(range, hi - lo, PROT_READ | PROT_EXEC) != 0) {
++                MLR_LOGE(kTag, "Acquire loads: restoring r-x on %s failed (errno %d); its code will fault",
++                         sec.sectname.c_str(), errno);
++            }
++            __builtin___clear_cache(reinterpret_cast<char*>(host), reinterpret_cast<char*>(host + n));
++        }
++    }
++    if (rewritten) {
++        MLR_LOGI(kTag, "Acquire loads: %zu LDAPR in %s now run as LDAR", rewritten, img->parsed.path.c_str());
++    }
++    if (refused || with_offset) {
++        MLR_LOGW(kTag, "Acquire loads in %s: %zu LDAPR NOT patched, %zu LDAPUR left as they are",
++                 img->parsed.path.c_str(), refused, with_offset);
++    }
++#else
++    (void)img;
++#endif
++}
++
+ }  // namespace machlator::game
+diff --git a/runtime/game/cpu_compat.hpp b/runtime/game/cpu_compat.hpp
+index 7d085db..4ff0909 100644
+--- a/runtime/game/cpu_compat.hpp
++++ b/runtime/game/cpu_compat.hpp
+@@ -14,4 +14,8 @@ namespace machlator::game {
+ // any of its code runs.
+ void apply_cpu_compat_patches(loader::LoadedImage* img);
+ 
++// Rewrites every LDAPR in the image's code to LDAR. Call it before any of that code runs, but after the profile's own
++// patches: they find their places by the original instructions (one Cyberpunk 2077 signature is anchored on an LDAPRB).
++void strengthen_acquire_loads(loader::LoadedImage* img);
++
+ }  // namespace machlator::game
+diff --git a/runtime/game/game_runner.cpp b/runtime/game/game_runner.cpp
+index d30a411..35d5655 100644
+--- a/runtime/game/game_runner.cpp
++++ b/runtime/game/game_runner.cpp
+@@ -2260,6 +2260,7 @@ loader::LoadedImage* load_game_image(const std::string& exe_path, loader::DyldRu
+     gi.markers = &m;
+     gi.ray_tracing = vk_ctx.supports_ray_query();
+     if (profile) profile->patch_image(gi);
++    strengthen_acquire_loads(main_img);
+     objc::register_macho_objc_metadata(*main_img);
+     if (profile) profile->image_ready(gi);
+     return main_img;
+@@ -2508,6 +2509,7 @@ int run_game(const RunnerConfig& cfg) {
+         gfx::mvk::patch_image(img);
+         run_image_hooks(img, cfg);
+         profile_image(cfg, img);
++        strengthen_acquire_loads(&img);
+         objc::register_macho_objc_metadata(img);
+         MLR_LOGI(kTag, "ObjC metadata of %s registered", img.parsed.path.c_str());
+     });
+-- 
+2.56.0
+

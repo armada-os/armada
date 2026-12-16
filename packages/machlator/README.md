@@ -4,6 +4,26 @@
 
 It needs an Adreno 7xx or 8xx; the Store offers it on SM8550, SM8650 and SM8750 devices.
 
+## Games confirmed to boot
+
+On Armada's build, on an SM8750 device:
+
+- A Short Hike
+- BALL x PIT
+- Cult of the Lamb (the controller isn't recognized)
+- Cyberpunk 2077
+- Dave the Diver
+- Dorfromantik
+- DREDGE
+- Inscryption
+- Loddlenaut
+- Neva
+- Sticky Business
+- Stray
+- TUNIC
+- Ultros
+- Valheim
+
 ## Building
 
 `../build-local.sh machlator` builds upstream's cross image from `docker/` (upstream's `linux/docker`, with its `ubuntu:24.04` base pinned by digest) and runs `build.sh` in it. That fetches the pinned commit, applies `patches/` (`PATCHES.md`), runs upstream's cloud sync test, and runs upstream's `linux/build_linux.py --package`. The result is `out/machlator.tar.gz`, a `machlator/` tool folder, with its checksum and release notes.

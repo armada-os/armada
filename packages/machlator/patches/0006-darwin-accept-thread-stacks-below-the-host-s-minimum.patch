@@ -1,0 +1,49 @@
+From f6fe67452650604a00f2900d217a36e4c6546420 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 10:16:16 -0500
+Subject: [PATCH] darwin: accept thread stacks below the host's minimum
+
+pthread_attr_setstacksize refused any size under PTHREAD_STACK_MIN.
+That is 16 KiB on macOS but 128 KiB on glibc for aarch64, and FMOD
+asks for 32 to 112 KiB for its mixer and stream threads. The call
+failed and FMOD's System::init returned FMOD_ERR_INTERNAL (28).
+Cult of the Lamb, TUNIC and Fields of Mistria then crashed at start,
+as FMOD disposes its AudioUnit twice after a failed init. With only
+that crash fixed, Cult of the Lamb and TUNIC had no sound.
+
+Sizes under macOS's 16 KiB are still refused, as macOS does; sizes
+between that and the host's minimum are raised to the host minimum.
+---
+ runtime/darwin/darwin_threads.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/runtime/darwin/darwin_threads.cpp b/runtime/darwin/darwin_threads.cpp
+index 391ab5f..864d772 100644
+--- a/runtime/darwin/darwin_threads.cpp
++++ b/runtime/darwin/darwin_threads.cpp
+@@ -21,6 +21,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cerrno>
++#include <climits>
+ #include <condition_variable>
+ #include <cstdint>
+ #include <cstdio>
+@@ -417,7 +418,14 @@ extern "C" int darwin_pthread_attr_destroy(DarwinPthreadAttr* attr) {
+     return linux_errno_to_darwin(rc);
+ }
+ 
++constexpr size_t kDarwinStackMin = 16384;  // PTHREAD_STACK_MIN on macOS arm64
++
+ extern "C" int darwin_pthread_attr_setstacksize(DarwinPthreadAttr* attr, size_t sz) {
++    if (sz < kDarwinStackMin) return kDarwinEINVAL;
++#ifndef __ANDROID__
++    // glibc on aarch64 refuses stacks under 128 KiB; macOS takes 16 KiB (FMOD asks for 32-112 KiB).
++    sz = std::max(sz, static_cast<size_t>(PTHREAD_STACK_MIN));
++#endif
+     return linux_errno_to_darwin(pthread_attr_setstacksize(native_attr(attr), sz));
+ }
+ 
+-- 
+2.56.0
+

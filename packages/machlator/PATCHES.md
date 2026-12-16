@@ -17,3 +17,13 @@ submission.
   source: armada
 - `patches/0005-graphics-no-indexed-draw-split-for-Turnip-on-msm.patch`
   source: armada
+- `patches/0006-darwin-accept-thread-stacks-below-the-host-s-minimum.patch`
+  source: armada
+- `patches/0007-audio-ignore-a-second-dispose-of-an-AudioUnit.patch`
+  source: armada
+- `patches/0008-darwin-present-a-case-insensitive-volume.patch`
+  source: armada
+- `patches/0009-cpu-run-acquire-loads-as-LDAR.patch`
+  source: armada
+- `patches/0010-graphics-poll-swapchain-acquires-with-timeout-0.patch`
+  source: armada
