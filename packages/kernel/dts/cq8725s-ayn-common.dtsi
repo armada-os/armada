@@ -1151,11 +1151,7 @@
 };
 
 &uart15 {
-	/*
-	 * The gamepad MCU streams 23-byte frames with no idle gap long enough for
-	 * the RX stale timeout at report-period 0, so short transfers deliver each
-	 * frame instead of one burst per 2048 bytes (about every 258 ms).
-	 */
+	/* At report-period 0 the MCU's frames leave no idle gap for the RX stale timeout. */
 	qcom,rx-dma-len = <4>;
 	status = "okay";
 
