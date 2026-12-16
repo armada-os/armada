@@ -83,3 +83,6 @@ copies, so each tracks its own Mesa.
 - `patches/0031-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch`
   source: armada
   affects: A650, FD621, A623 (a6xx gen3); D3D12 through vkd3d-proton
+- `patches/0032-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3)
