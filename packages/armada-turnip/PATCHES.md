@@ -86,3 +86,6 @@ copies, so each tracks its own Mesa.
 - `patches/0032-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
   source: armada
   affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0033-freedreno-align-ubwc-images-to-32-kib-on-a650.patch`
+  source: armada
+  affects: A650

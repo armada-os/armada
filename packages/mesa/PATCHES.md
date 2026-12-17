@@ -102,3 +102,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
   source: armada
   affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0034-freedreno-align-ubwc-images-to-32-kib-on-a650.patch`
+  source: armada
+  affects: A650
