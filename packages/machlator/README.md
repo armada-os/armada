@@ -9,6 +9,7 @@ It needs an Adreno 7xx or 8xx; the Store offers it on SM8550, SM8650 and SM8750 
 On Armada's build, on an SM8750 device:
 
 - A Short Hike
+- Baldur's Gate 3
 - BALL x PIT
 - Cult of the Lamb (the controller isn't recognized)
 - Cyberpunk 2077
