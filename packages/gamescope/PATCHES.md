@@ -86,3 +86,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
   source: armada
+
+- `patches/0040-wayland-add-an-opt-in-video-surface-socket.patch`
+  source: armada
