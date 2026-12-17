@@ -602,6 +602,81 @@ with patch.dict(os.environ, {"DXVK_HDR": "1"}):
     check("hdr off replaces Steam's DXVK_HDR", os.environ["DXVK_HDR"] == "0")
     check("hdr off disables HDR in the WSI layer", os.environ["GAMESCOPE_WSI_DISABLE_HDR"] == "1")
 
+# --- armada-game-launch: Decky plugin wrappers -------------------------------
+import armada_launch_plugins
+
+plugin_home = pathlib.Path(WORK) / "plugin-home"
+(plugin_home / "homebrew/settings").mkdir(parents=True)
+
+
+def plugin(folder, manifest, script=None, mode=0o755):
+    d = plugin_home / "homebrew/plugins" / folder
+    d.mkdir(parents=True)
+    (d / "plugin.json").write_text(manifest if isinstance(manifest, str) else json.dumps(manifest))
+    if script:
+        target = plugin_home / script[2:] if script.startswith("~/") else d / script
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("#!/bin/sh\nexec \"$@\"\n")
+        target.chmod(mode)
+
+
+def wrapper(path, **extra):
+    return {**extra, "armada": {"launch": {"wrapper": path}}}
+
+
+plugin("b-lsfg", wrapper("~/.lsfg", name="LSFG"), "~/.lsfg")
+plugin("a-vela", wrapper("bin/wrap", name="Vela"), "bin/wrap")
+plugin("c-plain", {"name": "no armada block"})
+plugin("d-broken", "{not json")
+plugin("e-noexec", wrapper("wrap"), "wrap", mode=0o644)
+plugin("f-missing", wrapper("/nonexistent/wrap"))
+plugin("g-badtype", wrapper(["x"]))
+plugin("h-badblock", {"armada": {"launch": "x"}})
+vela = str(plugin_home / "homebrew/plugins/a-vela/bin/wrap")
+lsfg = str(plugin_home / ".lsfg")
+check("plugin wrappers: sorted, ~ and relative paths resolved, bad ones skipped",
+      launch.plugin_wrappers(plugin_home) == [vela, lsfg])
+check("a plugin without a name uses its folder",
+      [p["name"] for p in armada_launch_plugins.declared(plugin_home)] == ["Vela", "LSFG", "e-noexec", "f-missing"])
+check("no plugins dir means no wrappers", launch.plugin_wrappers(pathlib.Path(WORK) / "absent") == [])
+loader = plugin_home / "homebrew/settings/loader.json"
+loader.write_text(json.dumps({"disabled_plugins": ["LSFG"]}))
+check("a plugin disabled in Decky is skipped", launch.plugin_wrappers(plugin_home) == [vela])
+loader.write_text(json.dumps({"disabled_plugins": None}))
+check("a bad disabled list skips nothing", launch.plugin_wrappers(plugin_home) == [vela, lsfg])
+
+check("LSFG cleanup covers both wrapper names under ~, /home and /var/home",
+      armada_launch_plugins.launch_option_tokens({"wrapper": "~/.lsfg", "path": "/var/home/armada/.lsfg"})
+      == ["/home/armada/.lsfg", "/home/armada/lsfg", "/var/home/armada/.lsfg",
+          "/var/home/armada/lsfg", "~/.lsfg", "~/lsfg"])
+check("a relative wrapper has no bare token",
+      armada_launch_plugins.launch_option_tokens({"wrapper": "wrap", "path": "/home/armada/homebrew/plugins/x/wrap"})
+      == ["/home/armada/homebrew/plugins/x/wrap", "/var/home/armada/homebrew/plugins/x/wrap"])
+
+with open(os.path.join(os.path.dirname(LIB), "../share/armada/plugin-features")) as f:
+    check("the image lists launch.wrapper", "launch.wrapper" in f.read().split())
+
+calls = []
+with patch.object(launch, "plugin_wrappers", lambda: [vela, lsfg]), \
+        patch.dict(os.environ):
+    os.environ.pop(launch.WRAPPED_ENV, None)
+    with patch.object(os, "execv", lambda path, argv: calls.append((path, argv, os.environ.get(launch.WRAPPED_ENV)))):
+        launch.exec_plugin_wrappers(["/game", "-x"])
+    check("wrappers exec in front of this script with the marker set",
+          calls[0] == (vela, [vela, lsfg, os.path.abspath(sys.argv[0]), "/game", "-x"], "1"))
+    os.environ.pop(launch.WRAPPED_ENV, None)
+    tried = []
+
+    def refuse(path, argv):
+        tried.append(argv[:-1])
+        raise OSError("exec format error")
+
+    with patch.object(os, "execv", refuse):
+        launch.exec_plugin_wrappers(["/game"])
+    script = os.path.abspath(sys.argv[0])
+    check("a wrapper that cannot start does not drop the next one", tried == [[vela, lsfg, script], [lsfg, script]])
+    check("failed wrapper execs clear the marker", launch.WRAPPED_ENV not in os.environ)
+
 # --- armada-game-launch: explicit affinity reset ----------------------------
 saved = os.sched_getaffinity(0)
 topology_keys = ("WINE_CPU_TOPOLOGY", "PROTON_CPU_TOPOLOGY")
@@ -677,6 +752,28 @@ check("device-env non-SM8250 Proton defaults",
       "proton_11-arm64:proton-experimental-arm64:proton-cachyos-11.0-arm64")
 thor = run_device_env("AYN Thor")
 check("device-env SM8550 irq littles", thor.get("ARMADA_IRQ_CORES") == "0-2")
+duo = run_device_env("Retroid Pocket Duo")
+duo_lite_plus = run_device_env("Retroid Pocket Duo Lite Plus")
+check("device-env Duo OLED backlights",
+      duo.get("ARMADA_PRIMARY_BACKLIGHT") == "ae94000.dsi.0" and
+      duo.get("ARMADA_SECONDARY_BACKLIGHT") == "ae96000.dsi.0")
+check("device-env Duo Lite Plus LCD backlights",
+      duo_lite_plus.get("ARMADA_DEVICE_ID") == "retroid-pocket-duo-lite-plus" and
+      duo_lite_plus.get("ARMADA_PRIMARY_BACKLIGHT") == "backlight-top" and
+      duo_lite_plus.get("ARMADA_SECONDARY_BACKLIGHT") == "backlight-bottom")
+for profile in (duo, duo_lite_plus):
+    check(f"device-env {profile['ARMADA_DEVICE_ID']} SM7750",
+          profile.get("ARMADA_SOC_CLASS") == "SM7750" and
+          profile.get("ARMADA_BIG_CORES") == "3-7" and
+          profile.get("ARMADA_PRIME_CORES") == "7" and
+          profile.get("ARMADA_IRQ_CORES") == "0-2")
+    check(f"device-env {profile['ARMADA_DEVICE_ID']} display routing",
+          profile.get("ARMADA_PRIMARY_CONNECTOR") == "DSI-1" and
+          profile.get("ARMADA_SECONDARY_CONNECTOR") == "DSI-2" and
+          profile.get("ARMADA_PRIMARY_TOUCHSCREEN") == "top_touchscreen" and
+          profile.get("ARMADA_SECONDARY_TOUCHSCREEN") == "bottom_touchscreen" and
+          profile.get("ARMADA_PANEL_ORIENTATION") == "left" and
+          profile.get("ARMADA_SECONDARY_PANEL_ORIENTATION") == "normal")
 thor_override = run_device_env("AYN Thor", {"ARMADA_IRQ_CORES": ""})
 check("device-env explicit-empty override honored",
       thor_override.get("ARMADA_IRQ_CORES") == "''")
@@ -1035,6 +1132,7 @@ class FakeVariant:
 
 powerd.GLib = type("FakeGLib", (), {"Variant": FakeVariant})
 powerd.STATE_FILE = powerd.Path(os.path.join(WORK, "powerd-state"))
+power.mode_profiles = {"game": "balanced", "desktop": "balanced"}
 emitted = []
 power.emit_properties = lambda changed: emitted.append({k: v.unpack() for k, v in changed.items()})
 power.gpu_manual_shown = {}

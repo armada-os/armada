@@ -15,17 +15,36 @@ export function createSteamFixture(tools = [experimental, stable]) {
   const launchOptionsWrites: string[] = [];
   let staleWrites = false;
   const failedWrites = new Set<number>();
+  const cachedDetails = new Map<number, any>();
+  const remoteApps = new Set<number>();
+  const uninstalled = new Set<number>();
+  function overview(appid: number) {
+    const app_type = types.get(appid);
+    if (app_type == null) return undefined;
+    return {
+      appid, app_type, display_name: "Game",
+      GetPerClientData: (client: string) => client === "local" && !remoteApps.has(appid)
+        ? { installed: !uninstalled.has(appid) } : undefined,
+    };
+  }
+  const appStore = {
+    m_bIsInitialized: true,
+    GetAppOverviewByAppID: overview,
+    get allApps() { return [...types.keys()].map(overview).filter(Boolean); },
+  };
+  const library = loadModule("lib/steamLibrary.ts", {}, { window: { appStore } });
   const exports = loadModule("lib/steamCompat.ts", (id: string) => {
+    if (id === "./steamLibrary") return library;
     if (id === "./protonPolicy") return protonPolicy;
     if (id === "./compatTools") return compatTools;
     if (id === "./gameSettingsQueue") return settingsQueue;
     if (id === "./compatManager") return {
       getCompatManagerTools: async () => { throw new Error("Discovery unavailable"); },
     };
-  }, { window: {
+  }, { Date, window: {
     setTimeout, clearTimeout, setInterval, clearInterval,
-    appDetailsStore: { GetAppDetails: (appid: number) => details.get(appid) },
-    appStore: { GetAppOverviewByAppID: (appid: number) => types.get(appid) === null ? null : ({ app_type: types.get(appid) ?? 1 }) },
+    appDetailsStore: { GetAppDetails: (appid: number) => cachedDetails.get(appid) ?? details.get(appid) },
+    appStore,
     SteamClient: {
       Settings: { GetGlobalCompatTools: async () => tools.map((name) => ({ name })) },
       Apps: {
@@ -45,7 +64,11 @@ export function createSteamFixture(tools = [experimental, stable]) {
           current.nCompatToolPriority = name ? 250 : 0;
           for (const callback of listeners.get(appid) || []) callback(current);
         },
-        SetAppLaunchOptions: async (appid: number, value: string) => { launchWrites.push(appid); launchOptionsWrites.push(value); },
+        SetAppLaunchOptions: async (appid: number, value: string) => {
+          launchWrites.push(appid);
+          launchOptionsWrites.push(value);
+          if (details.has(appid)) details.get(appid).strLaunchOptions = value;
+        },
       },
     },
   } });
@@ -55,7 +78,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
     return { appid: String(appid) };
   }
   return { api: exports as typeof import("../../src/lib/steamCompat.ts"), game, writes, launchWrites, launchOptionsWrites, details,
-    failedWrites,
+    failedWrites, cachedDetails, remoteApps, uninstalled, appStore, library, types,
     notifySnapshot: (appid: number, value: any) => { for (const callback of listeners.get(appid) || []) callback(value); },
     lagWrites: () => { staleWrites = true; },
     publish: (appid: number, tool: string, priority: number) => {

@@ -65,6 +65,7 @@
 0054a-dt-bindings-input-goodix-document-input-device-label.patch
 0054b-input-goodix-allow-overriding-input-device-name.patch
 0029-Input-edt-ft5x06-add-no_regmap_bulk_read-option.patch
+0030-input-edt-ft5x06-thor-release-contacts-a-frame-leaves-out.patch
 0059_AYN-Odin2-Mini--hynitron--cstxxx.patch
 0060-input-touchscreen-add-synaptics-dsx-kconfig.patch
 0060-input-touchscreen-add-synaptics-dsx-driver.patch
@@ -84,6 +85,14 @@
 
 # ============== USB boot hang fix ==============
 0071-HACK-fix-usb-boot-hang.patch
+
+# ============== USB-C combo PHY / dwc3 resume ==============
+0627-phy-qcom-qmp-combo-leave-the-USB-PCS-alone-in-DP-only-mode.patch
+0628-phy-qcom-qmp-combo-dont-disable-the-pipe-clock-when-USB-power-on-fails.patch
+0629-usb-dwc3-qcom-check-for-hcd-in-dwc3_qcom_read_usb2_speed.patch
+0630-usb-dwc3-qcom-restore-UTMI-PIPE-clock-on-resume.patch
+0631-usb-dwc3-qcom-use-the-UTMI-clock-as-PIPE-clock-in-DisplayPort-only-modes.patch
+0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch
 
 # ============== Haptics ==============
 1000-input-misc-qcom-hv-haptics-sm8750.patch
@@ -108,6 +117,8 @@
 0036_ASoC--qcom--sc8280xp-Add-support-for-Primary-I2S.patch
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
 0618-drm-msm-dp-dont-fail-audio-prepare-when-display-off.patch
+0625-drm-msm-dp-skip-PUSH_IDLE-when-the-link-was-never-enabled.patch
+0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch
 0619-drm-msm-map-submitqueue-priority-onto-high-low.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
@@ -372,11 +383,23 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
+1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
+1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch
 1307-input-pm8941-pwrkey-ignore-presses-while-lid-is-closed.patch
+1309-clk-qcom-eliza-support-pwm-on-gp1-and-gp3.patch
+1310-dt-bindings-describe-retroid-pocket-duo-lite-plus-and-touch.patch
+1311-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch
+1312-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch
+1313-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch
+1314-input-himax_hx83112b-add-hx83112a.patch
+1315-input-himax-hx83112b-follow-the-panel.patch
+1316-input-himax-support-vdd-and-label.patch
+1317-input-rsinput-add-digital-triggers.patch
+1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
 
 # ============== Build host tools ==============
 0000-tools-linux-types.h-Add-128-bit-integer-types-for-arm64-UAPI-structures.patch

@@ -93,7 +93,9 @@ test("resetting a shortcut to the default keeps its compatibility tool", async (
   const { api, game, writes } = setup();
   game(1, "lepton_armada", 250, 1073741824);
   api.configureCompatPolicy(stable, true, [], [stable]);
+  const undo = await api.snapshotGameCompat("1");
   assert.equal(await api.resetCompatToolToDefault("1"), "");
+  await undo();
   assert.deepEqual(writes, []);
 });
 
@@ -251,4 +253,302 @@ test("a newer Steam Proton selection wins before the previous write is observed"
   assert.equal((await app.api.resolveCompatState("1"))?.tool, "another-proton");
   app.publish(1, "external-proton", 250);
   assert.equal((await app.api.resolveCompatState("1"))?.tool, "external-proton");
+});
+
+const launcher = "/usr/libexec/armada/armada-game-launch";
+const shortcutType = 1073741824;
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+test("repair known launcher forms and preserve ambiguous arguments", () => {
+  const { api } = setup();
+  for (const options of [
+    `${launcher} %command%`,
+    `FOO=1 ${launcher} %command% -windowed`,
+    `gamemoderun ${launcher} mangohud %command%`,
+    `${launcher}>/tmp/log %command%`,
+    `"${launcher}" %command%`,
+  ]) {
+    assert.equal(api.wrapLaunchOptions(options), null, options);
+  }
+  assert.equal(api.wrapLaunchOptions("  %command% --label=hello\\ "), `  ${launcher} %command% --label=hello\\ `);
+  assert.equal(api.wrapLaunchOptions(launcher), `${launcher} %command%`);
+  assert.equal(api.wrapLaunchOptions(`FOO=1 ${launcher}`), null);
+  assert.equal(api.wrapLaunchOptions(`${launcher} env X="a;b" %command%`), null);
+  assert.equal(api.wrapLaunchOptions(`FOO="${launcher}" %command%`), null);
+  assert.equal(api.wrapLaunchOptions(`%command% --helper ${launcher}`), `${launcher} %command% --helper ${launcher}`);
+  assert.equal(api.wrapLaunchOptions("--cmd=%command%"), null);
+  assert.equal(api.wrapLaunchOptions(`FOO=1 %command% ${launcher}`), `FOO=1 ${launcher} %command% ${launcher}`);
+  assert.equal(api.wrapLaunchOptions(`echo ${launcher}; %command%`), null);
+  assert.equal(api.wrapLaunchOptions(`${launcher}.old %command%`), null);
+  assert.equal(api.wrapLaunchOptions(`FOO="a  b" %command%`), `FOO="a  b" ${launcher} %command%`);
+  assert.equal(api.wrapLaunchOptions(`%command% "${launcher}"`), `${launcher} %command% "${launcher}"`);
+  assert.equal(api.wrapLaunchOptions(`%command% "${launcher} arg"`), `${launcher} %command% "${launcher} arg"`);
+  for (const options of ["", "-foo", "FOO=1 %command%", "(%command%)", "a && %command% | tee log", `${launcher}`, `%command% ${launcher}`]) {
+    assert.equal(api.wrapLaunchOptions(api.wrapLaunchOptions(options) as string), null, options);
+  }
+});
+
+test("wrapping writes nothing when Steam never reports the launch options", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.details.get(1).strLaunchOptions = undefined;
+  app.cachedDetails.set(1, { ...app.details.get(1), strLaunchOptions: "" });
+  const wrapping = app.api.applyLaunchWrapperToGame("1");
+  await settle();
+  t.mock.timers.tick(1500);
+  assert.equal(await wrapping, false);
+  assert.deepEqual(app.launchWrites, []);
+});
+
+test("wrapping reads Steam's current launch options, not its stale details cache", async () => {
+  const app = setup();
+  app.game(1);
+  app.details.get(1).strLaunchOptions = "FOO=1 %command%";
+  app.cachedDetails.set(1, { ...app.details.get(1), strLaunchOptions: "" });
+  assert.equal(await app.api.applyLaunchWrapperToGame("1"), true);
+  assert.deepEqual(app.launchOptionsWrites, [`FOO=1 ${launcher} %command%`]);
+});
+
+test("live discovery distinguishes cold, empty, local and remote libraries", () => {
+  const app = setup();
+  app.appStore.m_bIsInitialized = false;
+  assert.throws(() => app.library.installedGames(), /unavailable/);
+  app.appStore.m_bIsInitialized = true;
+  assert.equal(app.library.installedGames().length, 0);
+  for (const id of [1, 2, 4, 8]) app.game(id, "", 0, id);
+  app.game(5);
+  app.uninstalled.add(5);
+  app.game(6);
+  app.remoteApps.add(6);
+  app.game(2820917876, "", 0, shortcutType);
+  app.game(12, "", 0, shortcutType);
+  app.remoteApps.add(12);
+  assert.deepEqual(Array.from(app.library.installedGames(), (game: any) => game.appid), ["1", "2", "8", "2820917876"]);
+});
+
+test("the watcher retries incomplete reads and reconciles removals and re-additions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  app.api.configureCompatPolicy(stable, false, ["99"], [stable]);
+  app.appStore.m_bIsInitialized = false;
+  let startups = 0;
+  const stop = app.api.registerLibraryWatcher(async () => { startups++; }, () => {});
+  const tick = async (ms = 2000) => { t.mock.timers.tick(ms); await settle(); };
+  app.game(10, "", 0, shortcutType);
+  app.game(11, "", 0, shortcutType);
+  app.remoteApps.add(11);
+  app.game(12);
+  app.uninstalled.add(12);
+  await tick();
+  assert.equal(startups, 0);
+  app.appStore.m_bIsInitialized = true;
+  await tick();
+  assert.deepEqual(app.launchWrites, [10]);
+  assert.ok(app.api.handledGameAppids().includes("99"));
+  app.remoteApps.add(10);
+  app.remoteApps.delete(11);
+  app.details.get(11).strLaunchOptions = undefined;
+  await tick();
+  await tick(1500);
+  app.details.get(11).strLaunchOptions = "-foo";
+  await tick(500);
+  assert.deepEqual(app.launchWrites, [10, 11]);
+  app.remoteApps.delete(10);
+  app.game(10, "", 0, shortcutType);
+  app.uninstalled.delete(12);
+  await tick();
+  assert.deepEqual(app.launchWrites, [10, 11, 10, 12]);
+  assert.equal(startups, 1);
+  stop();
+  app.game(13);
+  await tick();
+  assert.equal(app.launchWrites.length, 4);
+});
+
+test("a queued discovery cannot write after dismount", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  app.game(10, "", 0, shortcutType);
+  const gate = Promise.withResolvers<void>();
+  const blocked = settingsQueue.runGameSettingsMutation(() => gate.promise);
+  const stop = app.api.registerLibraryWatcher(async () => {}, () => {});
+  await settle();
+  stop();
+  gate.resolve();
+  await blocked;
+  await settle();
+  assert.deepEqual(app.launchWrites, []);
+});
+
+test("only a stable, readable library can complete startup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  const snapshots: string[][] = [];
+  app.game(1);
+  app.game(2);
+  app.uninstalled.add(2);
+  const stop = app.api.registerLibraryWatcher(async games => {
+    snapshots.push(Array.from(games, game => game.appid));
+  }, () => {});
+  await settle();
+  app.uninstalled.delete(2);
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.equal(snapshots.length, 0);
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.deepEqual(snapshots, [["1", "2"]]);
+  stop();
+});
+
+test("a failed settings read still allows wrapping without writing compatibility settings", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.game(2, "", 0, shortcutType);
+  const stop = app.api.registerLibraryWatcher();
+  await settle();
+  assert.deepEqual(app.launchWrites, [1, 2]);
+  assert.deepEqual(app.writes, []);
+  stop();
+});
+
+test("an unreadable overview delays migration without blocking other shortcuts", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.game(1, "", 0, shortcutType);
+  app.game(2);
+  const allApps = app.appStore.allApps;
+  const broken = { appid: 2, app_type: 1, GetPerClientData() { throw new Error("loading"); } };
+  Object.defineProperty(app.appStore, "allApps", { configurable: true, value: [allApps[0], broken] });
+  assert.throws(() => app.library.installedGames(), /loading/);
+  let starts = 0;
+  const stop = app.api.registerLibraryWatcher(async () => { starts++; }, () => {});
+  await settle();
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.deepEqual(app.launchWrites, [1]);
+  assert.equal(starts, 0);
+  Object.defineProperty(app.appStore, "allApps", { value: allApps });
+  for (let i = 0; i < 2; i++) {
+    t.mock.timers.tick(2000);
+    await settle();
+  }
+  assert.equal(starts, 1);
+  assert.deepEqual(app.launchWrites, [1, 2]);
+  stop();
+});
+
+test("reset replaces Steam options and keeps all shortcut arguments, with rollback", async () => {
+  const app = setup();
+  app.game(1);
+  app.game(2, "", 0, shortcutType);
+  const original = 'LANG=fr %command% --rom "with spaces.iso"';
+  for (const id of [1, 2]) {
+    app.details.get(id).strLaunchOptions = original;
+    app.cachedDetails.set(id, { strLaunchOptions: "" });
+    const undo = await app.api.resetLaunchOptionsForGame(String(id), "reset");
+    assert.equal(app.details.get(id).strLaunchOptions, id === 1
+      ? `${launcher} %command%` : `LANG=fr ${launcher} %command% --rom "with spaces.iso"`);
+    await undo();
+    assert.equal(app.details.get(id).strLaunchOptions, original);
+  }
+  app.details.get(2).strLaunchOptions = `%command% "${launcher}"`;
+  await app.api.resetLaunchOptionsForGame("2", "reset");
+  assert.equal(app.details.get(2).strLaunchOptions, `${launcher} %command% "${launcher}"`);
+  app.details.get(2).strLaunchOptions = '--rom "/games/One Two.iso"';
+  await app.api.resetLaunchOptionsForGame("2", "reset");
+  assert.equal(app.details.get(2).strLaunchOptions, `${launcher} %command% --rom "/games/One Two.iso"`);
+  const count = app.launchWrites.length;
+  await app.api.resetLaunchOptionsForGame("2", "reset");
+  await app.api.resetLaunchOptionsForGame("2", "delete");
+  assert.equal(app.launchWrites.length, count);
+});
+
+test("library polling leaves manual edits alone after discovery until reload", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.game(2, "", 0, shortcutType);
+  const stop = app.api.registerLibraryWatcher();
+  await settle();
+  for (const id of [1, 2]) app.details.get(id).strLaunchOptions = "--manual";
+  t.mock.timers.tick(2000);
+  await settle();
+  stop();
+  assert.deepEqual(app.launchWrites, [1, 2]);
+  const reload = app.api.registerLibraryWatcher();
+  await settle();
+  reload();
+  for (const id of [1, 2]) assert.equal(app.details.get(id).strLaunchOptions, `${launcher} %command% --manual`);
+});
+
+test("retrying a failed Proton write does not reinstall a manually removed wrapper", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.api.configureCompatPolicy(stable, true, [], [stable]);
+  app.game(1, experimental, 0);
+  app.failedWrites.add(1);
+  const stop = app.api.registerLibraryWatcher(async () => {});
+  await settle();
+  assert.deepEqual(app.writes, [[1, stable]]);
+  app.details.get(1).strLaunchOptions = "--manual";
+  app.failedWrites.clear();
+  t.mock.timers.tick(2000);
+  await settle();
+  stop();
+  assert.deepEqual(app.writes, [[1, stable], [1, stable]]);
+  assert.equal(app.details.get(1).strLaunchOptions, "--manual");
+});
+
+test("declared plugin wrappers are taken out of the launch options", () => {
+  const { api } = setup();
+  const lsfg = ["/home/armada/.lsfg", "/var/home/armada/.lsfg", "~/.lsfg"];
+  const opti = "/var/home/armada/.local/share/optiscaler/optiscaler-launch.sh";
+  assert.equal(api.wrapLaunchOptions(`${launcher} ~/.lsfg %command%`), null);
+  api.setPluginLaunchWrappers([lsfg, [opti]].map((wrappers) => ({ wrappers })));
+  for (const [options, expected] of [
+    [`${launcher} ~/.lsfg %command%`, `${launcher} %command%`],
+    [`~/.lsfg ${launcher} %command%`, `${launcher} %command%`],
+    [`${launcher} ~/.lsfg %command% --label=hello\\ `, `${launcher} %command% --label=hello\\ `],
+    ["~/.lsfg %command%", `${launcher} %command%`],
+    [`FOO=1 ${launcher} ${opti} "/home/armada/.lsfg" mangohud %command% -x`, `FOO=1 ${launcher} mangohud %command% -x`],
+    [`ls ~/.lsfg; ~/.lsfg ${launcher} %command%`, `ls ~/.lsfg; ${launcher} %command%`],
+    [`~/.lsfg ${launcher} env LABEL="a; ~/.lsfg b" %command%`, `${launcher} env LABEL="a; ~/.lsfg b" %command%`],
+    [`FOO="a  b" ~/.lsfg ~/.lsfg %command%`, `FOO="a  b" ${launcher} %command%`],
+  ]) {
+    assert.equal(api.wrapLaunchOptions(options), expected, options);
+    assert.equal(api.wrapLaunchOptions(expected), null, expected);
+  }
+  for (const options of [`${launcher} ~/.lsfg-other %command%`, `${launcher} %command% ~/.lsfg`, `LOG=~/.lsfg ${launcher} %command%`,
+    `LABEL="keep ~/.lsfg here" ${launcher} %command%`, `ls ~/.lsfg; ${launcher} %command%`]) {
+    assert.equal(api.wrapLaunchOptions(options), null, options);
+  }
+});
+
+test("a wrapper declared after discovery is removed without a reload, and an unchanged list rescans nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  app.game(1);
+  app.game(2);
+  app.details.get(1).strLaunchOptions = "~/lsfg %command%";
+  const stop = app.api.registerLibraryWatcher();
+  await settle();
+  assert.equal(app.details.get(1).strLaunchOptions, `~/lsfg ${launcher} %command%`);
+  app.details.get(2).strLaunchOptions = "--manual";
+  const declared = [{ wrappers: ["~/.lsfg", "~/lsfg"] }];
+  app.api.setPluginLaunchWrappers(declared);
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.equal(app.details.get(1).strLaunchOptions, `${launcher} %command%`);
+  assert.equal(app.details.get(2).strLaunchOptions, `${launcher} %command% --manual`);
+  const count = app.launchWrites.length;
+  app.details.get(2).strLaunchOptions = "--manual";
+  app.api.setPluginLaunchWrappers(declared);
+  app.api.setPluginLaunchWrappers([]);
+  t.mock.timers.tick(2000);
+  await settle();
+  stop();
+  assert.equal(app.launchWrites.length, count);
 });

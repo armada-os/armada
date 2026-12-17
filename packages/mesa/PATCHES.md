@@ -20,9 +20,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0007-freedreno-a722-no-lpac.patch`
   source: armada
   affects: A722
-- `patches/0008-freedreno-a722-disable-uav-ubwc.patch`
-  source: armada
-  affects: A722
 - `patches/0009-freedreno-a722-tile-align-32.patch`
   source: armada
   affects: A722
@@ -84,3 +81,27 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch`
   source: armada
   affects: all GPUs (Turnip; games that flush or invalidate HOST_COHERENT memory, e.g. DOOM (2016))
+- `patches/0027-ir3-dp4acc-const-src.patch`
+  source: armada
+  affects: A740 (a7xx gen2; tested on A740 only)
+- `patches/0028-tu-expose-softfloat64.patch`
+  source: armada
+  affects: all GPUs (Turnip only)
+- `patches/0029-tu-flush-when-ending-a-command-buffer-in-a-suspended-chain.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/8a494f248a708673dad59b149132a700d07f8eb1.patch
+  affects: all GPUs (Turnip, rendering suspended across command buffers)
+- `patches/0030-tu-apply-the-ubwc-coherency-quirk-to-a7xx-gen2.patch`
+  source: armada
+  affects: a7xx gen2 (A740, A32, A735, X1-85, X1-45; tested on A740 only)
+- `patches/0031-tu-enable-8-bit-storage-on-a6xx-gen3.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/cb95fda0b40ce9e3ed6da2c35efc047fa5cdcf4b/packages/mesa/patches/0026-tu-enable-8-bit-storage-on-a6xx-gen3.patch
+  affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0032-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3); D3D12 through vkd3d-proton
+- `patches/0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0034-freedreno-align-ubwc-images-to-32-kib-on-a650.patch`
+  source: armada
+  affects: A650

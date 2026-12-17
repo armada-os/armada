@@ -25,14 +25,28 @@ def _write(name, data):
     tmp.replace(path)
 
 
+# Stores before the "compattool" type saved Windows tools as type "proton".
+def _upgrade(state):
+    entries = state.get("entries") if isinstance(state, dict) else None
+    for entry in (entries or {}).values():
+        install = entry.get("install") if isinstance(entry, dict) else None
+        if isinstance(install, dict) and install.get("type") == "proton":
+            install.update({"type": "compattool", "from": "windows"})
+    return state
+
+
+def _read_state():
+    return _upgrade(_read(STATE_FILE, dict))
+
+
 def load_state():
     with _lock:
-        return _read(STATE_FILE, dict)
+        return _read_state()
 
 
 def _mutate_state(mutate):
     with _lock:
-        state = _read(STATE_FILE, dict)
+        state = _read_state()
         before = json.dumps(state, sort_keys=True)
         mutate(state)
         if json.dumps(state, sort_keys=True) != before:

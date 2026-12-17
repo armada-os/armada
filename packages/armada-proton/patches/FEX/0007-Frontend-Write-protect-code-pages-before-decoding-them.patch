@@ -1,0 +1,130 @@
+Subject: [PATCH] Frontend: Write-protect code pages before decoding them
+
+Code pages were only write-protected once their block was compiled, so a
+write landing between the decode and the protection went unnoticed and
+the block built from the old bytes stayed in use. With a JIT patching
+code that other threads run, those threads ran half-rewritten code.
+Protect each page before its first byte is read. Pages that already hold
+code are still protected, so skip them, and leave a guard page guarded
+so its first fetch still raises the guest's exception.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index b99e20233..027194a73 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -131,6 +131,14 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+   return Size;
+ }
+ 
++void Decoder::TrackCodePage(uint64_t Page) {
++  // Write-protect before the first read, so a write racing the decode faults and invalidates the block.
++  // A page that already holds code stays protected until an invalidation, which waits for this compile.
++  if (BlockInfo.CodePages.insert(Page).second && !Thread->LookupCache->HasCodeInPage(Page)) {
++    CTX->SyscallHandler->MarkGuestExecutableRange(Thread, Page, FEXCore::Utils::FEX_PAGE_SIZE);
++  }
++}
++
+ uint8_t Decoder::ReadByte() {
+   std::optional<uint8_t> Byte = PeekByte(0);
+   if (!Byte || InstructionSize == MAX_INST_SIZE) {
+@@ -1628,20 +1636,21 @@ void Decoder::DecodeLoop(const uint8_t* _InstStream, uint64_t GuestSizePause) {
+       auto OpMinPage = OpAddress & FEXCore::Utils::FEX_PAGE_MASK;
+       auto OpMaxPage = OpMaxAddress & FEXCore::Utils::FEX_PAGE_MASK;
+ 
+-      if (!EntryBlock && OpMinPage == OpMaxPage && PeekByte(0).value_or(0) == 0 && PeekByte(1).value_or(0) == 0) [[unlikely]] {
+-        // End the multiblock early if we hit 2 consecutive null bytes (add [rax], al) in the same page with the
+-        // assumption we are most likely trying to explore garbage code.
+-        break;
+-      }
+-
++      // Pages must be tracked before any of their bytes are read, see TrackCodePage.
+       if (OpMinPage != CurrentCodePage) {
+         CurrentCodePage = OpMinPage;
+-        BlockInfo.CodePages.insert(CurrentCodePage);
++        TrackCodePage(CurrentCodePage);
+       }
+ 
+       if (OpMaxPage != CurrentCodePage) {
+         CurrentCodePage = OpMaxPage;
+-        BlockInfo.CodePages.insert(CurrentCodePage);
++        TrackCodePage(CurrentCodePage);
++      }
++
++      if (!EntryBlock && OpMinPage == OpMaxPage && PeekByte(0).value_or(0) == 0 && PeekByte(1).value_or(0) == 0) [[unlikely]] {
++        // End the multiblock early if we hit 2 consecutive null bytes (add [rax], al) in the same page with the
++        // assumption we are most likely trying to explore garbage code.
++        break;
+       }
+ 
+       LastFieldReadSize = 0;
+@@ -1829,7 +1838,8 @@ void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState*
+ 
+   CurrentCodePage = PC & FEXCore::Utils::FEX_PAGE_MASK;
+ 
+-  BlockInfo.CodePages = {CurrentCodePage};
++  BlockInfo.CodePages.clear();
++  TrackCodePage(CurrentCodePage);
+ 
+   EntryBlock = true;
+   FinalInstruction = false;
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+index fef70514e..ebc6b09c3 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -130,6 +130,7 @@ private:
+     }
+   }
+ 
++  void TrackCodePage(uint64_t Page);
+   uint8_t ReadByte();
+   std::optional<uint8_t> PeekByte(uint8_t Offset);
+   std::pair<uint64_t, bool> ReadData(uint8_t Size);
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index 391d48560..bf5db9253 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -105,6 +105,11 @@ struct GuestToHostMap {
+       .first->second;
+   }
+ 
++  bool HasCodeInPage(uint64_t Page, const LookupCacheReadLockToken&) const {
++    auto It = CodePages.find(Page >> 12);
++    return It != CodePages.end() && !It->second.empty();
++  }
++
+   const BlockEntry* FindBlock(uint64_t Address, const LookupCacheReadLockToken&) {
+     auto HostCode = BlockList.find(Address);
+     if (HostCode == BlockList.end()) {
+@@ -282,6 +287,11 @@ public:
+ 
+   GuestToHostMap* Shared = nullptr;
+ 
++  bool HasCodeInPage(uint64_t Page) {
++    auto lk = Shared->AcquireReadLock();
++    return Shared->HasCodeInPage(Page, lk);
++  }
++
+   // Appends a list of Block {Address} to CodePages [Start, Start + Length)
+   // Returns true if new pages are marked as containing code
+   bool AddBlockExecutableRange(FEXCore::Core::InternalThreadState* Thread, auto& Addresses, uint64_t Start, uint64_t Length) {
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+index 0cf94f878..6f80a7f21 100644
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -382,8 +382,13 @@ bool InvalidationTracker::ProtectRWXIntervalsInternal(uint64_t Address, uint64_t
+       }
+       void* TmpAddress = reinterpret_cast<void*>(Address);
+       SIZE_T TmpSize = static_cast<SIZE_T>(std::min(End, Address + Query.Size) - Address);
+-      ULONG TmpProt;
+-      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, ForWriteLocked ? GetUntrapProt(Address) : GetTrapProt(Address), &TmpProt);
++      const ULONG TrapProt = GetTrapProt(Address);
++      ULONG TmpProt = 0;
++      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, ForWriteLocked ? GetUntrapProt(Address) : TrapProt, &TmpProt);
++      if (!ForWriteLocked && (TmpProt & PAGE_GUARD)) {
++        // Keep the guard on the protected page, so its first access still raises the guest's guard page exception.
++        NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, TrapProt | PAGE_GUARD, &TmpProt);
++      }
+     } else if (!Query.Size) {
+       // No more regions past `Address` in the interval list
+       break;

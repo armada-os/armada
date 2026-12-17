@@ -18,6 +18,10 @@ framebuffers that way and renders and samples them through BGRA views.
 BGRA-type images with no list stay tiled, which Eden's output images rely
 on for speed. R8G8<->R16 reinterpretation always falls back to linear, as
 upstream.
+
+A format list that declares a view whose component swap differs from the
+image's also keeps upstream's linear layout, since that view would read
+red as blue.
 ---
 diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
 --- a/src/freedreno/vulkan/tu_image.cc
@@ -31,7 +35,37 @@ diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
  uint32_t
  tu6_plane_count(VkFormat format)
  {
-@@ -628,7 +630,8 @@
+@@ -483,6 +485,29 @@ format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list)
+    return false;
+ }
+ 
++/* Whether the format list declares a view whose component swap differs from
++ * the image format's. Tiled images are stored without the swap, so such a view
++ * would read red as blue.
++ */
++static bool
++format_list_swap_differs(enum pipe_format image_format,
++                         const VkImageFormatListCreateInfo *fmt_list)
++{
++   if (!fmt_list || !fmt_list->viewFormatCount)
++      return false;
++
++   enum a3xx_color_swap image_swap =
++      tu6_format_texture(image_format, TILE6_LINEAR, false).swap;
++   for (uint32_t i = 0; i < fmt_list->viewFormatCount; i++) {
++      enum pipe_format format =
++         vk_format_to_pipe_format(fmt_list->pViewFormats[i]);
++
++      if (tu6_format_texture(format, TILE6_LINEAR, false).swap != image_swap)
++         return true;
++   }
++   return false;
++}
++
+ static bool
+ format_list_has_uncompressed_format(
+    const VkImageFormatListCreateInfo *fmt_list)
+@@ -630,7 +655,8 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
              ubwc_enabled = false;
              force_linear_tile = true;
           } else if (!mutable_ubwc_fc) {
@@ -41,7 +75,7 @@ diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
                 if (fmt_list && fmt_list->viewFormatCount == 2) {
                    perf_debug(
                       device,
-@@ -653,7 +656,18 @@
+@@ -655,7 +681,22 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
              bool r8g8_r16 = format_list_reinterprets_r8g8_r16(vk_format_to_pipe_format(image->vk.format), fmt_list);
              bool fmt_list_has_swaps = format_list_has_swaps(fmt_list);
  
@@ -50,13 +84,17 @@ diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
 +             * whose swap differs from the image format reads red as blue. With
 +             * no format list, an RGBA-type image can be viewed as BGRA (as
 +             * shadPS4 does for its framebuffers), so keep upstream's linear
-+             * layout for those. BGRA-type images without a list stay tiled.
++             * layout for those, and for any image whose format list declares
++             * a view with a different swap. BGRA-type images without a list
++             * stay tiled.
 +             */
 +            bool no_list_unswapped =
 +               (!fmt_list || !fmt_list->viewFormatCount) &&
 +               !tu6_format_texture(vk_format_to_pipe_format(image->vk.format),
 +                                   TILE6_LINEAR, false).swap;
-+            if (r8g8_r16 ||
++            bool swap_differs = format_list_swap_differs(
++               vk_format_to_pipe_format(image->vk.format), fmt_list);
++            if (r8g8_r16 || swap_differs ||
 +                (fmt_list_has_swaps && (z_mutable < 1 || no_list_unswapped))) {
                 ubwc_enabled = false;
                 force_linear_tile = true;

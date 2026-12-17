@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 15 Dec 2026 21:30:00 -0500
+Subject: [PATCH] tu: hide descriptor buffers on a6xx gen3 with 8-bit storage
+
+With 8-bit storage, a6xx gen3 storage buffer descriptors take three
+64-byte slots, so mutable descriptors are 192 bytes. vkd3d-proton only
+has descriptor copy routines for 4, 8, 16, 32, 48, 64 and 128 bytes.
+For other sizes it leaves the descriptor heap's host mapping NULL with
+descriptor buffers and then writes through it, so D3D12 games crash at
+startup (Megabonk with -force-d3d12 on A650).
+
+Hide VK_EXT_descriptor_buffer there, so vkd3d-proton uses descriptor
+sets as on other drivers without it.
+---
+ src/freedreno/vulkan/tu_device.cc | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 9fdb8f9..29ade66 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -331,7 +331,12 @@ get_device_extensions(const struct tu_physical_device *device,
+       .EXT_depth_clamp_zero_one = true,
+       .EXT_depth_clip_control = true,
+       .EXT_depth_clip_enable = true,
+-      .EXT_descriptor_buffer = true,
++      /* vkd3d-proton crashes with descriptor buffers when storage buffer
++       * descriptors take three slots (192 bytes), which it has no copy
++       * routine for. Remove once vkd3d-proton handles that size.
++       */
++      .EXT_descriptor_buffer = !device->info->props.storage_8bit ||
++                               device->info->props.has_isam_v,
+       .EXT_descriptor_indexing = true,
+       .EXT_device_address_binding_report = true,
+       .EXT_device_memory_report = true,
+@@ -725,7 +730,8 @@ tu_get_features(struct tu_physical_device *pdevice,
+    features->depthClipEnable = true;
+ 
+    /* VK_EXT_descriptor_buffer */
+-   features->descriptorBuffer = true;
++   features->descriptorBuffer =
++      pdevice->vk.supported_extensions.EXT_descriptor_buffer;
+    features->descriptorBufferCaptureReplay = pdevice->has_set_iova;
+    features->descriptorBufferImageLayoutIgnored = true;
+    features->descriptorBufferPushDescriptors = true;

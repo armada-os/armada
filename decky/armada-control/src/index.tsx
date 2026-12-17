@@ -1,5 +1,5 @@
 import { definePlugin } from "@decky/api";
-import { getCompatApplied, getStartupConfig, getStartupInstalledGames, saveCompatApplied } from "./backend";
+import { getCompatApplied, getInitialConfig, getStartupConfig, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
 import {
   configureCompatPolicy,
@@ -9,8 +9,8 @@ import {
   initializeHandledGames,
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
-  registerDownloadWatcher,
-  sweepInstalledGames,
+  registerLibraryWatcher,
+  setPluginLaunchWrappers,
 } from "./lib/steamCompat";
 import { factoryDefaultTransition } from "./lib/protonPolicy";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
@@ -20,7 +20,7 @@ import { registerGameSettingsShortcut } from "./lib/gameSettingsShortcut";
 import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
 
 export default definePlugin(() => {
-  let unregisterDownloadWatcher = () => {};
+  let unregisterLibraryWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
   const unregisterLockWatcher = registerLockWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
@@ -29,6 +29,13 @@ export default definePlugin(() => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
   let cancelled = false;
+  // Internal to Decky. Without this event, newly declared wrappers wait for the next start.
+  const decky = (window as any).DeckyBackend;
+  const onPluginLoaded = decky?.addEventListener?.("loader/import_plugin", () => {
+    getInitialConfig()
+      .then((config) => { if (!cancelled && config.launchPlugins) setPluginLaunchWrappers(config.launchPlugins); })
+      .catch(() => {});
+  });
   const startupPolicyRevision = getCompatPolicyRevision();
   const handledRequest = getCompatApplied()
     .then((state) => {
@@ -39,10 +46,14 @@ export default definePlugin(() => {
       initializeHandledGames(null);
       return { state: { appids: [] as string[], protonDefault: "" }, loaded: false };
     });
-  Promise.all([getStartupConfig(), getStartupInstalledGames(), handledRequest])
-    .then(async ([config, games, handled]) => {
-      await (window as any).App.WaitForServicesInitialized();
+  const services = (window as any).App?.WaitForServicesInitialized?.();
+  Promise.all([getStartupConfig().catch(() => null), handledRequest, services])
+    .then(([config, handled]) => {
       if (cancelled) return;
+      if (!config) {
+        unregisterLibraryWatcher = registerLibraryWatcher();
+        return;
+      }
       const explicitTool = config.tweaks?.global?.windowsCompatTool;
       const startupPolicyUnchanged = getCompatPolicyRevision() === startupPolicyRevision;
       configureCompatPolicy(
@@ -54,44 +65,38 @@ export default definePlugin(() => {
         config.protonDefaults,
         config.tweaks.games,
       );
+      setPluginLaunchWrappers(config.launchPlugins || []);
       const initialPolicyRevision = getCompatPolicyRevision();
       const persist = handled.loaded ? persistHandledGames : () => {};
-      unregisterDownloadWatcher = registerDownloadWatcher(persist);
       window.setTimeout(() => {
-        void (async () => {
-          if (cancelled) return;
-          await sweepInstalledGames(games);
-          if (cancelled) return;
-          if (handled.loaded && !explicitTool && startupPolicyUnchanged) {
-            const tools = await getProtonTools();
-            if (cancelled) return;
-            const nextTool = defaultWindowsCompatTool(tools, config.protonDefaults);
-            const transition = factoryDefaultTransition(
-              explicitTool, handled.loaded, handled.state.protonDefault, nextTool,
-            );
-            if (transition) {
-              try {
-                const applied = await runGameSettingsMutation(async () => {
-                  // Recheck after queued edits, including a choice changed away and back.
-                  if (cancelled || getCompatPolicyRevision() !== initialPolicyRevision) return false;
-                  if (transition.oldTool !== transition.newTool) {
-                    await migrateWindowsCompatTool(
-                      games.filter((game) => !game.nonSteam).map((game) => game.appid),
-                      transition.oldTool,
-                      transition.newTool,
-                    );
-                  }
-                  if (cancelled) return false;
-                  await persistCompatHandledGames((appids) => saveCompatApplied(appids, transition.newTool));
-                  return true;
-                });
-                if (applied) return;
-              } catch (error) {
-              }
-            }
+        if (cancelled) return;
+        unregisterLibraryWatcher = registerLibraryWatcher(async (games) => {
+          if (!handled.loaded || explicitTool || !startupPolicyUnchanged || getCompatPolicyRevision() !== initialPolicyRevision) {
+            return persist();
           }
-          persist();
-        })().catch(() => {});
+          const tools = await getProtonTools();
+          if (cancelled) return;
+          const nextTool = defaultWindowsCompatTool(tools, config.protonDefaults);
+          if (!nextTool && config.protonDefaults.length) return "retry";
+          const transition = factoryDefaultTransition(explicitTool, handled.loaded, handled.state.protonDefault, nextTool);
+          if (!transition) return persist();
+          try {
+            return await runGameSettingsMutation(async () => {
+              if (cancelled) return;
+              if (getCompatPolicyRevision() !== initialPolicyRevision) return persist();
+              await migrateWindowsCompatTool(
+                games.filter(game => !game.nonSteam).map(game => game.appid),
+                transition.oldTool,
+                transition.newTool,
+              );
+              if (cancelled) return;
+              await persistCompatHandledGames(appids => saveCompatApplied(appids, transition.newTool));
+              if (transition.oldTool !== transition.newTool) return transition;
+            }, "background");
+          } catch {
+            if (!cancelled) persist();
+          }
+        }, persist);
       }, 3000);
     })
     .catch(() => {});
@@ -100,7 +105,8 @@ export default definePlugin(() => {
     content: <Content />,
     onDismount() {
       cancelled = true;
-      unregisterDownloadWatcher();
+      decky?.removeEventListener?.("loader/import_plugin", onPluginLoaded);
+      unregisterLibraryWatcher();
       unregisterProfileLocalization();
       unregisterLockWatcher();
       unregisterLowPowerDownloadEntry();

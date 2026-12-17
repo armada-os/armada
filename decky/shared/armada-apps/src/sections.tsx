@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AppRow } from "./components/AppRow";
 import { t } from "./i18n";
 import { backIcon, cancelIcon, updatesIcon } from "./icons";
-import { isActive } from "./lib/updates";
+import { isActive, isCompatTool } from "./lib/updates";
 import type { CatalogApp, CatalogCategory } from "./types";
 import { UPDATES_VIEW, type useAppManager } from "./useAppManager";
 
@@ -60,7 +60,7 @@ export function SectionScreen({ manager, category }: { manager: Manager; categor
 function updatesMessage(manager: Manager): string | null {
   const { jobs, status, listed, running, pendingUpdates } = manager;
   if (!status?.updateCheck || status.updateCheck === "checking") return t("updates.checking");
-  const held = Router.MainRunningApp && listed.some((app) => app.installType === "proton"
+  const held = Router.MainRunningApp && listed.some((app) => isCompatTool(app)
     && status.updates?.[app.id] && !isActive(jobs.get(app.id)));
   if (held) return t("updates.gameRunning");
   if (status.updateCheck === "incomplete") return t("updates.incomplete");

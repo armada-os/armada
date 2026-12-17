@@ -292,7 +292,6 @@ set -e
 grep -q '^--error Bootloader update failed' "$WORK/splash-log" ||
     fail "write failure did not replace the splash with an error"
 
-# The Duo uses the SM8750 payload but must still pass its own device/SoC checks.
 (
     payload="$PAYLOAD_DIR/abl_signed-SM8750.elf"
     duo_old="$WORK/duo-old"
@@ -300,23 +299,25 @@ grep -q '^--error Bootloader update failed' "$WORK/splash-log" ||
     make_blob "$duo_old" openabl-1.0-sm8750
     printf 'ARMADA_ABL_SHA256_SM8750=%s\n' "$(hash_of "$payload")" >> "$PAYLOAD_DIR/manifest"
     printf 'OpenABL\t1.0\tSM8750\t8192\t%s\n' "$(hash_of "$duo_old")" >> "$catalog"
-    base_env+=(ARMADA_ABL_DEVICE_ID=retroid-pocket-duo ARMADA_ABL_SOC=SM7750
-        ARMADA_TEST_PAYLOAD="$payload")
-    for id in 659 732; do
-        echo "$id" > "$SOC_ID"
+    duo_env=("${base_env[@]}" ARMADA_ABL_SOC=SM7750 ARMADA_TEST_PAYLOAD="$payload")
+    for device in retroid-pocket-duo retroid-pocket-duo-lite-plus; do
+        base_env=("${duo_env[@]}" ARMADA_ABL_DEVICE_ID="$device")
+        for id in 659 732; do
+            echo "$id" > "$SOC_ID"
+            install_both "$duo_old"
+            expect_updated "$device SoC $id"
+        done
+        : > "$WORK/writes"
+        assert_contains "$(run_update)" "OpenABL 1.1 already installed"
+        [[ ! -s "$WORK/writes" ]] || fail "matching $device ABL copies were rewritten"
+        install_both "$rocknix"
+        expect_refused "$device with wrong ABL" "for SM8550, expected SM8750"
         install_both "$duo_old"
-        expect_updated "Duo SoC $id"
+        echo 639 > "$SOC_ID"
+        expect_refused "$device with SM8750 SoC id" "SoC id '639' does not confirm SM7750"
     done
-    : > "$WORK/writes"
-    assert_contains "$(run_update)" "OpenABL 1.1 already installed"
-    [[ ! -s "$WORK/writes" ]] || fail "matching Duo ABL copies were rewritten"
-    install_both "$rocknix"
-    expect_refused "Duo with wrong ABL" "for SM8550, expected SM8750"
-    install_both "$duo_old"
-    echo 639 > "$SOC_ID"
-    expect_refused "Duo with SM8750 SoC id" "SoC id '639' does not confirm SM7750"
     echo 732 > "$SOC_ID"
-    base_env+=(ARMADA_ABL_DEVICE_ID=another-device)
+    base_env=("${duo_env[@]}" ARMADA_ABL_DEVICE_ID=retroid-pocket-duo-unknown)
     expect_refused "unapproved SM7750 device" "unsupported SM7750 device"
 )
 echo 601 > "$SOC_ID"
