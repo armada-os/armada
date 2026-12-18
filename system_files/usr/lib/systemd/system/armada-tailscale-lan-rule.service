@@ -1,0 +1,12 @@
+[Unit]
+Description=Tailscale LAN Override Rule
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/ip rule add from all lookup main suppress_prefixlength 0 pref 5000
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
