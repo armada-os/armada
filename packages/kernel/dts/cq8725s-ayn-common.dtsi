@@ -1151,11 +1151,15 @@
 };
 
 &uart15 {
+	/* At report-period 0 the MCU's frames leave no idle gap for the RX stale timeout. */
+	qcom,rx-dma-len = <4>;
 	status = "okay";
 
 	gamepad {
 		compatible = "gamepad,rsinput";
 		axis-range = <1024>;
+		/* MCU maximum, about 344 reports per second instead of 250. */
+		report-period = <0>;
 
 		gamepad-bus = <0x0003>;
 		gamepad-vid = <0x2020>;

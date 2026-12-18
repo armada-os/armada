@@ -1186,6 +1186,16 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0772-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
   upstream: unknown
 
+- `patches/1319-input-rsinput-add-report-period-property.patch`
+  source: https://github.com/diogotr7/armada/commit/94dc4b43daf931fbe8cba43add7dbd24e98f4e6c
+  upstream: unknown
+  notes: Split out of the source commit; report-period values above 100 are refused with a warning.
+
+- `patches/1320-input-rsinput-discard-partial-frame-on-resume.patch`
+  source: https://github.com/diogotr7/armada/commit/94dc4b43daf931fbe8cba43add7dbd24e98f4e6c
+  upstream: unknown
+  notes: Split out of the source commit.
+
 - `patches/1100-drm-msm-a6xx-fix-a730-hwcg.patch`
   source: https://git.kernel.org/torvalds/c/01bcc0398f43099acb407a6067481e635c3e1b84
   upstream: https://git.kernel.org/torvalds/c/01bcc0398f43099acb407a6067481e635c3e1b84
