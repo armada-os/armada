@@ -1,0 +1,113 @@
+From f3d7307618648da41de8c74b5e1f8fce31d5e81d Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 22 Oct 2026 17:30:43 +0900
+Subject: [PATCH 13/16] drm/nouveau/gr: count the units before answering
+ GETPARAM_GRAPH_UNITS
+
+NOUVEAU_GETPARAM_GRAPH_UNITS reports the GPC, TPC and ROP counts that
+gf100_gr_oneinit() reads from the hardware.  GR's one-time init runs
+when its first user takes a reference, which is when some client
+creates a GR-class object on a channel.  The kernel itself never does
+that on a GPU with a copy engine, so a client that asks for the unit
+counts before creating its first 3D or compute object reads 0.
+
+That is the order NVK uses: nouveau_ws_device_new() reads GRAPH_UNITS
+before it creates its probe context, so as the first GPU client after
+boot it sizes shader local memory for zero TPCs.  On a Jetson Nano and
+a Nintendo Switch (GM20B), a nvc0 that does the same failed to create
+its screen at every boot ("Error allocating TLS area: -22") until some
+other client had used the 3D engine.
+
+Run the one-time init from nvkm_gr_units(), as r535's
+r535_chan_ramfc_write() already does for GR.  Every ioctl already holds a
+runtime PM reference, so the GPU is powered while the registers are
+read, and oneinit takes the subdev's use mutex, so it cannot race the
+first channel's engine reference.
+
+The init can fail, gf100's allocating its global context buffers for
+one, and a failed query must not answer 0 either: nvkm_gr_units() now
+returns the error, with the counts through a pointer, and GETPARAM
+returns it to userspace.  A GPU without a units callback still reads 0.
+A retry after such a failure fails too: gf100_gr_oneinit() registered
+its interrupt handler before failing, and registering it again returns
+-EBUSY.  The first channel reference has done the same since oneinit
+was introduced.
+
+Fixes: c85ee6ca7959 ("drm/nouveau/gr: convert to new-style nvkm_engine")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit b7f274e4041b8f90a99c9929a9b0e2db8338c0d3)
+---
+ .../gpu/drm/nouveau/include/nvkm/engine/gr.h    |  2 +-
+ drivers/gpu/drm/nouveau/nouveau_abi16.c         | 11 +++++++++--
+ drivers/gpu/drm/nouveau/nvkm/engine/gr/base.c   | 17 +++++++++++++----
+ 3 files changed, 23 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/gr.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/gr.h
+index 490ce410f..a581f09d7 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/gr.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/gr.h
+@@ -27,7 +27,7 @@ struct nvkm_gr {
+ 	bool has_zcull_info;
+ };
+ 
+-u64 nvkm_gr_units(struct nvkm_gr *);
++int nvkm_gr_units(struct nvkm_gr *, u64 *);
+ int nvkm_gr_tlb_flush(struct nvkm_gr *);
+ int nvkm_gr_ctxsw_pause(struct nvkm_device *);
+ int nvkm_gr_ctxsw_resume(struct nvkm_device *);
+diff --git a/drivers/gpu/drm/nouveau/nouveau_abi16.c b/drivers/gpu/drm/nouveau/nouveau_abi16.c
+index edf867c1f..c663d028e 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_abi16.c
++++ b/drivers/gpu/drm/nouveau/nouveau_abi16.c
+@@ -305,9 +305,16 @@ nouveau_abi16_ioctl_getparam(ABI16_IOCTL_ARGS)
+ 	case NOUVEAU_GETPARAM_HAS_PAGEFLIP:
+ 		getparam->value = 1;
+ 		break;
+-	case NOUVEAU_GETPARAM_GRAPH_UNITS:
+-		getparam->value = gr ? nvkm_gr_units(gr) : 0;
++	case NOUVEAU_GETPARAM_GRAPH_UNITS: {
++		int ret = 0;
++
++		getparam->value = 0;
++		if (gr)
++			ret = nvkm_gr_units(gr, &getparam->value);
++		if (ret)
++			return ret;
+ 		break;
++	}
+ 	case NOUVEAU_GETPARAM_EXEC_PUSH_MAX: {
+ 		int ib_max = getparam_dma_ib_max(device);
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/gr/base.c
+index cd4908b1b..2e05a64af 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/base.c
+@@ -69,11 +69,20 @@ nvkm_gr_tile(struct nvkm_engine *engine, int region, struct nvkm_fb_tile *tile)
+ 		gr->func->tile(gr, region, tile);
+ }
+ 
+-u64
+-nvkm_gr_units(struct nvkm_gr *gr)
++int
++nvkm_gr_units(struct nvkm_gr *gr, u64 *units)
+ {
+-	if (gr->func->units)
+-		return gr->func->units(gr);
++	int ret;
++
++	*units = 0;
++	if (!gr->func->units)
++		return 0;
++
++	ret = nvkm_subdev_oneinit(&gr->engine.subdev);
++	if (ret)
++		return ret;
++
++	*units = gr->func->units(gr);
+ 	return 0;
+ }
+ 
+-- 
+2.56.1
+

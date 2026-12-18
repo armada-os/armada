@@ -1,0 +1,27 @@
+From 5ec1ff0f9dadaeb18817c24be384885a2a552067 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 23 Sep 2026 21:41:27 +0900
+Subject: [PATCH] drm-uapi: add NOUVEAU_GEM_DOMAIN_WC
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ include/drm-uapi/nouveau_drm.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/include/drm-uapi/nouveau_drm.h b/include/drm-uapi/nouveau_drm.h
+index c4905b3e4e91..ed973c6f043a 100644
+--- a/include/drm-uapi/nouveau_drm.h
++++ b/include/drm-uapi/nouveau_drm.h
+@@ -132,6 +132,8 @@ struct drm_nouveau_gpuobj_free {
+ #define NOUVEAU_GEM_DOMAIN_COHERENT  (1 << 4)
+ /* The BO will never be shared via import or export. */
+ #define NOUVEAU_GEM_DOMAIN_NO_SHARE  (1 << 5)
++/* Map the BO write-combined for the CPU, for data the CPU streams to the GPU. */
++#define NOUVEAU_GEM_DOMAIN_WC        (1 << 6)
+ 
+ #define NOUVEAU_GEM_TILE_COMP        0x00030000 /* nv50-only */
+ #define NOUVEAU_GEM_TILE_LAYOUT_MASK 0x0000ff00
+-- 
+GitLab
+

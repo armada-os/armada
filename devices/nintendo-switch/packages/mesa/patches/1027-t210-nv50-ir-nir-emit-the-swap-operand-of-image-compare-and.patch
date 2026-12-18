@@ -1,0 +1,42 @@
+From eca0bc97f6bddd13158938041d8fa5ad85c1ab64 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 12:21:58 +0900
+Subject: [PATCH] nv50/ir/nir: emit the swap operand of image compare-and-swap
+
+image_atomic_swap declares its data operands with src_comp 0, meaning "as
+many as the intrinsic's num_components". src[3] already handles that, but
+the loop for src[4] used src_components[4] as is and emitted nothing, so an
+image CAS reached the backend with the compare value and no swap value.
+GM107's register allocator then condensed two data sources and dereferenced
+the missing one: dEQP-GLES31.functional.image_load_store.2d.atomic.
+comp_swap_r32ui_result crashed in InsertConstraintsPass::condenseSrcs() on
+GM20B, taking the rest of the run with it.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+index f74f0cbf066f..7f28e0db2c26 100644
+--- a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
++++ b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+@@ -2376,10 +2376,11 @@ Converter::visit(nir_intrinsic_instr *insn)
+             srcs.push_back(getSrc(&insn->src[3], i));
+       }
+ 
+-      if (opInfo.num_srcs >= 5 && lod_src != 5)
+-         // 1 for aotmic swap
+-         for (uint8_t i = 0u; i < opInfo.src_components[4]; ++i)
++      if (opInfo.num_srcs >= 5 && lod_src != 5) {
++         unsigned components = opInfo.src_components[4] ? opInfo.src_components[4] : insn->num_components;
++         for (uint8_t i = 0u; i < components; ++i)
+             srcs.push_back(getSrc(&insn->src[4], i));
++      }
+ 
+       TexInstruction *texi = mkTex(getOperation(op), target.getEnum(), location, 0, defs, srcs);
+       texi->tex.bindless = bindless;
+-- 
+GitLab
+

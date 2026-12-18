@@ -1,0 +1,37 @@
+From: ETCHDEV <62027777+ETCHDEV@users.noreply.github.com>
+Subject: [PATCH] arm64: tegra: fric: enable the right Joy-Con
+
+The B01 base keeps UART-B (the right Joy-Con rail) as a debug console
+and disables the right Joy-Con. Give the OLED's UART-B back to the
+Joy-Con, set up like the left rail (hsuart, inverted TXD/RTS).
+---
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+index eee9806..b9f5bdd 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
++++ b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+@@ -1449,3 +1449,25 @@
+ 		avddio-usb-supply = <&max77620_ldo1>;
+ 	};
+ };
++
++/ {
++	/*
++	 * The right Joy-Con rail is on UART-B, which the B01 base keeps as a
++	 * debug console. The OLED has no use for that console: give the port
++	 * back to the right Joy-Con, set up like the left one.
++	 */
++	chosen {
++		/delete-property/ stdout-path;
++	};
++
++	serial@70006040 {
++		compatible = "nvidia,tegra124-hsuart", "nvidia,tegra30-hsuart";
++		nvidia,invert-txd;
++		nvidia,invert-rts;
++		reset-names = "serial";
++
++		joyconr {
++			status = "okay";
++		};
++	};
++};

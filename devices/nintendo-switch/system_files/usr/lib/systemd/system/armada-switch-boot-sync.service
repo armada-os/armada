@@ -1,0 +1,20 @@
+[Unit]
+Description=Sync hekate boot files for the next Armada deployment
+ConditionPathExists=/run/ostree-booted
+DefaultDependencies=no
+RequiresMountsFor=/sysroot /boot
+# Ordered before finalize so our ExecStop runs after it (reverse stop order),
+# against the finalized next-boot deployment.
+After=local-fs.target systemd-journal-flush.service
+Before=ostree-finalize-staged.service final.target
+Conflicts=final.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStopSec=300
+ExecStart=-/usr/libexec/armada-switch/boot-update
+ExecStop=/usr/libexec/armada-switch/boot-update
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,52 @@
+From 2e6cabe6d3df175a0f4507092fc01a15faaadf1b Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:30:19 +0900
+Subject: [PATCH] tegra: forward set_patch_vertices
+
+The wrapper never installed set_patch_vertices, so the state tracker's
+calls never reached the GPU driver. nouveau starts with a patch size of 0
+and sent that with the first draw of GL_PATCHES:
+
+  gr: DATA_ERROR 00000004 [INVALID_VALUE] ... class b197 mthd 0dcc data 0
+
+dEQP-GLES31.functional.shaders.builtin_functions.common.abs.*tess* failed
+46 of 48 cases that way on a Jetson Nano, and every other tessellation
+case with it. They all pass with the hook forwarded.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index f30e535d184b..63d7d191bfa6 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -581,6 +581,14 @@ tegra_set_sampler_views(struct pipe_context *pcontext, mesa_shader_stage shader,
+                                    views);
+ }
+ 
++static void
++tegra_set_patch_vertices(struct pipe_context *pcontext, uint8_t patch_vertices)
++{
++   struct tegra_context *context = to_tegra_context(pcontext);
++
++   context->gpu->set_patch_vertices(context->gpu, patch_vertices);
++}
++
+ static void
+ tegra_set_tess_state(struct pipe_context *pcontext,
+                      const float default_outer_level[4],
+@@ -1334,6 +1342,8 @@ tegra_screen_context_create(struct pipe_screen *pscreen, void *priv,
+    context->base.set_viewport_states = tegra_set_viewport_states;
+    context->base.set_sampler_views = tegra_set_sampler_views;
+    context->base.set_tess_state = tegra_set_tess_state;
++   if (context->gpu->set_patch_vertices)
++      context->base.set_patch_vertices = tegra_set_patch_vertices;
+ 
+    context->base.set_debug_callback = tegra_set_debug_callback;
+ 
+-- 
+GitLab
+

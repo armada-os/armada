@@ -1,0 +1,77 @@
+From e01d9984cd3922392e5be2d1229d4055b02d40b9 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sat, 17 Oct 2026 00:49:09 +0900
+Subject: [PATCH 12/16] drm/nouveau/device: drop a client's device reference
+ only if it holds one
+
+nvkm_udevice_init() takes a reference on the device, initialising it on
+the first one, and gives the reference back when nvkm_device_init()
+fails.  But nvkm_object_init() calls the object's fini when its own init
+fails, as well as when a child's does, so nvkm_udevice_fini() then drops
+the reference a second time.  device->refcount goes to -1, and the next
+client's nvkm_udevice_init() takes it back to 0 without initialising the
+device, and goes on to use hardware nobody has set up.  An unbind after
+such a failure runs every udevice's fini once more on top.
+
+This is reached when a resume fails in nvkm_device_init(): with the
+Tegra suspend support that follows, a GPU that cannot be powered up
+fails there, and the next client to open the device is meant to try the
+power-up again.  Seen on a Jetson Nano with an injected MC flush timeout
+at resume: the next client opened the device without initialising it,
+and its first submission timed out in nv50_runl_wait() with "pmu:hpq:
+timeout waiting for queue ready" and "gr: init failed, -110".
+
+Record whether the udevice holds a reference, and let fini drop only a
+reference that is held.  Changing nvkm_object_init() not to call the
+fini of an object whose init failed would fix the same thing, but other
+objects' inits (nvkm_oproxy_init(), nvkm_disp_chan_init()) rely on that
+fini to undo what they did before failing.
+
+Fixes: a1e88736221d ("drm/nouveau/device: decouple from engine machinery")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 1cdb3ca975dc0bd414cca652e83457c375696fa0)
+---
+ drivers/gpu/drm/nouveau/nvkm/engine/device/user.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
+index b841d66f8..f6517edfa 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
+@@ -38,6 +38,7 @@
+ struct nvkm_udevice {
+ 	struct nvkm_object object;
+ 	struct nvkm_device *device;
++	bool active;
+ };
+ 
+ static int
+@@ -260,6 +261,8 @@ nvkm_udevice_fini(struct nvkm_object *object, enum nvkm_suspend_state suspend)
+ 	int ret = 0;
+ 
+ 	mutex_lock(&device->mutex);
++	if (!udev->active)
++		goto done;
+ 	if (!--device->refcount) {
+ 		ret = nvkm_device_fini(device, suspend);
+ 		if (ret && suspend) {
+@@ -267,6 +270,7 @@ nvkm_udevice_fini(struct nvkm_object *object, enum nvkm_suspend_state suspend)
+ 			goto done;
+ 		}
+ 	}
++	udev->active = false;
+ 
+ done:
+ 	mutex_unlock(&device->mutex);
+@@ -288,6 +292,7 @@ nvkm_udevice_init(struct nvkm_object *object)
+ 			goto done;
+ 		}
+ 	}
++	udev->active = true;
+ 
+ done:
+ 	mutex_unlock(&device->mutex);
+-- 
+2.56.1
+

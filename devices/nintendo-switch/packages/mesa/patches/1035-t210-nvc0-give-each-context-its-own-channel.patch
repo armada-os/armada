@@ -1,0 +1,4672 @@
+From e85a992302e59a130d4291098c6f46460c1d9bc6 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Tue, 20 Oct 2026 21:07:54 +0900
+Subject: [PATCH] nvc0: give each context its own channel
+
+All contexts of a screen share the screen's channel, and the hardware
+state of that channel belongs to whichever context submitted last.
+nvc0_switch_pipe_context() copies the outgoing context's shadow of that
+state to the incoming one and dirties everything else, under a
+screen-wide state_lock held across every draw, clear, blit and launch.
+That serialises multi-threaded clients on the lock, re-emits the whole
+3D state on every switch, and is only sound if the outgoing context's
+commands reached the channel first: the shadow can be ahead of the
+hardware, and TIC/TSC slots and code heap space can be reused by one
+context while another context's unsubmitted commands still reference
+them.  That is why every draw and clear ends in a kick of its own: no
+context may leave commands unsubmitted while another one can take over
+the channel, which also rules out batching draws.
+
+The NVIDIA driver gives each thread that has a context current at the
+same time a channel group of its own, with its own GR context image.  Do
+the same per pipe_context, which is used by one thread at a time: a
+context creates a channel, the 3D, compute, 2D, M2MF and copy objects on
+it, and runs the initialisation that nvc0_screen_create() used to run on
+the screen's channel, MME macros included.  What the context's commands
+address and keep between submits moves into the context with it: the
+TIC/TSC/image tables, the code heap with the builtin library, the
+uniform buffer with the driver constants, the Maxwell constant buffer
+binding shadow, the occlusion query count, the blitter's shaders and
+samplers and the MP counter program.  The screen keeps the classes,
+probed on its own channel, and what is the same in every channel: local memory, the poly cache and
+the fence buffer.  Submissions of all contexts run in the order they
+were made, see nouveau_pushbuf_order(), so the shared fence sequence and
+local memory stay as safe as on one channel, and a texture rendered in
+one context and flushed is ready for the next submit of any other.
+
+With no state left in common, the context switch goes, and with it
+state_lock.  nvc0_flush_resource(), which moves a resource to shareable
+storage, cannot reach other contexts' views any more; it bumps a screen
+sequence number instead, and a context that sees it change rebinds its
+state and patches the TIC entries in its own table.
+
+Bindless handles do not move with the tables.  GL creates a texture or
+image handle once per share group, hands the same value to every context
+and makes it resident per context, so the screen keeps the handles: up
+to 1024, each with a copy of its TIC and TSC entries (a Kepler image
+handle: its image view) and a reference to its resource.  Handle i names
+TIC and TSC slot 2048 - 1024 + i in every context, which keeps those
+slots out of its own allocator, and a Kepler image handle names bindless
+info block i.  Making a handle resident uploads it into the current
+context's tables, a context that rebinds after a storage move uploads
+its resident handles again, and a handle lives until it is deleted and
+no context has it resident any more, whichever context created it.
+
+A shader's code now lives in the code heap of the context that uploaded
+it, so shaders are no longer shareable between contexts: the state
+tracker builds a variant per context and destroys it through that
+context.
+
+A context's commands can now stay unsubmitted while another context
+runs, and a buffer sub-allocated from a shared slab has one fence, which
+says when its range may be recycled and whether it is busy.  A second
+context that uses the buffer replaces that fence with its own, and when
+that one signals before the first context has even submitted, deleting
+the buffer hands its range to the next allocation, and a discarding
+write finds it idle and overwrites it in place: the first context's
+commands read the new contents.  The buffer now also keeps the fences of
+other contexts that are not emitted yet; its storage is released only
+once those have signalled too, and it is busy until then.  Fences
+already emitted need no keeping: submissions run in order, so the newer
+fence covers them.  A use is only known once it is fenced, and
+validation fenced the buffers it hands to the pushbuf only when some
+state was dirty or on the first validation after a kick: an index buffer
+or a bindless resident drawn with otherwise unchanged state went
+unfenced, and so did the parameter buffers of indirect draws and
+launches.  Upstream submits every draw at once, which orders the next
+allocation's writes after it; here the use would stay unprotected for
+the whole batch.  Validation now fences every buffer it hands over, and
+indirect draws and launches fence their parameter buffers, each with the
+fence that covers the submission the use lands in.  Copies and uploads
+were fenced already.  Fencing a buffer that already carries the
+context's current fence returns without taking the screen's fence lock,
+which every draw used to take twice per buffer.  When the list of fences
+cannot grow, the other context's fence stays, and this context's use
+goes unrecorded until its next fencing of the buffer, which tries again.
+Until then nothing waits for that use, in this context either: once the
+other context's fence has signalled, a write map finds the buffer idle
+and can overwrite what this context's unflushed draws still read.  Only
+a failed allocation of a pointer array leads there.
+
+The release waits for one unsignalled fence after the other on a record
+that is allocated together with the storage, so releasing storage cannot
+fail and never allocates, and waiting only adds the record to the work
+list of a fence.  nouveau_fence_work() is not used for it: it submits a
+fence's pushbuf once more than 64 works are pending on it, and with
+another context's fences that would submit, from the releasing thread, a
+pushbuf its owner may be recording into at the same time.  The owner
+submits on its own when it flushes or its pushbuf fills.  Destroying a
+texture queued the unref of its storage with nouveau_fence_work() as
+well, on a fence that the move to shareable storage in
+nvc0_flush_resource() can take from another context; that unref now goes
+through the same kind of work, which never submits.  Reallocation now
+allocates the new storage before it releases the old, and keeps the old
+one when the allocation fails.
+
+A synchronised map waited on the buffer's fence alone, and waiting on a
+fence that is not submitted yet submits its pushbuf: with another
+context's fence, from this thread, a pushbuf its owner may be recording
+into at the same time.  A map now waits on every fence the buffer keeps,
+for reading as well as for writing: the list above does not say which
+uses wrote, and its fences can signal after the buffer's.  That includes
+the mapping context's own: once another context's draw has replaced its
+fence and finished, a write map would otherwise overwrite what the
+context's own unflushed draws still read.  In place of another context's
+fence that was not flushed when the map began, the map waits once on its
+own context's fence; that signals after everything submitted before it,
+so no other context's fence needs a wait after it, and fences other
+contexts add meanwhile cannot hold the map up.  Another context's
+unflushed commands are not ordered before the map, and GL does not ask
+for it: a change to a shared object made in one context is not
+guaranteed to be used by operations of another context through
+attachments it already has (OpenGL 4.6 and OpenGL ES 3.2, section 5.3.3,
+rule 3), and is only known to be complete once Finish or a sync object
+says so (section 5.3.1), so that other context's unflushed draws may see
+either contents.  The same holds for the writes that already went to the
+same storage in place: uploads to VRAM buffers, and maps of buffers too
+large to sub-allocate, which the kernel orders after submitted work
+only.  Recycling is different: storage of a deleted or respecified
+buffer handed to another buffer would make those draws read an unrelated
+object, which the fence keeping above rules out.  The map also dropped
+whatever fence the buffer held after its wait, including one another
+context had set meanwhile; it now drops only fences that have signalled.
+
+A destroyed context leaves its channel to the screen, and the next
+context created takes it over with a fresh set of objects and the
+complete initialisation: channels live as long as the screen, like the
+one channel did, because the fences of a freed channel stay in the
+reservation object of the order buffer, see nouveau_pushbuf_order().
+
+Each context costs a GR context and 1.5 MiB of driver buffers more (code
+heap 512 KiB, uniform buffer 832 KiB, TIC/TSC 128 KiB), and one of the
+channels of the device, which context creation now fails without.  A
+screen keeps as many channels as it had contexts at once.
+
+The screen sized local memory by the TPC count of
+NOUVEAU_GETPARAM_GRAPH_UNITS after creating its objects.  The kernel
+counts the units only once PGRAPH has an object, and creates none itself
+on a GPU with a copy engine, so with no objects on the screen's channel
+the first client after boot read 0 and failed to allocate local memory.
+When it reads 0, the screen now creates a 3D object on its channel,
+deletes it and asks again.  On a Nintendo Switch without the kernel fix,
+the compositor, the first GL client after boot, failed to create its
+screen at every boot without this.  With it, eglinfo as the first client
+after boot creates its screen on a surfaceless display, and the count
+reads the full value afterwards.
+
+Jetson Nano (GM20B), on GEM_PUSHBUF, with the next commit on top: the
+cross-context ordering tests (a second context created while the first
+holds unsubmitted draws, and two threads drawing with different base
+vertices) pass 2000 and 400 passes, with no GPU errors.  A two-context
+ARB_bindless_texture test passes in a debug and a release build: a
+handle created in one context sampled in the other, handles created
+independently in both (distinct, both correct in either context),
+deletion through the other context, an image handle from one context
+written through the other, handles and a program of a destroyed context
+still used in the surviving one.  With shareable shaders that last case
+corrupted the heap at teardown.  The Kepler image handle path is built
+but not run.  Two sharing contexts on two threads, the first holding an
+indexed draw from a small index buffer unsubmitted while the second
+draws from it, finishes, and then either deletes it and fills 512 new
+buffers of its size with zeros or respecifies it with zeros: without the
+fence keeping above, the first context drew from the zeros in 200 of 200
+passes in both cases, with it in none.  With one and three such contexts
+drawing from 80 shared vertex buffers under one pending fence each and
+recording more while the second deletes or respecifies them, registering
+the release work submitted their pushbufs from the second thread and
+crashed every run; with the release above, 200 passes each without a
+mismatch.  The same with index buffers and with indirect draw buffers,
+drawn with no state changed, while the second context respecifies them
+and copies zeros in: before validation fenced every buffer, the first
+context drew from the zeros in 199 of 200 passes with one such context
+and in 597 of 600 with three, in both forms; now in none, and at every
+release of those buffers a debugger finds the first context's pending
+fence, 160 of 160 (0 of 160 before).  A second context writing zeros
+through a synchronised map into vertex buffers the first context's
+unflushed draws use submitted the first context's pushbuf 77 times from
+its thread and then failed an assertion in nouveau_pushbuf_data(); now
+no context submits another's pushbuf, in 200 and 600 passes with vertex,
+index and indirect buffers.  A context holding draws from 80 such
+buffers unsubmitted while a second context draws from them and finishes,
+then writing zeros into them through synchronised maps itself: when the
+map waited on the buffer's fence alone, the held draws read the zeros in
+199 or 200 of 200 passes on both submit paths with each kind of buffer;
+now in none, a later draw reads the zeros, and no context submits
+another's pushbuf.  Failing every 7th, 2nd or every growth of the fence
+list leaves no storage, slab range, release record or fence behind at
+screen teardown.  Exporting a texture in one context, which moves it to
+shareable storage, and deleting it at once in another, 500 times: 895
+storage unrefs waited for an unsignalled fence, and all of them ran by
+screen teardown.  On a kernel without the fence fix and with freed
+memory cleared (init_on_free=1), so that following a freed channel
+always faults, the first ordering test run oopsed in
+nouveau_fence_sync() while contexts freed their channels; with the
+channels kept, four runs of 2000 passes, the other tests above and 20
+glmark2 starts ran without one.
+
+dEQP GLES3 and GLES3.1 functional on GEM_PUSHBUF, release builds of this
+series with the next commit and of the tree without the series, same
+cases and configuration (GLES2, compared on an earlier revision, failed
+the same 2 cases on both): GLES3 fails the same 1290 cases on both,
+transform feedback and occlusion queries, which upstream CI lists as
+flaky on GM20B, and 16 cases on the CTS's own failure and issue lists.
+GLES3.1 fails 3269 cases on both; 264 failed only without the series and
+300 only with it, in the same groups (builtin functions and constants,
+opaque type indexing, SSBO layout, atomic counters).  Rerun three times
+on both, then the 16 still failing only with the series outside the
+builtin constants ten more times each: 7 failed in none of these runs,
+the other 9 on both trees, 4 equally often, 3 more often without the
+series and 2 more often with it (9 against 8 and 6 against 4 of 10), too
+few runs to tell them apart.  The 19 builtin constants cases fail in
+their tessellation variants on both trees, 12 to 34 of the group's 59
+per run without the series and 8 to 31 with it.  The run without the
+series stopped at a ResourceError in an atomic counter case, as it did
+before, and its remaining cases ran separately.
+
+Assisted-by: LLM
+---
+ src/gallium/drivers/nouveau/nouveau_buffer.c  | 290 +++++++--
+ src/gallium/drivers/nouveau/nouveau_buffer.h  |   9 +
+ src/gallium/drivers/nouveau/nouveau_context.h |   3 +-
+ src/gallium/drivers/nouveau/nouveau_fence.c   |  63 +-
+ src/gallium/drivers/nouveau/nouveau_fence.h   |   5 +
+ src/gallium/drivers/nouveau/nouveau_screen.c  |  46 +-
+ src/gallium/drivers/nouveau/nouveau_screen.h  |   1 +
+ .../drivers/nouveau/nv30/nv30_context.c       |   2 +-
+ .../drivers/nouveau/nv50/nv50_context.c       |   2 +-
+ .../drivers/nouveau/nv50/nv50_miptree.c       |   2 +-
+ .../drivers/nouveau/nvc0/nvc0_compute.c       |  46 +-
+ .../drivers/nouveau/nvc0/nvc0_context.c       |  77 ++-
+ .../drivers/nouveau/nvc0/nvc0_context.h       |  84 ++-
+ .../drivers/nouveau/nvc0/nvc0_program.c       |  34 +-
+ src/gallium/drivers/nouveau/nvc0/nvc0_query.c |  10 +-
+ .../drivers/nouveau/nvc0/nvc0_query_hw.c      |   4 +-
+ .../nouveau/nvc0/nvc0_query_hw_metric.c       |   4 +-
+ .../drivers/nouveau/nvc0/nvc0_query_hw_sm.c   |  12 +-
+ .../drivers/nouveau/nvc0/nvc0_screen.c        | 606 +++++++++++-------
+ .../drivers/nouveau/nvc0/nvc0_screen.h        | 124 ++--
+ .../drivers/nouveau/nvc0/nvc0_shader_state.c  |  10 +-
+ src/gallium/drivers/nouveau/nvc0/nvc0_state.c |  19 +-
+ .../nouveau/nvc0/nvc0_state_validate.c        | 132 ++--
+ .../drivers/nouveau/nvc0/nvc0_surface.c       |  96 ++-
+ src/gallium/drivers/nouveau/nvc0/nvc0_tex.c   | 433 ++++++-------
+ src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c   |  32 +-
+ .../drivers/nouveau/nvc0/nvc0_vbo_translate.c |  11 +-
+ .../drivers/nouveau/nvc0/nve4_compute.c       |  89 ++-
+ 28 files changed, 1300 insertions(+), 946 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
+index 8be9e6c6df8a..3fb27ec22f0a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.c
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c
+@@ -45,12 +45,62 @@ nouveau_buffer_malloc(struct nv04_resource *buf)
+    return !!buf->data;
+ }
+ 
++struct nouveau_storage_release {
++   struct nouveau_fence_work work;
++   struct nouveau_bo *bo;
++   struct nouveau_mm_allocation *mm;
++   struct nouveau_fence *fence[2];
++   struct util_dynarray fences;
++};
++
++/* Waits for one unsignalled fence after the other, then releases.  Runs with
++ * the fence lock held and never submits a pushbuf. */
++static void
++nouveau_storage_release_work(void *data)
++{
++   struct nouveau_storage_release *rel = data;
++   struct nouveau_fence *next = NULL;
++
++   for (unsigned i = 0; i < 2; i++) {
++      if (rel->fence[i] && rel->fence[i]->state != NOUVEAU_FENCE_STATE_SIGNALLED)
++         next = rel->fence[i];
++   }
++   util_dynarray_foreach(&rel->fences, struct nouveau_fence *, f) {
++      if ((*f)->state != NOUVEAU_FENCE_STATE_SIGNALLED)
++         next = *f;
++   }
++   if (next) {
++      _nouveau_fence_add_work(next, &rel->work);
++      return;
++   }
++
++   nouveau_bo_ref(NULL, &rel->bo);
++   if (rel->mm)
++      nouveau_mm_free(rel->mm);
++   _nouveau_fence_ref(NULL, &rel->fence[0]);
++   _nouveau_fence_ref(NULL, &rel->fence[1]);
++   util_dynarray_foreach(&rel->fences, struct nouveau_fence *, f)
++      _nouveau_fence_ref(NULL, f);
++   util_dynarray_fini(&rel->fences);
++   FREE(rel);
++}
++
++/* Releasing storage cannot fail, so what it takes comes with the storage. */
+ static inline bool
+ nouveau_buffer_allocate(struct nouveau_screen *screen,
+                         struct nv04_resource *buf, unsigned domain)
+ {
+    uint32_t size = align(buf->base.width0, 0x100);
+ 
++   if (domain != 0 && !buf->release) {
++      buf->release = CALLOC_STRUCT(nouveau_storage_release);
++      if (!buf->release)
++         return false;
++      buf->release->work.func = nouveau_storage_release_work;
++      buf->release->work.data = buf->release;
++      buf->release->work.caller_owned = true;
++   }
++
+    if (domain == NOUVEAU_BO_VRAM) {
+       buf->mm = nouveau_mm_allocate(screen->mm_VRAM, size,
+                                     &buf->bo, &buf->offset);
+@@ -86,37 +136,136 @@ release_allocation(struct nouveau_mm_allocation **mm,
+    (*mm) = NULL;
+ }
+ 
++/* Releases bo and mm through rel once fence, buf->fence and every fence in
++ * buf->fences_unemitted have signalled, and forgets the latter. */
++static void
++release_storage(struct nv04_resource *buf, struct nouveau_storage_release *rel,
++                struct nouveau_fence *fence,
++                struct nouveau_bo *bo, struct nouveau_mm_allocation *mm)
++{
++   struct nouveau_fence_list *fence_list = &nouveau_screen(buf->base.screen)->fence;
++
++   rel->bo = bo;
++   rel->mm = mm;
++   simple_mtx_lock(&fence_list->lock);
++   _nouveau_fence_ref(fence, &rel->fence[0]);
++   _nouveau_fence_ref(buf->fence, &rel->fence[1]);
++   rel->fences = buf->fences_unemitted;
++   util_dynarray_init(&buf->fences_unemitted, NULL);
++   nouveau_storage_release_work(rel);
++   simple_mtx_unlock(&fence_list->lock);
++}
++
++static void
++release_gpu_storage(struct nv04_resource *buf, struct nouveau_storage_release *rel,
++                    struct nouveau_bo *bo, struct nouveau_mm_allocation *mm,
++                    unsigned domain)
++{
++   if (bo)
++      release_storage(buf, rel, buf->fence, bo, mm);
++   else
++      FREE(rel);
++
++   if (domain == NOUVEAU_BO_VRAM)
++      NOUVEAU_DRV_STAT_RES(buf, buf_obj_current_bytes_vid, -(uint64_t)buf->base.width0);
++   if (domain == NOUVEAU_BO_GART)
++      NOUVEAU_DRV_STAT_RES(buf, buf_obj_current_bytes_sys, -(uint64_t)buf->base.width0);
++}
++
+ inline void
+ nouveau_buffer_release_gpu_storage(struct nv04_resource *buf)
+ {
+    assert(!(buf->status & NOUVEAU_BUFFER_STATUS_USER_PTR));
+ 
+-   nouveau_fence_work(buf->fence, nouveau_fence_unref_bo, buf->bo);
++   release_gpu_storage(buf, buf->release, buf->bo, buf->mm, buf->domain);
++   buf->release = NULL;
+    buf->bo = NULL;
++   buf->mm = NULL;
++   buf->domain = 0;
++}
+ 
+-   if (buf->mm)
+-      release_allocation(&buf->mm, buf->fence);
++/* Another context's fence that is not emitted yet can signal after ours:
++ * keep it until the storage is released.  Ours covers the emitted ones. */
++void
++nouveau_buffer_fence(struct nouveau_context *nv, struct nv04_resource *buf, bool write)
++{
++   struct nouveau_fence_list *fence_list = &nv->screen->fence;
+ 
+-   if (buf->domain == NOUVEAU_BO_VRAM)
+-      NOUVEAU_DRV_STAT_RES(buf, buf_obj_current_bytes_vid, -(uint64_t)buf->base.width0);
+-   if (buf->domain == NOUVEAU_BO_GART)
+-      NOUVEAU_DRV_STAT_RES(buf, buf_obj_current_bytes_sys, -(uint64_t)buf->base.width0);
++   /* only this thread sets nv->fence, a racing replacer keeps it */
++   if (p_atomic_read_relaxed(&buf->fence) == nv->fence &&
++       (!write || p_atomic_read_relaxed(&buf->fence_wr) == nv->fence))
++      return;
+ 
+-   buf->domain = 0;
++   simple_mtx_lock(&fence_list->lock);
++   if (buf->mm) {
++      struct nouveau_fence **fences = buf->fences_unemitted.data;
++      unsigned n = util_dynarray_num_elements(&buf->fences_unemitted,
++                                              struct nouveau_fence *);
++
++      for (unsigned i = 0; i < n;) {
++         if (fences[i] == nv->fence ||
++             fences[i]->state >= NOUVEAU_FENCE_STATE_EMITTED) {
++            _nouveau_fence_ref(NULL, &fences[i]);
++            fences[i] = fences[--n];
++         } else {
++            i++;
++         }
++      }
++      buf->fences_unemitted.size = n * sizeof(*fences);
++
++      if (buf->fence && buf->fence != nv->fence &&
++          buf->fence->state < NOUVEAU_FENCE_STATE_EMITTED) {
++         struct nouveau_fence **slot =
++            util_dynarray_grow(&buf->fences_unemitted, struct nouveau_fence *, 1);
++
++         /* the reference moves to the array; without memory, the other
++          * context's fence stays, and the next fencing tries again */
++         if (!slot) {
++            if (write)
++               _nouveau_fence_ref(nv->fence, &buf->fence_wr);
++            simple_mtx_unlock(&fence_list->lock);
++            return;
++         }
++         *slot = buf->fence;
++         buf->fence = NULL;
++      }
++   }
++   _nouveau_fence_ref(nv->fence, &buf->fence);
++   if (write)
++      _nouveau_fence_ref(nv->fence, &buf->fence_wr);
++   simple_mtx_unlock(&fence_list->lock);
+ }
+ 
++/* Keeps the old storage if there is no new one. */
+ static inline bool
+ nouveau_buffer_reallocate(struct nouveau_screen *screen,
+                           struct nv04_resource *buf, unsigned domain)
+ {
+-   nouveau_buffer_release_gpu_storage(buf);
++   struct nouveau_bo *bo = buf->bo;
++   struct nouveau_mm_allocation *mm = buf->mm;
++   struct nouveau_storage_release *rel = buf->release;
++   uint32_t offset = buf->offset;
++   unsigned old_domain = buf->domain;
++
++   buf->bo = NULL;
++   buf->mm = NULL;
++   buf->release = NULL;
++   if (!nouveau_buffer_allocate(screen, buf, domain)) {
++      FREE(buf->release);
++      buf->bo = bo;
++      buf->mm = mm;
++      buf->release = rel;
++      buf->offset = offset;
++      return false;
++   }
++   release_gpu_storage(buf, rel, bo, mm, old_domain);
+ 
+    nouveau_fence_ref(NULL, &buf->fence, screen);
+    nouveau_fence_ref(NULL, &buf->fence_wr, screen);
+ 
+    buf->status &= NOUVEAU_BUFFER_STATUS_REALLOC_MASK;
+ 
+-   return nouveau_buffer_allocate(screen, buf, domain);
++   return true;
+ }
+ 
+ void
+@@ -137,6 +286,7 @@ nouveau_buffer_destroy(struct pipe_screen *pscreen,
+ 
+    nouveau_fence_ref(NULL, &res->fence, nouveau_screen(pscreen));
+    nouveau_fence_ref(NULL, &res->fence_wr, nouveau_screen(pscreen));
++   util_dynarray_fini(&res->fences_unemitted);
+ 
+    util_range_destroy(&res->valid_buffer_range);
+ 
+@@ -229,46 +379,91 @@ nouveau_transfer_write(struct nouveau_context *nv, struct nouveau_transfer *tx,
+    else
+       nv->push_data(nv, buf->bo, buf->offset + base, buf->domain, size, data);
+ 
+-   nouveau_fence_ref(nv->fence, &buf->fence, nv->screen);
+-   nouveau_fence_ref(nv->fence, &buf->fence_wr, nv->screen);
++   nouveau_buffer_fence(nv, buf, true);
++}
++
++/* The fence to wait on for f, or NULL.  Never submit another context's
++ * commands.  Instead of a fence another context had not flushed when the map
++ * began (begin is the screen's sequence then), take our next fence: it runs
++ * after all others submitted, and once it has signalled, so has every other
++ * context's fence that is ordered before the map. */
++static inline struct nouveau_fence *
++sync_fence(struct nouveau_context *nv, struct nouveau_fence *f,
++           uint32_t begin, bool own_done)
++{
++   if (!f || _nouveau_fence_signalled(f))
++      return NULL;
++   if (f->context == nv)
++      return f;
++   if (own_done)
++      return NULL;
++   if (f->state < NOUVEAU_FENCE_STATE_FLUSHED ||
++       (int32_t)(f->sequence - begin) > 0)
++      return nv->fence;
++   return f;
+ }
+ 
+ /* Does a CPU wait for the buffer's backing data to become reliably accessible
+- * for write/read by waiting on the buffer's relevant fences.
++ * for write/read by waiting on the buffer's relevant fences.  A retained
++ * fence can be a write and can signal after the primary one, whichever
++ * context it belongs to: both directions wait on all of them.
+  */
+ static inline bool
+ nouveau_buffer_sync(struct nouveau_context *nv,
+                     struct nv04_resource *buf, unsigned rw)
+ {
+-   if (rw == PIPE_MAP_READ) {
+-      if (!buf->fence_wr)
+-         return true;
+-      NOUVEAU_DRV_STAT_RES(buf, buf_non_kernel_fence_sync_count,
+-                           !nouveau_fence_signalled(buf->fence_wr));
+-      if (!nouveau_fence_wait(buf->fence_wr, &nv->debug))
+-         return false;
+-   } else {
+-      if (!buf->fence)
+-         return true;
+-      NOUVEAU_DRV_STAT_RES(buf, buf_non_kernel_fence_sync_count,
+-                           !nouveau_fence_signalled(buf->fence));
+-      if (!nouveau_fence_wait(buf->fence, &nv->debug))
+-         return false;
++   struct nouveau_fence_list *fence_list = &nv->screen->fence;
++   bool own_done = false, ret = true;
++
++   simple_mtx_lock(&fence_list->lock);
++   const uint32_t begin = fence_list->sequence;
++   while (ret) {
++      struct nouveau_fence *held = NULL, *fence =
++         sync_fence(nv, rw == PIPE_MAP_READ ? buf->fence_wr : buf->fence,
++                    begin, own_done);
++
++      util_dynarray_foreach(&buf->fences_unemitted, struct nouveau_fence *, f) {
++         if (fence)
++            break;
++         fence = sync_fence(nv, *f, begin, own_done);
++      }
++      if (!fence)
++         break;
+ 
+-      nouveau_fence_ref(NULL, &buf->fence, nv->screen);
++      own_done |= fence == nv->fence;
++      NOUVEAU_DRV_STAT_RES(buf, buf_non_kernel_fence_sync_count, 1);
++      _nouveau_fence_ref(fence, &held);
++      simple_mtx_unlock(&fence_list->lock);
++      ret = nouveau_fence_wait(held, &nv->debug);
++      simple_mtx_lock(&fence_list->lock);
++      _nouveau_fence_ref(NULL, &held);
+    }
+-   nouveau_fence_ref(NULL, &buf->fence_wr, nv->screen);
+ 
+-   return true;
++   /* another context may have fenced it meanwhile */
++   if (ret && rw != PIPE_MAP_READ && buf->fence &&
++       _nouveau_fence_signalled(buf->fence))
++      _nouveau_fence_ref(NULL, &buf->fence);
++   if (ret && buf->fence_wr && _nouveau_fence_signalled(buf->fence_wr))
++      _nouveau_fence_ref(NULL, &buf->fence_wr);
++   simple_mtx_unlock(&fence_list->lock);
++
++   return ret;
+ }
+ 
+ static inline bool
+ nouveau_buffer_busy(struct nv04_resource *buf, unsigned rw)
+ {
+-   if (rw == PIPE_MAP_READ)
+-      return (buf->fence_wr && !nouveau_fence_signalled(buf->fence_wr));
+-   else
+-      return (buf->fence && !nouveau_fence_signalled(buf->fence));
++   struct nouveau_fence_list *fence_list = &nouveau_screen(buf->base.screen)->fence;
++   struct nouveau_fence *fence;
++   bool busy;
++
++   simple_mtx_lock(&fence_list->lock);
++   fence = rw == PIPE_MAP_READ ? buf->fence_wr : buf->fence;
++   busy = fence && !_nouveau_fence_signalled(fence);
++   util_dynarray_foreach(&buf->fences_unemitted, struct nouveau_fence *, f)
++      busy = busy || !_nouveau_fence_signalled(*f);
++   simple_mtx_unlock(&fence_list->lock);
++   return busy;
+ }
+ 
+ static inline void
+@@ -459,7 +654,10 @@ nouveau_buffer_transfer_map(struct pipe_context *pipe,
+ 
+    if (nouveau_buffer_should_discard(buf, usage)) {
+       int ref = buf->base.reference.count - 1;
+-      nouveau_buffer_reallocate(nv->screen, buf, buf->domain);
++      if (!nouveau_buffer_reallocate(nv->screen, buf, buf->domain)) {
++         FREE(tx);
++         return NULL;
++      }
+       if (ref > 0) /* any references inside context possible ? */
+          nv->invalidate_resource_storage(nv, &buf->base, ref);
+    }
+@@ -586,11 +784,10 @@ nouveau_copy_buffer(struct nouveau_context *nv,
+                     src->bo, src->offset + srcx, src->domain, size);
+ 
+       dst->status |= NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+-      nouveau_fence_ref(nv->fence, &dst->fence, nv->screen);
+-      nouveau_fence_ref(nv->fence, &dst->fence_wr, nv->screen);
++      nouveau_buffer_fence(nv, dst, true);
+ 
+       src->status |= NOUVEAU_BUFFER_STATUS_GPU_READING;
+-      nouveau_fence_ref(nv->fence, &src->fence, nv->screen);
++      nouveau_buffer_fence(nv, src, false);
+    } else {
+       struct pipe_box src_box;
+       src_box.x = srcx;
+@@ -723,6 +920,7 @@ nouveau_buffer_create(struct pipe_screen *pscreen,
+    return &buffer->base;
+ 
+ fail:
++   FREE(buffer->release);
+    FREE(buffer);
+    return NULL;
+ }
+@@ -820,6 +1018,7 @@ nouveau_buffer_migrate(struct nouveau_context *nv,
+    } else
+    if (old_domain != 0 && new_domain != 0) {
+       struct nouveau_mm_allocation *mm = buf->mm;
++      struct nouveau_storage_release *rel;
+ 
+       if (new_domain == NOUVEAU_BO_VRAM) {
+          /* keep a system memory copy of our data in case we hit a fallback */
+@@ -831,16 +1030,23 @@ nouveau_buffer_migrate(struct nouveau_context *nv,
+ 
+       offset = buf->offset;
+       bo = buf->bo;
++      rel = buf->release;
+       buf->bo = NULL;
+       buf->mm = NULL;
+-      nouveau_buffer_allocate(screen, buf, new_domain);
++      buf->release = NULL;
++      if (!nouveau_buffer_allocate(screen, buf, new_domain)) {
++         FREE(buf->release);
++         buf->bo = bo;
++         buf->mm = mm;
++         buf->offset = offset;
++         buf->release = rel;
++         return false;
++      }
+ 
+       nv->copy_data(nv, buf->bo, buf->offset, new_domain,
+                     bo, offset, old_domain, buf->base.width0);
+ 
+-      nouveau_fence_work(nv->fence, nouveau_fence_unref_bo, bo);
+-      if (mm)
+-         release_allocation(&mm, nv->fence);
++      release_storage(buf, rel, nv->fence, bo, mm);
+    } else
+    if (new_domain == NOUVEAU_BO_VRAM && old_domain == 0) {
+       struct nouveau_transfer tx;
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.h b/src/gallium/drivers/nouveau/nouveau_buffer.h
+index 3be79888a844..dd404f68fb8f 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.h
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.h
+@@ -4,6 +4,7 @@
+ #include "util/u_range.h"
+ #include "util/u_transfer.h"
+ #include "util/list.h"
++#include "util/u_dynarray.h"
+ 
+ struct pipe_resource;
+ struct nouveau_context;
+@@ -52,8 +53,13 @@ struct nv04_resource {
+ 
+    struct nouveau_fence *fence;
+    struct nouveau_fence *fence_wr;
++   /* fences of other contexts that use the sub-allocation and are not
++    * emitted yet */
++   struct util_dynarray fences_unemitted;
+ 
+    struct nouveau_mm_allocation *mm;
++   /* releases the storage, comes with it */
++   struct nouveau_storage_release *release;
+ 
+    /* buffer range that has been initialized */
+    struct util_range valid_buffer_range;
+@@ -62,6 +68,9 @@ struct nv04_resource {
+ void
+ nouveau_buffer_release_gpu_storage(struct nv04_resource *);
+ 
++void
++nouveau_buffer_fence(struct nouveau_context *, struct nv04_resource *, bool write);
++
+ void
+ nouveau_copy_buffer(struct nouveau_context *,
+                     struct nv04_resource *dst, unsigned dst_pos,
+diff --git a/src/gallium/drivers/nouveau/nouveau_context.h b/src/gallium/drivers/nouveau/nouveau_context.h
+index 5b06178fd5b0..129c071c3dc7 100644
+--- a/src/gallium/drivers/nouveau/nouveau_context.h
++++ b/src/gallium/drivers/nouveau/nouveau_context.h
+@@ -70,7 +70,8 @@ void
+ nouveau_context_init_vdec(struct nouveau_context *);
+ 
+ int MUST_CHECK
+-nouveau_context_init(struct nouveau_context *, struct nouveau_screen *);
++nouveau_context_init(struct nouveau_context *, struct nouveau_screen *,
++                     struct nouveau_object *chan);
+ 
+ void
+ nouveau_scratch_runout_release(struct nouveau_context *);
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.c b/src/gallium/drivers/nouveau/nouveau_fence.c
+index e3f4da98677b..d9b2920e2d98 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.c
++++ b/src/gallium/drivers/nouveau/nouveau_fence.c
+@@ -63,9 +63,13 @@ nouveau_fence_trigger_work(struct nouveau_fence *fence)
+    struct nouveau_fence_work *work, *tmp;
+ 
+    LIST_FOR_EACH_ENTRY_SAFE(work, tmp, &fence->work, list) {
+-      work->func(work->data);
++      /* a caller-owned work may be freed by its func */
++      bool caller_owned = work->caller_owned;
++
+       list_del(&work->list);
+-      FREE(work);
++      work->func(work->data);
++      if (!caller_owned)
++         FREE(work);
+    }
+ }
+ 
+@@ -194,7 +198,7 @@ _nouveau_fence_update(struct nouveau_screen *screen, bool flushed)
+ 
+ #define NOUVEAU_FENCE_MAX_SPINS (1 << 31)
+ 
+-static bool
++bool
+ _nouveau_fence_signalled(struct nouveau_fence *fence)
+ {
+    struct nouveau_screen *screen = fence->screen;
+@@ -309,6 +313,45 @@ nouveau_fence_unref_bo(void *data)
+    nouveau_bo_ref(NULL, &bo);
+ }
+ 
++struct nouveau_fence_bo_work {
++   struct nouveau_fence_work work;
++   struct nouveau_bo *bo;
++};
++
++static void
++nouveau_fence_bo_work(void *data)
++{
++   struct nouveau_fence_bo_work *w = data;
++
++   nouveau_bo_ref(NULL, &w->bo);
++   FREE(w);
++}
++
++/* Unlike nouveau_fence_work(), never submits the fence's pushbuf: the fence
++ * may be another context's. */
++bool
++nouveau_fence_unref_bo_after(struct nouveau_fence *fence, struct nouveau_bo *bo)
++{
++   struct nouveau_fence_bo_work *w;
++
++   if (!fence) {
++      nouveau_bo_ref(NULL, &bo);
++      return true;
++   }
++   w = CALLOC_STRUCT(nouveau_fence_bo_work);
++   if (!w)
++      return false;
++   w->work.func = nouveau_fence_bo_work;
++   w->work.data = w;
++   w->work.caller_owned = true;
++   w->bo = bo;
++
++   simple_mtx_lock(&fence->screen->fence.lock);
++   _nouveau_fence_add_work(fence, &w->work);
++   simple_mtx_unlock(&fence->screen->fence.lock);
++   return true;
++}
++
+ bool
+ nouveau_fence_work(struct nouveau_fence *fence,
+                    void (*func)(void *), void *data)
+@@ -338,6 +381,20 @@ nouveau_fence_work(struct nouveau_fence *fence,
+    return true;
+ }
+ 
++void
++_nouveau_fence_add_work(struct nouveau_fence *fence,
++                        struct nouveau_fence_work *work)
++{
++   simple_mtx_assert_locked(&fence->screen->fence.lock);
++   assert(work->caller_owned);
++
++   if (fence->state == NOUVEAU_FENCE_STATE_SIGNALLED) {
++      work->func(work->data);
++      return;
++   }
++   list_add(&work->list, &fence->work);
++}
++
+ void
+ _nouveau_fence_ref(struct nouveau_fence *fence, struct nouveau_fence **ref)
+ {
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.h b/src/gallium/drivers/nouveau/nouveau_fence.h
+index 65d825b82c34..5283c9dbe78a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.h
++++ b/src/gallium/drivers/nouveau/nouveau_fence.h
+@@ -18,6 +18,7 @@ struct nouveau_fence_work {
+    struct list_head list;
+    void (*func)(void *);
+    void *data;
++   bool caller_owned; /* not freed once func ran */
+ };
+ 
+ struct nouveau_fence {
+@@ -60,6 +61,9 @@ void _nouveau_fence_update(struct nouveau_screen *, bool flushed);
+ /** returns false on error */
+ MUST_CHECK bool _nouveau_fence_next(struct nouveau_context *);
+ void _nouveau_fence_ref(struct nouveau_fence *, struct nouveau_fence **);
++bool _nouveau_fence_signalled(struct nouveau_fence *);
++/** runs func once the fence signals, never submits anything */
++void _nouveau_fence_add_work(struct nouveau_fence *, struct nouveau_fence_work *);
+ 
+ /** returns false on error */
+ MUST_CHECK bool nouveau_fence_new(struct nouveau_context *, struct nouveau_fence **);
+@@ -74,6 +78,7 @@ void nouveau_fence_ref(struct nouveau_fence *, struct nouveau_fence **,
+                        struct nouveau_screen *);
+ 
+ void nouveau_fence_unref_bo(void *data); /* generic unref bo callback */
++bool nouveau_fence_unref_bo_after(struct nouveau_fence *, struct nouveau_bo *);
+ 
+ static inline struct nouveau_fence *
+ nouveau_fence(struct pipe_fence_handle *fence)
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
+index b144b8977e7e..fbf61cedc82a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.c
++++ b/src/gallium/drivers/nouveau/nouveau_screen.c
+@@ -296,15 +296,34 @@ nouveau_device_uuid(struct pipe_screen *pscreen, char *uuid)
+ }
+ 
+ int
+-nouveau_screen_init(struct nouveau_screen *screen, struct nouveau_device *dev)
++nouveau_channel_new(struct nouveau_device *dev, struct nouveau_object **pchan)
+ {
+-   struct pipe_screen *pscreen = &screen->base;
+    struct nv04_fifo nv04_data = { .vram = 0xbeef0201, .gart = 0xbeef0202 };
+    struct nvc0_fifo nvc0_data = { };
+    struct nve0_fifo nve0_data = { .engine = NOUVEAU_FIFO_ENGINE_GR };
+-   uint64_t time;
+-   int size, ret;
++   int size;
+    void *data;
++
++   if (dev->chipset < 0xc0) {
++      data = &nv04_data;
++      size = sizeof(nv04_data);
++   } else if (dev->chipset < 0xe0) {
++      data = &nvc0_data;
++      size = sizeof(nvc0_data);
++   } else {
++      data = &nve0_data;
++      size = sizeof(nve0_data);
++   }
++
++   return nouveau_object_new(&dev->object, 0, NOUVEAU_FIFO_CHANNEL_CLASS, data, size, pchan);
++}
++
++int
++nouveau_screen_init(struct nouveau_screen *screen, struct nouveau_device *dev)
++{
++   struct pipe_screen *pscreen = &screen->base;
++   uint64_t time;
++   int ret;
+    union nouveau_bo_config mm_config;
+ 
+    glsl_type_singleton_init_or_ref();
+@@ -322,17 +341,6 @@ nouveau_screen_init(struct nouveau_screen *screen, struct nouveau_device *dev)
+    screen->device = dev;
+    screen->initialized = false;
+ 
+-   if (dev->chipset < 0xc0) {
+-      data = &nv04_data;
+-      size = sizeof(nv04_data);
+-   } else if (dev->chipset < 0xe0) {
+-      data = &nvc0_data;
+-      size = sizeof(nvc0_data);
+-   } else {
+-      data = &nve0_data;
+-      size = sizeof(nve0_data);
+-   }
+-
+    bool enable_svm = debug_get_bool_option("NOUVEAU_SVM", false);
+    screen->has_svm = false;
+    /* we only care about HMM with OpenCL enabled */
+@@ -396,8 +404,7 @@ nouveau_screen_init(struct nouveau_screen *screen, struct nouveau_device *dev)
+          screen->vram_domain = NOUVEAU_BO_GART;
+    }
+ 
+-   ret = nouveau_object_new(&dev->object, 0, NOUVEAU_FIFO_CHANNEL_CLASS,
+-                            data, size, &screen->channel);
++   ret = nouveau_channel_new(dev, &screen->channel);
+    if (ret)
+       goto err;
+ 
+@@ -503,7 +510,8 @@ nouveau_set_debug_callback(struct pipe_context *pipe,
+ }
+ 
+ int
+-nouveau_context_init(struct nouveau_context *context, struct nouveau_screen *screen)
++nouveau_context_init(struct nouveau_context *context, struct nouveau_screen *screen,
++                     struct nouveau_object *chan)
+ {
+    int ret;
+ 
+@@ -514,7 +522,7 @@ nouveau_context_init(struct nouveau_context *context, struct nouveau_screen *scr
+    if (ret)
+       return ret;
+ 
+-   ret = nouveau_pushbuf_create(screen, context, context->client, screen->channel,
++   ret = nouveau_pushbuf_create(screen, context, context->client, chan,
+                                 4, 512 * 1024, &context->pushbuf);
+    if (ret)
+       return ret;
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.h b/src/gallium/drivers/nouveau/nouveau_screen.h
+index 73fa90da4108..80c78014f2d7 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.h
++++ b/src/gallium/drivers/nouveau/nouveau_screen.h
+@@ -150,6 +150,7 @@ nouveau_screen_bo_from_handle(struct pipe_screen *pscreen,
+                               unsigned *out_stride);
+ 
+ 
++int nouveau_channel_new(struct nouveau_device *, struct nouveau_object **);
+ int nouveau_screen_init(struct nouveau_screen *, struct nouveau_device *);
+ void nouveau_screen_fini(struct nouveau_screen *);
+ 
+diff --git a/src/gallium/drivers/nouveau/nv30/nv30_context.c b/src/gallium/drivers/nouveau/nv30/nv30_context.c
+index 2a340fcf1d8b..26f4aa554d49 100644
+--- a/src/gallium/drivers/nouveau/nv30/nv30_context.c
++++ b/src/gallium/drivers/nouveau/nv30/nv30_context.c
+@@ -207,7 +207,7 @@ nv30_context_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    pipe->destroy = nv30_context_destroy;
+    pipe->flush = nv30_context_flush;
+ 
+-   if (nouveau_context_init(&nv30->base, &screen->base)) {
++   if (nouveau_context_init(&nv30->base, &screen->base, screen->base.channel)) {
+       nv30_context_destroy(pipe);
+       return NULL;
+    }
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_context.c b/src/gallium/drivers/nouveau/nv50/nv50_context.c
+index 427a6c2cbd48..ad722cb8ad56 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_context.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_context.c
+@@ -316,7 +316,7 @@ nv50_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    if (!nv50_blitctx_create(nv50))
+       goto out_err;
+ 
+-   if (nouveau_context_init(&nv50->base, &screen->base))
++   if (nouveau_context_init(&nv50->base, &screen->base, screen->base.channel))
+       goto out_err;
+ 
+    ret = nouveau_bufctx_new(nv50->base.client, 2, &nv50->bufctx);
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_miptree.c b/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
+index f9c2074bb32c..e71aff7687bc 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_miptree.c
+@@ -163,7 +163,7 @@ nv50_miptree_destroy(struct pipe_screen *pscreen, struct pipe_resource *pt)
+ {
+    struct nv50_miptree *mt = nv50_miptree(pt);
+ 
+-   nouveau_fence_work(mt->base.fence, nouveau_fence_unref_bo, mt->base.bo);
++   nouveau_fence_unref_bo_after(mt->base.fence, mt->base.bo);
+    nouveau_fence_ref(NULL, &mt->base.fence, nouveau_screen(pscreen));
+    nouveau_fence_ref(NULL, &mt->base.fence_wr, nouveau_screen(pscreen));
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+index 7afadc68412c..2da6efdd6745 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+@@ -27,13 +27,14 @@
+ #include "nvc0/nvc0_compute.xml.h"
+ 
+ int
+-nvc0_screen_compute_setup(struct nvc0_screen *screen,
+-                          struct nouveau_pushbuf *push)
++nvc0_screen_compute_setup(struct nvc0_context *nvc0)
+ {
++   struct nvc0_screen *screen = nvc0->screen;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    int i;
+ 
+    BEGIN_NVC0(push, SUBC_CP(NV01_SUBCHAN_OBJECT), 1);
+-   PUSH_DATA (push, screen->compute->oclass);
++   PUSH_DATA (push, screen->class_compute);
+ 
+    /* hardware limit */
+    BEGIN_NVC0(push, NVC0_CP(MP_LIMIT), 1);
+@@ -75,26 +76,26 @@ nvc0_screen_compute_setup(struct nvc0_screen *screen,
+ 
+    /* code segment setup */
+    BEGIN_NVC0(push, NVC0_CP(CODE_ADDRESS_HIGH), 2);
+-   PUSH_DATAh(push, screen->text->offset);
+-   PUSH_DATA (push, screen->text->offset);
++   PUSH_DATAh(push, nvc0->text->offset);
++   PUSH_DATA (push, nvc0->text->offset);
+ 
+    /* textures */
+    BEGIN_NVC0(push, NVC0_CP(TIC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset);
+-   PUSH_DATA (push, screen->txc->offset);
++   PUSH_DATAh(push, nvc0->txc->offset);
++   PUSH_DATA (push, nvc0->txc->offset);
+    PUSH_DATA (push, NVC0_TIC_MAX_ENTRIES - 1);
+ 
+    /* samplers */
+    BEGIN_NVC0(push, NVC0_CP(TSC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset + 65536);
+-   PUSH_DATA (push, screen->txc->offset + 65536);
++   PUSH_DATAh(push, nvc0->txc->offset + 65536);
++   PUSH_DATA (push, nvc0->txc->offset + 65536);
+    PUSH_DATA (push, NVC0_TSC_MAX_ENTRIES - 1);
+ 
+    /* MS sample coordinate offsets */
+    BEGIN_NVC0(push, NVC0_CP(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+    BEGIN_1IC0(push, NVC0_CP(CB_POS), 1 + 2 * 8);
+    PUSH_DATA (push, NVC0_CB_AUX_MS_INFO);
+    PUSH_DATA (push, 0); /* 0 */
+@@ -174,7 +175,7 @@ nvc0_compute_validate_constbufs(struct nvc0_context *nvc0)
+       nvc0->constbuf_dirty[s] &= ~(1 << i);
+ 
+       if (nvc0->constbuf[s][i].user) {
+-         struct nouveau_bo *bo = nvc0->screen->uniform_bo;
++         struct nouveau_bo *bo = nvc0->uniform_bo;
+          const unsigned base = NVC0_CB_USR_INFO(s);
+          const unsigned size = nvc0->constbuf[s][0].size;
+          assert(i == 0); /* we really only want OpenGL uniforms here */
+@@ -227,12 +228,11 @@ static void
+ nvc0_compute_validate_driverconst(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+ 
+    BEGIN_NVC0(push, NVC0_CP(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+    BEGIN_NVC0(push, NVC0_CP(CB_BIND), 1);
+    PUSH_DATA (push, (15 << 8) | 1);
+ 
+@@ -243,7 +243,6 @@ static void
+ nvc0_compute_validate_buffers(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    const int s = 5;
+    int i;
+ 
+@@ -251,8 +250,8 @@ nvc0_compute_validate_buffers(struct nvc0_context *nvc0)
+ 
+    BEGIN_NVC0(push, NVC0_CP(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+    BEGIN_1IC0(push, NVC0_CP(CB_POS), 1 + 4 * NVC0_MAX_BUFFERS);
+    PUSH_DATA (push, NVC0_CB_AUX_BUF_INFO(0));
+ 
+@@ -368,12 +367,11 @@ nvc0_compute_upload_input(struct nvc0_context *nvc0,
+                           const struct pipe_grid_info *info)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+ 
+    BEGIN_NVC0(push, NVC0_CP(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5));
+ 
+    BEGIN_1IC0(push, NVC0_CP(CB_POS), 1 + 1);
+    /* (7) as we only upload work_dim on nvc0, the rest uses special regs */
+@@ -394,7 +392,6 @@ nvc0_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+    uint32_t tex_cache_seq;
+    int ret;
+ 
+-   simple_mtx_lock(&screen->state_lock);
+    nvc0->base.kick_notify = nvc0_same_fence_kick_notify;
+    ret = !nvc0_state_validate_cp(nvc0, ~0);
+    if (ret) {
+@@ -440,13 +437,14 @@ nvc0_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+    PUSH_DATA (push, info->block[2]);
+ 
+    PUSH_SPACE_EX(push, 32, 2, 1);
+-   PUSH_REF1(push, screen->text, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
++   PUSH_REF1(push, nvc0->text, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
+ 
+    if (unlikely(info->indirect)) {
+       struct nv04_resource *res = nv04_resource(info->indirect);
+       uint32_t offset = res->offset + info->indirect_offset;
+       unsigned macro = NVC0_CP_MACRO_LAUNCH_GRID_INDIRECT;
+ 
++      nvc0_resource_validate(nvc0, res, NOUVEAU_BO_RD);
+       PUSH_REF1(push, res->bo, NOUVEAU_BO_RD | res->domain);
+       PUSH_DATA(push, NVC0_FIFO_PKHDR_1I(1, macro, 3));
+       nouveau_pushbuf_data(push, res->bo, offset,
+@@ -481,7 +479,6 @@ nvc0_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+ out:
+    PUSH_KICK(push);
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+-   simple_mtx_unlock(&screen->state_lock);
+ }
+ 
+ static void
+@@ -491,6 +488,7 @@ nvc0_compute_update_indirect_invocations(struct nvc0_context *nvc0,
+    struct nv04_resource *res = nv04_resource(info->indirect);
+    uint32_t offset = res->offset + info->indirect_offset;
+ 
++   nvc0_resource_validate(nvc0, res, NOUVEAU_BO_RD);
+    PUSH_SPACE_EX(push, 16, 0, 8);
+    PUSH_REF1(push, res->bo, NOUVEAU_BO_RD | res->domain);
+    BEGIN_1IC0(push, NVC0_3D(MACRO_COMPUTE_COUNTER), 7);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index d076932433e1..8774ac2e0845 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -243,14 +243,6 @@ nvc0_destroy(struct pipe_context *pipe)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+ 
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+-   if (nvc0->screen->cur_ctx == nvc0) {
+-      nvc0->screen->cur_ctx = NULL;
+-      nvc0->screen->save_state = nvc0->state;
+-      nvc0->screen->save_state.tfb = NULL;
+-   }
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+-
+    if (nvc0->base.pipe.stream_uploader)
+       u_upload_destroy(nvc0->base.pipe.stream_uploader);
+ 
+@@ -262,19 +254,31 @@ nvc0_destroy(struct pipe_context *pipe)
+ 
+    nvc0_context_unreference_resources(nvc0);
+    nvc0_blitctx_destroy(nvc0);
++   nvc0_blitter_destroy(nvc0);
++   if (nvc0->pm_prog) {
++      nvc0->pm_prog->code = NULL; /* hardcoded, don't FREE */
++      nvc0_program_destroy(nvc0, nvc0->pm_prog);
++      FREE(nvc0->pm_prog);
++   }
+ 
+    list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->tex_head, list) {
+       list_del(&pos->list);
+-      free(pos);
++      nvc0_screen_bindless_put(nvc0->screen, pos->index);
++      FREE(pos);
+    }
+ 
+    list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->img_head, list) {
+       list_del(&pos->list);
+-      free(pos);
++      nvc0_screen_bindless_put(nvc0->screen, pos->index);
++      FREE(pos);
+    }
+ 
+    nouveau_fence_cleanup(&nvc0->base);
++   nvc0_screen_fini_context(nvc0);
++   struct nouveau_object *chan = nvc0->chan;
++   struct nvc0_screen *screen = nvc0->screen;
+    nouveau_context_destroy(&nvc0->base);
++   nvc0_screen_put_channel(screen, &chan);
+ }
+ 
+ bool
+@@ -421,11 +425,16 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    if (!nvc0)
+       return NULL;
+    pipe = &nvc0->base.pipe;
++   nvc0->screen = screen;
+ 
+    if (!nvc0_blitctx_create(nvc0))
+       goto out_err;
+ 
+-   if (nouveau_context_init(&nvc0->base, &screen->base))
++   if (nvc0_screen_get_channel(screen, &nvc0->chan))
++      goto out_err;
++   if (nouveau_context_init(&nvc0->base, &screen->base, nvc0->chan))
++      goto out_err;
++   if (nouveau_pushbuf_order(nvc0->base.pushbuf))
+       goto out_err;
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+    nvc0->base.pushbuf->rsvd_kick = 5;
+@@ -440,7 +449,6 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    if (ret)
+       goto out_err;
+ 
+-   nvc0->screen = screen;
+    pipe->screen = pscreen;
+    pipe->priv = priv;
+    pipe->stream_uploader = u_upload_create_default(pipe);
+@@ -481,15 +489,19 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    pipe->create_video_codec = nvc0_create_decoder;
+    pipe->create_video_buffer = nvc0_video_buffer_create;
+ 
+-   /* shader builtin library is per-screen, but we need a context for m2mf */
++   if (!nouveau_fence_new(&nvc0->base, &nvc0->base.fence))
++      goto out_err;
++
++   if (nvc0_screen_init_context(nvc0))
++      goto out_err;
++   if (!nvc0_blitter_create(nvc0))
++      goto out_err;
++
+    nvc0_program_library_upload(nvc0);
+    nvc0_program_init_tcp_empty(nvc0);
+    if (!nvc0->tcp_empty)
+       goto out_err;
+ 
+-   if (!nouveau_fence_new(&nvc0->base, &nvc0->base.fence))
+-      goto out_err;
+-
+    /* set the empty tctl prog on next draw in case one is never set */
+    nvc0->dirty_3d |= NVC0_NEW_3D_TCTLPROG;
+ 
+@@ -498,15 +510,7 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+     * a grid is launched later. */
+    nvc0->dirty_cp |= NVC0_NEW_CP_DRIVERCONST;
+ 
+-   /* now that there are no more opportunities for errors, set the current
+-    * context if there isn't already one.
+-    */
+-   simple_mtx_lock(&screen->state_lock);
+-   if (!screen->cur_ctx) {
+-      nvc0->state = screen->save_state;
+-      screen->cur_ctx = nvc0;
+-   }
+-   simple_mtx_unlock(&screen->state_lock);
++   nvc0->storage_seq = p_atomic_read(&screen->storage_seq);
+ 
+    nouveau_pushbuf_bufctx(nvc0->base.pushbuf, nvc0->bufctx);
+    PUSH_SPACE(nvc0->base.pushbuf, 8);
+@@ -515,25 +519,25 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+ 
+    flags = NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD;
+ 
+-   BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, screen->uniform_bo);
+-   BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, screen->txc);
+-   if (screen->compute) {
+-      BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, screen->uniform_bo);
+-      BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, screen->txc);
++   BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, nvc0->uniform_bo);
++   BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, nvc0->txc);
++   if (screen->class_compute) {
++      BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, nvc0->uniform_bo);
++      BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, nvc0->txc);
+    }
+ 
+    flags = NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RDWR;
+ 
+    if (screen->poly_cache)
+       BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, screen->poly_cache);
+-   if (screen->compute)
++   if (screen->class_compute)
+       BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, screen->tls);
+ 
+    flags = NOUVEAU_BO_GART | NOUVEAU_BO_WR;
+ 
+    BCTX_REFN_bo(nvc0->bufctx_3d, 3D_SCREEN, flags, screen->fence.bo);
+    BCTX_REFN_bo(nvc0->bufctx, FENCE, flags, screen->fence.bo);
+-   if (screen->compute)
++   if (screen->class_compute)
+       BCTX_REFN_bo(nvc0->bufctx_cp, CP_SCREEN, flags, screen->fence.bo);
+ 
+    nvc0->base.scratch.bo_size = 2 << 20;
+@@ -549,8 +553,7 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    // NOTE: Preliminary testing suggests that this isn't necessary at all at
+    // least on GM20x (untested on Kepler). However this is ~free, so no reason
+    // not to do it.
+-   if (!screen->tsc.entries[0])
+-      nvc0_upload_tsc0(nvc0);
++   nvc0_upload_tsc0(nvc0);
+ 
+    // On Fermi, mark samplers dirty so that the proper binding can happen
+    if (screen->base.class_3d < NVE4_3D_CLASS) {
+@@ -572,6 +575,12 @@ out_err:
+          nouveau_bufctx_del(&nvc0->bufctx_cp);
+       if (nvc0->bufctx)
+          nouveau_bufctx_del(&nvc0->bufctx);
++      nvc0_blitter_destroy(nvc0);
++      nouveau_fence_ref(NULL, &nvc0->base.fence, &screen->base);
++      nvc0_screen_fini_context(nvc0);
++      nouveau_pushbuf_destroy(&nvc0->base.pushbuf);
++      nouveau_client_del(&nvc0->base.client);
++      nvc0_screen_put_channel(screen, &nvc0->chan);
+       FREE(nvc0->blit);
+       FREE(nvc0);
+    }
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+index 4478f940ee4a..fa7e7151ffac 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+@@ -169,6 +169,8 @@ void nvc0_blitctx_destroy(struct nvc0_context *);
+ struct nvc0_resident {
+    struct list_head list;
+    uint64_t handle;
++   unsigned index; /* in nvc0_screen::bindless, which bindless holds a reference to */
++   struct nvc0_bindless *bindless;
+    struct nv04_resource *buf;
+    uint32_t flags;
+ };
+@@ -182,6 +184,44 @@ struct nvc0_context {
+ 
+    struct nvc0_screen *screen;
+ 
++   /* the context's own channel, and everything its commands address */
++   struct nouveau_object *chan;
++   struct nouveau_object *eng3d; /* sqrt(1/2)|kepler> + sqrt(1/2)|fermi> */
++   struct nouveau_object *eng2d;
++   struct nouveau_object *m2mf;
++   struct nouveau_object *copy;
++   struct nouveau_object *compute;
++   struct nouveau_object *nvsw;
++
++   struct nouveau_bo *text;
++   struct nouveau_bo *uniform_bo;
++   struct nouveau_bo *txc; /* TIC (offset 0) and TSC (65536) */
++
++   struct nouveau_heap *text_heap;
++   struct nouveau_heap *lib_code; /* allocated from text_heap */
++
++   struct {
++      void **entries;
++      int next;
++      uint32_t lock[NVC0_TIC_MAX_ENTRIES / 32];
++   } tic;
++
++   struct {
++      void **entries;
++      int next;
++      uint32_t lock[NVC0_TSC_MAX_ENTRIES / 32];
++   } tsc;
++
++   /* only maintained on Maxwell+ */
++   struct nvc0_cb_binding cb_bindings[5][NVC0_MAX_CONST_BUFFERS];
++
++   int num_occlusion_queries_active;
++
++   struct nvc0_blitter *blitter;
++   struct nvc0_program *pm_prog; /* compute state object to read MP counters */
++
++   unsigned storage_seq; /* nvc0_screen::storage_seq last seen */
++
+    void (*m2mf_copy_rect)(struct nvc0_context *,
+                           const struct nv50_m2mf_rect *dst,
+                           const struct nv50_m2mf_rect *src,
+@@ -295,6 +335,40 @@ nvc0_context(struct pipe_context *pipe)
+    return (struct nvc0_context *)pipe;
+ }
+ 
++static inline void
++nvc0_screen_tic_unlock(struct nvc0_context *nvc0, struct nv50_tic_entry *tic)
++{
++   if (tic->bindless)
++      return;
++   if (tic->id >= 0)
++      nvc0->tic.lock[tic->id / 32] &= ~(1 << (tic->id % 32));
++}
++
++static inline void
++nvc0_screen_tsc_unlock(struct nvc0_context *nvc0, struct nv50_tsc_entry *tsc)
++{
++   if (tsc->id >= 0)
++      nvc0->tsc.lock[tsc->id / 32] &= ~(1 << (tsc->id % 32));
++}
++
++static inline void
++nvc0_screen_tic_free(struct nvc0_context *nvc0, struct nv50_tic_entry *tic)
++{
++   if (tic->id >= 0) {
++      nvc0->tic.entries[tic->id] = NULL;
++      nvc0->tic.lock[tic->id / 32] &= ~(1 << (tic->id % 32));
++   }
++}
++
++static inline void
++nvc0_screen_tsc_free(struct nvc0_context *nvc0, struct nv50_tsc_entry *tsc)
++{
++   if (tsc->id >= 0) {
++      nvc0->tsc.entries[tsc->id] = NULL;
++      nvc0->tsc.lock[tsc->id / 32] &= ~(1 << (tsc->id % 32));
++   }
++}
++
+ static inline unsigned
+ nvc0_shader_stage(unsigned pipe)
+ {
+@@ -314,11 +388,8 @@ nvc0_shader_stage(unsigned pipe)
+ static inline void
+ nvc0_resource_fence(struct nvc0_context *nvc0, struct nv04_resource *res, uint32_t flags)
+ {
+-   if (res->mm) {
+-      nouveau_fence_ref(nvc0->base.fence, &res->fence, nvc0->base.screen);
+-      if (flags & NOUVEAU_BO_WR)
+-         nouveau_fence_ref(nvc0->base.fence, &res->fence_wr, nvc0->base.screen);
+-   }
++   if (res->mm)
++      nouveau_buffer_fence(&nvc0->base, res, flags & NOUVEAU_BO_WR);
+ }
+ 
+ static inline void
+@@ -378,7 +449,6 @@ struct nvc0_state_validate {
+ bool nvc0_state_validate(struct nvc0_context *, uint32_t,
+                          struct nvc0_state_validate *, int, uint32_t *,
+                          struct nouveau_bufctx *);
+-void nvc0_switch_pipe_context(struct nvc0_context *);
+ bool nvc0_state_validate_3d(struct nvc0_context *, uint32_t);
+ 
+ /* nvc0_surface.c */
+@@ -399,7 +469,6 @@ void nvc0_validate_samplers(struct nvc0_context *);
+ void nvc0_upload_tsc0(struct nvc0_context *);
+ void nve4_set_tex_handles(struct nvc0_context *);
+ void nvc0_validate_surfaces(struct nvc0_context *);
+-void nve4_update_image_handles(struct nvc0_context *, struct pipe_resource *);
+ void nve4_set_surface_info(struct nouveau_pushbuf *,
+                            const struct pipe_image_view *,
+                            struct nvc0_context *);
+@@ -421,6 +490,7 @@ gm107_create_texture_view_from_image(struct pipe_context *,
+                                      const struct pipe_image_view *);
+ 
+ void nvc0_init_bindless_functions(struct pipe_context *);
++void nvc0_bindless_upload(struct nvc0_context *, unsigned, struct nvc0_bindless *);
+ 
+ /* nvc0_transfer.c */
+ void
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_program.c b/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
+index cc926f0ac9ef..d443b646c0e3 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_program.c
+@@ -768,7 +768,7 @@ nvc0_program_alloc_code(struct nvc0_context *nvc0, struct nvc0_program *prog)
+    uint32_t size = prog->code_size;
+ 
+    if (!is_cp) {
+-      if (screen->eng3d->oclass < TU102_3D_CLASS)
++      if (screen->base.class_3d < TU102_3D_CLASS)
+          size += GF100_SHADER_HEADER_SIZE;
+       else
+          size += TU102_SHADER_HEADER_SIZE;
+@@ -782,7 +782,7 @@ nvc0_program_alloc_code(struct nvc0_context *nvc0, struct nvc0_program *prog)
+       size = size + (is_cp ? 0x40 : 0x70);
+    size = align(size, 0x40);
+ 
+-   ret = nouveau_heap_alloc(screen->text_heap, size, prog, &prog->mem);
++   ret = nouveau_heap_alloc(nvc0->text_heap, size, prog, &prog->mem);
+    if (ret)
+       return ret;
+    prog->code_base = prog->mem->start;
+@@ -820,7 +820,7 @@ nvc0_program_upload_code(struct nvc0_context *nvc0, struct nvc0_program *prog)
+    uint32_t size_sph = 0;
+ 
+    if (!is_cp) {
+-      if (screen->eng3d->oclass < TU102_3D_CLASS)
++      if (screen->base.class_3d < TU102_3D_CLASS)
+          size_sph = GF100_SHADER_HEADER_SIZE;
+       else
+          size_sph = TU102_SHADER_HEADER_SIZE;
+@@ -829,7 +829,7 @@ nvc0_program_upload_code(struct nvc0_context *nvc0, struct nvc0_program *prog)
+ 
+    if (prog->relocs)
+       nv50_ir_relocate_code(prog->relocs, prog->code, code_pos,
+-                            screen->lib_code->start, 0);
++                            nvc0->lib_code->start, 0);
+    if (prog->fixups) {
+       nv50_ir_apply_fixups(prog->fixups, prog->code,
+                            prog->fp.force_persample_interp,
+@@ -851,10 +851,10 @@ nvc0_program_upload_code(struct nvc0_context *nvc0, struct nvc0_program *prog)
+    }
+ 
+    if (!is_cp)
+-      nvc0->base.push_data(&nvc0->base, screen->text, prog->code_base,
++      nvc0->base.push_data(&nvc0->base, nvc0->text, prog->code_base,
+                            NV_VRAM_DOMAIN(&screen->base), size_sph, prog->hdr);
+ 
+-   nvc0->base.push_data(&nvc0->base, screen->text, code_pos,
++   nvc0->base.push_data(&nvc0->base, nvc0->text, code_pos,
+                         NV_VRAM_DOMAIN(&screen->base), prog->code_size,
+                         prog->code);
+ }
+@@ -868,16 +868,15 @@ nvc0_program_upload(struct nvc0_context *nvc0, struct nvc0_program *prog)
+    uint32_t size = prog->code_size;
+ 
+    if (!is_cp) {
+-      if (screen->eng3d->oclass < TU102_3D_CLASS)
++      if (screen->base.class_3d < TU102_3D_CLASS)
+          size += GF100_SHADER_HEADER_SIZE;
+       else
+          size += TU102_SHADER_HEADER_SIZE;
+    }
+ 
+-   simple_mtx_assert_locked(&nvc0->screen->state_lock);
+    ret = nvc0_program_alloc_code(nvc0, prog);
+    if (ret) {
+-      struct nouveau_heap *heap = screen->text_heap;
++      struct nouveau_heap *heap = nvc0->text_heap;
+       struct nvc0_program *progs[] = { /* Sorted accordingly to SP_START_ID */
+          nvc0->compprog, nvc0->vertprog, nvc0->tctlprog,
+          nvc0->tevlprog, nvc0->gmtyprog, nvc0->fragprog
+@@ -895,8 +894,8 @@ nvc0_program_upload(struct nvc0_context *nvc0, struct nvc0_program *prog)
+       /* Make sure to synchronize before deleting the code segment. */
+       IMMED_NVC0(nvc0->base.pushbuf, NVC0_3D(SERIALIZE), 0);
+ 
+-      if ((screen->text->size << 1) <= (1 << 23)) {
+-         ret = nvc0_screen_resize_text_area(screen, nvc0->base.pushbuf, screen->text->size << 1);
++      if ((nvc0->text->size << 1) <= (1 << 23)) {
++         ret = nvc0_screen_resize_text_area(nvc0, nvc0->text->size << 1);
+          if (ret) {
+             NOUVEAU_ERR("Error allocating TEXT area: %d\n", ret);
+             return false;
+@@ -957,20 +956,20 @@ nvc0_program_library_upload(struct nvc0_context *nvc0)
+    uint32_t size;
+    const uint32_t *code;
+ 
+-   if (screen->lib_code)
++   if (nvc0->lib_code)
+       return;
+ 
+    nv50_ir_get_target_library(screen->base.device->chipset, &code, &size);
+    if (!size)
+       return;
+ 
+-   ret = nouveau_heap_alloc(screen->text_heap, align(size, 0x100), NULL,
+-                            &screen->lib_code);
++   ret = nouveau_heap_alloc(nvc0->text_heap, align(size, 0x100), NULL,
++                            &nvc0->lib_code);
+    if (ret)
+       return;
+ 
+    nvc0->base.push_data(&nvc0->base,
+-                        screen->text, screen->lib_code->start, NV_VRAM_DOMAIN(&screen->base),
++                        nvc0->text, nvc0->lib_code->start, NV_VRAM_DOMAIN(&screen->base),
+                         size, code);
+    /* no need for a memory barrier, will be emitted with first program */
+ }
+@@ -981,11 +980,8 @@ nvc0_program_destroy(struct nvc0_context *nvc0, struct nvc0_program *prog)
+    struct nir_shader *nir = prog->nir;
+    const uint8_t type = prog->type;
+ 
+-   if (prog->mem) {
+-      if (nvc0)
+-         simple_mtx_assert_locked(&nvc0->screen->state_lock);
++   if (prog->mem)
+       nouveau_heap_free(&prog->mem);
+-   }
+    FREE(prog->code); /* may be 0 for hardcoded shaders */
+    FREE(prog->relocs);
+    FREE(prog->fixups);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_query.c b/src/gallium/drivers/nouveau/nvc0/nvc0_query.c
+index 085f9712d355..01dc79c2005c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_query.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_query.c
+@@ -144,7 +144,7 @@ nvc0_render_condition(struct pipe_context *pipe,
+    if (!pq) {
+       PUSH_SPACE(push, 2);
+       IMMED_NVC0(push, NVC0_3D(COND_MODE), cond);
+-      if (nvc0->screen->compute)
++      if (nvc0->screen->class_compute)
+          IMMED_NVC0(push, NVC0_CP(COND_MODE), cond);
+       return;
+    }
+@@ -161,7 +161,7 @@ nvc0_render_condition(struct pipe_context *pipe,
+    BEGIN_NVC0(push, NVC0_2D(COND_ADDRESS_HIGH), 2);
+    PUSH_DATAh(push, hq->bo->offset + hq->offset);
+    PUSH_DATA (push, hq->bo->offset + hq->offset);
+-   if (nvc0->screen->compute) {
++   if (nvc0->screen->class_compute) {
+       BEGIN_NVC0(push, NVC0_CP(COND_ADDRESS_HIGH), 3);
+       PUSH_DATAh(push, hq->bo->offset + hq->offset);
+       PUSH_DATA (push, hq->bo->offset + hq->offset);
+@@ -209,7 +209,7 @@ nvc0_screen_get_driver_query_group_info(struct pipe_screen *pscreen,
+    int map[3] = {};
+ 
+    if (screen->base.drm->version >= 0x01000101) {
+-      if (screen->compute) {
++      if (screen->class_compute) {
+          if (screen->base.class_3d <= GM200_3D_CLASS) {
+             map[count++] = NVC0_HW_SM_QUERY_GROUP;
+             map[count++] = NVC0_HW_METRIC_QUERY_GROUP;
+@@ -226,7 +226,7 @@ nvc0_screen_get_driver_query_group_info(struct pipe_screen *pscreen,
+ 
+    switch (map[id]) {
+    case NVC0_HW_SM_QUERY_GROUP:
+-      if (screen->compute && screen->base.class_3d <= GM200_3D_CLASS) {
++      if (screen->class_compute && screen->base.class_3d <= GM200_3D_CLASS) {
+          info->name = "MP counters";
+ 
+          /* Expose the maximum number of hardware counters available, although
+@@ -239,7 +239,7 @@ nvc0_screen_get_driver_query_group_info(struct pipe_screen *pscreen,
+       }
+       break;
+    case NVC0_HW_METRIC_QUERY_GROUP:
+-      if (screen->compute && screen->base.class_3d <= GM200_3D_CLASS) {
++      if (screen->class_compute && screen->base.class_3d <= GM200_3D_CLASS) {
+          info->name = "Performance metrics";
+          info->max_active_queries = 4; /* A metric uses at least 2 queries */
+          info->num_queries = nvc0_hw_metric_get_num_queries(screen);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
+index c97eb14ab8aa..cc1cb0856ad8 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw.c
+@@ -169,7 +169,7 @@ nvc0_hw_begin_query(struct nvc0_context *nvc0, struct nvc0_query *q)
+    case PIPE_QUERY_OCCLUSION_COUNTER:
+    case PIPE_QUERY_OCCLUSION_PREDICATE:
+    case PIPE_QUERY_OCCLUSION_PREDICATE_CONSERVATIVE:
+-      if (nvc0->screen->num_occlusion_queries_active++) {
++      if (nvc0->num_occlusion_queries_active++) {
+          nvc0_hw_query_get(push, q, 0x10, 0x0100f002);
+       } else {
+          PUSH_SPACE(push, 3);
+@@ -247,7 +247,7 @@ nvc0_hw_end_query(struct nvc0_context *nvc0, struct nvc0_query *q)
+    case PIPE_QUERY_OCCLUSION_PREDICATE:
+    case PIPE_QUERY_OCCLUSION_PREDICATE_CONSERVATIVE:
+       nvc0_hw_query_get(push, q, 0, 0x0100f002);
+-      if (--nvc0->screen->num_occlusion_queries_active == 0) {
++      if (--nvc0->num_occlusion_queries_active == 0) {
+          PUSH_SPACE(push, 1);
+          IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 0);
+       }
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_metric.c b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_metric.c
+index be9d51ce00e3..91cf04ec9b29 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_metric.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_metric.c
+@@ -753,7 +753,7 @@ nvc0_hw_metric_get_driver_query_info(struct nvc0_screen *screen, unsigned id,
+    int count = 0;
+ 
+    if (screen->base.drm->version >= 0x01000101) {
+-      if (screen->compute)
++      if (screen->class_compute)
+          count = nvc0_hw_metric_get_num_queries(screen);
+    }
+ 
+@@ -761,7 +761,7 @@ nvc0_hw_metric_get_driver_query_info(struct nvc0_screen *screen, unsigned id,
+       return count;
+ 
+    if (id < count) {
+-      if (screen->compute) {
++      if (screen->class_compute) {
+          if (screen->base.class_3d <= GM200_3D_CLASS) {
+             const struct nvc0_hw_metric_query_cfg **queries =
+                nvc0_hw_metric_get_queries(screen);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_sm.c b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_sm.c
+index 7b68ad77af85..86d35412d1bf 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_sm.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_query_hw_sm.c
+@@ -2504,7 +2504,7 @@ nvc0_hw_sm_upload_input(struct nvc0_context *nvc0, struct nvc0_hw_query *hq)
+    uint64_t address;
+    const int s = 5;
+ 
+-   address = screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    PUSH_SPACE(push, 11);
+ 
+@@ -2545,8 +2545,8 @@ nvc0_hw_sm_end_query(struct nvc0_context *nvc0, struct nvc0_hw_query *hq)
+    const uint grid[3] = { screen->mp_count, screen->gpc_count, 1 };
+    unsigned c, i;
+ 
+-   if (unlikely(!screen->pm.prog))
+-      screen->pm.prog = nvc0_hw_sm_get_program(screen);
++   if (unlikely(!nvc0->pm_prog))
++      nvc0->pm_prog = nvc0_hw_sm_get_program(screen);
+ 
+    /* disable all counting */
+    PUSH_SPACE(push, 8);
+@@ -2579,7 +2579,7 @@ nvc0_hw_sm_end_query(struct nvc0_context *nvc0, struct nvc0_hw_query *hq)
+    /* upload input data for the compute shader which reads MP counters */
+    nvc0_hw_sm_upload_input(nvc0, hq);
+ 
+-   pipe->bind_compute_state(pipe, screen->pm.prog);
++   pipe->bind_compute_state(pipe, nvc0->pm_prog);
+    for (i = 0; i < 3; i++) {
+       info.block[i] = block[i];
+       info.grid[i] = grid[i];
+@@ -2795,7 +2795,7 @@ nvc0_hw_sm_get_driver_query_info(struct nvc0_screen *screen, unsigned id,
+    int count = 0;
+ 
+    if (screen->base.drm->version >= 0x01000101) {
+-      if (screen->compute)
++      if (screen->class_compute)
+          count = nvc0_hw_sm_get_num_queries(screen);
+    }
+ 
+@@ -2803,7 +2803,7 @@ nvc0_hw_sm_get_driver_query_info(struct nvc0_screen *screen, unsigned id,
+       return count;
+ 
+    if (id < count) {
+-      if (screen->compute) {
++      if (screen->class_compute) {
+          if (screen->base.class_3d <= GM200_3D_CLASS) {
+             const struct nvc0_hw_sm_query_cfg **queries =
+                nvc0_hw_sm_get_queries(screen);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index 5215aa589299..ec4e6c006e49 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -151,7 +151,7 @@ static void
+ nvc0_init_compute_caps(struct nvc0_screen *screen)
+ {
+    struct nouveau_device *dev = screen->base.device;
+-   const uint16_t obj_class = screen->compute->oclass;
++   const uint16_t obj_class = screen->class_compute;
+ 
+    struct pipe_compute_caps *caps =
+       (struct pipe_compute_caps *)&screen->base.base.compute_caps;
+@@ -192,6 +192,9 @@ nvc0_init_screen_caps(struct nvc0_screen *screen)
+    const uint16_t class_3d = screen->base.class_3d;
+    struct nouveau_device *dev = screen->base.device;
+ 
++   /* a shader's code lives in the code heap of the context that uploaded it */
++   caps->shareable_shaders = false;
++
+    /* non-boolean caps */
+    caps->max_texture_2d_size = 16384;
+    caps->max_texture_cube_levels = 15;
+@@ -436,44 +439,62 @@ nvc0_screen_destroy(struct pipe_screen *pscreen)
+    if (!screen->base.initialized)
+       return;
+ 
+-   if (screen->blitter)
+-      nvc0_blitter_destroy(screen);
+-   if (screen->pm.prog) {
+-      screen->pm.prog->code = NULL; /* hardcoded, don't FREE */
+-      nvc0_program_destroy(NULL, screen->pm.prog);
+-      FREE(screen->pm.prog);
+-   }
+-
+-   nouveau_bo_ref(NULL, &screen->text);
+-   nouveau_bo_ref(NULL, &screen->uniform_bo);
+    nouveau_bo_ref(NULL, &screen->tls);
+-   nouveau_bo_ref(NULL, &screen->txc);
+    nouveau_bo_ref(NULL, &screen->fence.bo);
+    nouveau_bo_ref(NULL, &screen->poly_cache);
+ 
+-   nouveau_heap_free(&screen->lib_code);
+-   nouveau_heap_destroy(&screen->text_heap);
+-
+-   FREE(screen->tic.entries);
++   for (unsigned i = 0; i < NVC0_BINDLESS_MAX; i++) {
++      struct nvc0_bindless *b = screen->bindless.entries[i];
++      if (b) {
++         pipe_resource_reference(&b->view.resource, NULL);
++         pipe_resource_reference(&b->res, NULL);
++         FREE(b);
++      }
++   }
+ 
+-   nouveau_object_del(&screen->eng3d);
+-   nouveau_object_del(&screen->eng2d);
+-   nouveau_object_del(&screen->m2mf);
+-   nouveau_object_del(&screen->copy);
+-   nouveau_object_del(&screen->compute);
+-   nouveau_object_del(&screen->nvsw);
++   util_dynarray_foreach(&screen->chan_pool, struct nouveau_object *, chan)
++      nouveau_object_del(chan);
++   util_dynarray_fini(&screen->chan_pool);
+ 
+    nouveau_screen_fini(&screen->base);
+-   simple_mtx_destroy(&screen->state_lock);
++   simple_mtx_destroy(&screen->storage_lock);
++   simple_mtx_destroy(&screen->chan_lock);
++   simple_mtx_destroy(&screen->bindless.lock);
+ 
+    FREE(screen);
+ }
+ 
++int
++nvc0_screen_get_channel(struct nvc0_screen *screen, struct nouveau_object **pchan)
++{
++   simple_mtx_lock(&screen->chan_lock);
++   if (util_dynarray_num_elements(&screen->chan_pool, struct nouveau_object *)) {
++      *pchan = util_dynarray_pop(&screen->chan_pool, struct nouveau_object *);
++      simple_mtx_unlock(&screen->chan_lock);
++      return 0;
++   }
++   simple_mtx_unlock(&screen->chan_lock);
++   return nouveau_channel_new(screen->base.device, pchan);
++}
++
++/* The kernel can follow a fence to its channel after the channel is freed,
++ * so channels live as long as the screen and go to the next context. */
++void
++nvc0_screen_put_channel(struct nvc0_screen *screen, struct nouveau_object **pchan)
++{
++   if (!*pchan)
++      return;
++   simple_mtx_lock(&screen->chan_lock);
++   util_dynarray_append(&screen->chan_pool, *pchan);
++   simple_mtx_unlock(&screen->chan_lock);
++   *pchan = NULL;
++}
++
+ static int
+-nvc0_graph_set_macro(struct nvc0_screen *screen, uint32_t m, unsigned pos,
++nvc0_graph_set_macro(struct nvc0_context *nvc0, uint32_t m, unsigned pos,
+                      unsigned size, const uint32_t *data)
+ {
+-   struct nouveau_pushbuf *push = screen->base.pushbuf;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+ 
+    size /= 4;
+ 
+@@ -490,10 +511,10 @@ nvc0_graph_set_macro(struct nvc0_screen *screen, uint32_t m, unsigned pos,
+ }
+ 
+ static int
+-tu102_graph_set_macro(struct nvc0_screen *screen, uint32_t m, unsigned pos,
++tu102_graph_set_macro(struct nvc0_context *nvc0, uint32_t m, unsigned pos,
+                      unsigned size, const uint32_t *data)
+ {
+-   struct nouveau_pushbuf *push = screen->base.pushbuf;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+ 
+    size /= 4;
+ 
+@@ -608,47 +629,6 @@ nvc0_screen_fence_update(struct pipe_screen *pscreen)
+    return screen->fence.map[0];
+ }
+ 
+-static int
+-nvc0_screen_init_compute(struct nvc0_screen *screen)
+-{
+-   const struct nouveau_mclass computes[] = {
+-      { AD102_COMPUTE_CLASS, -1 },
+-      { GA102_COMPUTE_CLASS, -1 },
+-      { TU102_COMPUTE_CLASS, -1 },
+-      { GV100_COMPUTE_CLASS, -1 },
+-      { GP104_COMPUTE_CLASS, -1 },
+-      { GP100_COMPUTE_CLASS, -1 },
+-      { GM200_COMPUTE_CLASS, -1 },
+-      { GM107_COMPUTE_CLASS, -1 },
+-      {  NVF0_COMPUTE_CLASS, -1 },
+-      {  NVE4_COMPUTE_CLASS, -1 },
+-      /* In theory, GF110+ should also support NVC8_COMPUTE_CLASS but,
+-       * in practice, a ILLEGAL_CLASS dmesg fail appears when using it. */
+-//      {  NVC8_COMPUTE_CLASS, -1 },
+-      {  NVC0_COMPUTE_CLASS, -1 },
+-      {}
+-   };
+-   struct nouveau_object *chan = screen->base.channel;
+-   int ret;
+-
+-   ret = nouveau_object_mclass(chan, computes);
+-   if (ret < 0) {
+-      NOUVEAU_ERR("No supported compute class: %d\n", ret);
+-      return ret;
+-   }
+-
+-   ret = nouveau_object_new(chan, 0xbeef00c0, computes[ret].oclass, NULL, 0, &screen->compute);
+-   if (ret) {
+-      NOUVEAU_ERR("Failed to allocate compute class: %d\n", ret);
+-      return ret;
+-   }
+-
+-   if (screen->compute->oclass < NVE4_COMPUTE_CLASS)
+-      return nvc0_screen_compute_setup(screen, screen->base.pushbuf);
+-
+-   return nve4_screen_compute_setup(screen, screen->base.pushbuf);
+-}
+-
+ static int
+ nvc0_screen_resize_tls_area(struct nvc0_screen *screen,
+                             uint32_t lpos, uint32_t lneg, uint32_t cstack)
+@@ -685,9 +665,10 @@ nvc0_screen_resize_tls_area(struct nvc0_screen *screen,
+ }
+ 
+ int
+-nvc0_screen_resize_text_area(struct nvc0_screen *screen, struct nouveau_pushbuf *push,
+-                             uint64_t size)
++nvc0_screen_resize_text_area(struct nvc0_context *nvc0, uint64_t size)
+ {
++   struct nvc0_screen *screen = nvc0->screen;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nouveau_bo *bo;
+    int ret;
+ 
+@@ -699,30 +680,29 @@ nvc0_screen_resize_text_area(struct nvc0_screen *screen, struct nouveau_pushbuf
+    /* Make sure that the pushbuf has acquired a reference to the old text
+     * segment, as it may have commands that will reference it.
+     */
+-   if (screen->text)
+-      PUSH_REF1(screen->base.pushbuf, screen->text,
+-                NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
+-   nouveau_bo_ref(NULL, &screen->text);
+-   screen->text = bo;
++   if (nvc0->text)
++      PUSH_REF1(push, nvc0->text, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
++   nouveau_bo_ref(NULL, &nvc0->text);
++   nvc0->text = bo;
+ 
+-   nouveau_heap_free(&screen->lib_code);
+-   nouveau_heap_destroy(&screen->text_heap);
++   nouveau_heap_free(&nvc0->lib_code);
++   nouveau_heap_destroy(&nvc0->text_heap);
+ 
+    /*
+     * Shader storage needs a 2K (from NVIDIA) overallocations at the end
+     * to avoid prefetch bugs.
+     */
+-   nouveau_heap_init(&screen->text_heap, 0, size - 0x800);
++   nouveau_heap_init(&nvc0->text_heap, 0, size - 0x800);
+ 
+    /* update the code segment setup */
+-   if (screen->eng3d->oclass < GV100_3D_CLASS) {
++   if (screen->base.class_3d < GV100_3D_CLASS) {
+       BEGIN_NVC0(push, NVC0_3D(CODE_ADDRESS_HIGH), 2);
+-      PUSH_DATAh(push, screen->text->offset);
+-      PUSH_DATA (push, screen->text->offset);
+-      if (screen->compute) {
++      PUSH_DATAh(push, nvc0->text->offset);
++      PUSH_DATA (push, nvc0->text->offset);
++      if (nvc0->compute) {
+          BEGIN_NVC0(push, NVC0_CP(CODE_ADDRESS_HIGH), 2);
+-         PUSH_DATAh(push, screen->text->offset);
+-         PUSH_DATA (push, screen->text->offset);
++         PUSH_DATAh(push, nvc0->text->offset);
++         PUSH_DATA (push, nvc0->text->offset);
+       }
+    }
+ 
+@@ -730,13 +710,15 @@ nvc0_screen_resize_text_area(struct nvc0_screen *screen, struct nouveau_pushbuf
+ }
+ 
+ void
+-nvc0_screen_bind_cb_3d(struct nvc0_screen *screen, struct nouveau_pushbuf *push,
+-                       bool *can_serialize, int stage, int index, int size, uint64_t addr)
++nvc0_screen_bind_cb_3d(struct nvc0_context *nvc0, bool *can_serialize,
++                       int stage, int index, int size, uint64_t addr)
+ {
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
++
+    assert(stage != 5);
+ 
+-   if (screen->base.class_3d >= GM107_3D_CLASS) {
+-      struct nvc0_cb_binding *binding = &screen->cb_bindings[stage][index];
++   if (nvc0->screen->base.class_3d >= GM107_3D_CLASS) {
++      struct nvc0_cb_binding *binding = &nvc0->cb_bindings[stage][index];
+ 
+       // TODO: Better figure out the conditions in which this is needed
+       bool serialize = binding->addr == addr && binding->size != size;
+@@ -773,12 +755,9 @@ nvc0_screen_create(struct nouveau_device *dev)
+    struct nvc0_screen *screen;
+    struct pipe_screen *pscreen;
+    struct nouveau_object *chan;
+-
+-   struct nouveau_pushbuf *push;
+    uint64_t value;
+    uint32_t flags;
+    int ret;
+-   unsigned i;
+ 
+    switch (dev->chipset & ~0xf) {
+    case 0xc0:
+@@ -804,14 +783,14 @@ nvc0_screen_create(struct nouveau_device *dev)
+    pscreen = &screen->base.base;
+    pscreen->destroy = nvc0_screen_destroy;
+ 
+-   simple_mtx_init(&screen->state_lock, mtx_plain);
++   simple_mtx_init(&screen->storage_lock, mtx_plain);
++   simple_mtx_init(&screen->chan_lock, mtx_plain);
++   simple_mtx_init(&screen->bindless.lock, mtx_plain);
+ 
+    ret = nouveau_screen_init(&screen->base, dev);
+    if (ret)
+       FAIL_SCREEN_INIT("Base screen init failed: %d\n", ret);
+    chan = screen->base.channel;
+-   push = screen->base.pushbuf;
+-   push->rsvd_kick = 5;
+ 
+    /* TODO: could this be higher on Kepler+? how does reclocking vs no
+     * reclocking affect performance?
+@@ -858,16 +837,6 @@ nvc0_screen_create(struct nouveau_device *dev)
+    screen->base.fence.emit = nvc0_screen_fence_emit;
+    screen->base.fence.update = nvc0_screen_fence_update;
+ 
+-   if (dev->chipset < 0x140) {
+-      ret = nouveau_object_new(chan, (dev->chipset < 0xe0) ? 0x1f906e : 0x906e,
+-                               NVIF_CLASS_SW_GF100, NULL, 0, &screen->nvsw);
+-      if (ret)
+-         FAIL_SCREEN_INIT("Error creating SW object: %d\n", ret);
+-
+-      BEGIN_NVC0(push, SUBC_SW(NV01_SUBCHAN_OBJECT), 1);
+-      PUSH_DATA (push, screen->nvsw->handle);
+-   }
+-
+    const struct nouveau_mclass m2mfs[] = {
+       { NVF0_P2MF_CLASS, -1 },
+       { NVE4_P2MF_CLASS, -1 },
+@@ -878,16 +847,9 @@ nvc0_screen_create(struct nouveau_device *dev)
+    ret = nouveau_object_mclass(chan, m2mfs);
+    if (ret < 0)
+       FAIL_SCREEN_INIT("No supported m2mf class: %d\n", ret);
++   screen->class_m2mf = m2mfs[ret].oclass;
+ 
+-   ret = nouveau_object_new(chan, 0xbeef323f, m2mfs[ret].oclass, NULL, 0,
+-                            &screen->m2mf);
+-   if (ret)
+-      FAIL_SCREEN_INIT("Error allocating PGRAPH context for M2MF: %d\n", ret);
+-
+-   BEGIN_NVC0(push, SUBC_M2MF(NV01_SUBCHAN_OBJECT), 1);
+-   PUSH_DATA (push, screen->m2mf->oclass);
+-
+-   if (screen->m2mf->oclass >= NVE4_P2MF_CLASS) {
++   if (screen->class_m2mf >= NVE4_P2MF_CLASS) {
+       const struct nouveau_mclass copys[] = {
+          {  AMPERE_DMA_COPY_B, -1 },
+          {  AMPERE_DMA_COPY_A, -1 },
+@@ -903,22 +865,171 @@ nvc0_screen_create(struct nouveau_device *dev)
+       ret = nouveau_object_mclass(chan, copys);
+       if (ret < 0)
+          FAIL_SCREEN_INIT("No supported copy engine class: %d\n", ret);
++      screen->class_copy = copys[ret].oclass;
++   }
++
++   const struct nouveau_mclass threeds[] = {
++      { AD102_3D_CLASS, -1 },
++      { GA102_3D_CLASS, -1 },
++      { TU102_3D_CLASS, -1 },
++      { GV100_3D_CLASS, -1 },
++      { GP102_3D_CLASS, -1 },
++      { GP100_3D_CLASS, -1 },
++      { GM200_3D_CLASS, -1 },
++      { GM107_3D_CLASS, -1 },
++      {  NVF0_3D_CLASS, -1 },
++      {  NVEA_3D_CLASS, -1 },
++      {  NVE4_3D_CLASS, -1 },
++      {  NVC8_3D_CLASS, -1 },
++      {  NVC1_3D_CLASS, -1 },
++      {  NVC0_3D_CLASS, -1 },
++      {}
++   };
++
++   ret = nouveau_object_mclass(chan, threeds);
++   if (ret < 0)
++      FAIL_SCREEN_INIT("No supported 3d class: %d\n", ret);
++   screen->base.class_3d = threeds[ret].oclass;
++
++   const struct nouveau_mclass computes[] = {
++      { AD102_COMPUTE_CLASS, -1 },
++      { GA102_COMPUTE_CLASS, -1 },
++      { TU102_COMPUTE_CLASS, -1 },
++      { GV100_COMPUTE_CLASS, -1 },
++      { GP104_COMPUTE_CLASS, -1 },
++      { GP100_COMPUTE_CLASS, -1 },
++      { GM200_COMPUTE_CLASS, -1 },
++      { GM107_COMPUTE_CLASS, -1 },
++      {  NVF0_COMPUTE_CLASS, -1 },
++      {  NVE4_COMPUTE_CLASS, -1 },
++      /* In theory, GF110+ should also support NVC8_COMPUTE_CLASS but,
++       * in practice, a ILLEGAL_CLASS dmesg fail appears when using it. */
++//      {  NVC8_COMPUTE_CLASS, -1 },
++      {  NVC0_COMPUTE_CLASS, -1 },
++      {}
++   };
++
++   ret = nouveau_object_mclass(chan, computes);
++   if (ret < 0)
++      FAIL_SCREEN_INIT("No supported compute class: %d\n", ret);
++   screen->class_compute = computes[ret].oclass;
++
++   if (screen->base.drm->version >= 0x01000101) {
++      ret = nouveau_getparam(dev, NOUVEAU_GETPARAM_GRAPH_UNITS, &value);
++      if (ret)
++         FAIL_SCREEN_INIT("NOUVEAU_GETPARAM_GRAPH_UNITS failed: %d\n", ret);
++
++      /* Older kernels count the units only once PGRAPH has an object. */
++      if (!value) {
++         struct nouveau_object *eng3d;
++
++         ret = nouveau_object_new(chan, 0xbeef003d, screen->base.class_3d,
++                                  NULL, 0, &eng3d);
++         if (ret)
++            FAIL_SCREEN_INIT("Error allocating PGRAPH context for 3D: %d\n", ret);
++         nouveau_object_del(&eng3d);
++
++         ret = nouveau_getparam(dev, NOUVEAU_GETPARAM_GRAPH_UNITS, &value);
++         if (ret)
++            FAIL_SCREEN_INIT("NOUVEAU_GETPARAM_GRAPH_UNITS failed: %d\n", ret);
++      }
++   } else {
++      if (dev->chipset >= 0xe0 && dev->chipset < 0xf0)
++         value = (8 << 8) | 4;
++      else
++         value = (16 << 8) | 4;
++   }
++   screen->gpc_count = value & 0x000000ff;
++   screen->mp_count = value >> 8;
++   screen->mp_count_compute = screen->mp_count;
++
++   ret = nvc0_screen_resize_tls_area(screen, 128 * 16, 0, 0x200);
++   if (ret)
++      FAIL_SCREEN_INIT("Error allocating TLS area: %d\n", ret);
+ 
+-      ret = nouveau_object_new(chan, 0, copys[ret].oclass, NULL, 0, &screen->copy);
++   if (screen->base.class_3d < GM107_3D_CLASS) {
++      ret = nouveau_bo_new(dev, NV_VRAM_DOMAIN(&screen->base), 1 << 17, 1 << 20, NULL,
++                           &screen->poly_cache);
+       if (ret)
+-         FAIL_SCREEN_INIT("Error allocating copy engine class: %d\n", ret);
++         FAIL_SCREEN_INIT("Error allocating poly cache BO: %d\n", ret);
++   }
++
++   if (screen->base.class_3d >= GM107_3D_CLASS) {
++      screen->tic.maxwell = true;
++      if (screen->base.class_3d == GM107_3D_CLASS)
++         screen->tic.maxwell =
++            debug_get_bool_option("NOUVEAU_MAXWELL_TIC", true);
++   }
++
++   nouveau_device_set_classes_for_debug(dev,
++                                        screen->base.class_3d,
++                                        screen->class_compute,
++                                        screen->class_m2mf,
++                                        screen->class_copy);
++
++   nvc0_init_shader_caps(screen);
++   nvc0_init_compute_caps(screen);
++   nvc0_init_screen_caps(screen);
++
++   return &screen->base;
++
++fail:
++   screen->base.base.context_create = NULL;
++   return &screen->base;
++}
++
++#define FAIL_CONTEXT_INIT(str, err)                   \
++   do {                                               \
++      NOUVEAU_ERR(str, err);                          \
++      return err;                                     \
++   } while(0)
++
++/* Everything that lives in the channel's state: its objects, the 3D and
++ * compute setup, and the tables that its commands address. */
++int
++nvc0_screen_init_context(struct nvc0_context *nvc0)
++{
++   struct nvc0_screen *screen = nvc0->screen;
++   struct nouveau_device *dev = screen->base.device;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
++   struct nouveau_object *chan = nvc0->chan;
++   int ret;
++   unsigned i;
++
++   if (dev->chipset < 0x140) {
++      ret = nouveau_object_new(chan, (dev->chipset < 0xe0) ? 0x1f906e : 0x906e,
++                               NVIF_CLASS_SW_GF100, NULL, 0, &nvc0->nvsw);
++      if (ret)
++         FAIL_CONTEXT_INIT("Error creating SW object: %d\n", ret);
++
++      BEGIN_NVC0(push, SUBC_SW(NV01_SUBCHAN_OBJECT), 1);
++      PUSH_DATA (push, nvc0->nvsw->handle);
++   }
++
++   ret = nouveau_object_new(chan, 0xbeef323f, screen->class_m2mf, NULL, 0,
++                            &nvc0->m2mf);
++   if (ret)
++      FAIL_CONTEXT_INIT("Error allocating PGRAPH context for M2MF: %d\n", ret);
++
++   BEGIN_NVC0(push, SUBC_M2MF(NV01_SUBCHAN_OBJECT), 1);
++   PUSH_DATA (push, screen->class_m2mf);
++
++   if (screen->class_copy) {
++      ret = nouveau_object_new(chan, 0, screen->class_copy, NULL, 0, &nvc0->copy);
++      if (ret)
++         FAIL_CONTEXT_INIT("Error allocating copy engine class: %d\n", ret);
+ 
+       BEGIN_NVC0(push, SUBC_COPY(NV01_SUBCHAN_OBJECT), 1);
+-      PUSH_DATA (push, screen->copy->oclass);
++      PUSH_DATA (push, screen->class_copy);
+    }
+ 
+    ret = nouveau_object_new(chan, 0xbeef902d, NVC0_2D_CLASS, NULL, 0,
+-                            &screen->eng2d);
++                            &nvc0->eng2d);
+    if (ret)
+-      FAIL_SCREEN_INIT("Error allocating PGRAPH context for 2D: %d\n", ret);
++      FAIL_CONTEXT_INIT("Error allocating PGRAPH context for 2D: %d\n", ret);
+ 
+    BEGIN_NVC0(push, SUBC_2D(NV01_SUBCHAN_OBJECT), 1);
+-   PUSH_DATA (push, screen->eng2d->oclass);
++   PUSH_DATA (push, NVC0_2D_CLASS);
+    BEGIN_NVC0(push, SUBC_2D(NVC0_2D_SINGLE_GPC), 1);
+    PUSH_DATA (push, 0);
+    BEGIN_NVC0(push, NVC0_2D(OPERATION), 1);
+@@ -938,36 +1049,13 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATAh(push, screen->fence.bo->offset + 16);
+    PUSH_DATA (push, screen->fence.bo->offset + 16);
+ 
+-   const struct nouveau_mclass threeds[] = {
+-      { AD102_3D_CLASS, -1 },
+-      { GA102_3D_CLASS, -1 },
+-      { TU102_3D_CLASS, -1 },
+-      { GV100_3D_CLASS, -1 },
+-      { GP102_3D_CLASS, -1 },
+-      { GP100_3D_CLASS, -1 },
+-      { GM200_3D_CLASS, -1 },
+-      { GM107_3D_CLASS, -1 },
+-      {  NVF0_3D_CLASS, -1 },
+-      {  NVEA_3D_CLASS, -1 },
+-      {  NVE4_3D_CLASS, -1 },
+-      {  NVC8_3D_CLASS, -1 },
+-      {  NVC1_3D_CLASS, -1 },
+-      {  NVC0_3D_CLASS, -1 },
+-      {}
+-   };
+-
+-   ret = nouveau_object_mclass(chan, threeds);
+-   if (ret < 0)
+-      FAIL_SCREEN_INIT("No supported 3d class: %d\n", ret);
+-
+-   ret = nouveau_object_new(chan, 0xbeef003d, threeds[ret].oclass, NULL, 0,
+-                            &screen->eng3d);
++   ret = nouveau_object_new(chan, 0xbeef003d, screen->base.class_3d, NULL, 0,
++                            &nvc0->eng3d);
+    if (ret)
+-      FAIL_SCREEN_INIT("Error allocating PGRAPH context for 3D: %d\n", ret);
+-   screen->base.class_3d = screen->eng3d->oclass;
++      FAIL_CONTEXT_INIT("Error allocating PGRAPH context for 3D: %d\n", ret);
+ 
+    BEGIN_NVC0(push, SUBC_3D(NV01_SUBCHAN_OBJECT), 1);
+-   PUSH_DATA (push, screen->eng3d->oclass);
++   PUSH_DATA (push, screen->base.class_3d);
+ 
+    BEGIN_NVC0(push, NVC0_3D(COND_MODE), 1);
+    PUSH_DATA (push, NVC0_3D_COND_MODE_ALWAYS);
+@@ -1009,9 +1097,9 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATA (push, 0);
+    BEGIN_NVC0(push, NVC0_3D(SHADE_MODEL), 1);
+    PUSH_DATA (push, NVC0_3D_SHADE_MODEL_SMOOTH);
+-   if (screen->eng3d->oclass < NVE4_3D_CLASS) {
++   if (screen->base.class_3d < NVE4_3D_CLASS) {
+       IMMED_NVC0(push, NVC0_3D(TEX_MISC), 0);
+-   } else if (screen->eng3d->oclass < GA102_3D_CLASS) {
++   } else if (screen->base.class_3d < GA102_3D_CLASS) {
+       BEGIN_NVC0(push, NVE4_3D(TEX_CB_INDEX), 1);
+       PUSH_DATA (push, 15);
+    }
+@@ -1019,30 +1107,30 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATA (push, 8); /* 128 */
+    BEGIN_NVC0(push, NVC0_3D(ZCULL_STATCTRS_ENABLE), 1);
+    PUSH_DATA (push, 1);
+-   if (screen->eng3d->oclass >= NVC1_3D_CLASS) {
++   if (screen->base.class_3d >= NVC1_3D_CLASS) {
+       BEGIN_NVC0(push, NVC0_3D(CACHE_SPLIT), 1);
+       PUSH_DATA (push, NVC0_3D_CACHE_SPLIT_48K_SHARED_16K_L1);
+    }
+ 
+-   nvc0_magic_3d_init(push, screen->eng3d->oclass);
++   nvc0_magic_3d_init(push, screen->base.class_3d);
+ 
+-   ret = nvc0_screen_resize_text_area(screen, push, 1 << 19);
++   ret = nvc0_screen_resize_text_area(nvc0, 1 << 19);
+    if (ret)
+-      FAIL_SCREEN_INIT("Error allocating TEXT area: %d\n", ret);
++      FAIL_CONTEXT_INIT("Error allocating TEXT area: %d\n", ret);
+ 
+    /* 6 user uniform areas, 6 driver areas, and 1 for the runout */
+    ret = nouveau_bo_new(dev, NV_VRAM_DOMAIN(&screen->base), 1 << 12, 13 << 16, NULL,
+-                        &screen->uniform_bo);
++                        &nvc0->uniform_bo);
+    if (ret)
+-      FAIL_SCREEN_INIT("Error allocating uniform BO: %d\n", ret);
++      FAIL_CONTEXT_INIT("Error allocating uniform BO: %d\n", ret);
+ 
+-   PUSH_REF1 (push, screen->uniform_bo, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_WR);
++   PUSH_REF1 (push, nvc0->uniform_bo, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_WR);
+ 
+    /* return { 0.0, 0.0, 0.0, 0.0 } for out-of-bounds vtxbuf access */
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, 256);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
+    BEGIN_1IC0(push, NVC0_3D(CB_POS), 5);
+    PUSH_DATA (push, 0);
+    PUSH_DATAf(push, 0.0f);
+@@ -1050,26 +1138,8 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATAf(push, 0.0f);
+    PUSH_DATAf(push, 0.0f);
+    BEGIN_NVC0(push, NVC0_3D(VERTEX_RUNOUT_ADDRESS_HIGH), 2);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
+-
+-   if (screen->base.drm->version >= 0x01000101) {
+-      ret = nouveau_getparam(dev, NOUVEAU_GETPARAM_GRAPH_UNITS, &value);
+-      if (ret)
+-         FAIL_SCREEN_INIT("NOUVEAU_GETPARAM_GRAPH_UNITS failed: %d\n", ret);
+-   } else {
+-      if (dev->chipset >= 0xe0 && dev->chipset < 0xf0)
+-         value = (8 << 8) | 4;
+-      else
+-         value = (16 << 8) | 4;
+-   }
+-   screen->gpc_count = value & 0x000000ff;
+-   screen->mp_count = value >> 8;
+-   screen->mp_count_compute = screen->mp_count;
+-
+-   ret = nvc0_screen_resize_tls_area(screen, 128 * 16, 0, 0x200);
+-   if (ret)
+-      FAIL_SCREEN_INIT("Error allocating TLS area: %d\n", ret);
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_RUNOUT_INFO);
+ 
+    BEGIN_NVC0(push, NVC0_3D(TEMP_ADDRESS_HIGH), 4);
+    PUSH_DATAh(push, screen->tls->offset);
+@@ -1085,12 +1155,7 @@ nvc0_screen_create(struct nouveau_device *dev)
+    BEGIN_NVC0(push, NVC0_3D(LOCAL_BASE), 1);
+    PUSH_DATA (push, 0xff << 24);
+ 
+-   if (screen->eng3d->oclass < GM107_3D_CLASS) {
+-      ret = nouveau_bo_new(dev, NV_VRAM_DOMAIN(&screen->base), 1 << 17, 1 << 20, NULL,
+-                           &screen->poly_cache);
+-      if (ret)
+-         FAIL_SCREEN_INIT("Error allocating poly cache BO: %d\n", ret);
+-
++   if (screen->poly_cache) {
+       BEGIN_NVC0(push, NVC0_3D(VERTEX_QUARANTINE_ADDRESS_HIGH), 3);
+       PUSH_DATAh(push, screen->poly_cache->offset);
+       PUSH_DATA (push, screen->poly_cache->offset);
+@@ -1098,26 +1163,20 @@ nvc0_screen_create(struct nouveau_device *dev)
+    }
+ 
+    ret = nouveau_bo_new(dev, NV_VRAM_DOMAIN(&screen->base), 1 << 17, 1 << 17, NULL,
+-                        &screen->txc);
++                        &nvc0->txc);
+    if (ret)
+-      FAIL_SCREEN_INIT("Error allocating txc BO: %d\n", ret);
++      FAIL_CONTEXT_INIT("Error allocating txc BO: %d\n", ret);
+ 
+    BEGIN_NVC0(push, NVC0_3D(TIC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset);
+-   PUSH_DATA (push, screen->txc->offset);
++   PUSH_DATAh(push, nvc0->txc->offset);
++   PUSH_DATA (push, nvc0->txc->offset);
+    PUSH_DATA (push, NVC0_TIC_MAX_ENTRIES - 1);
+-   if (screen->eng3d->oclass >= GM107_3D_CLASS) {
+-      screen->tic.maxwell = true;
+-      if (screen->eng3d->oclass == GM107_3D_CLASS) {
+-         screen->tic.maxwell =
+-            debug_get_bool_option("NOUVEAU_MAXWELL_TIC", true);
+-         IMMED_NVC0(push, SUBC_3D(0x0f10), screen->tic.maxwell);
+-      }
+-   }
++   if (screen->base.class_3d == GM107_3D_CLASS)
++      IMMED_NVC0(push, SUBC_3D(0x0f10), screen->tic.maxwell);
+ 
+    BEGIN_NVC0(push, NVC0_3D(TSC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset + 65536);
+-   PUSH_DATA (push, screen->txc->offset + 65536);
++   PUSH_DATAh(push, nvc0->txc->offset + 65536);
++   PUSH_DATA (push, nvc0->txc->offset + 65536);
+    PUSH_DATA (push, NVC0_TSC_MAX_ENTRIES - 1);
+ 
+    BEGIN_NVC0(push, NVC0_3D(SCREEN_Y_CONTROL), 1);
+@@ -1162,8 +1221,8 @@ nvc0_screen_create(struct nouveau_device *dev)
+       PUSH_DATA (push, 16384 << 16);
+    }
+ 
+-   if (screen->eng3d->oclass < TU102_3D_CLASS) {
+-#define MK_MACRO(m, n) i = nvc0_graph_set_macro(screen, m, i, sizeof(n), n);
++   if (screen->base.class_3d < TU102_3D_CLASS) {
++#define MK_MACRO(m, n) i = nvc0_graph_set_macro(nvc0, m, i, sizeof(n), n);
+ 
+       i = 0;
+       MK_MACRO(NVC0_3D_MACRO_VERTEX_ARRAY_PER_INSTANCE, mme9097_per_instance_bf);
+@@ -1185,7 +1244,7 @@ nvc0_screen_create(struct nouveau_device *dev)
+       MK_MACRO(NVC0_CP_MACRO_LAUNCH_GRID_INDIRECT, mme90c0_launch_grid_indirect);
+    } else {
+ #undef MK_MACRO
+-#define MK_MACRO(m, n) i = tu102_graph_set_macro(screen, m, i, sizeof(n), n);
++#define MK_MACRO(m, n) i = tu102_graph_set_macro(nvc0, m, i, sizeof(n), n);
+ 
+       i = 0;
+       MK_MACRO(NVC0_3D_MACRO_VERTEX_ARRAY_PER_INSTANCE, mmec597_per_instance_bf);
+@@ -1222,7 +1281,7 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATA (push, 0x20);
+    BEGIN_NVC0(push, NVC0_3D(SP_SELECT(0)), 1);
+    PUSH_DATA (push, 0x00);
+-   screen->save_state.patch_vertices = 3;
++   nvc0->state.patch_vertices = 3;
+ 
+    BEGIN_NVC0(push, NVC0_3D(POINT_COORD_REPLACE), 1);
+    PUSH_DATA (push, 0);
+@@ -1231,20 +1290,27 @@ nvc0_screen_create(struct nouveau_device *dev)
+ 
+    IMMED_NVC0(push, NVC0_3D(EDGEFLAG), 1);
+ 
+-   if (nvc0_screen_init_compute(screen))
+-      goto fail;
++   ret = nouveau_object_new(chan, 0xbeef00c0, screen->class_compute, NULL, 0, &nvc0->compute);
++   if (ret)
++      FAIL_CONTEXT_INIT("Failed to allocate compute class: %d\n", ret);
++   if (screen->class_compute < NVE4_COMPUTE_CLASS)
++      ret = nvc0_screen_compute_setup(nvc0);
++   else
++      ret = nve4_screen_compute_setup(nvc0);
++   if (ret)
++      return ret;
+ 
+    /* XXX: Compute and 3D are somehow aliased on Fermi. */
+    for (i = 0; i < 5; ++i) {
+       unsigned j = 0;
+       for (j = 0; j < 16; j++)
+-         screen->cb_bindings[i][j].size = -1;
++         nvc0->cb_bindings[i][j].size = -1;
+ 
+       /* TIC and TSC entries for each unit (nve4+ only) */
+       /* auxiliary constants (6 user clip planes, base instance id) */
+-      nvc0_screen_bind_cb_3d(screen, push, NULL, i, 15, NVC0_CB_AUX_SIZE,
+-                             screen->uniform_bo->offset + NVC0_CB_AUX_INFO(i));
+-      if (screen->eng3d->oclass >= NVE4_3D_CLASS) {
++      nvc0_screen_bind_cb_3d(nvc0, NULL, i, 15, NVC0_CB_AUX_SIZE,
++                             nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(i));
++      if (screen->base.class_3d >= NVE4_3D_CLASS) {
+          unsigned j;
+          BEGIN_1IC0(push, NVC0_3D(CB_POS), 9);
+          PUSH_DATA (push, NVC0_CB_AUX_UNK_INFO);
+@@ -1279,8 +1345,8 @@ nvc0_screen_create(struct nouveau_device *dev)
+    PUSH_DATA (push, 0);
+ 
+    /* requires Nvidia provided firmware */
+-   if (screen->eng3d->oclass >= GM200_3D_CLASS) {
+-      unsigned reg = screen->eng3d->oclass >= GV100_3D_CLASS ? 0x419ba4 : 0x419f78;
++   if (screen->base.class_3d >= GM200_3D_CLASS) {
++      unsigned reg = screen->base.class_3d >= GV100_3D_CLASS ? 0x419ba4 : 0x419f78;
+       BEGIN_1IC0(push, NVC0_3D(MACRO_SET_PRIV_REG), 3);
+       PUSH_DATA (push, reg);
+       PUSH_DATA (push, 0x00000000);
+@@ -1289,62 +1355,118 @@ nvc0_screen_create(struct nouveau_device *dev)
+ 
+    PUSH_KICK (push);
+ 
+-   screen->tic.entries = CALLOC(
+-         NVC0_TIC_MAX_ENTRIES + NVC0_TSC_MAX_ENTRIES + NVE4_IMG_MAX_HANDLES,
+-         sizeof(void *));
+-   screen->tsc.entries = screen->tic.entries + NVC0_TIC_MAX_ENTRIES;
+-   screen->img.entries = (void *)(screen->tsc.entries + NVC0_TSC_MAX_ENTRIES);
++   nvc0->tic.entries = CALLOC(NVC0_TIC_MAX_ENTRIES + NVC0_TSC_MAX_ENTRIES, sizeof(void *));
++   if (!nvc0->tic.entries)
++      return -ENOMEM;
++   nvc0->tsc.entries = nvc0->tic.entries + NVC0_TIC_MAX_ENTRIES;
++   for (i = NVC0_BINDLESS_SLOT(0); i < NVC0_TIC_MAX_ENTRIES; i++) {
++      nvc0->tic.lock[i / 32] |= 1 << (i % 32);
++      nvc0->tsc.lock[i / 32] |= 1 << (i % 32);
++   }
+ 
+-   if (!nvc0_blitter_create(screen))
+-      goto fail;
++   return 0;
++}
+ 
+-   nouveau_device_set_classes_for_debug(dev,
+-                                        screen->eng3d->oclass,
+-                                        screen->compute->oclass,
+-                                        screen->m2mf->oclass,
+-                                        screen->copy ? screen->copy->oclass : 0);
++void
++nvc0_screen_fini_context(struct nvc0_context *nvc0)
++{
++   nouveau_bo_ref(NULL, &nvc0->text);
++   nouveau_bo_ref(NULL, &nvc0->uniform_bo);
++   nouveau_bo_ref(NULL, &nvc0->txc);
+ 
+-   nvc0_init_shader_caps(screen);
+-   nvc0_init_compute_caps(screen);
+-   nvc0_init_screen_caps(screen);
++   nouveau_heap_free(&nvc0->lib_code);
++   nouveau_heap_destroy(&nvc0->text_heap);
+ 
+-   return &screen->base;
++   FREE(nvc0->tic.entries);
+ 
+-fail:
+-   screen->base.base.context_create = NULL;
+-   return &screen->base;
++   nouveau_object_del(&nvc0->eng3d);
++   nouveau_object_del(&nvc0->eng2d);
++   nouveau_object_del(&nvc0->m2mf);
++   nouveau_object_del(&nvc0->copy);
++   nouveau_object_del(&nvc0->compute);
++   nouveau_object_del(&nvc0->nvsw);
++}
++
++int
++nvc0_screen_bindless_new(struct nvc0_screen *screen, struct nvc0_bindless *b,
++                         bool kepler_image)
++{
++   unsigned n = kepler_image ? NVE4_IMG_MAX_HANDLES : NVC0_BINDLESS_MAX;
++   int i;
++
++   simple_mtx_lock(&screen->bindless.lock);
++   for (i = 0; i < n && screen->bindless.entries[i]; i++);
++   if (i < n) {
++      b->refcnt = 1;
++      screen->bindless.entries[i] = b;
++   }
++   simple_mtx_unlock(&screen->bindless.lock);
++   return i < n ? i : -1;
++}
++
++struct nvc0_bindless *
++nvc0_screen_bindless_get(struct nvc0_screen *screen, unsigned i)
++{
++   struct nvc0_bindless *b;
++
++   simple_mtx_lock(&screen->bindless.lock);
++   b = i < NVC0_BINDLESS_MAX ? screen->bindless.entries[i] : NULL;
++   if (b)
++      b->refcnt++;
++   simple_mtx_unlock(&screen->bindless.lock);
++   return b;
++}
++
++void
++nvc0_screen_bindless_put(struct nvc0_screen *screen, unsigned i)
++{
++   struct nvc0_bindless *b;
++
++   simple_mtx_lock(&screen->bindless.lock);
++   b = screen->bindless.entries[i];
++   if (b && --b->refcnt)
++      b = NULL;
++   else
++      screen->bindless.entries[i] = NULL;
++   simple_mtx_unlock(&screen->bindless.lock);
++
++   if (b) {
++      pipe_resource_reference(&b->view.resource, NULL);
++      pipe_resource_reference(&b->res, NULL);
++      FREE(b);
++   }
+ }
+ 
+ int
+-nvc0_screen_tic_alloc(struct nvc0_screen *screen, void *entry)
++nvc0_screen_tic_alloc(struct nvc0_context *nvc0, void *entry)
+ {
+-   int i = screen->tic.next;
++   int i = nvc0->tic.next;
+ 
+-   while (screen->tic.lock[i / 32] & (1 << (i % 32)))
++   while (nvc0->tic.lock[i / 32] & (1 << (i % 32)))
+       i = (i + 1) & (NVC0_TIC_MAX_ENTRIES - 1);
+ 
+-   screen->tic.next = (i + 1) & (NVC0_TIC_MAX_ENTRIES - 1);
++   nvc0->tic.next = (i + 1) & (NVC0_TIC_MAX_ENTRIES - 1);
+ 
+-   if (screen->tic.entries[i])
+-      nv50_tic_entry(screen->tic.entries[i])->id = -1;
++   if (nvc0->tic.entries[i])
++      nv50_tic_entry(nvc0->tic.entries[i])->id = -1;
+ 
+-   screen->tic.entries[i] = entry;
++   nvc0->tic.entries[i] = entry;
+    return i;
+ }
+ 
+ int
+-nvc0_screen_tsc_alloc(struct nvc0_screen *screen, void *entry)
++nvc0_screen_tsc_alloc(struct nvc0_context *nvc0, void *entry)
+ {
+-   int i = screen->tsc.next;
++   int i = nvc0->tsc.next;
+ 
+-   while (screen->tsc.lock[i / 32] & (1 << (i % 32)))
++   while (nvc0->tsc.lock[i / 32] & (1 << (i % 32)))
+       i = (i + 1) & (NVC0_TSC_MAX_ENTRIES - 1);
+ 
+-   screen->tsc.next = (i + 1) & (NVC0_TSC_MAX_ENTRIES - 1);
++   nvc0->tsc.next = (i + 1) & (NVC0_TSC_MAX_ENTRIES - 1);
+ 
+-   if (screen->tsc.entries[i])
+-      nv50_tsc_entry(screen->tsc.entries[i])->id = -1;
++   if (nvc0->tsc.entries[i])
++      nv50_tsc_entry(nvc0->tsc.entries[i])->id = -1;
+ 
+-   screen->tsc.entries[i] = entry;
++   nvc0->tsc.entries[i] = entry;
+    return i;
+ }
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+index 427993cbdebd..d9cbbc558ef0 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+@@ -1,6 +1,8 @@
+ #ifndef __NVC0_SCREEN_H__
+ #define __NVC0_SCREEN_H__
+ 
++#include "util/u_dynarray.h"
++
+ #include "nouveau_screen.h"
+ #include "nouveau_mm.h"
+ #include "nouveau_fence.h"
+@@ -15,6 +17,11 @@
+ #define NVC0_TSC_MAX_ENTRIES 2048
+ #define NVE4_IMG_MAX_HANDLES 512
+ 
++/* bindless handle i owns TIC and TSC slot NVC0_BINDLESS_SLOT(i) of every context,
++ * a Kepler image handle (i < NVE4_IMG_MAX_HANDLES) bindless info block i */
++#define NVC0_BINDLESS_MAX 1024
++#define NVC0_BINDLESS_SLOT(i) (NVC0_TIC_MAX_ENTRIES - NVC0_BINDLESS_MAX + (i))
++
+ /* doesn't count driver-reserved slot */
+ #define NVC0_MAX_PIPE_CONSTBUFS 15
+ #define NVC0_MAX_CONST_BUFFERS  16
+@@ -66,69 +73,59 @@ struct nvc0_cb_binding {
+    int size;
+ };
+ 
++/* what every context's channel shares, see nvc0_screen_init_context() */
+ struct nvc0_screen {
+    struct nouveau_screen base;
+ 
+-   struct nvc0_context *cur_ctx;
+-   struct nvc0_graph_state save_state;
+-   simple_mtx_t state_lock;
++   /* see nvc0_flush_resource() */
++   simple_mtx_t storage_lock;
++   unsigned storage_seq;
+ 
+-   int num_occlusion_queries_active;
++   /* channels of destroyed contexts, see nvc0_screen_put_channel() */
++   simple_mtx_t chan_lock;
++   struct util_dynarray chan_pool;
+ 
+-   struct nouveau_bo *text;
+-   struct nouveau_bo *uniform_bo;
+    struct nouveau_bo *tls;
+-   struct nouveau_bo *txc; /* TIC (offset 0) and TSC (65536) */
+    struct nouveau_bo *poly_cache;
+ 
+    uint8_t gpc_count;
+    uint16_t mp_count;
+    uint16_t mp_count_compute; /* magic reg can make compute use fewer MPs */
+ 
+-   struct nouveau_heap *text_heap;
+-   struct nouveau_heap *lib_code; /* allocated from text_heap */
+-
+-   struct nvc0_blitter *blitter;
+-
+    struct {
+-      void **entries;
+-      int next;
+-      uint32_t lock[NVC0_TIC_MAX_ENTRIES / 32];
+       bool maxwell;
+    } tic;
+ 
+-   struct {
+-      void **entries;
+-      int next;
+-      uint32_t lock[NVC0_TSC_MAX_ENTRIES / 32];
+-   } tsc;
+-
+-   struct {
+-      struct pipe_image_view **entries;
+-      int next;
+-   } img;
+-
+    struct {
+       struct nouveau_bo *bo;
+       uint32_t *map;
+    } fence;
+ 
+    struct {
+-      struct nvc0_program *prog; /* compute state object to read MP counters */
+       struct nvc0_hw_sm_query *mp_counter[8]; /* counter to query allocation */
+       uint8_t num_hw_sm_active[2];
+       bool mp_counters_enabled;
+    } pm;
+ 
+-   /* only maintained on Maxwell+ */
+-   struct nvc0_cb_binding cb_bindings[5][NVC0_MAX_CONST_BUFFERS];
++   uint32_t class_m2mf;
++   uint32_t class_copy; /* 0 without a copy engine */
++   uint32_t class_compute;
++
++   struct {
++      simple_mtx_t lock;
++      struct nvc0_bindless *entries[NVC0_BINDLESS_MAX];
++   } bindless;
++};
+ 
+-   struct nouveau_object *eng3d; /* sqrt(1/2)|kepler> + sqrt(1/2)|fermi> */
+-   struct nouveau_object *eng2d;
+-   struct nouveau_object *m2mf;
+-   struct nouveau_object *copy;
+-   struct nouveau_object *compute;
+-   struct nouveau_object *nvsw;
++/* a bindless handle, uploaded by each context that makes it resident */
++struct nvc0_bindless {
++   unsigned refcnt; /* the handle and each residency, under bindless.lock */
++   struct pipe_resource *res;
++   bool image; /* else a texture with a sampler */
++   uint32_t tic[8];
++   uint32_t tsc[8];
++   int64_t tic_delta; /* TIC address - res address */
++   struct pipe_image_view view; /* Kepler image handle */
+ };
+ 
+ static inline struct nvc0_screen *
+@@ -143,21 +140,28 @@ int nvc0_screen_get_driver_query_info(struct pipe_screen *, unsigned,
+ int nvc0_screen_get_driver_query_group_info(struct pipe_screen *, unsigned,
+                                             struct pipe_driver_query_group_info *);
+ 
+-bool nvc0_blitter_create(struct nvc0_screen *);
+-void nvc0_blitter_destroy(struct nvc0_screen *);
++bool nvc0_blitter_create(struct nvc0_context *);
++void nvc0_blitter_destroy(struct nvc0_context *);
+ 
+ void nvc0_screen_make_buffers_resident(struct nvc0_screen *);
+ 
+-int nvc0_screen_tic_alloc(struct nvc0_screen *, void *);
+-int nvc0_screen_tsc_alloc(struct nvc0_screen *, void *);
++int nvc0_screen_tic_alloc(struct nvc0_context *, void *);
++int nvc0_screen_bindless_new(struct nvc0_screen *, struct nvc0_bindless *, bool kepler_image);
++struct nvc0_bindless *nvc0_screen_bindless_get(struct nvc0_screen *, unsigned i);
++void nvc0_screen_bindless_put(struct nvc0_screen *, unsigned i);
++int nvc0_screen_tsc_alloc(struct nvc0_context *, void *);
+ 
+-int nve4_screen_compute_setup(struct nvc0_screen *, struct nouveau_pushbuf *);
+-int nvc0_screen_compute_setup(struct nvc0_screen *, struct nouveau_pushbuf *);
++int nve4_screen_compute_setup(struct nvc0_context *);
++int nvc0_screen_compute_setup(struct nvc0_context *);
+ 
+-int nvc0_screen_resize_text_area(struct nvc0_screen *, struct nouveau_pushbuf *, uint64_t);
++int nvc0_screen_init_context(struct nvc0_context *);
++void nvc0_screen_fini_context(struct nvc0_context *);
++int nvc0_screen_get_channel(struct nvc0_screen *, struct nouveau_object **);
++void nvc0_screen_put_channel(struct nvc0_screen *, struct nouveau_object **);
++int nvc0_screen_resize_text_area(struct nvc0_context *, uint64_t);
+ 
+ // 3D Only
+-void nvc0_screen_bind_cb_3d(struct nvc0_screen *, struct nouveau_pushbuf *, bool *, int, int, int, uint64_t);
++void nvc0_screen_bind_cb_3d(struct nvc0_context *, bool *, int, int, int, uint64_t);
+ 
+ struct nvc0_format {
+    uint32_t rt;
+@@ -183,38 +187,4 @@ struct nvc0_vertex_format {
+ extern const struct nvc0_format nvc0_format_table[];
+ extern const struct nvc0_vertex_format nvc0_vertex_format[];
+ 
+-static inline void
+-nvc0_screen_tic_unlock(struct nvc0_screen *screen, struct nv50_tic_entry *tic)
+-{
+-   if (tic->bindless)
+-      return;
+-   if (tic->id >= 0)
+-      screen->tic.lock[tic->id / 32] &= ~(1 << (tic->id % 32));
+-}
+-
+-static inline void
+-nvc0_screen_tsc_unlock(struct nvc0_screen *screen, struct nv50_tsc_entry *tsc)
+-{
+-   if (tsc->id >= 0)
+-      screen->tsc.lock[tsc->id / 32] &= ~(1 << (tsc->id % 32));
+-}
+-
+-static inline void
+-nvc0_screen_tic_free(struct nvc0_screen *screen, struct nv50_tic_entry *tic)
+-{
+-   if (tic->id >= 0) {
+-      screen->tic.entries[tic->id] = NULL;
+-      screen->tic.lock[tic->id / 32] &= ~(1 << (tic->id % 32));
+-   }
+-}
+-
+-static inline void
+-nvc0_screen_tsc_free(struct nvc0_screen *screen, struct nv50_tsc_entry *tsc)
+-{
+-   if (tsc->id >= 0) {
+-      screen->tsc.entries[tsc->id] = NULL;
+-      screen->tsc.lock[tsc->id / 32] &= ~(1 << (tsc->id % 32));
+-   }
+-}
+-
+ #endif
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_shader_state.c b/src/gallium/drivers/nouveau/nvc0/nvc0_shader_state.c
+index b0715c7bfff1..f5b17254e35c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_shader_state.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_shader_state.c
+@@ -71,14 +71,13 @@ nvc0_program_sp_start_id(struct nvc0_context *nvc0, int stage,
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+ 
+-   simple_mtx_assert_locked(&nvc0->screen->state_lock);
+-   if (nvc0->screen->eng3d->oclass < GV100_3D_CLASS) {
++   if (nvc0->screen->base.class_3d < GV100_3D_CLASS) {
+       BEGIN_NVC0(push, NVC0_3D(SP_START_ID(stage)), 1);
+       PUSH_DATA (push, prog->code_base);
+    } else {
+       BEGIN_NVC0(push, SUBC_3D(GV100_3D_SP_ADDRESS_HIGH(stage)), 2);
+-      PUSH_DATAh(push, nvc0->screen->text->offset + prog->code_base);
+-      PUSH_DATA (push, nvc0->screen->text->offset + prog->code_base);
++      PUSH_DATAh(push, nvc0->text->offset + prog->code_base);
++      PUSH_DATA (push, nvc0->text->offset + prog->code_base);
+    }
+ }
+ 
+@@ -299,7 +298,7 @@ nvc0_layer_validate(struct nvc0_context *nvc0)
+ 
+    BEGIN_NVC0(push, NVC0_3D(LAYER), 1);
+    PUSH_DATA (push, prog_selects_layer ? NVC0_3D_LAYER_USE_GP : 0);
+-   if (nvc0->screen->eng3d->oclass >= GM200_3D_CLASS) {
++   if (nvc0->screen->base.class_3d >= GM200_3D_CLASS) {
+       IMMED_NVC0(push, NVC0_3D(LAYER_VIEWPORT_RELATIVE),
+                  layer_viewport_relative);
+    }
+@@ -340,7 +339,6 @@ nvc0_tfb_validate(struct nvc0_context *nvc0)
+       }
+    }
+ 
+-   simple_mtx_assert_locked(&nvc0->screen->state_lock);
+    nvc0->state.tfb = tfb;
+ 
+    if (!(nvc0->dirty_3d & NVC0_NEW_3D_TFB_TARGETS))
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+index 94e543c09493..ff793b187377 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+@@ -457,7 +457,7 @@ nvc0_sampler_state_delete(struct pipe_context *pipe, void *hwcso)
+          if (nvc0_context(pipe)->samplers[s][i] == hwcso)
+             nvc0_context(pipe)->samplers[s][i] = NULL;
+ 
+-   nvc0_screen_tsc_free(nvc0_context(pipe)->screen, nv50_tsc_entry(hwcso));
++   nvc0_screen_tsc_free(nvc0_context(pipe), nv50_tsc_entry(hwcso));
+ 
+    FREE(hwcso);
+ }
+@@ -483,7 +483,7 @@ nvc0_stage_sampler_states_bind(struct nvc0_context *nvc0,
+ 
+       nvc0->samplers[s][i] = hwcso;
+       if (old)
+-         nvc0_screen_tsc_unlock(nvc0->screen, old);
++         nvc0_screen_tsc_unlock(nvc0, old);
+    }
+    if (nr >= nvc0->num_samplers[s])
+       nvc0->num_samplers[s] = highest_found + 1;
+@@ -513,7 +513,7 @@ nvc0_sampler_view_destroy(struct pipe_context *pipe,
+ {
+    pipe_resource_reference(&view->texture, NULL);
+ 
+-   nvc0_screen_tic_free(nvc0_context(pipe)->screen, nv50_tic_entry(view));
++   nvc0_screen_tic_free(nvc0_context(pipe), nv50_tic_entry(view));
+ 
+    FREE(nv50_tic_entry(view));
+ }
+@@ -550,7 +550,7 @@ nvc0_stage_set_sampler_views(struct nvc0_context *nvc0, int s,
+             nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_TEX(i));
+          else
+             nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_TEX(s, i));
+-         nvc0_screen_tic_unlock(nvc0->screen, old);
++         nvc0_screen_tic_unlock(nvc0, old);
+       }
+ 
+       pipe_sampler_view_reference(&nvc0->textures[s][i], view);
+@@ -563,7 +563,7 @@ nvc0_stage_set_sampler_views(struct nvc0_context *nvc0, int s,
+             nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_TEX(i));
+          else
+             nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_TEX(s, i));
+-         nvc0_screen_tic_unlock(nvc0->screen, old);
++         nvc0_screen_tic_unlock(nvc0, old);
+          pipe_sampler_view_reference(&nvc0->textures[s][i], NULL);
+       }
+    }
+@@ -630,12 +630,9 @@ nvc0_sp_state_create(struct pipe_context *pipe,
+ static void
+ nvc0_sp_state_delete(struct pipe_context *pipe, void *hwcso)
+ {
+-   struct nvc0_context *nvc0 = nvc0_context(pipe);
+    struct nvc0_program *prog = (struct nvc0_program *)hwcso;
+ 
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+    nvc0_program_destroy(nvc0_context(pipe), prog);
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+ 
+    ralloc_free(prog->nir);
+    FREE(prog);
+@@ -772,7 +769,7 @@ nvc0_get_compute_state_info(struct pipe_context *pipe, void *hwcso,
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+    struct nvc0_program *prog = (struct nvc0_program *)hwcso;
+-   uint16_t obj_class = nvc0->screen->compute->oclass;
++   uint16_t obj_class = nvc0->screen->class_compute;
+    uint32_t chipset = nvc0->screen->base.device->chipset;
+    uint32_t smregs;
+ 
+@@ -1227,7 +1224,7 @@ nvc0_bind_images_range(struct nvc0_context *nvc0, const unsigned s,
+             if (nvc0->images_tic[s][i]) {
+                struct nv50_tic_entry *old =
+                   nv50_tic_entry(nvc0->images_tic[s][i]);
+-               nvc0_screen_tic_unlock(nvc0->screen, old);
++               nvc0_screen_tic_unlock(nvc0, old);
+                pipe_sampler_view_reference(&nvc0->images_tic[s][i], NULL);
+             }
+ 
+@@ -1247,7 +1244,7 @@ nvc0_bind_images_range(struct nvc0_context *nvc0, const unsigned s,
+          if (nvc0->screen->base.class_3d >= GM107_3D_CLASS) {
+             struct nv50_tic_entry *old = nv50_tic_entry(nvc0->images_tic[s][i]);
+             if (old) {
+-               nvc0_screen_tic_unlock(nvc0->screen, old);
++               nvc0_screen_tic_unlock(nvc0, old);
+                pipe_sampler_view_reference(&nvc0->images_tic[s][i], NULL);
+             }
+          }
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+index b0ec6209a764..d7325905eab2 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+@@ -79,8 +79,8 @@ gm200_validate_sample_locations(struct nvc0_context *nvc0, unsigned ms)
+ 
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+    BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 64);
+    PUSH_DATA (push, NVC0_CB_AUX_SAMPLE_INFO);
+    for (pixel_y = 0; pixel_y < 4; pixel_y++) {
+@@ -112,13 +112,12 @@ static void
+ nvc0_validate_sample_locations(struct nvc0_context *nvc0, unsigned ms)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    unsigned i;
+ 
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+    BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 2 * ms);
+    PUSH_DATA (push, NVC0_CB_AUX_SAMPLE_INFO);
+    for (i = 0; i < ms; i++) {
+@@ -422,12 +421,11 @@ static inline void
+ nvc0_upload_uclip_planes(struct nvc0_context *nvc0, unsigned s)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+ 
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+    BEGIN_1IC0(push, NVC0_3D(CB_POS), PIPE_MAX_CLIP_PLANES * 4 + 1);
+    PUSH_DATA (push, NVC0_CB_AUX_UCP_INFO);
+    PUSH_DATAp(push, &nvc0->clip.ucp[0][0], PIPE_MAX_CLIP_PLANES * 4);
+@@ -527,7 +525,6 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+    unsigned s;
+ 
+    bool can_serialize = true;
+-   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+ 
+    for (s = 0; s < 5; ++s) {
+       while (nvc0->constbuf_dirty[s]) {
+@@ -535,7 +532,7 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+          nvc0->constbuf_dirty[s] &= ~(1 << i);
+ 
+          if (nvc0->constbuf[s][i].user) {
+-            struct nouveau_bo *bo = nvc0->screen->uniform_bo;
++            struct nouveau_bo *bo = nvc0->uniform_bo;
+             const unsigned base = NVC0_CB_USR_INFO(s);
+             const unsigned size = nvc0->constbuf[s][0].size;
+             assert(i == 0); /* we really only want OpenGL uniforms here */
+@@ -544,7 +541,7 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+             if (!nvc0->state.uniform_buffer_bound[s]) {
+                nvc0->state.uniform_buffer_bound[s] = true;
+ 
+-               nvc0_screen_bind_cb_3d(nvc0->screen, push, &can_serialize, s, i,
++               nvc0_screen_bind_cb_3d(nvc0, &can_serialize, s, i,
+                                       NVC0_MAX_CONSTBUF_SIZE, bo->offset + base);
+             }
+             nvc0_cb_bo_push(&nvc0->base, bo, NV_VRAM_DOMAIN(&nvc0->screen->base),
+@@ -555,7 +552,7 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+             struct nv04_resource *res =
+                nv04_resource(nvc0->constbuf[s][i].u.buf);
+             if (res) {
+-               nvc0_screen_bind_cb_3d(nvc0->screen, push, &can_serialize, s, i,
++               nvc0_screen_bind_cb_3d(nvc0, &can_serialize, s, i,
+                                       nvc0->constbuf[s][i].size,
+                                       res->address + nvc0->constbuf[s][i].offset);
+ 
+@@ -568,7 +565,7 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+                if (i == 0)
+                   nvc0->state.uniform_buffer_bound[s] = false;
+             } else if (i != 0) {
+-               nvc0_screen_bind_cb_3d(nvc0->screen, push, &can_serialize, s, i, -1, 0);
++               nvc0_screen_bind_cb_3d(nvc0, &can_serialize, s, i, -1, 0);
+             }
+          }
+       }
+@@ -586,7 +583,6 @@ static void
+ nvc0_validate_buffers(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    int i, s;
+ 
+    nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_BUF);
+@@ -594,8 +590,8 @@ nvc0_validate_buffers(struct nvc0_context *nvc0)
+    for (s = 0; s < 5; s++) {
+       BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+       PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+       BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 4 * NVC0_MAX_BUFFERS);
+       PUSH_DATA (push, NVC0_CB_AUX_BUF_INFO(0));
+       for (i = 0; i < NVC0_MAX_BUFFERS; i++) {
+@@ -667,12 +663,11 @@ nvc0_validate_min_samples(struct nvc0_context *nvc0)
+ static void
+ nvc0_validate_driverconst(struct nvc0_context *nvc0)
+ {
+-   struct nvc0_screen *screen = nvc0->screen;
+    int i;
+ 
+    for (i = 0; i < 5; ++i)
+-      nvc0_screen_bind_cb_3d(screen, nvc0->base.pushbuf, NULL, i, 15, NVC0_CB_AUX_SIZE,
+-                             screen->uniform_bo->offset + NVC0_CB_AUX_INFO(i));
++      nvc0_screen_bind_cb_3d(nvc0, NULL, i, 15, NVC0_CB_AUX_SIZE,
++                             nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(i));
+ 
+    nvc0->dirty_cp |= NVC0_NEW_CP_DRIVERCONST;
+ }
+@@ -777,16 +772,16 @@ nvc0_validate_fbread(struct nvc0_context *nvc0)
+    if (new_view) {
+       struct nv50_tic_entry *tic = nv50_tic_entry(new_view);
+       assert(tic->id < 0);
+-      tic->id = nvc0_screen_tic_alloc(screen, tic);
+-      nvc0->base.push_data(&nvc0->base, screen->txc, tic->id * 32,
++      tic->id = nvc0_screen_tic_alloc(nvc0, tic);
++      nvc0->base.push_data(&nvc0->base, nvc0->txc, tic->id * 32,
+                            NV_VRAM_DOMAIN(&screen->base), 32, tic->tic);
+-      screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++      nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       if (screen->base.class_3d >= NVE4_3D_CLASS) {
+          BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+          PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-         PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+-         PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++         PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
++         PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(4));
+          BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 1);
+          PUSH_DATA (push, NVC0_CB_AUX_FB_TEX_INFO);
+          PUSH_DATA (push, (0 << 20) | tic->id);
+@@ -799,50 +794,56 @@ nvc0_validate_fbread(struct nvc0_context *nvc0)
+    }
+ }
+ 
+-void
+-nvc0_switch_pipe_context(struct nvc0_context *ctx_to)
++/* a resource moved to new storage, see nvc0_flush_resource(): rebind all,
++ * and patch the views with a TIC slot, bindless ones in particular */
++static void
++nvc0_rebind_storage(struct nvc0_context *nvc0)
+ {
+-   struct nvc0_context *ctx_from = ctx_to->screen->cur_ctx;
+-   unsigned s;
++   bool flush = false;
++   unsigned s, i;
+ 
+-   simple_mtx_assert_locked(&ctx_to->screen->state_lock);
+-   if (ctx_from)
+-      ctx_to->state = ctx_from->state;
+-   else
+-      ctx_to->state = ctx_to->screen->save_state;
++   nvc0->storage_seq = p_atomic_read(&nvc0->screen->storage_seq);
+ 
+-   ctx_to->dirty_3d = ~0;
+-   ctx_to->dirty_cp = ~0;
+-   ctx_to->viewports_dirty = ~0;
+-   ctx_to->scissors_dirty = ~0;
++   nvc0->dirty_3d = ~0;
++   nvc0->dirty_cp = ~0;
++   nvc0->viewports_dirty = ~0;
++   nvc0->scissors_dirty = ~0;
+ 
+    for (s = 0; s < 6; ++s) {
+-      ctx_to->samplers_dirty[s] = ~0;
+-      ctx_to->textures_dirty[s] = ~0;
+-      ctx_to->constbuf_dirty[s] = (1 << NVC0_MAX_PIPE_CONSTBUFS) - 1;
+-      ctx_to->buffers_dirty[s]  = ~0;
+-      ctx_to->images_dirty[s]   = ~0;
++      nvc0->samplers_dirty[s] = ~0;
++      nvc0->textures_dirty[s] = ~0;
++      nvc0->constbuf_dirty[s] = (1 << NVC0_MAX_PIPE_CONSTBUFS) - 1;
++      nvc0->buffers_dirty[s]  = ~0;
++      nvc0->images_dirty[s]   = ~0;
+    }
+ 
+-   /* Reset tfb as the shader that owns it may have been deleted. */
+-   ctx_to->state.tfb = NULL;
+-
+-   if (!ctx_to->vertex)
+-      ctx_to->dirty_3d &= ~(NVC0_NEW_3D_VERTEX | NVC0_NEW_3D_ARRAYS);
+-
+-   if (!ctx_to->vertprog)
+-      ctx_to->dirty_3d &= ~NVC0_NEW_3D_VERTPROG;
+-   if (!ctx_to->fragprog)
+-      ctx_to->dirty_3d &= ~NVC0_NEW_3D_FRAGPROG;
+-
+-   if (!ctx_to->blend)
+-      ctx_to->dirty_3d &= ~NVC0_NEW_3D_BLEND;
+-   if (!ctx_to->rast)
+-      ctx_to->dirty_3d &= ~(NVC0_NEW_3D_RASTERIZER | NVC0_NEW_3D_SCISSOR);
+-   if (!ctx_to->zsa)
+-      ctx_to->dirty_3d &= ~NVC0_NEW_3D_ZSA;
++   if (!nvc0->vertex)
++      nvc0->dirty_3d &= ~(NVC0_NEW_3D_VERTEX | NVC0_NEW_3D_ARRAYS);
++
++   if (!nvc0->vertprog)
++      nvc0->dirty_3d &= ~NVC0_NEW_3D_VERTPROG;
++   if (!nvc0->fragprog)
++      nvc0->dirty_3d &= ~NVC0_NEW_3D_FRAGPROG;
++
++   if (!nvc0->blend)
++      nvc0->dirty_3d &= ~NVC0_NEW_3D_BLEND;
++   if (!nvc0->rast)
++      nvc0->dirty_3d &= ~(NVC0_NEW_3D_RASTERIZER | NVC0_NEW_3D_SCISSOR);
++   if (!nvc0->zsa)
++      nvc0->dirty_3d &= ~NVC0_NEW_3D_ZSA;
++
++   for (i = 0; i < NVC0_TIC_MAX_ENTRIES; ++i) {
++      struct nv50_tic_entry *tic = nvc0->tic.entries[i];
++      if (tic && tic->pipe.texture)
++         flush |= nvc0_update_tic(nvc0, tic, nv04_resource(tic->pipe.texture));
++   }
++   if (flush)
++      IMMED_NVC0(nvc0->base.pushbuf, NVC0_3D(TIC_FLUSH), 0);
+ 
+-   ctx_to->screen->cur_ctx = ctx_to;
++   list_for_each_entry(struct nvc0_resident, res, &nvc0->tex_head, list)
++      nvc0_bindless_upload(nvc0, res->index, res->bindless);
++   list_for_each_entry(struct nvc0_resident, res, &nvc0->img_head, list)
++      nvc0_bindless_upload(nvc0, res->index, res->bindless);
+ }
+ 
+ static struct nvc0_state_validate
+@@ -901,10 +902,8 @@ nvc0_state_validate(struct nvc0_context *nvc0, uint32_t mask,
+    int ret;
+    unsigned i;
+ 
+-   simple_mtx_assert_locked(&nvc0->screen->state_lock);
+-
+-   if (nvc0->screen->cur_ctx != nvc0)
+-      nvc0_switch_pipe_context(nvc0);
++   if (unlikely(nvc0->storage_seq != p_atomic_read(&nvc0->screen->storage_seq)))
++      nvc0_rebind_storage(nvc0);
+ 
+    state_mask = *dirty & mask;
+ 
+@@ -916,10 +915,11 @@ nvc0_state_validate(struct nvc0_context *nvc0, uint32_t mask,
+             validate->func(nvc0);
+       }
+       *dirty &= ~state_mask;
+-
+-      nvc0_bufctx_fence(nvc0, bufctx, false);
+    }
+ 
++   /* per-draw bins (index buffer, bindless residents) dirty no state */
++   nvc0_bufctx_fence(nvc0, bufctx, false);
++
+    nouveau_pushbuf_bufctx(nvc0->base.pushbuf, bufctx);
+    ret = PUSH_VAL(nvc0->base.pushbuf);
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index bfbb08171807..7f744f911df1 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -704,7 +704,6 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+    unsigned i, j, k;
+    uint32_t mode = 0;
+ 
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+ 
+    /* don't need NEW_BLEND, COLOR_MASK doesn't affect CLEAR_BUFFERS */
+    if (!nvc0_state_validate_3d(nvc0, NVC0_NEW_3D_FRAMEBUFFER))
+@@ -790,7 +789,6 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+ 
+ out:
+    PUSH_KICK(push);
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+ }
+ 
+ static void
+@@ -799,11 +797,9 @@ gm200_evaluate_depth_buffer(struct pipe_context *pipe)
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+ 
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+    nvc0_state_validate_3d(nvc0, NVC0_NEW_3D_FRAMEBUFFER);
+    IMMED_NVC0(push, SUBC_3D(0x11fc), 1);
+    PUSH_KICK(push);
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+ }
+ 
+ 
+@@ -816,10 +812,6 @@ struct nvc0_blitter
+    struct nvc0_program *vp;
+ 
+    struct nv50_tsc_entry sampler[2]; /* nearest, bilinear */
+-
+-   mtx_t mutex;
+-
+-   struct nvc0_screen *screen;
+ };
+ 
+ struct nvc0_blitctx
+@@ -924,21 +916,17 @@ nvc0_blitter_make_sampler(struct nvc0_blitter *blit)
+ static void
+ nvc0_blit_select_vp(struct nvc0_blitctx *ctx)
+ {
+-   struct nvc0_blitter *blitter = ctx->nvc0->screen->blitter;
++   struct nvc0_blitter *blitter = ctx->nvc0->blitter;
+ 
+-   if (!blitter->vp) {
+-      mtx_lock(&blitter->mutex);
+-      if (!blitter->vp)
+-         blitter->vp = nvc0_blitter_make_vp(&ctx->nvc0->base.pipe);
+-      mtx_unlock(&blitter->mutex);
+-   }
++   if (!blitter->vp)
++      blitter->vp = nvc0_blitter_make_vp(&ctx->nvc0->base.pipe);
+    ctx->vp = blitter->vp;
+ }
+ 
+ static void
+ nvc0_blit_select_fp(struct nvc0_blitctx *ctx, const struct pipe_blit_info *info)
+ {
+-   struct nvc0_blitter *blitter = ctx->nvc0->screen->blitter;
++   struct nvc0_blitter *blitter = ctx->nvc0->blitter;
+ 
+    const enum pipe_texture_target ptarg =
+       nv50_blit_reinterpret_pipe_texture_target(info->src.resource->target);
+@@ -946,13 +934,9 @@ nvc0_blit_select_fp(struct nvc0_blitctx *ctx, const struct pipe_blit_info *info)
+    const unsigned targ = nv50_blit_texture_type(ptarg);
+    const unsigned mode = ctx->mode;
+ 
+-   if (!blitter->fp[targ][mode]) {
+-      mtx_lock(&blitter->mutex);
+-      if (!blitter->fp[targ][mode])
+-         blitter->fp[targ][mode] =
+-            nv50_blitter_make_fp(&ctx->nvc0->base.pipe, mode, ptarg);
+-      mtx_unlock(&blitter->mutex);
+-   }
++   if (!blitter->fp[targ][mode])
++      blitter->fp[targ][mode] =
++         nv50_blitter_make_fp(&ctx->nvc0->base.pipe, mode, ptarg);
+    ctx->fp = blitter->fp[targ][mode];
+ }
+ 
+@@ -1086,7 +1070,7 @@ nvc0_blitctx_pre_blit(struct nvc0_blitctx *ctx,
+                       const struct pipe_blit_info *info)
+ {
+    struct nvc0_context *nvc0 = ctx->nvc0;
+-   struct nvc0_blitter *blitter = nvc0->screen->blitter;
++   struct nvc0_blitter *blitter = nvc0->blitter;
+    int s;
+ 
+    ctx->saved.fb.width = nvc0->framebuffer.width;
+@@ -1311,7 +1295,7 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+ 
+    bool serialize = false;
+    struct nv50_miptree *mt = nv50_miptree(dst);
+-   if (screen->eng3d->oclass >= TU102_3D_CLASS) {
++   if (screen->base.class_3d >= TU102_3D_CLASS) {
+       IMMED_NVC0(push, SUBC_3D(TU102_3D_SET_COLOR_RENDER_TO_ZETA_SURFACE),
+                  util_format_is_depth_or_stencil(info->dst.format));
+    } else {
+@@ -1380,7 +1364,7 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    BCTX_REFN_bo(nvc0->bufctx_3d, 3D_VTX_TMP,
+                 NOUVEAU_BO_GART | NOUVEAU_BO_RD, vtxbuf_bo);
+    BCTX_REFN_bo(nvc0->bufctx_3d, 3D_TEXT,
+-                NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD, screen->text);
++                NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD, nvc0->text);
+    PUSH_VAL(push);
+ 
+    BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_FETCH(0)), 4);
+@@ -1389,7 +1373,7 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    PUSH_DATAh(push, vtxbuf);
+    PUSH_DATA (push, vtxbuf);
+    PUSH_DATA (push, 0);
+-   if (screen->eng3d->oclass < TU102_3D_CLASS)
++   if (screen->base.class_3d < TU102_3D_CLASS)
+       BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_LIMIT_HIGH(0)), 2);
+    else
+       BEGIN_NVC0(push, SUBC_3D(TU102_3D_VERTEX_ARRAY_LIMIT_HIGH(0)), 2);
+@@ -1469,7 +1453,7 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+ 
+    /* restore viewport transform */
+    IMMED_NVC0(push, NVC0_3D(VIEWPORT_TRANSFORM_EN), 1);
+-   if (screen->eng3d->oclass >= TU102_3D_CLASS)
++   if (screen->base.class_3d >= TU102_3D_CLASS)
+       IMMED_NVC0(push, SUBC_3D(TU102_3D_SET_COLOR_RENDER_TO_ZETA_SURFACE), 0);
+    else if (serialize)
+       /* mark the surface as reading, which will force a serialize next time
+@@ -1742,8 +1726,7 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
+    if (info->num_window_rectangles > 0 || info->window_rectangle_include)
+       eng3d = true;
+ 
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+-   if (nvc0->screen->num_occlusion_queries_active)
++   if (nvc0->num_occlusion_queries_active)
+       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 0);
+ 
+    if (!eng3d)
+@@ -1751,10 +1734,9 @@ nvc0_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
+    else
+       nvc0_blit_3d(nvc0, info);
+ 
+-   if (nvc0->screen->num_occlusion_queries_active)
++   if (nvc0->num_occlusion_queries_active)
+       IMMED_NVC0(push, NVC0_3D(SAMPLECNT_ENABLE), 1);
+    PUSH_KICK(push);
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+ 
+    NOUVEAU_DRV_STAT(&nvc0->screen->base, tex_blit_count, 1);
+ }
+@@ -1770,8 +1752,7 @@ nvc0_flush_resource(struct pipe_context *ctx,
+    struct pipe_resource templ = *resource;
+    struct pipe_resource *res;
+    struct nv50_miptree *tmp;
+-   bool flush = false;
+-   unsigned l, i;
++   unsigned l;
+ 
+    /* No VRAM: the kernel won't export a compressed buffer, so a resource about
+     * to be shared moves to the storage a shared one is created with. */
+@@ -1784,10 +1765,15 @@ nvc0_flush_resource(struct pipe_context *ctx,
+           nvc0_choose_tiled_storage_type(ctx->screen, resource->format, ms, false))
+       return;
+ 
++   simple_mtx_lock(&screen->storage_lock);
++   /* another context may have got here first */
++   if (resource->bind & PIPE_BIND_SHARED)
++      goto out;
++
+    templ.bind |= PIPE_BIND_SHARED;
+    res = nvc0_miptree_create(ctx->screen, &templ, NULL, 0);
+    if (!res)
+-      return;
++      goto out;
+    tmp = nv50_miptree(res);
+ 
+    for (l = 0; l <= templ.last_level; ++l) {
+@@ -1808,49 +1794,40 @@ nvc0_flush_resource(struct pipe_context *ctx,
+    nouveau_fence_ref(nvc0->base.fence, &tmp->base.fence, &screen->base);
+    pipe_resource_reference(&res, NULL);
+ 
+-   /* Every context rebinds its views and surfaces; bindless handles never
+-    * revalidate, so TIC slots and Kepler image handles get the new address. */
+-   simple_mtx_lock(&screen->state_lock);
+-   nvc0_switch_pipe_context(nvc0);
+-   for (i = 0; i < NVC0_TIC_MAX_ENTRIES; ++i) {
+-      struct nv50_tic_entry *tic = screen->tic.entries[i];
+-      if (tic && tic->pipe.texture == resource)
+-         flush |= nvc0_update_tic(nvc0, tic, &mt->base);
+-   }
+-   if (flush)
+-      IMMED_NVC0(nvc0->base.pushbuf, NVC0_3D(TIC_FLUSH), 0);
+-   nve4_update_image_handles(nvc0, resource);
+-   simple_mtx_unlock(&screen->state_lock);
++   /* every context rebinds on its next validate */
++   p_atomic_inc(&screen->storage_seq);
++out:
++   simple_mtx_unlock(&screen->storage_lock);
+ }
+ 
+ bool
+-nvc0_blitter_create(struct nvc0_screen *screen)
++nvc0_blitter_create(struct nvc0_context *nvc0)
+ {
+-   screen->blitter = CALLOC_STRUCT(nvc0_blitter);
+-   if (!screen->blitter) {
++   nvc0->blitter = CALLOC_STRUCT(nvc0_blitter);
++   if (!nvc0->blitter) {
+       NOUVEAU_ERR("failed to allocate blitter struct\n");
+       return false;
+    }
+-   screen->blitter->screen = screen;
+ 
+-   (void) mtx_init(&screen->blitter->mutex, mtx_plain);
+-
+-   nvc0_blitter_make_sampler(screen->blitter);
++   nvc0_blitter_make_sampler(nvc0->blitter);
+ 
+    return true;
+ }
+ 
+ void
+-nvc0_blitter_destroy(struct nvc0_screen *screen)
++nvc0_blitter_destroy(struct nvc0_context *nvc0)
+ {
+-   struct nvc0_blitter *blitter = screen->blitter;
++   struct nvc0_blitter *blitter = nvc0->blitter;
+    unsigned i, m;
+ 
++   if (!blitter)
++      return;
++
+    for (i = 0; i < NV50_BLIT_MAX_TEXTURE_TYPES; ++i) {
+       for (m = 0; m < NV50_BLIT_MODES; ++m) {
+          struct nvc0_program *prog = blitter->fp[i][m];
+          if (prog) {
+-            nvc0_program_destroy(NULL, prog);
++            nvc0_program_destroy(nvc0, prog);
+             ralloc_free((void *)prog->nir);
+             FREE(prog);
+          }
+@@ -1858,12 +1835,11 @@ nvc0_blitter_destroy(struct nvc0_screen *screen)
+    }
+    if (blitter->vp) {
+       struct nvc0_program *prog = blitter->vp;
+-      nvc0_program_destroy(NULL, prog);
++      nvc0_program_destroy(nvc0, prog);
+       ralloc_free((void *)prog->nir);
+       FREE(prog);
+    }
+ 
+-   mtx_destroy(&blitter->mutex);
+    FREE(blitter);
+ }
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+index b47184cef618..a3c016056349 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+@@ -466,7 +466,7 @@ nvc0_update_tic(struct nvc0_context *nvc0, struct nv50_tic_entry *tic,
+    tic->tic[2] |= address >> 32;
+ 
+    if (tic->id >= 0) {
+-      nvc0->base.push_data(&nvc0->base, nvc0->screen->txc, tic->id * 32,
++      nvc0->base.push_data(&nvc0->base, nvc0->txc, tic->id * 32,
+                            NV_VRAM_DOMAIN(&nvc0->screen->base), 32,
+                            tic->tic);
+       return true;
+@@ -498,9 +498,9 @@ nvc0_validate_tic(struct nvc0_context *nvc0, int s)
+       need_flush |= nvc0_update_tic(nvc0, tic, res);
+ 
+       if (tic->id < 0) {
+-         tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
++         tic->id = nvc0_screen_tic_alloc(nvc0, tic);
+ 
+-         nvc0->base.push_data(&nvc0->base, nvc0->screen->txc, tic->id * 32,
++         nvc0->base.push_data(&nvc0->base, nvc0->txc, tic->id * 32,
+                               NV_VRAM_DOMAIN(&nvc0->screen->base), 32,
+                               tic->tic);
+          need_flush = true;
+@@ -513,7 +513,7 @@ nvc0_validate_tic(struct nvc0_context *nvc0, int s)
+          PUSH_DATA (push, (tic->id << 4) | 1);
+          NOUVEAU_DRV_STAT(&nvc0->screen->base, tex_cache_flush_count, 1);
+       }
+-      nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++      nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+       res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
+@@ -568,9 +568,9 @@ nve4_validate_tic(struct nvc0_context *nvc0, unsigned s)
+       need_flush |= nvc0_update_tic(nvc0, tic, res);
+ 
+       if (tic->id < 0) {
+-         tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
++         tic->id = nvc0_screen_tic_alloc(nvc0, tic);
+ 
+-         nvc0->base.push_data(&nvc0->base, nvc0->screen->txc, tic->id * 32,
++         nvc0->base.push_data(&nvc0->base, nvc0->txc, tic->id * 32,
+                               NV_VRAM_DOMAIN(&nvc0->screen->base), 32,
+                               tic->tic);
+          need_flush = true;
+@@ -579,7 +579,7 @@ nve4_validate_tic(struct nvc0_context *nvc0, unsigned s)
+          BEGIN_NVC0(push, NVC0_3D(TEX_CACHE_CTL), 1);
+          PUSH_DATA (push, (tic->id << 4) | 1);
+       }
+-      nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++      nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+       res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
+@@ -646,14 +646,14 @@ nvc0_validate_tsc(struct nvc0_context *nvc0, int s)
+       }
+       nvc0->seamless_cube_map = tsc->seamless_cube_map;
+       if (tsc->id < 0) {
+-         tsc->id = nvc0_screen_tsc_alloc(nvc0->screen, tsc);
++         tsc->id = nvc0_screen_tsc_alloc(nvc0, tsc);
+ 
+-         nvc0_m2mf_push_linear(&nvc0->base, nvc0->screen->txc,
++         nvc0_m2mf_push_linear(&nvc0->base, nvc0->txc,
+                                65536 + tsc->id * 32, NV_VRAM_DOMAIN(&nvc0->screen->base),
+                                32, tsc->tsc);
+          need_flush = true;
+       }
+-      nvc0->screen->tsc.lock[tsc->id / 32] |= 1 << (tsc->id % 32);
++      nvc0->tsc.lock[tsc->id / 32] |= 1 << (tsc->id % 32);
+ 
+       commands[n++] = (tsc->id << 12) | (i << 4) | 1;
+    }
+@@ -701,15 +701,15 @@ nve4_validate_tsc(struct nvc0_context *nvc0, int s)
+          continue;
+       }
+       if (tsc->id < 0) {
+-         tsc->id = nvc0_screen_tsc_alloc(nvc0->screen, tsc);
++         tsc->id = nvc0_screen_tsc_alloc(nvc0, tsc);
+ 
+-         nve4_p2mf_push_linear(&nvc0->base, nvc0->screen->txc,
++         nve4_p2mf_push_linear(&nvc0->base, nvc0->txc,
+                                65536 + tsc->id * 32,
+                                NV_VRAM_DOMAIN(&nvc0->screen->base),
+                                32, tsc->tsc);
+          need_flush = true;
+       }
+-      nvc0->screen->tsc.lock[tsc->id / 32] |= 1 << (tsc->id % 32);
++      nvc0->tsc.lock[tsc->id / 32] |= 1 << (tsc->id % 32);
+ 
+       nvc0->tex_handles[s][i] &= ~NVE4_TSC_ENTRY_INVALID;
+       nvc0->tex_handles[s][i] |= tsc->id << 20;
+@@ -751,7 +751,7 @@ nvc0_upload_tsc0(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    u32 data[8] = { G80_TSC_0_SRGB_CONVERSION };
+-   nvc0->base.push_data(&nvc0->base, nvc0->screen->txc,
++   nvc0->base.push_data(&nvc0->base, nvc0->txc,
+                         65536 /*+ tsc->id * 32*/,
+                         NV_VRAM_DOMAIN(&nvc0->screen->base), 32, data);
+    BEGIN_NVC0(push, NVC0_3D(TSC_FLUSH), 1);
+@@ -766,7 +766,6 @@ void
+ nve4_set_tex_handles(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    unsigned s;
+ 
+    if (nvc0->screen->base.class_3d < NVE4_3D_CLASS)
+@@ -778,8 +777,8 @@ nve4_set_tex_handles(struct nvc0_context *nvc0)
+          continue;
+       BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+       PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+       do {
+          int i = ffs(dirty) - 1;
+          dirty &= ~(1 << i);
+@@ -794,89 +793,134 @@ nve4_set_tex_handles(struct nvc0_context *nvc0)
+    }
+ }
+ 
+-static uint64_t
+-nve4_create_texture_handle(struct pipe_context *pipe,
+-                           struct pipe_sampler_view *view,
+-                           const struct pipe_sampler_state *sampler)
++/* the part of a TIC address that does not move with the resource's storage */
++static int64_t
++nvc0_tic_delta(const struct pipe_sampler_view *view)
+ {
+-   /* We have to create persistent handles that won't change for these objects
+-    * That means that we have to upload them into place and lock them so that
+-    * they can't be kicked out later.
+-    */
+-   struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nv50_tic_entry *tic = nv50_tic_entry(view);
+-   struct nv50_tsc_entry *tsc = pipe->create_sampler_state(pipe, sampler);
+-   struct pipe_sampler_view *v = NULL;
++   struct nv04_resource *res = nv04_resource(view->texture);
+ 
+-   tsc->id = nvc0_screen_tsc_alloc(nvc0->screen, tsc);
+-   if (tsc->id < 0)
+-      goto fail;
++   if (res->base.target == PIPE_BUFFER)
++      return view->u.buf.offset;
++   if (res->base.array_size > 1 && nouveau_bo_memtype(res->bo))
++      return view->u.tex.first_layer * nv50_miptree(&res->base)->layer_stride;
++   return 0;
++}
+ 
+-   if (tic->id < 0) {
+-      tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
+-      if (tic->id < 0)
+-         goto fail;
++static unsigned
++nvc0_bindless_index(uint64_t handle)
++{
++   return (handle & (NVC0_TIC_MAX_ENTRIES - 1)) - NVC0_BINDLESS_SLOT(0);
++}
+ 
+-      nve4_p2mf_push_linear(&nvc0->base, nvc0->screen->txc, tic->id * 32,
+-                            NV_VRAM_DOMAIN(&nvc0->screen->base), 32,
+-                            tic->tic);
++/* puts handle i into this context's tables, at the slots every context uses */
++void
++nvc0_bindless_upload(struct nvc0_context *nvc0, unsigned i, struct nvc0_bindless *b)
++{
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
++   uint64_t address = nv04_resource(b->res)->address + b->tic_delta;
++   uint32_t tic[8];
+ 
+-      IMMED_NVC0(push, NVC0_3D(TIC_FLUSH), 0);
++   if (b->image && nvc0->screen->base.class_3d < GM107_3D_CLASS) {
++      for (int s = 0; s < 6; s++) {
++         BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
++         PUSH_DATA (push, NVC0_CB_AUX_SIZE);
++         PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++         PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++         BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 16);
++         PUSH_DATA (push, NVC0_CB_AUX_BINDLESS_INFO(i));
++         nve4_set_surface_info(push, &b->view, nvc0);
++      }
++      return;
+    }
+ 
+-   nve4_p2mf_push_linear(&nvc0->base, nvc0->screen->txc,
+-                         65536 + tsc->id * 32,
+-                         NV_VRAM_DOMAIN(&nvc0->screen->base),
+-                         32, tsc->tsc);
+-
+-   IMMED_NVC0(push, NVC0_3D(TSC_FLUSH), 0);
++   memcpy(tic, b->tic, sizeof(tic));
++   tic[1] = address;
++   tic[2] = (tic[2] & 0xffffff00) | (address >> 32);
++   nve4_p2mf_push_linear(&nvc0->base, nvc0->txc, NVC0_BINDLESS_SLOT(i) * 32,
++                         NV_VRAM_DOMAIN(&nvc0->screen->base), 32, tic);
++   IMMED_NVC0(push, NVC0_3D(TIC_FLUSH), 0);
+ 
+-   // Add an extra reference to this sampler view effectively held by this
+-   // texture handle. This is to deal with the sampler view being dereferenced
+-   // before the handle is. However we need the view to still be live until the
+-   // handle to it is deleted.
+-   pipe_sampler_view_reference(&v, view);
+-   p_atomic_inc(&tic->bindless);
++   if (!b->image) {
++      nve4_p2mf_push_linear(&nvc0->base, nvc0->txc,
++                            65536 + NVC0_BINDLESS_SLOT(i) * 32,
++                            NV_VRAM_DOMAIN(&nvc0->screen->base), 32, b->tsc);
++      IMMED_NVC0(push, NVC0_3D(TSC_FLUSH), 0);
++   }
++}
+ 
+-   nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+-   nvc0->screen->tsc.lock[tsc->id / 32] |= 1 << (tsc->id % 32);
++static void
++nvc0_bindless_resident(struct nvc0_context *nvc0, struct list_head *head,
++                       uint64_t handle, unsigned i, uint32_t flags, bool resident)
++{
++   if (resident) {
++      struct nvc0_bindless *b = nvc0_screen_bindless_get(nvc0->screen, i);
++      struct nvc0_resident *res;
++
++      if (!b)
++         return;
++      res = CALLOC_STRUCT(nvc0_resident);
++      if (!res) {
++         nvc0_screen_bindless_put(nvc0->screen, i);
++         return;
++      }
++      nvc0_bindless_upload(nvc0, i, b);
++      nv04_resource(b->res)->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+ 
+-   return 0x100000000ULL | (tsc->id << 20) | tic->id;
++      if (b->image && b->res->target == PIPE_BUFFER &&
++          flags & (PIPE_IMAGE_ACCESS_WRITE << 8))
++         nvc0_mark_image_range_valid(&b->view);
+ 
+-fail:
+-   pipe->delete_sampler_state(pipe, tsc);
+-   return 0;
++      res->handle = handle;
++      res->index = i;
++      res->bindless = b;
++      res->buf = nv04_resource(b->res);
++      res->flags = flags;
++      list_add(&res->list, head);
++   } else {
++      list_for_each_entry_safe(struct nvc0_resident, pos, head, list) {
++         if (pos->handle == handle) {
++            list_del(&pos->list);
++            nvc0_screen_bindless_put(nvc0->screen, pos->index);
++            FREE(pos);
++            break;
++         }
++      }
++   }
+ }
+ 
+-static bool
+-view_bound(struct nvc0_context *nvc0, struct pipe_sampler_view *view) {
+-   for (int s = 0; s < 6; s++) {
+-      for (int i = 0; i < nvc0->num_textures[s]; i++)
+-         if (nvc0->textures[s][i] == view)
+-            return true;
++static uint64_t
++nve4_create_texture_handle(struct pipe_context *pipe,
++                           struct pipe_sampler_view *view,
++                           const struct pipe_sampler_state *sampler)
++{
++   struct nvc0_context *nvc0 = nvc0_context(pipe);
++   struct nv50_tsc_entry *tsc = pipe->create_sampler_state(pipe, sampler);
++   struct nvc0_bindless *b = CALLOC_STRUCT(nvc0_bindless);
++   int i = -1;
++
++   if (tsc && b) {
++      memcpy(b->tic, nv50_tic_entry(view)->tic, sizeof(b->tic));
++      memcpy(b->tsc, tsc->tsc, sizeof(b->tsc));
++      b->tic_delta = nvc0_tic_delta(view);
++      pipe_resource_reference(&b->res, view->texture);
++      i = nvc0_screen_bindless_new(nvc0->screen, b, false);
+    }
+-   return false;
++   if (tsc)
++      pipe->delete_sampler_state(pipe, tsc);
++   if (i < 0) {
++      if (b)
++         pipe_resource_reference(&b->res, NULL);
++      FREE(b);
++      return 0;
++   }
++
++   return 0x100000000ULL | (NVC0_BINDLESS_SLOT(i) << 20) | NVC0_BINDLESS_SLOT(i);
+ }
+ 
+ static void
+ nve4_delete_texture_handle(struct pipe_context *pipe, uint64_t handle)
+ {
+-   struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   uint32_t tic = handle & NVE4_TIC_ENTRY_INVALID;
+-   uint32_t tsc = (handle & NVE4_TSC_ENTRY_INVALID) >> 20;
+-   struct nv50_tic_entry *entry = nvc0->screen->tic.entries[tic];
+-
+-   if (entry) {
+-      struct pipe_sampler_view *view = &entry->pipe;
+-      assert(entry->bindless);
+-      p_atomic_dec(&entry->bindless);
+-      if (!view_bound(nvc0, view))
+-         nvc0_screen_tic_unlock(nvc0->screen, entry);
+-      pipe_sampler_view_reference(&view, NULL);
+-   }
+-
+-   pipe->delete_sampler_state(pipe, nvc0->screen->tsc.entries[tsc]);
++   nvc0_screen_bindless_put(nvc0_context(pipe)->screen, nvc0_bindless_index(handle));
+ }
+ 
+ static void
+@@ -884,27 +928,9 @@ nve4_make_texture_handle_resident(struct pipe_context *pipe,
+                                   uint64_t handle, bool resident)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   if (resident) {
+-      struct nvc0_resident *res = calloc(1, sizeof(struct nvc0_resident));
+-      struct nv50_tic_entry *tic =
+-         nvc0->screen->tic.entries[handle & NVE4_TIC_ENTRY_INVALID];
+-      assert(tic);
+-      assert(tic->bindless);
+ 
+-      res->handle = handle;
+-      res->buf = nv04_resource(tic->pipe.texture);
+-      res->flags = NOUVEAU_BO_RD;
+-      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+-      list_add(&res->list, &nvc0->tex_head);
+-   } else {
+-      list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->tex_head, list) {
+-         if (pos->handle == handle) {
+-            list_del(&pos->list);
+-            free(pos);
+-            break;
+-         }
+-      }
+-   }
++   nvc0_bindless_resident(nvc0, &nvc0->tex_head, handle, nvc0_bindless_index(handle),
++                          NOUVEAU_BO_RD, resident);
+ }
+ 
+ static const uint8_t nve4_su_format_map[PIPE_FORMAT_COUNT];
+@@ -964,7 +990,6 @@ nve4_set_surface_info(struct nouveau_pushbuf *push,
+                       const struct pipe_image_view *view,
+                       struct nvc0_context *nvc0)
+ {
+-   struct nvc0_screen *screen = nvc0->screen;
+    struct nv04_resource *res;
+    uint64_t address;
+    uint32_t *const info = push->cur;
+@@ -982,7 +1007,7 @@ nve4_set_surface_info(struct nouveau_pushbuf *push,
+       info[0] = 0xbadf0000;
+       info[1] = 0x80004000;
+       info[12] = nve4_suldp_lib_offset[PIPE_FORMAT_R32G32B32A32_UINT] +
+-         screen->lib_code->start;
++         nvc0->lib_code->start;
+       return;
+    }
+    res = nv04_resource(view->resource);
+@@ -1140,7 +1165,6 @@ void
+ nvc0_validate_suf(struct nvc0_context *nvc0, int s)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+ 
+    if (s == 5)
+       nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_SUF);
+@@ -1236,8 +1260,8 @@ nvc0_validate_suf(struct nvc0_context *nvc0, int s)
+       else
+          BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+       PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+       if (s == 5)
+          BEGIN_1IC0(push, NVC0_CP(CB_POS), 1 + 16);
+       else
+@@ -1265,7 +1289,6 @@ gm107_validate_surfaces(struct nvc0_context *nvc0,
+ {
+    struct nv04_resource *res = nv04_resource(view->resource);
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    struct nv50_tic_entry *tic;
+ 
+    tic = nv50_tic_entry(nvc0->images_tic[stage][slot]);
+@@ -1274,10 +1297,10 @@ gm107_validate_surfaces(struct nvc0_context *nvc0,
+    nvc0_update_tic(nvc0, tic, res);
+ 
+    if (tic->id < 0) {
+-      tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
++      tic->id = nvc0_screen_tic_alloc(nvc0, tic);
+ 
+       /* upload the texture view */
+-      nve4_p2mf_push_linear(&nvc0->base, nvc0->screen->txc, tic->id * 32,
++      nve4_p2mf_push_linear(&nvc0->base, nvc0->txc, tic->id * 32,
+                             NV_VRAM_DOMAIN(&nvc0->screen->base), 32, tic->tic);
+ 
+       BEGIN_NVC0(push, NVC0_3D(TIC_FLUSH), 1);
+@@ -1287,7 +1310,7 @@ gm107_validate_surfaces(struct nvc0_context *nvc0,
+       BEGIN_NVC0(push, NVC0_3D(TEX_CACHE_CTL), 1);
+       PUSH_DATA (push, (tic->id << 4) | 1);
+    }
+-   nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++   nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+    res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+    res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
+@@ -1298,8 +1321,8 @@ gm107_validate_surfaces(struct nvc0_context *nvc0,
+    /* upload the texture handle */
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(stage));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(stage));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(stage));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(stage));
+    BEGIN_NVC0(push, NVC0_3D(CB_POS), 2);
+    PUSH_DATA (push, NVC0_CB_AUX_TEX_INFO(slot + 32));
+    PUSH_DATA (push, tic->id);
+@@ -1309,7 +1332,6 @@ static inline void
+ nve4_update_surface_bindings(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    int i, j, s;
+ 
+    nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_SUF);
+@@ -1323,8 +1345,8 @@ nve4_update_surface_bindings(struct nvc0_context *nvc0)
+ 
+          BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+          PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-         PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-         PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++         PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++         PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+          BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 16);
+          PUSH_DATA (push, NVC0_CB_AUX_SU_INFO(i));
+ 
+@@ -1359,68 +1381,37 @@ nvc0_validate_surfaces(struct nvc0_context *nvc0)
+    }
+ }
+ 
+-static void
+-nve4_upload_image_handle(struct nvc0_context *nvc0, int i)
+-{
+-   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+-   int s;
+-
+-   for (s = 0; s < 6; s++) {
+-      BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+-      PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 16);
+-      PUSH_DATA (push, NVC0_CB_AUX_BINDLESS_INFO(i));
+-      nve4_set_surface_info(push, screen->img.entries[i], nvc0);
+-   }
+-}
+-
+-/* Kepler image handles bake the resource's address into their surface info */
+-void
+-nve4_update_image_handles(struct nvc0_context *nvc0, struct pipe_resource *res)
+-{
+-   struct nvc0_screen *screen = nvc0->screen;
+-   int i;
+-
+-   for (i = 0; i < NVE4_IMG_MAX_HANDLES; ++i) {
+-      if (screen->img.entries[i] && screen->img.entries[i]->resource == res)
+-         nve4_upload_image_handle(nvc0, i);
+-   }
+-}
+-
+ static uint64_t
+ nve4_create_image_handle(struct pipe_context *pipe,
+                          const struct pipe_image_view *view)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nvc0_screen *screen = nvc0->screen;
+-   int i = screen->img.next;
++   struct nvc0_bindless *b = CALLOC_STRUCT(nvc0_bindless);
++   int i;
+ 
+-   while (screen->img.entries[i]) {
+-      i = (i + 1) & (NVE4_IMG_MAX_HANDLES - 1);
+-      if (i == screen->img.next)
+-         return 0;
++   if (!b)
++      return 0;
++   b->image = true;
++   b->view = *view;
++   b->view.resource = NULL;
++   pipe_resource_reference(&b->view.resource, view->resource);
++   pipe_resource_reference(&b->res, view->resource);
++
++   i = nvc0_screen_bindless_new(nvc0->screen, b, true);
++   if (i < 0) {
++      pipe_resource_reference(&b->view.resource, NULL);
++      pipe_resource_reference(&b->res, NULL);
++      FREE(b);
++      return 0;
+    }
+-
+-   screen->img.next = (i + 1) & (NVE4_IMG_MAX_HANDLES - 1);
+-   screen->img.entries[i] = calloc(1, sizeof(struct pipe_image_view));
+-   *screen->img.entries[i] = *view;
+-   nve4_upload_image_handle(nvc0, i);
+-
+    return 0x100000000ULL | i;
+ }
+ 
+ static void
+ nve4_delete_image_handle(struct pipe_context *pipe, uint64_t handle)
+ {
+-   struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nvc0_screen *screen = nvc0->screen;
+-   int i = handle & (NVE4_IMG_MAX_HANDLES - 1);
+-
+-   free(screen->img.entries[i]);
+-   screen->img.entries[i] = NULL;
++   nvc0_screen_bindless_put(nvc0_context(pipe)->screen,
++                            handle & (NVE4_IMG_MAX_HANDLES - 1));
+ }
+ 
+ static void
+@@ -1428,31 +1419,10 @@ nve4_make_image_handle_resident(struct pipe_context *pipe, uint64_t handle,
+                                 unsigned access, bool resident)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nvc0_screen *screen = nvc0->screen;
+ 
+-   if (resident) {
+-      struct nvc0_resident *res = calloc(1, sizeof(struct nvc0_resident));
+-      struct pipe_image_view *view =
+-         screen->img.entries[handle & (NVE4_IMG_MAX_HANDLES - 1)];
+-      assert(view);
+-
+-      if (view->resource->target == PIPE_BUFFER &&
+-          access & PIPE_IMAGE_ACCESS_WRITE)
+-         nvc0_mark_image_range_valid(view);
+-      res->handle = handle;
+-      res->buf = nv04_resource(view->resource);
+-      res->flags = (access & 3) << 8;
+-      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+-      list_add(&res->list, &nvc0->img_head);
+-   } else {
+-      list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->img_head, list) {
+-         if (pos->handle == handle) {
+-            list_del(&pos->list);
+-            free(pos);
+-            break;
+-         }
+-      }
+-   }
++   nvc0_bindless_resident(nvc0, &nvc0->img_head, handle,
++                          handle & (NVE4_IMG_MAX_HANDLES - 1), (access & 3) << 8,
++                          resident);
+ }
+ 
+ static uint64_t
+@@ -1463,54 +1433,45 @@ gm107_create_image_handle(struct pipe_context *pipe,
+     * just the TIC id.
+     */
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct pipe_sampler_view *sview =
+       gm107_create_texture_view_from_image(pipe, view);
+-   struct nv50_tic_entry *tic = nv50_tic_entry(sview);
+-
+-   if (tic == NULL)
+-      goto fail;
+-
+-   tic->bindless = 1;
+-   tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
+-   if (tic->id < 0)
+-      goto fail;
+-
+-   nve4_p2mf_push_linear(&nvc0->base, nvc0->screen->txc, tic->id * 32,
+-                         NV_VRAM_DOMAIN(&nvc0->screen->base), 32,
+-                         tic->tic);
+-
+-   IMMED_NVC0(push, NVC0_3D(TIC_FLUSH), 0);
+-
+-   nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++   struct nvc0_bindless *b = CALLOC_STRUCT(nvc0_bindless);
++   int i = -1;
++
++   if (sview && b) {
++      b->image = true;
++      memcpy(b->tic, nv50_tic_entry(sview)->tic, sizeof(b->tic));
++      b->tic_delta = nvc0_tic_delta(sview);
++      b->view = *view;
++      b->view.resource = NULL;
++      pipe_resource_reference(&b->view.resource, view->resource);
++      pipe_resource_reference(&b->res, view->resource);
++      i = nvc0_screen_bindless_new(nvc0->screen, b, false);
++   }
++   pipe_sampler_view_reference(&sview, NULL);
++   if (i < 0) {
++      if (b) {
++         pipe_resource_reference(&b->view.resource, NULL);
++         pipe_resource_reference(&b->res, NULL);
++      }
++      FREE(b);
++      return 0;
++   }
+ 
+    // Compute handle. This will include the TIC as well as some additional
+    // info regarding the bound 3d surface layer, if applicable.
+-   uint64_t handle = 0x100000000ULL | tic->id;
+-   struct nv04_resource *res = nv04_resource(view->resource);
+-   if (res->base.target == PIPE_TEXTURE_3D) {
++   uint64_t handle = 0x100000000ULL | NVC0_BINDLESS_SLOT(i);
++   if (view->resource->target == PIPE_TEXTURE_3D) {
+       handle |= 1 << 11;
+       handle |= view->u.tex.first_layer << (11 + 16);
+    }
+    return handle;
+-
+-fail:
+-   FREE(tic);
+-   return 0;
+ }
+ 
+ static void
+ gm107_delete_image_handle(struct pipe_context *pipe, uint64_t handle)
+ {
+-   struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   int tic = handle & NVE4_TIC_ENTRY_INVALID;
+-   struct nv50_tic_entry *entry = nvc0->screen->tic.entries[tic];
+-   struct pipe_sampler_view *view = &entry->pipe;
+-   assert(entry->bindless == 1);
+-   assert(!view_bound(nvc0, view));
+-   entry->bindless = 0;
+-   nvc0_screen_tic_unlock(nvc0->screen, entry);
+-   pipe_sampler_view_reference(&view, NULL);
++   nvc0_screen_bindless_put(nvc0_context(pipe)->screen, nvc0_bindless_index(handle));
+ }
+ 
+ static void
+@@ -1519,32 +1480,8 @@ gm107_make_image_handle_resident(struct pipe_context *pipe, uint64_t handle,
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+ 
+-   if (resident) {
+-      struct nvc0_resident *res = calloc(1, sizeof(struct nvc0_resident));
+-      struct nv50_tic_entry *tic =
+-         nvc0->screen->tic.entries[handle & NVE4_TIC_ENTRY_INVALID];
+-      assert(tic);
+-      assert(tic->bindless);
+-
+-      res->handle = handle;
+-      res->buf = nv04_resource(tic->pipe.texture);
+-      res->flags = (access & 3) << 8;
+-      res->buf->status |= NOUVEAU_BUFFER_STATUS_SAMPLED;
+-      if (res->buf->base.target == PIPE_BUFFER &&
+-          access & PIPE_IMAGE_ACCESS_WRITE)
+-         util_range_add(&res->buf->base, &res->buf->valid_buffer_range,
+-                        tic->pipe.u.buf.offset,
+-                        tic->pipe.u.buf.offset + tic->pipe.u.buf.size);
+-      list_add(&res->list, &nvc0->img_head);
+-   } else {
+-      list_for_each_entry_safe(struct nvc0_resident, pos, &nvc0->img_head, list) {
+-         if (pos->handle == handle) {
+-            list_del(&pos->list);
+-            free(pos);
+-            break;
+-         }
+-      }
+-   }
++   nvc0_bindless_resident(nvc0, &nvc0->img_head, handle, nvc0_bindless_index(handle),
++                          (access & 3) << 8, resident);
+ }
+ 
+ void
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+index d7be5c8b998d..2f4b35d33548 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo.c
+@@ -116,7 +116,7 @@ nvc0_vertex_state_create(struct pipe_context *pipe,
+         }
+ 
+         so->strides[vbi] = ve->src_stride;
+-        if (!ve->src_stride && nvc0->screen->eng3d->oclass < GM107_3D_CLASS)
++        if (!ve->src_stride && nvc0->screen->base.class_3d < GM107_3D_CLASS)
+            so->constant_vbos |= 1 << vbi;
+ 
+         if (1) {
+@@ -367,7 +367,7 @@ nvc0_validate_vertex_buffers(struct nvc0_context *nvc0)
+          PUSH_DATA (push, res->address + offset);
+       }
+ 
+-      if (nvc0->screen->eng3d->oclass < TU102_3D_CLASS)
++      if (nvc0->screen->base.class_3d < TU102_3D_CLASS)
+          BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_LIMIT_HIGH(i)), 2);
+       else
+          BEGIN_NVC0(push, SUBC_3D(TU102_3D_VERTEX_ARRAY_LIMIT_HIGH(i)), 2);
+@@ -417,7 +417,7 @@ nvc0_validate_vertex_buffers_shared(struct nvc0_context *nvc0)
+       PUSH_DATAh(push, buf->address + offset);
+       PUSH_DATA (push, buf->address + offset);
+ 
+-      if (nvc0->screen->eng3d->oclass < TU102_3D_CLASS)
++      if (nvc0->screen->base.class_3d < TU102_3D_CLASS)
+          BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_LIMIT_HIGH(b)), 2);
+       else
+          BEGIN_NVC0(push, SUBC_3D(TU102_3D_VERTEX_ARRAY_LIMIT_HIGH(b)), 2);
+@@ -467,7 +467,6 @@ nvc0_vertex_arrays_validate(struct nvc0_context *nvc0)
+    if (update_vertex) {
+       const unsigned n = MAX2(vertex->num_elements, nvc0->state.num_vtxelts);
+ 
+-      simple_mtx_assert_locked(&nvc0->screen->state_lock);
+       nvc0->state.constant_vbos = const_vbos;
+       nvc0->state.constant_elts = 0;
+       nvc0->state.num_vtxelts = vertex->num_elements;
+@@ -786,7 +785,7 @@ nvc0_draw_stream_output(struct nvc0_context *nvc0,
+       PUSH_SPACE(push, 2);
+       IMMED_NVC0(push, NVC0_3D(SERIALIZE), 0);
+       nvc0_hw_query_fifo_wait(nvc0, nvc0_query(so->pq));
+-      if (nvc0->screen->eng3d->oclass < GM107_3D_CLASS)
++      if (nvc0->screen->base.class_3d < GM107_3D_CLASS)
+          IMMED_NVC0(push, NVC0_3D(VERTEX_ARRAY_FLUSH), 0);
+ 
+       NOUVEAU_DRV_STAT(&nvc0->screen->base, gpu_serialize_count, 1);
+@@ -818,7 +817,10 @@ nvc0_draw_indirect(struct nvc0_context *nvc0, const struct pipe_draw_info *info,
+    struct nv04_resource *buf_count = nv04_resource(indirect->indirect_draw_count);
+    unsigned size, macro, count = indirect->draw_count, drawid = drawid_offset;
+    uint32_t offset = buf->offset + indirect->offset;
+-   struct nvc0_screen *screen = nvc0->screen;
++
++   nvc0_resource_validate(nvc0, buf, NOUVEAU_BO_RD);
++   if (buf_count)
++      nvc0_resource_validate(nvc0, buf_count, NOUVEAU_BO_RD);
+ 
+    PUSH_SPACE(push, 7);
+ 
+@@ -832,8 +834,8 @@ nvc0_draw_indirect(struct nvc0_context *nvc0, const struct pipe_draw_info *info,
+    /* Queue things up to let the macros write params to the driver constbuf */
+    BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-   PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+-   PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++   PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++   PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+    BEGIN_NVC0(push, NVC0_3D(CB_POS), 1);
+    PUSH_DATA (push, NVC0_CB_AUX_DRAW_INFO);
+ 
+@@ -936,18 +938,16 @@ nvc0_draw_single_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    uint32_t tex_cache_seq;
+    int s;
+ 
+-   simple_mtx_assert_locked(&nvc0->screen->state_lock);
+ 
+    if (nvc0->vertprog->vp.need_draw_parameters && (!indirect || indirect->count_from_stream_output)) {
+       PUSH_SPACE(push, 9);
+       BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+       PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++      PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++      PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+       BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 3);
+       PUSH_DATA (push, NVC0_CB_AUX_DRAW_INFO);
+       PUSH_DATA (push, info->index_size ? draws->index_bias : 0);
+@@ -1027,7 +1027,7 @@ nvc0_draw_single_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+    nvc0_update_prim_restart(nvc0, info->primitive_restart, info->restart_index);
+ 
+    if (nvc0->base.vbo_dirty) {
+-      if (nvc0->screen->eng3d->oclass < GM107_3D_CLASS)
++      if (nvc0->screen->base.class_3d < GM107_3D_CLASS)
+          IMMED_NVC0(push, NVC0_3D(VERTEX_ARRAY_FLUSH), 0);
+       nvc0->base.vbo_dirty = false;
+    }
+@@ -1079,7 +1079,6 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+    unsigned drawid = drawid_offset;
+ 
+    /* dont wanna start trippin */
+-   simple_mtx_lock(&nvc0->screen->state_lock);
+ 
+    /* NOTE: caller must ensure that (min_index + index_bias) is >= 0 */
+    if (info->index_bounds_valid) {
+@@ -1134,7 +1133,7 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+       assert(nouveau_resource_mapped_by_gpu(&buf->base));
+ 
+       PUSH_SPACE(push, 6);
+-      if (nvc0->screen->eng3d->oclass < TU102_3D_CLASS) {
++      if (nvc0->screen->base.class_3d < TU102_3D_CLASS) {
+          BEGIN_NVC0(push, NVC0_3D(INDEX_ARRAY_START_HIGH), 5);
+          PUSH_DATAh(push, buf->address);
+          PUSH_DATA (push, buf->address);
+@@ -1166,7 +1165,7 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+    }
+ 
+    BCTX_REFN_bo(nvc0->bufctx_3d, 3D_TEXT, vram_domain | NOUVEAU_BO_RD,
+-                screen->text);
++                nvc0->text);
+ 
+    nvc0_state_validate_3d(nvc0, ~0);
+ 
+@@ -1178,7 +1177,6 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+    }
+ 
+    PUSH_KICK(push);
+-   simple_mtx_unlock(&nvc0->screen->state_lock);
+ 
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo_translate.c b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo_translate.c
+index e7e18ca1d81c..4e975f0cf80c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_vbo_translate.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_vbo_translate.c
+@@ -230,7 +230,7 @@ nvc0_push_setup_vertex_array(struct nvc0_context *nvc0, const unsigned count)
+    PUSH_DATAh(push, va);
+    PUSH_DATA (push, va);
+ 
+-   if (nvc0->screen->eng3d->oclass < TU102_3D_CLASS)
++   if (nvc0->screen->base.class_3d < TU102_3D_CLASS)
+       BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_LIMIT_HIGH(0)), 2);
+    else
+       BEGIN_NVC0(push, SUBC_3D(TU102_3D_VERTEX_ARRAY_LIMIT_HIGH(0)), 2);
+@@ -500,7 +500,6 @@ nvc0_push_vbo_indirect(struct nvc0_context *nvc0, const struct pipe_draw_info *i
+     * and do the draws. This is suboptimal, but will only happen in the case
+     * that conversion is required for FIXED or DOUBLE inputs.
+     */
+-   struct nvc0_screen *screen = nvc0->screen;
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nv04_resource *buf = nv04_resource(indirect->buffer);
+    struct nv04_resource *buf_count = nv04_resource(indirect->indirect_draw_count);
+@@ -538,8 +537,8 @@ nvc0_push_vbo_indirect(struct nvc0_context *nvc0, const struct pipe_draw_info *i
+          PUSH_SPACE(push, 9);
+          BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+          PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-         PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+-         PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++         PUSH_DATAh(push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
++         PUSH_DATA (push, nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(0));
+          BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 3);
+          PUSH_DATA (push, NVC0_CB_AUX_DRAW_INFO);
+          PUSH_DATA (push, sdraw.index_bias);
+@@ -627,7 +626,7 @@ nvc0_push_vbo(struct nvc0_context *nvc0, const struct pipe_draw_info *info,
+       if (unlikely(ctx.need_vertex_id))
+          nvc0_push_upload_vertex_ids(&ctx, nvc0, info, draw);
+ 
+-      if (nvc0->screen->eng3d->oclass < GM107_3D_CLASS)
++      if (nvc0->screen->base.class_3d < GM107_3D_CLASS)
+          IMMED_NVC0(ctx.push, NVC0_3D(VERTEX_ARRAY_FLUSH), 0);
+       BEGIN_NVC0(ctx.push, NVC0_3D(VERTEX_BEGIN_GL), 1);
+       PUSH_DATA (ctx.push, prim);
+@@ -784,7 +783,7 @@ nvc0_push_upload_vertex_ids(struct push_context *ctx,
+    PUSH_DATAh(push, va);
+    PUSH_DATA (push, va);
+ 
+-   if (nvc0->screen->eng3d->oclass < TU102_3D_CLASS)
++   if (nvc0->screen->base.class_3d < TU102_3D_CLASS)
+       BEGIN_NVC0(push, NVC0_3D(VERTEX_ARRAY_LIMIT_HIGH(1)), 2);
+    else
+       BEGIN_NVC0(push, SUBC_3D(TU102_3D_VERTEX_ARRAY_LIMIT_HIGH(1)), 2);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+index ecf4e7c8e3a2..066e1c0d263a 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+@@ -41,15 +41,16 @@
+ #define NVC3C0_QMDV02_02_DEF_SET(p,a...) NVDEF_MW_SET((p), NVC3C0, QMDV02_02, ##a)
+ 
+ int
+-nve4_screen_compute_setup(struct nvc0_screen *screen,
+-                          struct nouveau_pushbuf *push)
++nve4_screen_compute_setup(struct nvc0_context *nvc0)
+ {
++   struct nvc0_screen *screen = nvc0->screen;
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    int i;
+-   uint32_t obj_class = screen->compute->oclass;
++   uint32_t obj_class = screen->class_compute;
+    uint64_t address;
+ 
+    BEGIN_NVC0(push, SUBC_CP(NV01_SUBCHAN_OBJECT), 1);
+-   PUSH_DATA (push, screen->compute->oclass);
++   PUSH_DATA (push, screen->class_compute);
+ 
+    BEGIN_NVC0(push, NVE4_CP(TEMP_ADDRESS_HIGH), 2);
+    PUSH_DATAh(push, screen->tls->offset);
+@@ -81,8 +82,8 @@ nve4_screen_compute_setup(struct nvc0_screen *screen,
+       PUSH_DATA (push, 0xfe << 24);
+ 
+       BEGIN_NVC0(push, NVE4_CP(CODE_ADDRESS_HIGH), 2);
+-      PUSH_DATAh(push, screen->text->offset);
+-      PUSH_DATA (push, screen->text->offset);
++      PUSH_DATAh(push, nvc0->text->offset);
++      PUSH_DATA (push, nvc0->text->offset);
+    } else {
+       BEGIN_NVC0(push, SUBC_CP(0x2a0), 2);
+       PUSH_DATAh(push, 0xfeULL << 24);
+@@ -97,12 +98,12 @@ nve4_screen_compute_setup(struct nvc0_screen *screen,
+ 
+    /* NOTE: these do not affect the state used by the 3D object */
+    BEGIN_NVC0(push, NVE4_CP(TIC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset);
+-   PUSH_DATA (push, screen->txc->offset);
++   PUSH_DATAh(push, nvc0->txc->offset);
++   PUSH_DATA (push, nvc0->txc->offset);
+    PUSH_DATA (push, NVC0_TIC_MAX_ENTRIES - 1);
+    BEGIN_NVC0(push, NVE4_CP(TSC_ADDRESS_HIGH), 3);
+-   PUSH_DATAh(push, screen->txc->offset + 65536);
+-   PUSH_DATA (push, screen->txc->offset + 65536);
++   PUSH_DATAh(push, nvc0->txc->offset + 65536);
++   PUSH_DATA (push, nvc0->txc->offset + 65536);
+    PUSH_DATA (push, NVC0_TSC_MAX_ENTRIES - 1);
+ 
+    if (obj_class >= NVF0_COMPUTE_CLASS) {
+@@ -125,7 +126,7 @@ nve4_screen_compute_setup(struct nvc0_screen *screen,
+       IMMED_NVC0(push, SUBC_CP(0x02c4), 1);
+    */
+ 
+-   address = screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5);
+ 
+    /* MS sample coordinate offsets: these do not work with _ALT modes ! */
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+@@ -183,8 +184,7 @@ gm107_compute_validate_surfaces(struct nvc0_context *nvc0,
+ {
+    struct nv04_resource *res = nv04_resource(view->resource);
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+-   struct nouveau_bo *txc = nvc0->screen->txc;
++   struct nouveau_bo *txc = nvc0->txc;
+    struct nv50_tic_entry *tic;
+    uint64_t address;
+    const int s = 5;
+@@ -195,7 +195,7 @@ gm107_compute_validate_surfaces(struct nvc0_context *nvc0,
+    nvc0_update_tic(nvc0, tic, res);
+ 
+    if (tic->id < 0) {
+-      tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
++      tic->id = nvc0_screen_tic_alloc(nvc0, tic);
+ 
+       /* upload the texture view */
+       PUSH_SPACE(push, 16);
+@@ -216,7 +216,7 @@ gm107_compute_validate_surfaces(struct nvc0_context *nvc0,
+       BEGIN_NIC0(push, NVE4_CP(TEX_CACHE_CTL), 1);
+       PUSH_DATA (push, (tic->id << 4) | 1);
+    }
+-   nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++   nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+    res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+    res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
+@@ -224,7 +224,7 @@ gm107_compute_validate_surfaces(struct nvc0_context *nvc0,
+ 
+    BCTX_REFN(nvc0->bufctx_cp, CP_SUF, res, RD);
+ 
+-   address = screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    /* upload the texture handle */
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+@@ -254,7 +254,7 @@ nve4_compute_validate_surfaces(struct nvc0_context *nvc0)
+ 
+    nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_SUF);
+ 
+-   address = nvc0->screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    for (i = 0; i < NVC0_MAX_IMAGES; ++i) {
+       struct pipe_image_view *view = &nvc0->images[s][i];
+@@ -316,7 +316,6 @@ static void
+ nve4_compute_set_tex_handles(struct nvc0_context *nvc0)
+ {
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+-   struct nvc0_screen *screen = nvc0->screen;
+    uint64_t address;
+    const unsigned s = nvc0_shader_stage(MESA_SHADER_COMPUTE);
+    unsigned i, n;
+@@ -328,7 +327,7 @@ nve4_compute_set_tex_handles(struct nvc0_context *nvc0)
+    n = util_logbase2(dirty) + 1 - i;
+    assert(n);
+ 
+-   address = screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+    PUSH_DATAh(push, address + NVC0_CB_AUX_TEX_INFO(i));
+@@ -358,7 +357,7 @@ nve4_compute_validate_constbufs(struct nvc0_context *nvc0)
+       nvc0->constbuf_dirty[s] &= ~(1 << i);
+ 
+       if (nvc0->constbuf[s][i].user) {
+-         struct nouveau_bo *bo = nvc0->screen->uniform_bo;
++         struct nouveau_bo *bo = nvc0->uniform_bo;
+          const unsigned base = NVC0_CB_USR_INFO(s);
+          const unsigned size = nvc0->constbuf[s][0].size;
+          assert(i == 0); /* we really only want OpenGL uniforms here */
+@@ -379,7 +378,7 @@ nve4_compute_validate_constbufs(struct nvc0_context *nvc0)
+             nv04_resource(nvc0->constbuf[s][i].u.buf);
+          if (res) {
+             uint64_t address
+-               = nvc0->screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++               = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+             /* constbufs above 0 will are fetched via ubo info in the shader */
+             if (i > 0) {
+@@ -419,7 +418,7 @@ nve4_compute_validate_buffers(struct nvc0_context *nvc0)
+ 
+    nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_BUF);
+ 
+-   address = nvc0->screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+    PUSH_DATAh(push, address + NVC0_CB_AUX_BUF_INFO(0));
+@@ -485,11 +484,10 @@ static void
+ nve4_compute_upload_input(struct nvc0_context *nvc0,
+                           const struct pipe_grid_info *info)
+ {
+-   struct nvc0_screen *screen = nvc0->screen;
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    uint64_t address;
+ 
+-   address = screen->uniform_bo->offset + NVC0_CB_AUX_INFO(5);
++   address = nvc0->uniform_bo->offset + NVC0_CB_AUX_INFO(5);
+ 
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+    PUSH_DATAh(push, address + NVC0_CB_AUX_GRID_INFO(0));
+@@ -502,6 +500,8 @@ nve4_compute_upload_input(struct nvc0_context *nvc0,
+       struct nv04_resource *res = nv04_resource(info->indirect);
+       uint32_t offset = res->offset + info->indirect_offset;
+ 
++      nvc0_resource_validate(nvc0, res, NOUVEAU_BO_RD);
++
+       PUSH_SPACE_EX(push, 32, 0, 1);
+       PUSH_REF1(push, res->bo, NOUVEAU_BO_RD | res->domain);
+ 
+@@ -582,7 +582,6 @@ static void
+ nve4_compute_setup_launch_desc(struct nvc0_context *nvc0, uint32_t *qmd,
+                                const struct pipe_grid_info *info)
+ {
+-   const struct nvc0_screen *screen = nvc0->screen;
+    const struct nvc0_program *cp = nvc0->compprog;
+    uint32_t shared_size = cp->cp.smem_size + info->variable_shared_mem;
+ 
+@@ -628,14 +627,14 @@ nve4_compute_setup_launch_desc(struct nvc0_context *nvc0, uint32_t *qmd,
+    // launch descriptor because UBOs are sticked to the driver cb to avoid the
+    // limitation of 8 CBs.
+    if (nvc0->constbuf[5][0].user) {
+-      nve4_cp_launch_desc_set_cb(qmd, 0, screen->uniform_bo,
++      nve4_cp_launch_desc_set_cb(qmd, 0, nvc0->uniform_bo,
+                                  NVC0_CB_USR_INFO(5), 1 << 16);
+ 
+       // Later logic will attempt to bind a real buffer at position 0. That
+       // should not happen if we've bound a user buffer.
+       assert(nvc0->constbuf[5][0].user || !nvc0->constbuf[5][0].u.buf);
+    }
+-   nve4_cp_launch_desc_set_cb(qmd, 7, screen->uniform_bo,
++   nve4_cp_launch_desc_set_cb(qmd, 7, nvc0->uniform_bo,
+                               NVC0_CB_AUX_INFO(5), 1 << 11);
+ 
+    nve4_compute_setup_buf_cb(nvc0, false, qmd);
+@@ -645,7 +644,6 @@ static void
+ gp100_compute_setup_launch_desc(struct nvc0_context *nvc0, uint32_t *qmd,
+                                 const struct pipe_grid_info *info)
+ {
+-   const struct nvc0_screen *screen = nvc0->screen;
+    const struct nvc0_program *cp = nvc0->compprog;
+    uint32_t shared_size = cp->cp.smem_size + info->variable_shared_mem;
+ 
+@@ -675,14 +673,14 @@ gp100_compute_setup_launch_desc(struct nvc0_context *nvc0, uint32_t *qmd,
+    // launch descriptor because UBOs are sticked to the driver cb to avoid the
+    // limitation of 8 CBs.
+    if (nvc0->constbuf[5][0].user) {
+-      gp100_cp_launch_desc_set_cb(qmd, 0, screen->uniform_bo,
++      gp100_cp_launch_desc_set_cb(qmd, 0, nvc0->uniform_bo,
+                                   NVC0_CB_USR_INFO(5), 1 << 16);
+ 
+       // Later logic will attempt to bind a real buffer at position 0. That
+       // should not happen if we've bound a user buffer.
+       assert(nvc0->constbuf[5][0].user || !nvc0->constbuf[5][0].u.buf);
+    }
+-   gp100_cp_launch_desc_set_cb(qmd, 7, screen->uniform_bo,
++   gp100_cp_launch_desc_set_cb(qmd, 7, nvc0->uniform_bo,
+                                NVC0_CB_AUX_INFO(5), 1 << 11);
+ 
+    nve4_compute_setup_buf_cb(nvc0, true, qmd);
+@@ -704,8 +702,7 @@ gv100_compute_setup_launch_desc(struct nvc0_context *nvc0, u32 *qmd,
+                                 const struct pipe_grid_info *info)
+ {
+    struct nvc0_program *cp = nvc0->compprog;
+-   struct nvc0_screen *screen = nvc0->screen;
+-   uint64_t entry = screen->text->offset + cp->code_base;
++   uint64_t entry = nvc0->text->offset + cp->code_base;
+    uint32_t shared_size = cp->cp.smem_size + info->variable_shared_mem;
+ 
+    NVC3C0_QMDV02_02_VAL_SET(qmd, SM_GLOBAL_CACHING_ENABLE, 1);
+@@ -736,14 +733,14 @@ gv100_compute_setup_launch_desc(struct nvc0_context *nvc0, u32 *qmd,
+    // launch descriptor because UBOs are sticked to the driver cb to avoid the
+    // limitation of 8 CBs.
+    if (nvc0->constbuf[5][0].user) {
+-      gp100_cp_launch_desc_set_cb(qmd, 0, screen->uniform_bo,
++      gp100_cp_launch_desc_set_cb(qmd, 0, nvc0->uniform_bo,
+                                   NVC0_CB_USR_INFO(5), 1 << 16);
+ 
+       // Later logic will attempt to bind a real buffer at position 0. That
+       // should not happen if we've bound a user buffer.
+       assert(nvc0->constbuf[5][0].user || !nvc0->constbuf[5][0].u.buf);
+    }
+-   gp100_cp_launch_desc_set_cb(qmd, 7, screen->uniform_bo,
++   gp100_cp_launch_desc_set_cb(qmd, 7, nvc0->uniform_bo,
+                                NVC0_CB_AUX_INFO(5), 1 << 11);
+ 
+    nve4_compute_setup_buf_cb(nvc0, true, qmd);
+@@ -818,16 +815,15 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+                         resident->flags);
+    }
+ 
+-   simple_mtx_lock(&screen->state_lock);
+    nvc0->base.kick_notify = nvc0_same_fence_kick_notify;
+    ret = !nve4_state_validate_cp(nvc0, ~0);
+    if (ret)
+       goto out_unlock;
+ 
+-   if (nvc0->screen->compute->oclass >= GV100_COMPUTE_CLASS)
++   if (nvc0->screen->class_compute >= GV100_COMPUTE_CLASS)
+       gv100_compute_setup_launch_desc(nvc0, desc, info);
+    else
+-   if (nvc0->screen->compute->oclass >= GP100_COMPUTE_CLASS)
++   if (nvc0->screen->class_compute >= GP100_COMPUTE_CLASS)
+       gp100_compute_setup_launch_desc(nvc0, desc, info);
+    else
+       nve4_compute_setup_launch_desc(nvc0, desc, info);
+@@ -837,10 +833,10 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+ #ifndef NDEBUG
+    if (debug_get_num_option("NV50_PROG_DEBUG", 0)) {
+       debug_printf("Queue Meta Data:\n");
+-      if (nvc0->screen->compute->oclass >= GV100_COMPUTE_CLASS)
++      if (nvc0->screen->class_compute >= GV100_COMPUTE_CLASS)
+          NVC3C0QmdDump_V02_02(desc);
+       else
+-      if (nvc0->screen->compute->oclass >= GP100_COMPUTE_CLASS)
++      if (nvc0->screen->class_compute >= GP100_COMPUTE_CLASS)
+          NVC0C0QmdDump_V02_01(desc);
+       else
+          NVA0C0QmdDump_V00_06(desc);
+@@ -851,6 +847,8 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+       struct nv04_resource *res = nv04_resource(info->indirect);
+       uint32_t offset = res->offset + info->indirect_offset;
+ 
++      nvc0_resource_validate(nvc0, res, NOUVEAU_BO_RD);
++
+       /* upload the descriptor */
+       BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+       PUSH_DATAh(push, desc_gpuaddr);
+@@ -862,7 +860,7 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+       PUSH_DATA (push, NVE4_COMPUTE_UPLOAD_EXEC_LINEAR | (0x08 << 1));
+       PUSH_DATAp(push, (const uint32_t *)desc, 256 / 4);
+ 
+-      if (nvc0->screen->compute->oclass >= GP100_COMPUTE_CLASS) {
++      if (nvc0->screen->class_compute >= GP100_COMPUTE_CLASS) {
+          nve4_upload_indirect_desc(push, res, desc_gpuaddr + 48, 12, offset);
+       } else {
+          /* overwrite griddim_x and griddim_y as two 32-bits integers even
+@@ -877,10 +875,10 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+ 
+    /* upload descriptor and flush */
+    PUSH_SPACE_EX(push, 32, 1, 0);
+-   PUSH_REF1(push, screen->text, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
++   PUSH_REF1(push, nvc0->text, NV_VRAM_DOMAIN(&screen->base) | NOUVEAU_BO_RD);
+    BEGIN_NVC0(push, NVE4_CP(LAUNCH_DESC_ADDRESS), 1);
+    PUSH_DATA (push, desc_gpuaddr >> 8);
+-   if (screen->compute->oclass < GA102_COMPUTE_CLASS) {
++   if (screen->class_compute < GA102_COMPUTE_CLASS) {
+       BEGIN_NVC0(push, NVE4_CP(LAUNCH), 1);
+       PUSH_DATA (push, 0x3);
+    } else {
+@@ -896,7 +894,6 @@ nve4_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+ out_unlock:
+    PUSH_KICK(push);
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+-   simple_mtx_unlock(&screen->state_lock);
+ 
+ out:
+    if (ret)
+@@ -912,7 +909,7 @@ out:
+ static void
+ nve4_compute_validate_textures(struct nvc0_context *nvc0)
+ {
+-   struct nouveau_bo *txc = nvc0->screen->txc;
++   struct nouveau_bo *txc = nvc0->txc;
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    const unsigned s = 5;
+    unsigned i;
+@@ -932,7 +929,7 @@ nve4_compute_validate_textures(struct nvc0_context *nvc0)
+       nvc0_update_tic(nvc0, tic, res);
+ 
+       if (tic->id < 0) {
+-         tic->id = nvc0_screen_tic_alloc(nvc0->screen, tic);
++         tic->id = nvc0_screen_tic_alloc(nvc0, tic);
+ 
+          PUSH_SPACE(push, 16);
+          BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+@@ -950,7 +947,7 @@ nve4_compute_validate_textures(struct nvc0_context *nvc0)
+       if (res->status & NOUVEAU_BUFFER_STATUS_GPU_WRITING) {
+          commands[1][n[1]++] = (tic->id << 4) | 1;
+       }
+-      nvc0->screen->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
++      nvc0->tic.lock[tic->id / 32] |= 1 << (tic->id % 32);
+ 
+       res->status &= ~NOUVEAU_BUFFER_STATUS_GPU_WRITING;
+       res->status |= NOUVEAU_BUFFER_STATUS_GPU_READING |
+-- 
+GitLab
+

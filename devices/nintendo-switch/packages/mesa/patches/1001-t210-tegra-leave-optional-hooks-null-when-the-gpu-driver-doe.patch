@@ -1,0 +1,118 @@
+From 4340a9a9b0642f49f7f6ad02a9279c8389757554 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 19 Aug 2026 11:16:27 +0000
+Subject: [PATCH] tegra: leave optional hooks NULL when the GPU driver does
+
+tegra wraps every pipe_context and pipe_screen hook unconditionally, so a
+wrapper is always present even when the wrapped driver has no
+implementation to forward to. Callers that test an optional hook for NULL
+before using it see tegra's wrapper, call it, and tegra then jumps through
+a NULL nouveau hook.
+
+nvc0 implements get_device_reset_status but never
+set_device_reset_callback, so creating any GL context on top of tegra
+segfaults:
+
+  #0  0x0000000000000000
+  #1  st_install_device_reset_callback ()
+  #2  st_api_create_context ()
+  #3  dri_create_context ()
+  ...
+  #6  eglCreateContext ()
+
+nouveau implements none of fence_server_sync, create_fence_fd,
+create_batch_query, dump_debug_state, generate_mipmap,
+resource_create_front, flush_frontbuffer and fence_get_fd either, and
+glWaitSync() crashed the same way in dEQP-GLES3.functional.fence_sync.
+wait_sync_smalldraw.
+
+Only install the wrappers when the underlying driver provides the hook,
+as is already done for can_create_resource, so that the caller-side NULL
+checks work as intended.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_context.c | 21 ++++++++++++++-------
+ src/gallium/drivers/tegra/tegra_screen.c  |  9 ++++++---
+ 2 files changed, 20 insertions(+), 10 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_context.c b/src/gallium/drivers/tegra/tegra_context.c
+index 9e122dfb4b0f..aba326be56e3 100644
+--- a/src/gallium/drivers/tegra/tegra_context.c
++++ b/src/gallium/drivers/tegra/tegra_context.c
+@@ -1228,7 +1228,8 @@ tegra_screen_context_create(struct pipe_screen *pscreen, void *priv,
+    context->base.render_condition = tegra_render_condition;
+ 
+    context->base.create_query = tegra_create_query;
+-   context->base.create_batch_query = tegra_create_batch_query;
++   if (context->gpu->create_batch_query)
++      context->base.create_batch_query = tegra_create_batch_query;
+    context->base.destroy_query = tegra_destroy_query;
+    context->base.begin_query = tegra_begin_query;
+    context->base.end_query = tegra_end_query;
+@@ -1310,8 +1311,10 @@ tegra_screen_context_create(struct pipe_screen *pscreen, void *priv,
+    context->base.clear_buffer = tegra_clear_buffer;
+    context->base.flush = tegra_flush;
+ 
+-   context->base.create_fence_fd = tegra_create_fence_fd;
+-   context->base.fence_server_sync = tegra_fence_server_sync;
++   if (context->gpu->create_fence_fd)
++      context->base.create_fence_fd = tegra_create_fence_fd;
++   if (context->gpu->fence_server_sync)
++      context->base.fence_server_sync = tegra_fence_server_sync;
+ 
+    context->base.create_sampler_view = tegra_create_sampler_view;
+    context->base.sampler_view_destroy = tegra_sampler_view_destroy;
+@@ -1343,12 +1346,16 @@ tegra_screen_context_create(struct pipe_screen *pscreen, void *priv,
+    context->base.flush_resource = tegra_flush_resource;
+    context->base.invalidate_resource = tegra_invalidate_resource;
+ 
+-   context->base.get_device_reset_status = tegra_get_device_reset_status;
+-   context->base.set_device_reset_callback = tegra_set_device_reset_callback;
+-   context->base.dump_debug_state = tegra_dump_debug_state;
++   if (context->gpu->get_device_reset_status)
++      context->base.get_device_reset_status = tegra_get_device_reset_status;
++   if (context->gpu->set_device_reset_callback)
++      context->base.set_device_reset_callback = tegra_set_device_reset_callback;
++   if (context->gpu->dump_debug_state)
++      context->base.dump_debug_state = tegra_dump_debug_state;
+    context->base.emit_string_marker = tegra_emit_string_marker;
+ 
+-   context->base.generate_mipmap = tegra_generate_mipmap;
++   if (context->gpu->generate_mipmap)
++      context->base.generate_mipmap = tegra_generate_mipmap;
+ 
+    context->base.create_texture_handle = tegra_create_texture_handle;
+    context->base.delete_texture_handle = tegra_delete_texture_handle;
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index 38f7fd0c97d5..dd37733d66a1 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -565,16 +565,19 @@ tegra_screen_create(int fd)
+       screen->base.can_create_resource = tegra_screen_can_create_resource;
+ 
+    screen->base.resource_create = tegra_screen_resource_create;
+-   screen->base.resource_create_front = tegra_screen_resource_create_front;
++   if (screen->gpu->resource_create_front)
++      screen->base.resource_create_front = tegra_screen_resource_create_front;
+    screen->base.resource_from_handle = tegra_screen_resource_from_handle;
+    screen->base.resource_from_user_memory = tegra_screen_resource_from_user_memory;
+    screen->base.resource_get_handle = tegra_screen_resource_get_handle;
+    screen->base.resource_destroy = tegra_screen_resource_destroy;
+ 
+-   screen->base.flush_frontbuffer = tegra_screen_flush_frontbuffer;
++   if (screen->gpu->flush_frontbuffer)
++      screen->base.flush_frontbuffer = tegra_screen_flush_frontbuffer;
+    screen->base.fence_reference = tegra_screen_fence_reference;
+    screen->base.fence_finish = tegra_screen_fence_finish;
+-   screen->base.fence_get_fd = tegra_screen_fence_get_fd;
++   if (screen->gpu->fence_get_fd)
++      screen->base.fence_get_fd = tegra_screen_fence_get_fd;
+ 
+    screen->base.get_driver_query_info = tegra_screen_get_driver_query_info;
+    screen->base.get_driver_query_group_info = tegra_screen_get_driver_query_group_info;
+-- 
+GitLab
+

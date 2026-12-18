@@ -1,0 +1,7 @@
+[Unit]
+Description=Nintendo Switch: Joy-Con (%i) attached to its rail
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/armada-switch/joycon-rail %i

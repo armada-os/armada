@@ -1,0 +1,7 @@
+[Unit]
+Description=Use WPA2-PSK for Wi-Fi profiles saved as WPA3-only
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/armada-switch/wifi-no-sae

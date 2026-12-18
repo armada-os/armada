@@ -1,0 +1,41 @@
+From c3e88ed6d76af6480708b31914285b7b8451e0bd Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Tue, 25 Aug 2026 10:16:59 +0900
+Subject: [PATCH] tegra: close the imported GEM handle when a resource is
+ destroyed
+
+tegra_screen_import_resource() imports the GPU resource's dma-buf into
+the display device with drmPrimeFDToHandle(), and nothing ever closes
+the resulting GEM handle. The handle holds a reference on the imported
+dma-buf, so neither the tegra-drm object nor the underlying nouveau BO
+is ever freed, and every scanout resource leaks its full backing store
+for the lifetime of the device fd.
+
+Creating and destroying 200 1920x1080 XRGB8888 scanout gbm BOs on a
+Jetson Nano leaked 2.3 GB before this change and nothing after it.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_screen.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index e04318215523..50689ef54973 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -324,6 +324,10 @@ tegra_screen_resource_destroy(struct pipe_screen *pscreen,
+                               struct pipe_resource *presource)
+ {
+    struct tegra_resource *resource = to_tegra_resource(presource);
++   struct tegra_screen *screen = to_tegra_screen(pscreen);
++
++   if (resource->handle)
++      drmCloseBufferHandle(screen->fd, resource->handle);
+ 
+    pipe_resource_reference(&resource->gpu, NULL);
+    free(resource);
+-- 
+GitLab
+

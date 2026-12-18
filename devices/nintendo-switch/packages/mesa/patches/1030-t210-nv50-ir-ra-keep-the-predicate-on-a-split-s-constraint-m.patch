@@ -1,0 +1,44 @@
+From 97474ae5a71bfd043b6dcc8afe1c9bf1c8220659 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 14:51:53 +0900
+Subject: [PATCH] nv50/ir/ra: keep the predicate on a split's constraint move
+
+When a split feeds a split, merge or union, insertConstraintMoves() gives
+the split a fresh def and copies it into the old one with a move. It did
+not copy the split's predicate to that move. A split takes the predicate of
+the instruction whose defs it splits, so the copy after a predicated-off
+instruction ran anyway and overwrote the destination with whatever the
+register held.
+
+GM107 lowers every 2D image load into a 2D and a 3D load under
+complementary predicates whose results are unioned. When the two ended up
+in different registers, the move behind the 3D load, which never executes
+for a 2D image, replaced the loaded value with a stale register. dEQP-
+GLES31.functional.image_load_store.2d.qualifiers.{coherent,volatile}_* and
+synchronization.{in,inter}_invocation.image_* read garbage that way; all
+of image_load_store (747) and synchronization (104) pass now.
+
+The move a union or merge source gets already carries its def's predicate.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/codegen/nv50_ir_ra.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/codegen/nv50_ir_ra.cpp b/src/gallium/drivers/nouveau/codegen/nv50_ir_ra.cpp
+index ea80acdf4405..75f27d50d2e3 100644
+--- a/src/gallium/drivers/nouveau/codegen/nv50_ir_ra.cpp
++++ b/src/gallium/drivers/nouveau/codegen/nv50_ir_ra.cpp
+@@ -2442,6 +2442,8 @@ RegAlloc::InsertConstraintsPass::insertConstraintMoves()
+             mov = new_Instruction(func, OP_MOV, typeOfSize(size));
+             mov->setSrc(0, lval);
+             mov->setDef(0, cst->getDef(d));
++            if (cst->getPredicate())
++               mov->setPredicate(cst->cc, cst->getPredicate());
+             cst->setDef(d, mov->getSrc(0));
+             cst->bb->insertAfter(cst, mov);
+ 
+-- 
+GitLab
+

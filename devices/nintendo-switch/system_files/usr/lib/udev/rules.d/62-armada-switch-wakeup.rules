@@ -1,0 +1,4 @@
+# Let the power button (MAX77620 PMIC on/off key) and the volume keys wake
+# the Switch from suspend.
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="max77620-onoff", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="gpio-keys", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"

@@ -1,0 +1,90 @@
+From eee6f2ff5f4631203ce8608f342d5845bd6a9a5e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 8 Oct 2026 06:47:07 +0900
+Subject: [PATCH 10/16] soc/tegra: pmc: Add a helper to set the GPU clamp
+
+The PMC clamps the GPU's outputs through GPU_RG_CNTRL. The only exported
+access is tegra_pmc_powergate_remove_clamping(), so a driver that powers
+the GPU down itself can release the clamp but cannot apply it again.
+Nouveau does exactly that for a GPU that is not in a PMC power
+partition: it releases the clamp in its power-up sequence and has
+nothing to undo it with on power-down.
+
+Add tegra_pmc_gpu_set_clamping() to do both, on SoCs whose PMC has the
+GPU clamp (has_gpu_clamps, which today means Tegra124 and Tegra210),
+under the powergate lock, and return -EOPNOTSUPP elsewhere and from the
+!CONFIG_SOC_TEGRA_PMC stub: the operation does not exist there, as
+opposed to a function that is not built.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 3a0fd012ba9d1aaf7d0da4b54a36187966611dfb)
+---
+ drivers/soc/tegra/pmc.c | 26 ++++++++++++++++++++++++++
+ include/soc/tegra/pmc.h |  6 ++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/drivers/soc/tegra/pmc.c b/drivers/soc/tegra/pmc.c
+index d2be52f15..1627f8c25 100644
+--- a/drivers/soc/tegra/pmc.c
++++ b/drivers/soc/tegra/pmc.c
+@@ -1166,6 +1166,32 @@ int tegra_pmc_powergate_remove_clamping(struct tegra_pmc *pmc, unsigned int id)
+ }
+ EXPORT_SYMBOL(tegra_pmc_powergate_remove_clamping);
+ 
++/**
++ * tegra_pmc_gpu_set_clamping() - apply or remove the GPU clamps
++ * @pmc: power management controller
++ * @enable: true to clamp the GPU outputs, false to release them
++ *
++ * For a GPU whose rail its driver switches itself, on SoCs with a GPU clamp.
++ * The caller sequences it: drain the GPU's memory client before clamping,
++ * and release the clamp only with the rail and clocks up, reset asserted.
++ *
++ * Return: 0 on success, -EOPNOTSUPP if the SoC has no GPU clamp.
++ */
++int tegra_pmc_gpu_set_clamping(struct tegra_pmc *pmc, bool enable)
++{
++	if (!pmc->soc->has_gpu_clamps ||
++	    !tegra_powergate_is_available(pmc, TEGRA_POWERGATE_3D))
++		return -EOPNOTSUPP;
++
++	mutex_lock(&pmc->powergates_lock);
++	tegra_pmc_writel(pmc, enable, GPU_RG_CNTRL);
++	tegra_pmc_readl(pmc, GPU_RG_CNTRL);
++	mutex_unlock(&pmc->powergates_lock);
++
++	return 0;
++}
++EXPORT_SYMBOL(tegra_pmc_gpu_set_clamping);
++
+ /**
+  * tegra_pmc_powergate_sequence_power_up() - power up partition
+  * @pmc: power management controller
+diff --git a/include/soc/tegra/pmc.h b/include/soc/tegra/pmc.h
+index 8bd32d82b..6bc0f05ac 100644
+--- a/include/soc/tegra/pmc.h
++++ b/include/soc/tegra/pmc.h
+@@ -157,6 +157,7 @@ struct tegra_pmc *devm_tegra_pmc_get(struct device *dev);
+ int tegra_pmc_powergate_power_on(struct tegra_pmc *pmc, unsigned int id);
+ int tegra_pmc_powergate_power_off(struct tegra_pmc *pmc, unsigned int id);
+ int tegra_pmc_powergate_remove_clamping(struct tegra_pmc *pmc, unsigned int id);
++int tegra_pmc_gpu_set_clamping(struct tegra_pmc *pmc, bool enable);
+ 
+ int tegra_pmc_edit_bootrom_scratch_reset(struct tegra_pmc *pmc,
+ 	struct tegra_br_cmd_cfg *bcfg, u32 bcfg_size);
+@@ -193,6 +194,11 @@ tegra_pmc_powergate_remove_clamping(struct tegra_pmc *pmc, unsigned int id)
+ 	return -ENOSYS;
+ }
+ 
++static inline int tegra_pmc_gpu_set_clamping(struct tegra_pmc *pmc, bool enable)
++{
++	return -EOPNOTSUPP;
++}
++
+ /* Must be called with clk disabled, and returns with clk enabled */
+ static inline int
+ tegra_pmc_powergate_sequence_power_up(struct tegra_pmc *pmc, unsigned int id,
+-- 
+2.56.1
+

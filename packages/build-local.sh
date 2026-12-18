@@ -15,6 +15,9 @@ source ./toolchain.env
 platform=linux/aarch64
 image="${BUILDER_IMAGE}"
 run_args=()
+# Retarget packages to other CPUs, e.g. the Switch: ARMADA_MARCH_OVERRIDE="-march=armv8-a+crc -mtune=cortex-a57"
+[ -n "${ARMADA_MARCH_OVERRIDE:-}" ] && run_args+=(--env "ARMADA_MARCH_OVERRIDE=${ARMADA_MARCH_OVERRIDE}")
+[ -n "${ARMADA_TUNE_CPU_OVERRIDE:-}" ] && run_args+=(--env "ARMADA_TUNE_CPU_OVERRIDE=${ARMADA_TUNE_CPU_OVERRIDE}")
 # Optional second phase, run after build.sh with its own podman flags.
 phase2=()
 phase2_args=()

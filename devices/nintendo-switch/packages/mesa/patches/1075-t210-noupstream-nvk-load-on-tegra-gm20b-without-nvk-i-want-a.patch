@@ -1,0 +1,65 @@
+From e737139f66e210b68d75e70a61c1befe00a95019 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 23 Oct 2026 10:10:16 +0900
+Subject: [PATCH] NOUPSTREAM: nvk: load on Tegra GM20B without
+ NVK_I_WANT_A_BROKEN_VULKAN_DRIVER
+
+nvk_is_conformant() is false for every SoC, so on Tegra X1 (Jetson Nano,
+Nintendo Switch) NVK refuses to load unless
+NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1 is set, and a release build returns
+VK_ERROR_INCOMPATIBLE_DRIVER without a word.
+
+Split "allowed to load" from "conformant": nvk_is_supported() is
+nvk_is_conformant() or a SoC with MAXWELL_B 3D (GM20B), and only the load
+gate uses it. GM20B still reports conformanceVersion 0.0.0.0 and still
+prints the non-conformance warning; this claims "tested", not conformance.
+GK20A and GP10B stay gated, untested.
+
+Evidence on GM20B with the rest of this branch: a uniform 10% sample of
+CTS 1.3.9 vk-default (269,543 cases) ends at 126,533 Pass / 9 Fail, 7 of
+the original failures left after the fixes (2 CTS version skew), plus
+~85 cases that fail only because CTS 1.3.9 assumes coherent host memory
+and NVK's host-visible type is not coherent. vkmark runs on-screen and
+offscreen on the Switch (2553 / 5331).
+
+Not for upstream: the route there is Khronos conformance for GM20B and
+then a change to nvk_is_conformant() itself.
+
+Assisted-by: LLM
+---
+ src/nouveau/vulkan/nvk_physical_device.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/nouveau/vulkan/nvk_physical_device.c b/src/nouveau/vulkan/nvk_physical_device.c
+index b8121fa797d7..367f0d064f94 100644
+--- a/src/nouveau/vulkan/nvk_physical_device.c
++++ b/src/nouveau/vulkan/nvk_physical_device.c
+@@ -102,6 +102,16 @@ nvk_is_conformant(const struct nv_device_info *info)
+    return false;
+ }
+ 
++static bool
++nvk_is_supported(const struct nv_device_info *info)
++{
++   /* Tegra X1 (GM20B) is tested, not conformant */
++   if (info->type == NV_DEVICE_TYPE_SOC && info->cls_eng3d == MAXWELL_B)
++      return true;
++
++   return nvk_is_conformant(info);
++}
++
+ static bool
+ nvk_has_astc(const struct nv_device_info *info)
+ {
+@@ -1601,7 +1611,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
+       goto fail_nvkmd;
+    }
+ 
+-   if (!nvk_is_conformant(&nvkmd->dev_info) &&
++   if (!nvk_is_supported(&nvkmd->dev_info) &&
+        !debug_get_bool_option("NVK_I_WANT_A_BROKEN_VULKAN_DRIVER", false)) {
+ #ifdef NDEBUG
+       result = VK_ERROR_INCOMPATIBLE_DRIVER;
+-- 
+GitLab
+
