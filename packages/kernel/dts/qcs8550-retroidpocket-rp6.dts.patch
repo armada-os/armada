@@ -1,14 +1,32 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and LRA haptics
+Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware, LRA haptics, and DCS backlight
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-@@ -129,6 +129,54 @@
+@@ -13,19 +13,6 @@
+ 	qcom,board-id = <0x1001f 0x00>;
+ 	qcom,msm-id = <0x25b 0x20000>;
  
- &gamepad {
+-	backlight: backlight {
+-		compatible = "pwm-backlight";
+-		pwms = <&pmk8550_pwm 0 860000>;
+-		brightness-levels = <1023 0>;
+-		num-interpolated-steps = <1023>;
+-		default-brightness-level = <600>;
+-		power-supply = <&vph_pwr>;
+-		enable-gpios = <&pmk8550_gpios 5 GPIO_ACTIVE_HIGH>;
+-		pinctrl-names = "default";
+-		pinctrl-0 = <&pwm_backlight_default>;
+-		status = "okay";
+-	};
+-
+ 	vdd_disp_1v8: vdd-disp-1v8-regulator {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "vdd_disp_1v8";
+@@ -131,6 +118,54 @@
  	axis-range = <1024>;
-+};
-+
+ };
+ 
 +&pm8550b_hv_haptics {
 +	/*
 +	 * The RP6 has an LRA (~170 Hz), not an ERM. Driving it as an ERM feeds it
@@ -55,12 +73,28 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
 +		qcom,wf-vmax-mv = <1300>;
 +		qcom,wf-auto-res-disable;
 +	};
- };
- 
++};
++
  &{/gpio-keys} {
-@@ -377,15 +425,19 @@
+ 	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
+ 
+@@ -176,8 +211,6 @@
+ 
+ 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+ 
+-		backlight = <&backlight>;
+-
+ 		rotation = <270>;
+ 
+ 		port {
+@@ -372,20 +405,20 @@
+         };
  };
  
+-&pmk8550_pwm {
+-	status = "okay";
+-};
+-
  &remoteproc_adsp {
 -	firmware-name = "qcom/sm8550/ayn/odin2/adsp.mbn",
 -			"qcom/sm8550/ayn/odin2/adsp_dtb.mbn";
@@ -77,8 +111,8 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &spk_amp_r {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
- };
++};
 +
 +&wcd938x {
 +	qcom,ground-jack-type-normally-closed;
-+};
+ };
