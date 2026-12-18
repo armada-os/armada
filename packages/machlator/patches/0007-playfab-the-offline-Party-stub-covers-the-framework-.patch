@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 07:31:41 -0800
+Subject: [PATCH] playfab: the offline Party stub covers the framework name No
+ Man's Sky loads
+
+The stub registered its dlsym answers for PlayFabPartyMacOS (the Unity bundle) only. No Man's
+Sky 4.70 loads PlayFabPartyMac.framework, the Apple-silicon build, so the real Party ran -
+and crashed in its event tracer: EventTracerImpl::SetPlayFabEventCommonFields built a
+std::pair<std::string,std::string> from a null char*, std::string(nullptr) -> strlen(NULL)
+(mac-experiment/recon/03-boot-log.md).
+---
+ runtime/darwin/playfab_party_stub.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/runtime/darwin/playfab_party_stub.cpp b/runtime/darwin/playfab_party_stub.cpp
+index fb4bbc6..581a83d 100644
+--- a/runtime/darwin/playfab_party_stub.cpp
++++ b/runtime/darwin/playfab_party_stub.cpp
+@@ -39,8 +39,12 @@ void* lookup_offline_playfab_symbol(const char* sym) {
+ }  // namespace
+ 
+ void install_offline_playfab_party() {
++    // Two builds of the SDK go by these names: the Unity bundle (PlayFabPartyMacOS) and the Apple-silicon framework
++    // (PlayFabPartyMac, which No Man's Sky 4.70 loads).
++    set_dlsym_override("PlayFabPartyMac", &lookup_offline_playfab_symbol);
+     set_dlsym_override("PlayFabPartyMacOS", &lookup_offline_playfab_symbol);
+-    MLR_LOGI(kTag, "PlayFab Party stubbed offline (PlayFabPartyMacOS): Party* calls are no-ops if the game loads it");
++    MLR_LOGI(kTag, "PlayFab Party stubbed offline (PlayFabPartyMac / PlayFabPartyMacOS): Party* calls are no-ops if the "
++             "game loads it");
+ }
+ 
+ }  // namespace machlator::darwin
+-- 
+2.56.0
+

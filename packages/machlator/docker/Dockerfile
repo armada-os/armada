@@ -31,10 +31,19 @@ RUN curl -fsSL -o /tmp/llvm.tar.xz https://github.com/llvm/llvm-project/releases
     ninja -C /tmp/rt install && rm -rf /tmp/rt /tmp/llvm-project-18.1.8.src
 # XInput2 headers for touch (the library itself is opened at run time: linux/host/host_input.cpp).
 RUN apt-get update && apt-get install -y --no-install-recommends libxcb-xinput-dev:arm64 make && rm -rf /var/lib/apt/lists/*
-# FFmpeg 8 headers, matching libavformat62 / libavcodec62 (linux/host/android_media.cpp opens the libraries at run time).
-# Headers only: nothing of FFmpeg is linked or shipped.
+# FFmpeg 8 (libavformat 62, libavcodec 62, libavutil 60, libswresample 6, libswscale 9) for movies: the headers for
+# linux/host/android_media.cpp, which opens the libraries at run time, and a decode-only LGPL build of them that the
+# package carries in lib/ (build_linux.py), with the decoders of android_media.cpp's codec list.
 RUN curl -fsSL -o /tmp/ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz && \
     echo '05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41  /tmp/ffmpeg.tar.xz' | sha256sum -c && \
     tar -xJf /tmp/ffmpeg.tar.xz -C /tmp && cd /tmp/ffmpeg-8.0.1 && \
-    ./configure --prefix=/opt/ffmpeg8 --cc=clang --disable-x86asm --disable-programs --disable-doc --disable-everything && \
-    make install-headers && cd / && rm -rf /tmp/ffmpeg-8.0.1 /tmp/ffmpeg.tar.xz
+    ./configure --prefix=/opt/ffmpeg8 --enable-cross-compile --arch=aarch64 --target-os=linux \
+      --host-cc=clang --pkg-config=false --cc="clang --target=aarch64-linux-gnu" \
+      --ld="clang --target=aarch64-linux-gnu -fuse-ld=lld" \
+      --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip --extra-cflags="-march=armv8.2-a" \
+      --enable-shared --disable-static --disable-programs --disable-doc --disable-avdevice --disable-avfilter \
+      --disable-network --disable-autodetect --disable-everything --enable-protocol=file \
+      --enable-demuxer=mov,matroska,ogg,avi,mpegps,mpegts,mp3,aac,flac,wav,ac3,eac3,h264,hevc,m4v,ivf \
+      --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mpeg2video,mpeg1video,prores,mjpeg,theora,aac,aac_latm,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,ac3,eac3,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_f32le,pcm_u8,adpcm_ima_wav \
+      --enable-parser=h264,hevc,vp8,vp9,mpeg4video,mpegvideo,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3 && \
+    make -j"$(nproc)" install && cp COPYING.LGPLv2.1 /opt/ffmpeg8/ && cd / && rm -rf /tmp/ffmpeg-8.0.1 /tmp/ffmpeg.tar.xz
