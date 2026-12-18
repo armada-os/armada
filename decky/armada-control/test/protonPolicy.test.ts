@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  appliedDefaultTransition,
   defaultWindowsCompatTool,
-  factoryDefaultTransition,
 } from "../src/lib/protonPolicy.ts";
 
 const tool = (id: string) => ({ id, label: id });
@@ -43,25 +43,32 @@ test("no unavailable candidate is selected", () => {
 
 test("legacy factory default transitions from CachyOS", () => {
   assert.deepEqual(
-    factoryDefaultTransition(undefined, true, "", experimental),
+    appliedDefaultTransition(undefined, { protonDefault: "" }, experimental),
     { oldTool: cachyos, newTool: experimental },
   );
-  assert.deepEqual(
-    factoryDefaultTransition(undefined, true, "", cachyos),
-    { oldTool: cachyos, newTool: cachyos },
-  );
+  assert.equal(appliedDefaultTransition(undefined, { protonDefault: "" }, cachyos), null);
 });
 
 test("stored factory default is used for later transitions", () => {
   assert.deepEqual(
-    factoryDefaultTransition(undefined, true, stable, experimental),
+    appliedDefaultTransition(undefined, { protonDefault: stable }, experimental),
     { oldTool: stable, newTool: experimental },
   );
 });
 
-test("factory transition requires trusted state and a resolved implicit default", () => {
-  assert.equal(factoryDefaultTransition(cachyos, true, stable, experimental), null);
-  assert.equal(factoryDefaultTransition(undefined, false, stable, experimental), null);
-  assert.equal(factoryDefaultTransition(undefined, true, stable, ""), null);
-  assert.equal(factoryDefaultTransition(undefined, true, experimental, experimental), null);
+test("the applied default wins over the saved choice and the factory record", () => {
+  assert.equal(appliedDefaultTransition(cachyos, { protonDefault: stable }, cachyos), null);
+  assert.deepEqual(
+    appliedDefaultTransition(cachyos, { protonDefault: stable, appliedTool: experimental }, cachyos),
+    { oldTool: experimental, newTool: cachyos },
+  );
+  assert.deepEqual(
+    appliedDefaultTransition("removed-proton", { protonDefault: stable }, stable),
+    { oldTool: "removed-proton", newTool: stable },
+  );
+});
+
+test("transitions require trusted state and a resolved default", () => {
+  assert.equal(appliedDefaultTransition(undefined, { protonDefault: stable }, ""), null);
+  assert.equal(appliedDefaultTransition(undefined, { protonDefault: experimental }, experimental), null);
 });

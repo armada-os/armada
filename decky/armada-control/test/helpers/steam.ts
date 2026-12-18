@@ -15,6 +15,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
   const launchOptionsWrites: string[] = [];
   let staleWrites = false;
   const failedWrites = new Set<number>();
+  // Steam's appDetailsStore keeps an old snapshot after a write; callbacks carry the live state.
   const cachedDetails = new Map<number, any>();
   const remoteApps = new Set<number>();
   const uninstalled = new Set<number>();
@@ -33,9 +34,13 @@ export function createSteamFixture(tools = [experimental, stable]) {
     get allApps() { return [...types.keys()].map(overview).filter(Boolean); },
   };
   const library = loadModule("lib/steamLibrary.ts", {}, { window: { appStore } });
+  // The route Steam reports once a pin is cleared; a Windows game gets a Proton.
+  const clearedTools = new Map<number, string>();
+  const removed = { proton: new Set<string>() };
   const exports = loadModule("lib/steamCompat.ts", (id: string) => {
     if (id === "./steamLibrary") return library;
     if (id === "./protonPolicy") return protonPolicy;
+    if (id === "./removedComponents") return { isRemovedComponent: (kind: "proton", id: string) => removed[kind]?.has(id) };
     if (id === "./compatTools") return compatTools;
     if (id === "./gameSettingsQueue") return settingsQueue;
     if (id === "./compatManager") return {
@@ -60,7 +65,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
           if (failedWrites.has(appid)) throw new Error("native write failed");
           if (staleWrites) return;
           const current = details.get(appid);
-          current.strCompatToolName = name || stable;
+          current.strCompatToolName = name || (clearedTools.get(appid) ?? stable);
           current.nCompatToolPriority = name ? 250 : 0;
           for (const callback of listeners.get(appid) || []) callback(current);
         },
@@ -78,7 +83,7 @@ export function createSteamFixture(tools = [experimental, stable]) {
     return { appid: String(appid) };
   }
   return { api: exports as typeof import("../../src/lib/steamCompat.ts"), game, writes, launchWrites, launchOptionsWrites, details,
-    failedWrites, cachedDetails, remoteApps, uninstalled, appStore, library, types,
+    failedWrites, cachedDetails, remoteApps, uninstalled, appStore, library, types, clearedTools, removed,
     notifySnapshot: (appid: number, value: any) => { for (const callback of listeners.get(appid) || []) callback(value); },
     lagWrites: () => { staleWrites = true; },
     publish: (appid: number, tool: string, priority: number) => {

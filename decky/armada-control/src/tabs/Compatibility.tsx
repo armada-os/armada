@@ -41,7 +41,9 @@ import {
   markCompatHandled,
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
+  danglingCompatPin,
   resetCompatToolToDefault,
+  repairGameCompat,
   resolveCompatState,
   setAutoApplyCompat,
   setGameCompatProfiles,
@@ -51,6 +53,7 @@ import {
   subscribeCompatState,
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
+import { isRemovedComponent } from "../lib/removedComponents";
 import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } from "../types";
 
 // Settings the live re-apply uses; the scheduler decides whether the CPU mask applies.
@@ -670,6 +673,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const resolutionRequest = useRef(0);
   const defaultResolutionRequest = useRef(0);
   const pendingTool = useRef(0);
+  const lostPinCheck = useRef(0);
+  const syncSteamCompatRef = useRef<(state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string, lostPin?: boolean) => void>(() => {});
   const pendingResolution = useRef(0);
   const initialResolution = useRef(!!initialPolicy);
   const initialCompat = useRef(!!initialPolicy);
@@ -775,7 +780,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     const appid = game.appid;
     return subscribeCompatState(appid, (state) => {
       if (!pendingTool.current && selectedAppidRef.current === appid) {
-        if (!profileTransition.current) syncSteamCompat(state);
+        // Through the ref, so a report is read against the tools and default as they are now.
+        if (!profileTransition.current) syncSteamCompatRef.current(state);
       }
     });
   }, [game?.appid]);
@@ -803,18 +809,35 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     }
     setConfig((current) => current ? { ...current, tweaks: update(current.tweaks) } : current);
   };
-  const syncSteamCompat = (state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string) => {
+  const syncSteamCompat = (state: Awaited<ReturnType<typeof resolveCompatState>>, cached?: string, lostPin?: boolean) => {
     const settings = currentSettings();
     if (settings.enabled === false) return;
+    const appid = game?.appid || "";
+    const managed = !!appid && !!tweaksRef.current.games[appid];
+    // Unpinned reads as a lost pin only while Steam still saves a pin to a missing tool; one the user cleared
+    // stays cleared. While that is unknown the profile's choice is shown and kept.
+    if (state && managed && lostPin === undefined && state.priority < 250 && !game?.nonSteam) {
+      setCurrentTool(steamCompatSelection(settings, state, gameDefaultTool(), true));
+      const check = ++lostPinCheck.current;
+      void danglingCompatPin(appid, state).catch(() => null).then((tool) => {
+        // A newer report decides instead.
+        if (tool === null || check !== lostPinCheck.current || pendingTool.current || selectedAppidRef.current !== appid || profileTransition.current) return;
+        syncSteamCompatRef.current(state, undefined, !!tool);
+      });
+      return;
+    }
+    lostPinCheck.current++;
     const selection = state
-      ? steamCompatSelection(settings, state, gameDefaultTool())
+      ? steamCompatSelection(settings, state, gameDefaultTool(), managed && !!lostPin)
       : gameCompatSelection(settings, state, currentGlobalTool(), cached);
     setCurrentTool(selection);
-    if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
+    if (state && managed && lostPin && selection !== FOLLOW_STEAM_COMPAT) void repairGameCompat(appid).catch(() => {});
+    if (state && managed && selection !== settings.steamCompatTool &&
         !(selection === USE_DEFAULT_COMPAT && settings.steamCompatTool === undefined)) {
       patchSettings({ steamCompatTool: selection });
     }
   };
+  syncSteamCompatRef.current = syncSteamCompat;
   const persistSettings = async (patch: Record<string, any>) => {
     markConfigFieldChange(setConfig, "tweaks", Object.keys(patch).map((key) => game ? ["games", game.appid, key] : ["global", key]));
     const saved = await saveTweaksNow((current) => patchGameSettings(current, game, patch));
@@ -1033,6 +1056,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     try {
       await mutateAndSave(async () => {
         const oldTool = currentGlobalTool();
+        // A removed saved tool leaves games pinned to it and to the fallback that stood in for it.
+        const savedTool = String(tweaksRef.current.global.windowsCompatTool || "");
         const pinned = await pinnedToMissingTool();
         const installed = installedGames();
         const appids = Array.from(new Set([
@@ -1049,11 +1074,11 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         }
         await migrateWindowsCompatTool(
           appids,
-          oldTool,
+          Array.from(new Set([savedTool, oldTool])),
           name,
           pinned,
         );
-        persistHandledGames();
+        await persistCompatHandledGames((handled) => saveCompatApplied(handled, null, name, { for: "", appids: [] })).catch(() => {});
       });
     } catch (error) {
       setRetryDefault(name);
@@ -1063,9 +1088,14 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     }
   };
   const selectableTools = new Map<string, CompatTool>();
-  for (const tool of [...perGameTools, ...compatTools]) selectableTools.set(tool.id, tool);
-  if (currentTool && currentTool !== USE_DEFAULT_COMPAT && currentTool !== FOLLOW_STEAM_COMPAT && !selectableTools.has(currentTool)) {
-    selectableTools.set(currentTool, { id: currentTool, label: currentTool });
+  for (const tool of [...perGameTools, ...compatTools]) {
+    if (!isRemovedComponent("proton", tool.id)) selectableTools.set(tool.id, tool);
+  }
+  // A saved tool that is gone stays listed, marked, so the choice is kept for its reinstall; it cannot be picked anew.
+  const removedTool = !!currentTool && currentTool !== USE_DEFAULT_COMPAT && currentTool !== FOLLOW_STEAM_COMPAT
+    && !selectableTools.has(currentTool) ? currentTool : "";
+  if (removedTool) {
+    selectableTools.set(removedTool, { id: removedTool, label: t("compatibility.toolNotInstalled", { tool: removedTool }) });
   }
   const perGameToolOptions = [
     { data: USE_DEFAULT_COMPAT, label: t("gameSettings.inherit", { value: toolOptions.find((option) => option.data === (game?.nonSteam ? FOLLOW_STEAM_COMPAT : activeGlobalTool))?.label || activeGlobalTool }) },
@@ -1076,6 +1106,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     if (!game?.appid) return;
     const selection = String(choice);
     if (selection === USE_DEFAULT_COMPAT && !activeGlobalTool) return;
+    if (selection === removedTool || isRemovedComponent("proton", selection)) return;
     const revision = ++toolRequest.current;
     pendingTool.current++;
     setCurrentTool(selection);
@@ -1165,8 +1196,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   ];
   const ownTurnip = (editingDefault ? tweaks.global : gameSettings).turnipDriver;
   const knownTurnip = (id: unknown) => turnipDrivers.some((driver) => driver.id === id);
-  // A saved driver that is no longer installed launches on Stable, so show Stable.
-  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault || ownTurnip ? "stable" : "";
+  // An uninstalled per-game driver launches on the default driver, and an uninstalled default on Stable.
+  const turnipValue = knownTurnip(ownTurnip) ? String(ownTurnip) : editingDefault ? "stable" : "";
   const thunks: Record<string, boolean> = advancedValues.thunks || {};
   const setThunk = (module: string, on: boolean) => patchAdvanced((current) => ({ thunks: { ...(current.thunks ?? tweaksRef.current.global.thunks), [module]: on } }));
 
