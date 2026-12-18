@@ -1,5 +1,5 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: pocketevo: keep auxiliary keys from waking
+Subject: [PATCH] arm64: dts: qcom: pocketevo: describe the panel and auxiliary keys
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocketevo.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocketevo.dts
@@ -35,3 +35,12 @@ Subject: [PATCH] arm64: dts: qcom: pocketevo: keep auxiliary keys from waking
  		};
  	};
  };
+@@ -156,7 +152,7 @@
+ };
+ 
+ &display_panel {
+-	compatible = "chipone,icna3512";
++	compatible = "ayaneo,pocketevo-panel", "chipone,icna3512";
+ 
+ 	vci-supply = <&vreg_l13b_3p0>;
+ 	vddio-supply = <&vreg_l12b_1p8>;
