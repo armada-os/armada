@@ -1,0 +1,59 @@
+From 6443a056bb7dbced10757eeae3127ed1112031cd Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optional Xbox face button codes
+
+The MCU top face button is reported as BTN_NORTH, which is the same code
+as BTN_X, and the left one as BTN_WEST (BTN_Y). SDL maps BTN_X to the left
+button and BTN_Y to the top one for every non-Sony pad, so on the raw node
+(no InputPlumber remap) X and Y arrive swapped.
+
+Add xbox_face_codes, off by default. When set, the top button sends BTN_Y
+and the left one BTN_X. InputPlumber keeps the stock codes.
+---
+ drivers/input/joystick/rsinput.c | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 11edf1d..63d6139 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -34,6 +34,11 @@ static bool motion_sensors;
+ module_param(motion_sensors, bool, 0444);
+ MODULE_PARM_DESC(motion_sensors, "Register a Motion Sensors node with the gamepad's uniq, filled from userspace");
+ 
++/* BTN_NORTH is BTN_X, which SDL maps to the left button on non-Sony pads. */
++static bool xbox_face_codes;
++module_param(xbox_face_codes, bool, 0444);
++MODULE_PARM_DESC(xbox_face_codes, "Send BTN_Y for the top and BTN_X for the left face button");
++
+ #define RSINPUT_ACCEL_RES_PER_G   4096
+ #define RSINPUT_ACCEL_RANGE       32768
+ #define RSINPUT_GYRO_RES_PER_DPS  16
+@@ -174,6 +179,17 @@ static const unsigned int keymap[] = {
+     BTN_THUMBL,  BTN_THUMBR,    BTN_MODE,	   BTN_BACK
+ };
+ 
++static unsigned int rsinput_keycode(unsigned int index)
++{
++    unsigned int code = keymap[index];
++
++    if (xbox_face_codes && code == BTN_NORTH)
++        return BTN_Y;
++    if (xbox_face_codes && code == BTN_WEST)
++        return BTN_X;
++    return code;
++}
++
+ static uint8_t compute_checksum(const uint8_t *data, size_t len) {
+     uint8_t checksum = 0;
+ 
+@@ -322,7 +338,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     bitmap_xor(&changes, &current_states, &prev_states, ARRAY_SIZE(keymap));
+ 
+     for_each_set_bit(i, &changes, ARRAY_SIZE(keymap)) {
+-        input_report_key(drv->input, keymap[i], (current_states & BIT(i)));
++        input_report_key(drv->input, rsinput_keycode(i), (current_states & BIT(i)));
+     }
+ 
+     int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));

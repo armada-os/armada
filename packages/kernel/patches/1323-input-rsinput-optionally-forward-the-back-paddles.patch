@@ -1,0 +1,310 @@
+From ea4fbb11f0375c86d69ca3842b200748c264d294 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optionally forward the back paddles in the
+ kernel
+
+On the Odin 3 the back paddles are a separate gpio-keys device
+(gpio-keys-paddles: BTN_Z left, BTN_C right). Without InputPlumber a
+userspace service has to copy them into the gamepad node, one extra
+userspace round trip per press (median 0.046 to 0.061 ms measured).
+
+Add forward_paddles, off by default. When set, rsinput registers an input
+handler for gpio-keys-paddles and reports the paddles on the gamepad,
+as A and B unless paddle_left and paddle_right pick other button codes.
+Measured paddle event to gamepad event: median 2.1 us.
+
+A paddle can send the same code as a button, or as the other paddle, so
+the driver keeps what each source holds (the MCU's buttons, the digital
+triggers, each paddle) and reports a code as held while any source holds
+it. Otherwise releasing one source would release a code another source
+still holds. Frames and paddle events report under one lock.
+---
+ drivers/input/joystick/rsinput.c | 197 ++++++++++++++++++++++++++++++-
+ 1 file changed, 194 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 63d6139..5e13f29 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -39,6 +39,16 @@ static bool xbox_face_codes;
+ module_param(xbox_face_codes, bool, 0444);
+ MODULE_PARM_DESC(xbox_face_codes, "Send BTN_Y for the top and BTN_X for the left face button");
+ 
++static bool forward_paddles;
++module_param(forward_paddles, bool, 0444);
++MODULE_PARM_DESC(forward_paddles, "Report the gpio-keys-paddles back paddles on the gamepad");
++static unsigned int paddle_left = BTN_SOUTH;
++module_param(paddle_left, uint, 0444);
++MODULE_PARM_DESC(paddle_left, "Button code of the left paddle (BTN_Z)");
++static unsigned int paddle_right = BTN_EAST;
++module_param(paddle_right, uint, 0444);
++MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
++
+ #define RSINPUT_ACCEL_RES_PER_G   4096
+ #define RSINPUT_ACCEL_RANGE       32768
+ #define RSINPUT_GYRO_RES_PER_DPS  16
+@@ -170,6 +180,12 @@ struct rsinput_driver {
+     struct work_struct rumble_work;
+     int rumble_effect_id;
+     int rumble_val;
++    /* Keeps frames, paddle events and chord steps from interleaving. */
++    spinlock_t report_lock;
++    /* What each source holds; see rsinput_code_held(). */
++    unsigned long buttons;
++    bool trigger_held[2];
++    bool paddle_held[2];
+ };
+ 
+ static const unsigned int keymap[] = {
+@@ -190,6 +206,24 @@ static unsigned int rsinput_keycode(unsigned int index)
+     return code;
+ }
+ 
++/* Called with report_lock held. A paddle can send the same code as a held button. */
++static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int code)
++{
++    for (unsigned int i = 0; i < ARRAY_SIZE(keymap); i++)
++        if ((drv->buttons & BIT(i)) && rsinput_keycode(i) == code)
++            return true;
++    if ((drv->trigger_held[0] && code == BTN_TL2) || (drv->trigger_held[1] && code == BTN_TR2))
++        return true;
++    return (drv->paddle_held[0] && code == paddle_left) ||
++           (drv->paddle_held[1] && code == paddle_right);
++}
++
++/* Called with report_lock held. */
++static void rsinput_report_code(struct rsinput_driver *drv, unsigned int code)
++{
++    input_report_key(drv->input, code, rsinput_code_held(drv, code));
++}
++
+ static uint8_t compute_checksum(const uint8_t *data, size_t len) {
+     uint8_t checksum = 0;
+ 
+@@ -309,6 +343,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     static unsigned long prev_states;
+     unsigned long keys = data[FRAME_POS_DATA_1] | (data[FRAME_POS_DATA_2] << 8);
+     unsigned long current_states = keys, changes;
++    unsigned long flags;
+     int i;
+ 
+     if (update_params) {
+@@ -337,8 +372,10 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+ 
+     bitmap_xor(&changes, &current_states, &prev_states, ARRAY_SIZE(keymap));
+ 
++    spin_lock_irqsave(&drv->report_lock, flags);
++    drv->buttons = current_states;
+     for_each_set_bit(i, &changes, ARRAY_SIZE(keymap)) {
+-        input_report_key(drv->input, rsinput_keycode(i), (current_states & BIT(i)));
++        rsinput_report_code(drv, rsinput_keycode(i));
+     }
+ 
+     int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));
+@@ -366,8 +403,10 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     ry = ( abs(ry) < axis_righty_deadzone ) ? 0 : INT_SIGN(ry) * ( abs(ry) - axis_righty_antideadzone );
+ 
+     if (drv->digital_triggers) {
+-        input_report_key(drv->input, BTN_TL2, raw_trig_l != 0);
+-        input_report_key(drv->input, BTN_TR2, raw_trig_r != 0);
++        drv->trigger_held[0] = raw_trig_l != 0;
++        drv->trigger_held[1] = raw_trig_r != 0;
++        rsinput_report_code(drv, BTN_TL2);
++        rsinput_report_code(drv, BTN_TR2);
+     } else {
+         input_report_abs(drv->input, ABS_Z, z);
+         input_report_abs(drv->input, ABS_RZ, rz);
+@@ -378,6 +417,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     input_report_abs(drv->input, ABS_RY, drv->invert_ry ? ry * (-1) : ry);
+ 
+     input_sync(drv->input);
++    spin_unlock_irqrestore(&drv->report_lock, flags);
+     prev_states = keys;
+ 
+     } else {
+@@ -526,6 +566,143 @@ static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
+     return 0;
+ }
+ 
++/* Lock order: rsinput_paddle_lock, then report_lock. */
++static struct rsinput_driver *rsinput_paddle_drv;
++static DEFINE_SPINLOCK(rsinput_paddle_lock);
++static bool rsinput_paddles_active;
++
++static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
++                                 unsigned int code, int value)
++{
++    struct rsinput_driver *drv;
++    unsigned long flags;
++    int paddle;
++
++    if (type == EV_KEY && code == BTN_Z)
++        paddle = 0;
++    else if (type == EV_KEY && code == BTN_C)
++        paddle = 1;
++    else if (type == EV_SYN && code == SYN_REPORT)
++        paddle = -1;
++    else
++        return;
++
++    spin_lock_irqsave(&rsinput_paddle_lock, flags);
++    drv = rsinput_paddle_drv;
++    if (drv) {
++        spin_lock(&drv->report_lock);
++        if (paddle < 0) {
++            input_sync(drv->input);
++        } else {
++            drv->paddle_held[paddle] = value != 0;
++            rsinput_report_code(drv, paddle ? paddle_right : paddle_left);
++        }
++        spin_unlock(&drv->report_lock);
++    }
++    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++}
++
++static int rsinput_paddle_connect(struct input_handler *handler, struct input_dev *dev,
++                                  const struct input_device_id *id)
++{
++    struct input_handle *handle;
++    int error;
++
++    if (!dev->name || strcmp(dev->name, "gpio-keys-paddles"))
++        return -ENODEV;
++
++    handle = kzalloc(sizeof(*handle), GFP_KERNEL);
++    if (!handle)
++        return -ENOMEM;
++    handle->dev = dev;
++    handle->handler = handler;
++    handle->name = "rsinput-paddles";
++
++    error = input_register_handle(handle);
++    if (error)
++        goto err_free;
++    error = input_open_device(handle);
++    if (error)
++        goto err_unregister;
++    return 0;
++
++err_unregister:
++    input_unregister_handle(handle);
++err_free:
++    kfree(handle);
++    return error;
++}
++
++static void rsinput_paddle_disconnect(struct input_handle *handle)
++{
++    input_close_device(handle);
++    input_unregister_handle(handle);
++    kfree(handle);
++}
++
++static const struct input_device_id rsinput_paddle_ids[] = {
++    {
++        .flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_KEYBIT,
++        .evbit = { BIT_MASK(EV_KEY) },
++        .keybit = { [BIT_WORD(BTN_Z)] = BIT_MASK(BTN_Z) },
++    },
++    { }
++};
++
++static struct input_handler rsinput_paddle_handler = {
++    .event = rsinput_paddle_event,
++    .connect = rsinput_paddle_connect,
++    .disconnect = rsinput_paddle_disconnect,
++    .name = "rsinput-paddles",
++    .id_table = rsinput_paddle_ids,
++};
++
++/* A paddle code must be a button; anything else falls back to the default. */
++static void rsinput_paddle_codes_check(struct device *dev)
++{
++    if (paddle_left < BTN_MISC || paddle_left > KEY_MAX) {
++        dev_warn(dev, "paddle_left %u is not a button code, using A\n", paddle_left);
++        paddle_left = BTN_SOUTH;
++    }
++    if (paddle_right < BTN_MISC || paddle_right > KEY_MAX) {
++        dev_warn(dev, "paddle_right %u is not a button code, using B\n", paddle_right);
++        paddle_right = BTN_EAST;
++    }
++}
++
++static int rsinput_paddles_start(struct rsinput_driver *drv)
++{
++    unsigned long flags;
++    int error;
++
++    spin_lock_irqsave(&rsinput_paddle_lock, flags);
++    rsinput_paddle_drv = drv;
++    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++
++    error = input_register_handler(&rsinput_paddle_handler);
++    if (error) {
++        spin_lock_irqsave(&rsinput_paddle_lock, flags);
++        rsinput_paddle_drv = NULL;
++        spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++        return error;
++    }
++    rsinput_paddles_active = true;
++    return 0;
++}
++
++static void rsinput_paddles_stop(void)
++{
++    unsigned long flags;
++
++    if (!rsinput_paddles_active)
++        return;
++    rsinput_paddles_active = false;
++    input_unregister_handler(&rsinput_paddle_handler);
++    spin_lock_irqsave(&rsinput_paddle_lock, flags);
++    rsinput_paddle_drv = NULL;
++    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++}
++
+ static int rsinput_sensors_register(struct rsinput_driver *drv)
+ {
+     struct device *dev = &drv->serdev->dev;
+@@ -572,6 +749,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     drv = devm_kzalloc(&serdev->dev, sizeof(*drv), GFP_KERNEL);
+     if (!drv)
+     return -ENOMEM;
++    spin_lock_init(&drv->report_lock);
+ 
+     drv->invert_x = device_property_present(&serdev->dev, "invert-x");
+     drv->invert_y = device_property_present(&serdev->dev, "invert-y");
+@@ -705,6 +883,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     __set_bit(EV_KEY, drv->input->evbit);
+     for (int i = 0; i < ARRAY_SIZE(keymap); i++)
+         input_set_capability(drv->input, EV_KEY, keymap[i]);
++    if (forward_paddles) {
++        rsinput_paddle_codes_check(&serdev->dev);
++        input_set_capability(drv->input, EV_KEY, paddle_left);
++        input_set_capability(drv->input, EV_KEY, paddle_right);
++    }
+ 
+     __set_bit(EV_ABS, drv->input->evbit);
+     input_set_abs_params(drv->input, ABS_X,
+@@ -774,12 +957,20 @@ static int rsinput_probe(struct serdev_device *serdev) {
+         return error;
+     }
+ 
++    /* The gamepad works without the paddles, so a failure here is not fatal. */
++    if (forward_paddles) {
++        error = rsinput_paddles_start(drv);
++        if (error)
++            dev_warn(&serdev->dev, "paddle forwarding unavailable: %d\n", error);
++    }
++
+     return 0;
+ }
+ 
+ static void rsinput_remove(struct serdev_device *serdev) {
+     struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
+ 
++    rsinput_paddles_stop();
+     serdev_device_close(serdev);
+     input_unregister_device(drv->input);
+     /* flush, not cancel: unregister queues the final rumble stop */
