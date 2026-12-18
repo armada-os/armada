@@ -2,8 +2,6 @@ import re
 import subprocess
 
 CONTROL = "armada_auto_hdr"
-# SoCs whose display driver has per-plane LUTs.
-PLANE_LUT_SOCS = ("SM8550", "SM8650", "SM8750")
 
 
 def hdr_supported(env):
@@ -14,7 +12,7 @@ def hdr_supported(env):
 
 
 def auto_hdr_supported(env):
-    return hdr_supported(env) and env.get("ARMADA_SOC_CLASS") in PLANE_LUT_SOCS
+    return hdr_supported(env)
 
 
 class AutoHdrController:
