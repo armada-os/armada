@@ -207,6 +207,21 @@
       }
     },
     {
+      "id": "plezy",
+      "name": "Plezy",
+      "summary": "Stream movies and TV from Plex and Jellyfin",
+      "category": "applications",
+      "icon": "https://raw.githubusercontent.com/edde746/plezy/671a0d7b7bf7dacf37dc4a6086b6a9c0734904f7/assets/plezy.png",
+      "note": "Gaming Mode playback requires an Armada image with Gamescope video support. On older images, use Desktop Mode.",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/edde746/plezy/releases/latest",
+        "asset": "^plezy-linux-arm64\\.AppImage$",
+        "filename": "Plezy.AppImage",
+        "launchOptions": "if [ -S \"$XDG_RUNTIME_DIR/$GAMESCOPE_WAYLAND_DISPLAY-video\" ]; then export WAYLAND_DISPLAY=\"$GAMESCOPE_WAYLAND_DISPLAY-video\" GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland; fi; %command%"
+      }
+    },
+    {
       "id": "quiver-launcher",
       "name": "Quiver Launcher",
       "summary": "App manager and launcher",
