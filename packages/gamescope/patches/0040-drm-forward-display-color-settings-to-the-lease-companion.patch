@@ -1,0 +1,272 @@
+From: Sparus <testperiodcom@gmail.com>
+Subject: [PATCH] drm: forward display color settings to the lease companion
+
+Steam only ever sets night mode and display color as root-window
+properties on the broker, so a lease companion's panel never recieves
+user settings to change colors. The broker now sends night mode, SDR
+gamut wideness (vibrancy) and virtual white (color temperature) values
+over the lease socket as they change to every companion that connects.
+
+The companion queues them from the wlserver thread and steamcompmgr
+applies them through the same setters as the properties. Each is a user
+preference that gamescope resolves against its own panel's colorimetry;
+panel-specific settings (calibration LUTs, mura, HDR) stay with each
+gamescope.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index f554298..b5ea630 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1684,6 +1684,14 @@ static uint64_t g_uLeaseClientGeneration = 0;
+ // Keep the companion locked until the first GAMESCOPE_COMPANION_LOCKED value arrives.
+ static bool g_bLeaseCompanionLocked = getenv( "GAMESCOPE_COMPANION_WAIT_FOR_LOCK" ) && !strcmp( getenv( "GAMESCOPE_COMPANION_WAIT_FOR_LOCK" ), "1" );
+ static bool g_bLeaseCompanionAsleep = false;
++// Steam's color settings reach only the broker; the latest of each is
++// replayed to every companion that connects.
++struct LeaseColorSetting
++{
++	bool bSet = false;
++	uint32_t values[3] = {};
++};
++static LeaseColorSetting g_leaseColorSettings[ (uint32_t)DrmLeaseColorProperty::Count ];
+ 
+ extern gamescope::ConVar<bool> cv_drm_sleep_screens[];
+ 
+@@ -1828,6 +1836,42 @@ void drm_lease_set_companion_locked( bool bLocked )
+ 	lease_update_companion_sleep();
+ }
+ 
++// Caller holds g_leaseClientMutex. A failed send leaves the touch and yield
++// state alone: a dropped color update is not a broken companion.
++static void lease_send_color( DrmLeaseColorProperty eProperty )
++{
++	const LeaseColorSetting &setting = g_leaseColorSettings[ (uint32_t)eProperty ];
++	if ( g_nLeaseClientFd < 0 || !setting.bSet )
++		return;
++
++	DrmLeaseColorEvent event = {
++		.type = DrmLeaseEventType::ColorProperty,
++		.property = eProperty,
++		.values = { setting.values[0], setting.values[1], setting.values[2] },
++	};
++	if ( send( g_nLeaseClientFd, &event, sizeof( event ), MSG_DONTWAIT | MSG_NOSIGNAL ) != sizeof( event ) )
++		drm_log.errorf( "lease-connector: could not send color property %u to companion", (uint32_t)eProperty );
++}
++
++void drm_lease_forward_color( DrmLeaseColorProperty eProperty, const uint32_t ( &values )[3] )
++{
++	if ( eProperty >= DrmLeaseColorProperty::Count )
++		return;
++
++	std::lock_guard lock( g_leaseClientMutex );
++	LeaseColorSetting &setting = g_leaseColorSettings[ (uint32_t)eProperty ];
++	setting.bSet = true;
++	memcpy( setting.values, values, sizeof( setting.values ) );
++	lease_send_color( eProperty );
++}
++
++static void drm_lease_send_all_colors()
++{
++	std::lock_guard lock( g_leaseClientMutex );
++	for ( uint32_t i = 0; i < (uint32_t)DrmLeaseColorProperty::Count; i++ )
++		lease_send_color( (DrmLeaseColorProperty)i );
++}
++
+ void drm_lease_companion_resume()
+ {
+ 	std::lock_guard lock( g_leaseClientMutex );
+@@ -1935,6 +1979,7 @@ static void lease_socket_thread_run( struct drm_t *drm )
+ 		grantLock.unlock();
+ 		drm_log.infof( "lease-connector: sent lease fd to companion app" );
+ 		drm_lease_update_sleep();
++		drm_lease_send_all_colors();
+ 	}
+ 
+ 	lease_disconnect_client( nClientFd );
+diff --git a/src/main.hpp b/src/main.hpp
+index f067da4..1f8796d 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -78,6 +78,8 @@ enum class DrmLeaseEventType : uint32_t
+ 	// Broker to companion: mirror the broker's internal screen sleep.
+ 	Sleep,
+ 	Wake,
++	// Broker to companion: mirror a display color setting (DrmLeaseColorEvent).
++	ColorProperty,
+ };
+ 
+ struct DrmLeaseEvent
+@@ -91,6 +93,31 @@ struct DrmLeaseEvent
+ 
+ void drm_lease_send_touch( DrmLeaseEventType type, double x, double y, int touchId, uint32_t time );
+ 
++// Display color settings Steam applies to every screen. Panel-specific ones
++// (calibration LUTs, mura, HDR) stay with each gamescope.
++enum class DrmLeaseColorProperty : uint32_t
++{
++	NightMode,               // GAMESCOPE_COLOR_NIGHT_MODE: amount, hue, saturation (float bits)
++	SDRGamutWideness,        // GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS: float bits
++	VirtualWhite,            // GAMESCOPE_DISPLAY_VIRTUAL_WHITE (color temperature): x, y (float bits)
++
++	Count,
++};
++
++// Same size as DrmLeaseEvent so the companion reads every message alike.
++struct DrmLeaseColorEvent
++{
++	DrmLeaseEventType type;
++	DrmLeaseColorProperty property;
++	uint32_t values[3];
++};
++static_assert( sizeof( DrmLeaseColorEvent ) == sizeof( DrmLeaseEvent ) );
++
++// Broker: remember a color setting and send it to the companion, now and on connect.
++void drm_lease_forward_color( DrmLeaseColorProperty eProperty, const uint32_t ( &values )[3] );
++// Companion: queue a color setting from the broker for steamcompmgr to apply.
++void drm_lease_client_receive_color( DrmLeaseColorProperty eProperty, const uint32_t ( &values )[3] );
++
+ // Suspends a yielding companion for a protocol client; true only once it
+ // acknowledged that nothing of its can commit; false leaves it the holder.
+ bool drm_lease_companion_suspend( int nTimeoutMs );
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 44f269e..9f1fccc 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -7751,6 +7751,10 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 			g_ColorMgmt.pending.outputVirtualWhite.y = 0.f;
+ 		}
+ 		hasRepaint = true;
++		// Forward the resolved point, so the companion needs no ARM64 recovery of its own.
++		drm_lease_forward_color( DrmLeaseColorProperty::VirtualWhite,
++			{ bit_cast<uint32_t>( g_ColorMgmt.pending.outputVirtualWhite.x ),
++			  bit_cast<uint32_t>( g_ColorMgmt.pending.outputVirtualWhite.y ), 0 } );
+ 	}
+ 	if ( ev->atom == ctx->atoms.gamescopeHDRInputGain )
+ 	{
+@@ -7786,6 +7790,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 		uint32_t val = get_prop(ctx, ctx->root, ctx->atoms.gamescopeColorSDRGamutWideness, 0);
+ 		if ( set_color_sdr_gamut_wideness( bit_cast<float>(val) ) )
+ 			hasRepaint = true;
++		drm_lease_forward_color( DrmLeaseColorProperty::SDRGamutWideness, { val, 0, 0 } );
+ 	}
+ 	if ( ev->atom == ctx->atoms.gamescopeColorNightMode )
+ 	{
+@@ -7807,6 +7812,8 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 
+ 		if ( set_color_nightmode( nightmode ) )
+ 			hasRepaint = true;
++		drm_lease_forward_color( DrmLeaseColorProperty::NightMode,
++			{ bit_cast<uint32_t>( vec[0] ), bit_cast<uint32_t>( vec[1] ), bit_cast<uint32_t>( vec[2] ) } );
+ 	}
+ 	if ( ev->atom == ctx->atoms.gamescopeColorManagementDisable )
+ 	{
+@@ -8508,6 +8515,80 @@ void force_repaint( void )
+ 	nudge_steamcompmgr();
+ }
+ 
++// Color settings a lease companion receives from the broker arrive on the
++// wlserver thread; steamcompmgr applies them on its own.
++struct LeaseBrokerColor
++{
++	bool bDirty = false;
++	uint32_t values[3] = {};
++};
++static std::mutex g_leaseBrokerColorMutex;
++static LeaseBrokerColor g_leaseBrokerColor[ (uint32_t)DrmLeaseColorProperty::Count ];
++
++void drm_lease_client_receive_color( DrmLeaseColorProperty eProperty, const uint32_t ( &values )[3] )
++{
++	if ( eProperty >= DrmLeaseColorProperty::Count )
++		return;
++
++	{
++		std::lock_guard lock( g_leaseBrokerColorMutex );
++		LeaseBrokerColor &color = g_leaseBrokerColor[ (uint32_t)eProperty ];
++		color.bDirty = true;
++		memcpy( color.values, values, sizeof( color.values ) );
++	}
++	nudge_steamcompmgr();
++}
++
++static bool ApplyLeaseBrokerColor()
++{
++	LeaseBrokerColor colors[ (uint32_t)DrmLeaseColorProperty::Count ];
++	{
++		std::lock_guard lock( g_leaseBrokerColorMutex );
++		for ( uint32_t i = 0; i < (uint32_t)DrmLeaseColorProperty::Count; i++ )
++		{
++			colors[i] = g_leaseBrokerColor[i];
++			g_leaseBrokerColor[i].bDirty = false;
++		}
++	}
++
++	bool bRepaint = false;
++	for ( uint32_t i = 0; i < (uint32_t)DrmLeaseColorProperty::Count; i++ )
++	{
++		if ( !colors[i].bDirty )
++			continue;
++
++		const uint32_t *values = colors[i].values;
++		switch ( (DrmLeaseColorProperty)i )
++		{
++			case DrmLeaseColorProperty::NightMode:
++			{
++				nightmode_t nightmode;
++				nightmode.amount = bit_cast<float>( values[0] );
++				nightmode.hue = bit_cast<float>( values[1] );
++				nightmode.saturation = bit_cast<float>( values[2] );
++				bRepaint |= set_color_nightmode( nightmode );
++				break;
++			}
++			case DrmLeaseColorProperty::SDRGamutWideness:
++				bRepaint |= set_color_sdr_gamut_wideness( bit_cast<float>( values[0] ) );
++				break;
++			case DrmLeaseColorProperty::VirtualWhite:
++			{
++				const glm::vec2 virtualWhite = { bit_cast<float>( values[0] ), bit_cast<float>( values[1] ) };
++				if ( g_ColorMgmt.pending.outputVirtualWhite != virtualWhite )
++				{
++					g_ColorMgmt.pending.outputVirtualWhite = virtualWhite;
++					bRepaint = true;
++				}
++				break;
++			}
++			case DrmLeaseColorProperty::Count:
++				break;
++		}
++	}
++	return bRepaint;
++}
++
+ static void ClearUpscaleImages( global_focus_t *pFocus )
+ {
+ 	pFocus->UpscaleImages.clear();
+@@ -10971,6 +11052,9 @@ steamcompmgr_main(int argc, char **argv)
+ 
+ 		ApplyPendingUpscaleSettings();
+ 
++		if ( ApplyLeaseBrokerColor() )
++			hasRepaint = true;
++
+ 		g_bSteamIsActiveWindow = GetCurrentFocus() && window_is_steam( GetCurrentFocus()->focusWindow );
+ 
+ 		// If we're in the middle of a fade, then keep us
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 731b17e..a1ecb6b 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2190,6 +2190,14 @@ static void drm_lease_client_dispatch_event()
+ 			drm_sleep_screen( gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL,
+ 				g_drmLeaseEvent.type == DrmLeaseEventType::Sleep );
+ 			break;
++		case DrmLeaseEventType::ColorProperty:
++		{
++			DrmLeaseColorEvent colorEvent;
++			memcpy( &colorEvent, &g_drmLeaseEvent, sizeof( colorEvent ) );
++			if ( colorEvent.property < DrmLeaseColorProperty::Count )
++				drm_lease_client_receive_color( colorEvent.property, colorEvent.values );
++			break;
++		}
+ 	}
+ }
+ 
