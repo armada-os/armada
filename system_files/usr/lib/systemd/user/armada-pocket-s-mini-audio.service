@@ -1,0 +1,10 @@
+[Unit]
+Description=Wait for the AYANEO Pocket S Mini sound card
+ConditionFirmware=device-tree-compatible(ayaneo,pocket-s-mini)
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The kernel can defer sound card registration until the ADSP is ready.
+ExecStart=/usr/bin/udevadm wait --initialized=yes --timeout=20 /dev/snd/by-path/platform-sound
