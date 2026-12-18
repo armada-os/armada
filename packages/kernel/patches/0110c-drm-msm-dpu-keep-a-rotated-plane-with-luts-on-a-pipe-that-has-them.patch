@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0500
+Subject: [PATCH] drm/msm/dpu: keep a rotated plane with LUTs on a pipe that
+ has them
+
+The offline rotator's plane check reserves the pipe with its own
+requirements and leaves the LUT requirement unset, so a plane with an
+active color pipeline could get a DMA pipe, whose LUT blocks do not
+exist, and scan out with its tables silently ignored. On a Retroid
+Pocket 5 with the VIG LUTs exposed, a gamescope composite landed on
+DMA0 this way.
+
+Take the requirement from the plane's color pipeline before the rotator
+check and pass it in, so the pipe is reserved as for any other plane.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     | 4 ++--
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 3 ++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h | 2 +-
+ 3 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index c2cd783e8..a268da614 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -1344,8 +1344,9 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 		return -EINVAL;
+ 
+ 	pstate->needs_rotate = false;
++	reqs.luts = dpu_plane_get_luts(state, plane_state, &igc, &lut3d);
+ 	ret = dpu_plane_rot_check(plane, plane_state, crtc_state, global_state,
+-				  crtc, dpu_kms->catalog);
++				  crtc, dpu_kms->catalog, reqs.luts);
+ 	if (ret < 0)
+ 		return ret;
+ 	if (ret) {
+@@ -1365,7 +1366,6 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 		(plane_state->src_h >> 16 != plane_state->crtc_h);
+ 
+ 	reqs.rot90 = drm_rotation_90_or_270(plane_state->rotation);
+-	reqs.luts = dpu_plane_get_luts(state, plane_state, &igc, &lut3d);
+ 
+ 	for (i = 0; i < STAGES_PER_PLANE; i++) {
+ 		if (prev_adjacent_pstate[i] && !reqs.luts &&
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+index 972caafba..42ed5dd79 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+@@ -232,7 +232,7 @@ int dpu_plane_rot_check(struct drm_plane *plane,
+ 			const struct drm_crtc_state *crtc_state,
+ 			struct dpu_global_state *global_state,
+ 			struct drm_crtc *crtc,
+-			const struct dpu_mdss_cfg *catalog)
++			const struct dpu_mdss_cfg *catalog, bool luts)
+ {
+ 	struct dpu_kms *dpu_kms = dpu_plane_rot_kms(plane);
+ 	struct dpu_plane_state *pstate = to_dpu_plane_state(plane_state);
+@@ -260,6 +260,7 @@ int dpu_plane_rot_check(struct drm_plane *plane,
+ 	reqs.scale = (plane_state->src_h >> 16 != plane_state->crtc_w) ||
+ 		     (plane_state->src_w >> 16 != plane_state->crtc_h);
+ 	reqs.rot90 = false;
++	reqs.luts = luts;
+ 	pstate->pipe[0].sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state,
+ 						   crtc, &reqs);
+ 	if (!pstate->pipe[0].sspp)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
+index c8b2ebf3c..62a4b80dd 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
+@@ -23,7 +23,7 @@ int dpu_plane_rot_check(struct drm_plane *plane,
+ 			const struct drm_crtc_state *crtc_state,
+ 			struct dpu_global_state *global_state,
+ 			struct drm_crtc *crtc,
+-			const struct dpu_mdss_cfg *catalog);
++			const struct dpu_mdss_cfg *catalog, bool luts);
+ 
+ int dpu_plane_rot_prepare(struct drm_plane *plane,
+ 			  struct drm_plane_state *new_state);
