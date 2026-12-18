@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 17 Dec 2026 22:01:14 -0500
+Subject: [PATCH] frameworks: the pad's physicalInputProfile and the GCInput
+ names
+
+SDL has looked up the DualShock touchpad in the GameController element
+dictionaries since 2.0.14, and newer releases (2.30, 2.32) list a
+pad's axes and d-pads from them. SDL imports the GCInput names weakly,
+and a missing one is a null pointer it reads: Hades II's SDL 2.32
+crashed on _GCInputDualShockTouchpadButton.
+
+The virtual pad now answers -elements, -buttons, -axes, -dpads and
+-objectForKeyedSubscript:, keyed by those names, and the GCInput
+button, stick, trigger, touchpad and paddle names are exported.
+---
+ runtime/frameworks/frameworks_core.cpp | 63 ++++++++++++++++++++++++++
+ 1 file changed, 63 insertions(+)
+
+diff --git a/runtime/frameworks/frameworks_core.cpp b/runtime/frameworks/frameworks_core.cpp
+index 1076002..43c5622 100644
+--- a/runtime/frameworks/frameworks_core.cpp
++++ b/runtime/frameworks/frameworks_core.cpp
+@@ -2366,6 +2366,7 @@ struct GCElementObj : objc::ObjcObject {
+ struct GCGamepadObj : objc::ObjcObject {
+     GCElementObj* buttons[kSlotPadBase];  // indexed by GcSlot (A..RT)
+     GCElementObj* pads[3];                // dpad, leftThumbstick, rightThumbstick
++    void* profile[4];                     // -elements, -buttons, -axes, -dpads by GCInput name
+     void* value_handler;
+     void* controller;
+     bool is_snap;              // a -capture snapshot: elements read `snap`, not the live values
+@@ -2922,6 +2923,34 @@ void register_virtual_game_controller() {
+         for (int k = 4; k < 6; ++k) pad->parts[k] = new_elem(cls_axis, kGcAxis, base + k, kPartNames[p][k], gp);
+         gp->pads[p] = pad;
+     }
++    // -physicalInputProfile's dictionaries, by the names GameController gives (its GCInput constants and, for the
++    // parts of a direction pad, "<pad> Up" ... "<pad> Y Axis"). SDL has looked up the DualShock touchpad in them since
++    // 2.0.14, and 2.30 and later list a pad's axes and d-pads from them (Hades II's SDL 2.32).
++    static const char* kInputNames[kSlotPadBase] = {
++        "Button A", "Button B", "Button X", "Button Y", "Left Shoulder", "Right Shoulder", "Left Thumbstick Button",
++        "Right Thumbstick Button", "Button Menu", "Button Options", "Button Home", "Left Trigger", "Right Trigger"};
++    static const char* kPadInputNames[3] = {"Direction Pad", "Left Thumbstick", "Right Thumbstick"};
++    static const char* kPartInputNames[6] = {" Up", " Down", " Left", " Right", " X Axis", " Y Axis"};
++    enum { kElements, kButtons, kAxes, kDpads };
++    std::vector<const void*> keys[4], vals[4];
++    auto add = [&](std::initializer_list<int> dicts, const std::string& name, GCElementObj* e) {
++        for (int d : dicts) {
++            keys[d].push_back(framework_string_constant(name.c_str()));
++            vals[d].push_back(e);
++        }
++    };
++    for (int s = 0; s < kSlotPadBase; ++s) add({kElements, kButtons}, kInputNames[s], gp->buttons[s]);
++    for (int p = 0; p < 3; ++p) {
++        add({kElements, kDpads}, kPadInputNames[p], gp->pads[p]);
++        for (int k = 0; k < 6; ++k) {
++            add({kElements, k < 4 ? kButtons : kAxes}, std::string(kPadInputNames[p]) + kPartInputNames[k],
++                gp->pads[p]->parts[k]);
++        }
++    }
++    for (int d = 0; d < 4; ++d) {
++        gp->profile[d] = cf_dict_create(nullptr, keys[d].data(), vals[d].data(), static_cast<long>(keys[d].size()),
++                                        nullptr, nullptr);
++    }
+     auto* ctrl = static_cast<GCControllerObj*>(objc::alloc_object(cls_ctrl, sizeof(GCControllerObj)));
+     ctrl->gamepad = gp;
+     ctrl->player_index = -1;  // GCControllerPlayerIndexUnset
+@@ -3028,6 +3057,18 @@ void register_virtual_game_controller() {
+     objc::register_method(cls_gp, "lastEventTimestamp", reinterpret_cast<IMP>(+[](GCGamepadObj*, objc::SEL) -> double {
+         return gc_last_event(kGcDevPad);
+     }));
++    static const char* kProfileSels[4] = {"elements", "buttons", "axes", "dpads"};
++    static const IMP kProfileImps[4] = {
++        reinterpret_cast<IMP>(+[](GCGamepadObj* g, objc::SEL) -> void* { return g ? g->profile[0] : nullptr; }),
++        reinterpret_cast<IMP>(+[](GCGamepadObj* g, objc::SEL) -> void* { return g ? g->profile[1] : nullptr; }),
++        reinterpret_cast<IMP>(+[](GCGamepadObj* g, objc::SEL) -> void* { return g ? g->profile[2] : nullptr; }),
++        reinterpret_cast<IMP>(+[](GCGamepadObj* g, objc::SEL) -> void* { return g ? g->profile[3] : nullptr; }),
++    };
++    for (int d = 0; d < 4; ++d) objc::register_method(cls_gp, kProfileSels[d], kProfileImps[d]);
++    objc::register_method(cls_gp, "objectForKeyedSubscript:", reinterpret_cast<IMP>(+[](GCGamepadObj* g, objc::SEL, void* key) -> void* {
++        const void* e = nullptr;
++        return g && cf_dict_get_value_if_present(g->profile[0], key, &e) ? const_cast<void*>(e) : nullptr;
++    }));
+     objc::register_method(cls_gp, "hasRemappedElements", reinterpret_cast<IMP>(+[](GCGamepadObj*, objc::SEL) -> bool { return false; }));
+     // GCXboxGamepad: the Elite paddles and the Series share button are nil on an Xbox One controller.
+     for (const char* nil_sel : {"paddleButton1", "paddleButton2", "paddleButton3", "paddleButton4", "buttonShare"}) {
+@@ -6780,6 +6821,28 @@ void register_framework_shims(loader::SymbolResolver& resolver) {
+                             "_GCHapticsLocalityTriggers"}) {
+         resolver.register_host_library_symbol("GameController", sym, new void*(framework_string_constant(sym + 1)));
+     }
++    // The element names, the keys of -physicalInputProfile's dictionaries. SDL 2 imports them weakly: a missing one
++    // is a null pointer, which it reads (Hades II's SDL 2.32 crashed on _GCInputDualShockTouchpadButton).
++    struct GcInputName {
++        const char* sym;
++        const char* name;
++    };
++    static constexpr GcInputName kGcInputNames[] = {
++        {"_GCInputButtonA", "Button A"}, {"_GCInputButtonB", "Button B"}, {"_GCInputButtonX", "Button X"},
++        {"_GCInputButtonY", "Button Y"}, {"_GCInputButtonHome", "Button Home"}, {"_GCInputButtonMenu", "Button Menu"},
++        {"_GCInputButtonOptions", "Button Options"}, {"_GCInputButtonShare", "Button Share"},
++        {"_GCInputDirectionPad", "Direction Pad"}, {"_GCInputLeftShoulder", "Left Shoulder"},
++        {"_GCInputRightShoulder", "Right Shoulder"}, {"_GCInputLeftTrigger", "Left Trigger"},
++        {"_GCInputRightTrigger", "Right Trigger"}, {"_GCInputLeftThumbstick", "Left Thumbstick"},
++        {"_GCInputRightThumbstick", "Right Thumbstick"}, {"_GCInputLeftThumbstickButton", "Left Thumbstick Button"},
++        {"_GCInputRightThumbstickButton", "Right Thumbstick Button"},
++        {"_GCInputDualShockTouchpadOne", "Touchpad 1"}, {"_GCInputDualShockTouchpadTwo", "Touchpad 2"},
++        {"_GCInputDualShockTouchpadButton", "Touchpad Button"}, {"_GCInputXboxPaddleOne", "Paddle 1"},
++        {"_GCInputXboxPaddleTwo", "Paddle 2"}, {"_GCInputXboxPaddleThree", "Paddle 3"},
++        {"_GCInputXboxPaddleFour", "Paddle 4"}};
++    for (const auto& n : kGcInputNames) {
++        resolver.register_host_library_symbol("GameController", n.sym, new void*(framework_string_constant(n.name)));
++    }
+     {
+         static float s_gc_haptic_duration_infinite = __FLT_MAX__;
+         resolver.register_host_library_symbol("GameController", "_GCHapticDurationInfinite", &s_gc_haptic_duration_infinite);
+-- 
+2.56.0
+
