@@ -22,17 +22,18 @@ loaded.
 
 The CPU write lands at once, which is safe because each commit waits
 for the previous flush before it updates the planes. The pipes' LUT
-state is dropped on every runtime resume, not only with LUTDMA.
+state is dropped on every runtime resume and at teardown, not only with
+LUTDMA.
 ---
  .../msm/disp/dpu1/catalog/dpu_6_0_sm8250.h    |   8 +-
  .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c    |   7 +-
  .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h    |   4 +-
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c   | 120 ++++++++++++++----
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h   |   1 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |   9 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |  13 +-
  drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |   7 +-
  drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c        |   2 +-
- 8 files changed, 116 insertions(+), 42 deletions(-)
+ 8 files changed, 120 insertions(+), 42 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h
 index 2f4a57b77..462bbc9b4 100644
@@ -327,7 +328,7 @@ index 91b132762..ba2aa0853 100644
  			   struct drm_property_blob *lut3d, int ctl_idx);
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-index 22822f939..7ace59a4c 100644
+index 22822f939..2bbbfe4b3 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 @@ -134,7 +134,7 @@ static int dpu_debugfs_lutdma_show(struct seq_file *s, void *v)
@@ -339,7 +340,7 @@ index 22822f939..7ace59a4c 100644
  			continue;
  		seq_printf(s, "%s lut opmode %#010x queued %#010x\n", sspp->cap->name,
  			   readl_relaxed(sspp->hw.blk_addr + DPU_SSPP_LUT_OPMODE),
-@@ -1261,6 +1261,10 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
+@@ -939,6 +939,10 @@ static void _dpu_kms_reg_dma_destroy(struct dpu_kms *dpu_kms)
  {
  	int i;
  
@@ -350,7 +351,18 @@ index 22822f939..7ace59a4c 100644
  	if (!dpu_kms->reg_dma)
  		return;
  
-@@ -1268,9 +1272,6 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
+@@ -1261,6 +1265,10 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
+ {
+ 	int i;
+ 
++	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.hw_sspp); i++)
++		if (dpu_kms->rm.hw_sspp[i])
++			dpu_hw_sspp_lut_reset(dpu_kms->rm.hw_sspp[i]);
++
+ 	if (!dpu_kms->reg_dma)
+ 		return;
+ 
+@@ -1268,9 +1276,6 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
  	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.dspp_blks); i++)
  		if (dpu_kms->rm.dspp_blks[i])
  			dpu_hw_dspp_reg_dma_resume(to_dpu_hw_dspp(dpu_kms->rm.dspp_blks[i]));

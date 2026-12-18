@@ -138,7 +138,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0110-drm-msm-dpu-offline-sde-rotator.patch`
   source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0385-drm-msm-dpu-offline-sde-rotator.patch
   upstream: unknown
-  notes: Ported to Linux 7.2.6 and Armada's SSPP requirements, with fixes to job locking, power, scratch slot reuse, release and unmapping, rotated plane checks and teardown.
+  notes: Ported to Linux 7.2.6 without the source tree's msm_framebuffer_cleanup() crtc and msm_gem_new() reservation arguments (its 0330 and 0230), and to Armada's SSPP requirements, including the plane's LUT requirement, with fixes to job locking, power, scratch slot reuse, release and unmapping, rotated plane checks and teardown.
 - `patches/0110a-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch`
   source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0389-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch
   upstream: unknown
@@ -147,10 +147,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0391-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch
   upstream: unknown
   notes: Refreshed offsets for Armada.
-- `patches/0110c-drm-msm-dpu-keep-a-rotated-plane-with-luts-on-a-pipe-that-has-them.patch`
-  source: armada
-  upstream: local
-  notes: Needs `0077`.
 - `patches/0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch`
   source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0397-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
   upstream: unknown
@@ -158,7 +154,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch`
   source: armada
   upstream: local
-  notes: Needs `0077`.
 - `patches/0062-gpu-drm-panel-add-wt0630-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0062-gpu-drm-panel-add-wt0630-panel.patch
   upstream: https://lore.kernel.org/r/20260625-topic-sm8650-ayaneo-pocket-s2-r63419-v8-2-8570e692143e@linaro.org

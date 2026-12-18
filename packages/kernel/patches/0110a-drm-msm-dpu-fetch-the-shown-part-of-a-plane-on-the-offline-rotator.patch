@@ -19,7 +19,7 @@ Signed-off-by: sunshineinabox <aqemail@gmail.com>
  1 file changed, 26 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
-index 071165e0e..972caafba 100644
+index 27eb97b67..ed3a83c12 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
 @@ -9,6 +9,7 @@
@@ -30,7 +30,7 @@ index 071165e0e..972caafba 100644
  
  #include "msm_drv.h"
  #include "msm_gem.h"
-@@ -153,8 +154,9 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+@@ -152,8 +153,9 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
  	const struct dpu_sspp_sub_blks *sblk = sspp->cap->sblk;
  	int min_scale = FRAC_16_16(1, MAX_UPSCALE_RATIO);
  	int max_scale = MAX_DOWNSCALE_RATIO << 16;
@@ -41,7 +41,7 @@ index 071165e0e..972caafba 100644
  	int ret;
  
  	ret = drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
-@@ -165,11 +167,6 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+@@ -164,11 +166,6 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
  	if (!new_plane_state->visible)
  		return 0;
  
@@ -53,7 +53,7 @@ index 071165e0e..972caafba 100644
  	pstate->stage = DPU_STAGE_0 + pstate->base.normalized_zpos;
  	if (pstate->stage >= catalog->caps->max_mixer_blendstages) {
  		DPU_ERROR("> %d plane stages assigned\n",
-@@ -183,19 +180,26 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+@@ -182,19 +179,26 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
  		return -E2BIG;
  	}
  
@@ -89,7 +89,7 @@ index 071165e0e..972caafba 100644
  		return -ERANGE;
  	}
  
-@@ -247,9 +251,14 @@ int dpu_plane_rot_check(struct drm_plane *plane,
+@@ -246,9 +250,14 @@ int dpu_plane_rot_check(struct drm_plane *plane,
  	if (!dpu_plane_rot_needed(dpu_kms, plane_state))
  		return (plane_state->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270)) ? -EINVAL : 0;
  
@@ -104,5 +104,5 @@ index 071165e0e..972caafba 100644
 +	reqs.scale = (plane_state->src_h >> 16 != plane_state->crtc_w) ||
 +		     (plane_state->src_w >> 16 != plane_state->crtc_h);
  	reqs.rot90 = false;
+ 	reqs.luts = luts;
  	pstate->pipe[0].sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state,
- 						   crtc, &reqs);

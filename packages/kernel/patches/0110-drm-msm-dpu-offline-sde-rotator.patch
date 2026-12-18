@@ -73,11 +73,11 @@ logic was written with AI assistance. Never posted.
  .../gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h    |  90 ++
  drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |  11 +
  drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h       |   2 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |  41 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |  43 +-
  drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h     |   7 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 345 +++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 346 +++++++
  drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h |  34 +
- 11 files changed, 1519 insertions(+), 18 deletions(-)
+ 11 files changed, 1521 insertions(+), 19 deletions(-)
  create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
  create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h
  create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
@@ -1359,7 +1359,7 @@ index 5c7365717..592c3b0f2 100644
  	void __iomem *mmio, *vbif;
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-index ee969c0e4..c2cd783e8 100644
+index ee969c0e4..a268da614 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 @@ -28,6 +28,7 @@
@@ -1412,13 +1412,14 @@ index ee969c0e4..c2cd783e8 100644
  
  	/*
  	 * Force resource reallocation if the format of FB or src/dst have
-@@ -1324,6 +1343,18 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+@@ -1324,6 +1343,19 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
  	if (!plane_state->fb)
  		return -EINVAL;
  
 +	pstate->needs_rotate = false;
++	reqs.luts = dpu_plane_get_luts(state, plane_state, &igc, &lut3d);
 +	ret = dpu_plane_rot_check(plane, plane_state, crtc_state, global_state,
-+				  crtc, dpu_kms->catalog);
++				  crtc, dpu_kms->catalog, reqs.luts);
 +	if (ret < 0)
 +		return ret;
 +	if (ret) {
@@ -1431,6 +1432,14 @@ index ee969c0e4..c2cd783e8 100644
  	ret = dpu_plane_split(plane, plane_state, crtc_state);
  	if (ret)
  		return ret;
+@@ -1334,7 +1366,6 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 		(plane_state->src_h >> 16 != plane_state->crtc_h);
+ 
+ 	reqs.rot90 = drm_rotation_90_or_270(plane_state->rotation);
+-	reqs.luts = dpu_plane_get_luts(state, plane_state, &igc, &lut3d);
+ 
+ 	for (i = 0; i < STAGES_PER_PLANE; i++) {
+ 		if (prev_adjacent_pstate[i] && !reqs.luts &&
 @@ -1606,6 +1637,9 @@ static void dpu_plane_sspp_atomic_update(struct drm_plane *plane,
  
  	dpu_format_populate_addrs(new_state->fb, &pstate->layout);
@@ -1494,10 +1503,10 @@ index d2e7c8c25..8e45bde1d 100644
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
 new file mode 100644
-index 000000000..479d94b1c
+index 000000000..27eb97b67
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,346 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/dma-fence.h>
@@ -1727,7 +1736,7 @@ index 000000000..479d94b1c
 +			const struct drm_crtc_state *crtc_state,
 +			struct dpu_global_state *global_state,
 +			struct drm_crtc *crtc,
-+			const struct dpu_mdss_cfg *catalog)
++			const struct dpu_mdss_cfg *catalog, bool luts)
 +{
 +	struct dpu_kms *dpu_kms = dpu_plane_rot_kms(plane);
 +	struct dpu_plane_state *pstate = to_dpu_plane_state(plane_state);
@@ -1750,6 +1759,7 @@ index 000000000..479d94b1c
 +	reqs.scale = (plane_state->fb->height != drm_rect_width(&plane_state->dst)) ||
 +		     (plane_state->fb->width != drm_rect_height(&plane_state->dst));
 +	reqs.rot90 = false;
++	reqs.luts = luts;
 +	pstate->pipe[0].sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state,
 +						   crtc, &reqs);
 +	if (!pstate->pipe[0].sspp)
@@ -1845,7 +1855,7 @@ index 000000000..479d94b1c
 +}
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
 new file mode 100644
-index 000000000..c8b2ebf3c
+index 000000000..62a4b80dd
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
 @@ -0,0 +1,34 @@
@@ -1874,7 +1884,7 @@ index 000000000..c8b2ebf3c
 +			const struct drm_crtc_state *crtc_state,
 +			struct dpu_global_state *global_state,
 +			struct drm_crtc *crtc,
-+			const struct dpu_mdss_cfg *catalog);
++			const struct dpu_mdss_cfg *catalog, bool luts);
 +
 +int dpu_plane_rot_prepare(struct drm_plane *plane,
 +			  struct drm_plane_state *new_state);

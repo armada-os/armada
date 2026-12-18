@@ -46,7 +46,6 @@
 0110-drm-msm-dpu-offline-sde-rotator.patch
 0110a-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch
 0110b-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch
-0110c-drm-msm-dpu-keep-a-rotated-plane-with-luts-on-a-pipe-that-has-them.patch
 0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
 0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch
 0064_Mangmi-Air-Y-Pro-panel.patch
