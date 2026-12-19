@@ -336,6 +336,21 @@
       }
     },
     {
+      "id": "proton-cachyos-11.0-arm64",
+      "name": "Proton CachyOS 11",
+      "summary": "Proton 11 with CachyOS's game fixes and a newer DXVK",
+      "category": "compattools",
+      "icon": "https://avatars.githubusercontent.com/u/85452089?v=4",
+      "install": {
+        "type": "compattool",
+        "from": "windows",
+        "releases": "https://api.github.com/repos/CachyOS/proton-cachyos/releases?per_page=50",
+        "asset": "^proton-cachyos-11\\.0-[0-9]+-slr-arm64\\.tar\\.xz$",
+        "checksum": "^proton-cachyos-11\\.0-[0-9]+-slr-arm64\\.sha512sum$",
+        "version": "^cachyos-(.+)$"
+      }
+    },
+    {
       "id": "machlator",
       "name": "Machlator",
       "summary": "Runs a game's macOS arm64 build",
