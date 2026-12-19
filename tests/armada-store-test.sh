@@ -471,6 +471,30 @@ installers.install_component("odd-tool", pinstall, cancel, noop, noop)
 vdf = (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
 assert '"display_name" "Odd Tool "\n' in vdf, vdf
 
+# The catalog's name replaces the release's versioned one, which Steam would
+# keep showing after an update until it restarts.
+installers.install_component("named-tool", pinstall, cancel, noop, noop, "Foo Proton")
+vdf = (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert '"named-tool"' in vdf and '"display_name" "Foo Proton"\n' in vdf, vdf
+installers.install_component("quoted-tool", pinstall, cancel, noop, noop, 'Foo "Proton"')
+assert '"display_name" "Odd Tool "\n' in (dest.parent / "quoted-tool/compatibilitytool.vdf").read_text()
+
+# Installed tools are renamed in place, unless their manifest is not the one
+# an install wrote or the name cannot be written.
+(dest.parent / "odd-tool/compatibilitytool.vdf").write_text(
+    (dest.parent / "odd-tool/compatibilitytool.vdf").read_text() + "// edited\n")
+os.symlink(dest, dest.parent / "linked-tool")
+installers.rename_compat_tools({"foo-proton": "Foo Proton", "odd-tool": "Odd", "mac-tool": "Mac\nTool",
+                                "named-tool": "\ud800",
+                                "linked-tool": "Linked", "missing-tool": "Missing", "../x": "X"})
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert vdf == installers.COMPAT_TOOL_MANIFEST.format(name="foo-proton", display="Foo Proton", source="windows"), vdf
+assert '"Odd Tool "' in (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
+assert "Mac" not in (dest.parent / "mac-tool/compatibilitytool.vdf").read_text()
+assert '"Foo Proton"' in (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert not any(name.startswith(".") for name in os.listdir(dest)), os.listdir(dest)
+os.unlink(dest.parent / "linked-tool")
+
 # Refused, leaving nothing: a tool for another platform than the catalog
 # names (Steam would swap a game's depot for that platform's) or one not
 # running games on Linux, and a release that is no tool: no manifest, or
