@@ -5,6 +5,7 @@ import os
 import re
 import select
 import ssl
+import stat
 import struct
 import subprocess
 import tarfile
@@ -611,11 +612,24 @@ def _vdf_value(text, key):
     return found.group(1) if found else None
 
 
-def _compat_tool_payload(tree, names, app_id, install):
+def vdf_safe(name):
+    """The name if it can sit in a quoted VDF value as is, else None."""
+    if not isinstance(name, str) or not name or re.search(r'["\\\r\n]', name):
+        return None
+    try:
+        # A lone surrogate from an escaped JSON string cannot be written as UTF-8.
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return name
+
+
+def _compat_tool_payload(tree, names, app_id, install, name=None):
     """The tool folder, re-registered under app_id: Steam stores each game's
     pick by the tool's internal name, and releases put the version in it. The
     tool must run games for the catalog's platform on Linux: a Windows tool
-    given a macOS game's pick makes Steam swap the game's depot."""
+    given a macOS game's pick makes Steam swap the game's depot. A given name
+    replaces the release's display name, which Steam keeps until it restarts."""
     path = install.get("path")
     if path:
         folder = _inside(tree, path)
@@ -642,12 +656,13 @@ def _compat_tool_payload(tree, names, app_id, install):
         raise RuntimeError("Release is a tool from {} to {}, not from {} to linux".format(
             *(name or "no platform" for name in platforms), install["from"]))
     # A trailing backslash would escape the closing quote.
-    display = (_vdf_value(tool, "display_name") or app_id).replace("\\", "")
+    display = vdf_safe(name) or (_vdf_value(tool, "display_name") or app_id).replace("\\", "")
     with open(os.path.join(folder, "compatibilitytool.vdf"), "w", encoding="utf-8") as fh:
         fh.write(COMPAT_TOOL_MANIFEST.format(name=app_id, display=display, source=install["from"]))
     return folder
 
 
+TOOL_MANIFEST_NAME = "compatibilitytool.vdf"
 COMPAT_TOOL_MANIFEST = """"compatibilitytools"
 {{
   "compat_tools"
@@ -679,7 +694,7 @@ def _turnip_payload(tree, install):
     return folder
 
 
-def install_component(app_id, install, cancel, on_download, on_extract):
+def install_component(app_id, install, cancel, on_download, on_extract, name=None):
     """A Steam compatibility tool or Turnip driver, unpacked into its kind's
     folder under the name app_id, so an update replaces it in place."""
     kind = install["type"]
@@ -698,7 +713,7 @@ def install_component(app_id, install, cancel, on_download, on_extract):
         names = _extract_archive(archive, tree, asset_name, cancel, on_extract)
         os.unlink("archive", dir_fd=staging_fd)
         if kind == "compattool":
-            payload = _compat_tool_payload(tree, names, app_id, install)
+            payload = _compat_tool_payload(tree, names, app_id, install, name)
         else:
             payload = _turnip_payload(tree, install)
         os.mkdir("out", dir_fd=staging_fd)
@@ -720,6 +735,52 @@ def install_component(app_id, install, cancel, on_download, on_extract):
                     pass
         else:
             userfs.cleanup_staging(home_fd, staging_name, staging_fd)
+
+
+MANIFEST_LIMIT = 64 * 1024
+
+
+def rename_compat_tools(names):
+    """Gives installed compatibility tools the version-free display name an install
+    now writes, in place: the folder and internal name stay, so Steam's
+    per-game picks survive. names maps app id to display name."""
+    try:
+        root_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS["compattool"]))
+    except FileNotFoundError:
+        return []
+    temp = "." + TOOL_MANIFEST_NAME + ".armada"
+    renamed = []
+    try:
+        for app_id, display in names.items():
+            if not vdf_safe(display) or not app_id or "/" in app_id or app_id in (".", ".."):
+                continue
+            try:
+                tool_fd = os.open(app_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+            except OSError:
+                continue
+            try:
+                # Non-blocking and size-bounded, so a damaged tool folder cannot hold up startup.
+                manifest_fd = os.open(TOOL_MANIFEST_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tool_fd)
+                with os.fdopen(manifest_fd, "rb") as fh:
+                    info = os.fstat(fh.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > MANIFEST_LIMIT:
+                        continue
+                    text = fh.read(MANIFEST_LIMIT).decode("utf-8", errors="surrogateescape")
+                updated, count = re.subn(
+                    r'("display_name"\s+)"[^"\n]*"', lambda m: m.group(1) + '"' + display + '"', text, count=1)
+                if count != 1 or updated == text:
+                    continue
+                with userfs.create_file(tool_fd, temp) as out:
+                    out.write(updated.encode("utf-8", errors="surrogateescape"))
+                userfs.rename(tool_fd, temp, tool_fd, TOOL_MANIFEST_NAME)
+                renamed.append(app_id)
+            except OSError:
+                userfs.unlink(tool_fd, temp)
+            finally:
+                os.close(tool_fd)
+    finally:
+        os.close(root_fd)
+    return renamed
 
 
 def remove_component(kind, app_id):

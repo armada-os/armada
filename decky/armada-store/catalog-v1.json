@@ -295,6 +295,7 @@
       "summary": "Proton Experimental with Armada's ARM64 fixes",
       "category": "compattools",
       "icon": "",
+      "iconFile": "armada.svg",
       "install": {
         "type": "compattool",
         "from": "windows",
@@ -359,6 +360,7 @@
       "summary": "Turnip from Mesa main with Armada's experimental patches",
       "category": "turnip",
       "icon": "",
+      "iconFile": "armada.svg",
       "install": {
         "type": "turnip",
         "releases": "https://api.github.com/repos/armada-os/armada-turnip/releases/latest",

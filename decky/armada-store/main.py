@@ -14,6 +14,14 @@ class Plugin:
 
     async def _main(self):
         await asyncio.to_thread(userfs.sweep_staging)
+        await asyncio.to_thread(self._rename_compat_tools)
+
+    @staticmethod
+    def _rename_compat_tools():
+        try:
+            installers.rename_compat_tools(catalog.owned_tool_names())
+        except Exception:
+            pass
 
     async def _unload(self):
         # Inline: a to_thread call here can stall shutdown until Decky kills

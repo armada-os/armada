@@ -44,7 +44,11 @@ export interface Catalog {
 }
 
 export interface Job {
+  // Increases with each job.
+  id?: number;
   appId: string;
+  name?: string;
+  installType?: string;
   action: "install" | "uninstall" | "replace";
   phase: string;
   percent: number | null;
@@ -59,6 +63,8 @@ export interface Conflict {
 
 export interface InstalledInfo {
   installed: boolean;
+  // False for a component folder the Store did not install.
+  owned?: boolean;
   version?: string;
   // When the installed release asset was uploaded.
   date?: string;
@@ -75,6 +81,8 @@ export type Updates = Record<string, Update>;
 export interface Status {
   catalogRevision?: string;
   jobs: Job[];
+  // Jobs that ended recently, oldest first.
+  ended?: Job[];
   installed: Record<string, InstalledInfo>;
   shortcuts: Record<string, number>;
   pending: string[];

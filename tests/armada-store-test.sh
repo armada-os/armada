@@ -408,7 +408,7 @@ for case, folder in (("checksum mismatch", "linux"), ("android build", "android"
 app = {"id": "dd-turnip", "install": install}
 records.record_component("dd-turnip", "v1.0.0", "2026-11-26T04:08:30Z")
 assert catalog.installed_info(app, records.load_state(), set()) == {
-    "installed": True, "version": "v1.0.0", "date": "2026-11-26T04:08:30Z"}
+    "installed": True, "owned": True, "version": "v1.0.0", "date": "2026-11-26T04:08:30Z"}
 assert catalog.launch_spec(app) is None, "a driver is not something Steam launches"
 assert catalog.removable(app)
 
@@ -454,6 +454,38 @@ assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" 
 assert '"from_oslist" "windows"' in vdf and '"to_oslist" "linux"' in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+# A name that VDF would need escaped is never written.
+assert installers.vdf_safe("Foo Proton") == "Foo Proton"
+for unsafe in ('Foo "X"', "Foo\\X", "Foo\nX", "", None, "Foo \udc80"):
+    assert installers.vdf_safe(unsafe) is None, unsafe
+# An installed tool keeps its folder and internal name; only the display name
+# is replaced, and a second run changes nothing.
+assert installers.rename_compat_tools({"foo-proton": "Foo Proton", "absent": "X", "../x": "Y"}) == ["foo-proton"]
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert '"foo-proton"' in vdf and '"display_name" "Foo Proton"' in vdf and "1.2" not in vdf, vdf
+assert installers.rename_compat_tools({"foo-proton": "Foo Proton"}) == []
+assert not list(dest.glob(".compatibilitytool.vdf*")), "a temporary manifest was left"
+assert installers.rename_compat_tools({"foo-proton": 'Bad "Name"'}) == []
+# A manifest that is not a regular file, or is oversized, is skipped without blocking.
+(dest.parent / "fifo-proton").mkdir()
+os.mkfifo(dest.parent / "fifo-proton" / "compatibilitytool.vdf")
+(dest.parent / "big-proton").mkdir()
+(dest.parent / "big-proton" / "compatibilitytool.vdf").write_text('"display_name" "Old"\n' + " " * installers.MANIFEST_LIMIT)
+assert installers.rename_compat_tools({"fifo-proton": "Fifo", "big-proton": "Big"}) == []
+real_all_apps = catalog.all_apps
+catalog.all_apps = lambda current=None, state=None: [
+    {"id": "foo-proton", "name": "Foo Proton", "install": pinstall},
+    {"id": "hand-proton", "name": "Hand Proton", "install": pinstall},
+    {"id": "dd-turnip", "name": "DD", "install": {"type": "turnip"}}]
+records.record_component("foo-proton", "v1.2", "")
+assert catalog.owned_tool_names() == {"foo-proton": "Foo Proton"}, catalog.owned_tool_names()
+# A folder installed by hand under a catalog id is reported as not the Store's, so it keeps its own name.
+(dest.parent / "hand-proton").mkdir(exist_ok=True)
+state = records.load_state()
+assert catalog.installed_info({"id": "foo-proton", "install": pinstall}, state, set()).get("owned") is True
+assert catalog.installed_info({"id": "hand-proton", "install": pinstall}, state, set()).get("owned") is False
+catalog.all_apps = real_all_apps
+assert '"display_name" "Foo Proton"' in (dest / "compatibilitytool.vdf").read_text()
 
 # A macOS tool keeps its platform, so Steam installs the game's macOS depot.
 mac = work / "machlator.tar.gz"
@@ -658,6 +690,13 @@ job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinsta
 jobs._execute(job)
 assert job.phase == "done", job.error
 assert not dest.exists() and dest.parent.is_dir()
+# Ended jobs are logged in order, ids rising, and only the latest are kept.
+for index in range(jobs._ended.maxlen + 2):
+    with jobs._lock:
+        jobs._finish(jobs.Job("log-{}".format(index), "install"))
+logged = jobs.ended()
+assert len(logged) == jobs._ended.maxlen and logged[-1]["appId"] == "log-{}".format(jobs._ended.maxlen + 1)
+assert all(a["id"] < b["id"] for a, b in zip(logged, logged[1:]))
 print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
@@ -1070,6 +1109,14 @@ except ValueError:
     pass
 assert "retroarch" in records.load_state()["entries"], "dropped a moved app's record"
 
+# A job snapshot names its app and type from the definition it runs, so a removal
+# is reported after the catalog drops the app.
+first_job = jobs.Job("p", "uninstall", {"name": "P Proton", "install": {"type": "compattool"}}).snapshot()
+second_job = jobs.Job("p", "install").snapshot()
+assert (first_job["name"], first_job["installType"]) == ("P Proton", "compattool"), first_job
+assert (second_job["name"], second_job["installType"]) == ("p", ""), second_job
+assert second_job["id"] > first_job["id"] > 0
+
 # A plugin the image ships has a fixed folder, is never removable, and updates
 # by its own version against the release tag.
 plugin = entry("bundled-plugin", category="applications",
@@ -1355,10 +1402,29 @@ for plugin in ("armada-store", "armada-emulation"):
     for category in doc["categories"]:
         assert icons.name_problem(category["icon"]) is None, category
         assert (folder / "icons" / category["icon"]).is_file(), category["icon"]
+    # An app's icon is a URL; iconFile names a file in the same folder.
+    for listed in doc["apps"]:
+        assert icons.name_problem(listed.get("icon")) is not None, listed["id"]
+        if "iconFile" in listed:
+            assert (folder / "icons" / listed["iconFile"]).is_file(), listed["id"]
 assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,")
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "nothing.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({"iconFile": "../x.svg"}) == "" and icons.app_icon({}) == ""
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, {"c"}) == "bad iconFile"
+# A recorded entry an older Store kept stays removable whatever its iconFile says.
+assert catalog.entry_problem({"id": "x", "name": "X", "category": "c", "icon": "", "iconFile": "../x.svg",
+                              "install": {"type": "flatpak", "ref": "a.b.C"}}, removal=True) is None
+armada_logo = base64.b64decode(icons.app_icon({"iconFile": "armada.svg"}).split(",", 1)[1]).decode()
+assert 'fill="white"' in armada_logo and 'fill="black"' in armada_logo, "the logo is a white tile with a black mark"
+shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
+for armada_id in ("armada-proton", "armada-turnip"):
+    assert next(a for a in shipped if a["id"] == armada_id)["iconFile"] == "armada.svg", armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1399,6 +1465,40 @@ asked.clear()
 rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
+# An app's icon named by file is fetched like a section's; a URL is left alone.
+(remote / "icons" / "tile.svg").write_bytes(svg("M4 4"))
+asked.clear()
+rc.fetch = lambda base, rel, limit, etag=None: (asked.append(rel), real_fetch(base, rel, limit, etag))[1]
+publish([entry("a", iconFile="tile.svg"), entry("u", icon="https://example.org/x.png")], cats)
+rc.fetch = real_fetch
+assert "icons/tile.svg" in asked and not [r for r in asked if "example.org" in r or r.endswith("x.png")], asked
+assert icons.load("tile.svg") == svg("M4 4")
+# A failure is one icon's problem: malformed names are skipped, a storage error
+# keeps the others, and spent time leaves the rest for the next refresh.
+real_store = icons._store
+icons._store = lambda name, data: (_ for _ in ()).throw(OSError(36, "too long")) if name == "full.svg" else real_store(name, data)
+assert icons.fetch([["x.svg"], {"y": 1}, None, "full.svg", "ok.svg"], lambda name: svg("M5 5")) == {"ok.svg"}
+icons._store = real_store
+assert icons.fetch(["later.svg"], lambda name: svg("M5 5"), budget=0) == set()
+# Failed names go after the others and take turns, so slow failures cannot hold back the rest.
+icons._failed.clear()
+tried = []
+def slow(name):
+    tried.append(name)
+    time.sleep(0.05)
+    raise OSError("timed out")
+for _ in range(6):
+    icons.fetch(["a.svg", "b.svg", "c.svg"], slow, budget=0.01)
+assert tried == ["a.svg", "b.svg", "c.svg"] * 2, tried
+tried.clear()
+icons.fetch(["a.svg", "next.svg"], lambda name: tried.append(name) or svg("M6 6"))
+assert tried == ["next.svg", "a.svg"], tried
+# A failed fetch keeps the cached icon for the same source, but not one cached for another source.
+def down(name):
+    raise OSError("unreachable")
+assert icons.fetch(["ok.svg"], down) == set() and icons.load("ok.svg") == svg("M5 5")
+assert icons.fetch(["ok.svg"], down, replace=True) == set() and icons.load("ok.svg") is None
+assert icons.fetch(["ok.svg"], lambda name: svg("M9 9"), done={"ok.svg"}, replace=True) == {"ok.svg"}
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 

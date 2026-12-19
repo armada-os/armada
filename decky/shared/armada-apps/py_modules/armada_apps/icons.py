@@ -1,4 +1,5 @@
 """Category icons: monochrome SVGs the panel draws as masks in the text color.
+An app can name one the same way in iconFile and gets it as an image.
 
 A catalog names each icon by its file name in the icons folder next to the
 catalog. A copy fetched with the current catalog is used first, then the
@@ -7,10 +8,15 @@ which work offline."""
 import base64
 import os
 import re
+import shutil
+import time
 
 from .paths import plugin_dir, state_root
 
 MAX_ICON_BYTES = 16384
+# Icons are optional, so fetching them may not hold up a catalog for long;
+# what is left is retried with the next refresh.
+FETCH_BUDGET = 30
 FOLDER = "icons"
 ICON_NAME = re.compile(r"[a-z0-9][a-z0-9-]*\.svg")
 
@@ -67,25 +73,50 @@ def data_uri(name):
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
 
 
-def fetch(names, fetch_one, done=()):
+def app_icon(app):
+    """An app's icon for the panel: its iconFile as a data: URI, else its
+    icon URL. iconFile is a key of its own because older Stores pass icon
+    straight to the panel."""
+    name = app.get("iconFile")
+    uri = data_uri(name) if name_problem(name) is None else ""
+    return uri or app.get("icon") or ""
+
+
+# Names that failed, oldest try first; they go after the rest, so slow failures
+# cannot spend every budget. A dict keeps that order.
+_failed = {}
+
+
+def fetch(names, fetch_one, done=(), budget=FETCH_BUDGET, replace=False):
     """Fetch the icons not in done with fetch_one(name) -> bytes and keep the
     ones that check out; a failure keeps what is there. Returns done plus what
-    was stored, so a catalog's icons are each fetched once, failures retried."""
-    stored = set(done)
-    for name in names:
-        if name_problem(name) or name in stored:
-            continue
+    was stored, so a catalog's icons are each fetched once, failures retried.
+    replace drops the cached icons first, for a catalog from another source
+    whose icons can share a name with the old ones."""
+    stored = set() if replace else set(done)
+    if replace:
+        shutil.rmtree(state_root() / FOLDER, ignore_errors=True)
+    deadline = time.monotonic() + budget
+    waiting = list(_failed)
+    # A malformed entry can be unhashable, so it is dropped before anything else.
+    wanted = dict.fromkeys(name for name in names if name_problem(name) is None and name not in stored)
+    for name in sorted(wanted, key=lambda name: waiting.index(name) + 1 if name in _failed else 0):
+        if time.monotonic() >= deadline:
+            print("icons: fetch budget spent, the rest wait for the next refresh")
+            break
+        _failed.pop(name, None)
         try:
             data = fetch_one(name)
+            problem = svg_problem(data)
+            if not problem:
+                _store(name, data)
         except Exception as error:
-            print("icon {} unavailable: {}".format(name, error))
-            continue
-        problem = svg_problem(data or b"")
+            problem = error
         if problem:
-            print("icon {} refused: {}".format(name, problem))
-            continue
-        _store(name, data)
-        stored.add(name)
+            print("icon {} not stored: {}".format(name, problem))
+            _failed[name] = None
+        else:
+            stored.add(name)
     return stored
 
 
