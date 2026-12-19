@@ -1753,6 +1753,17 @@ loaded_state = plugin_tweaks.load_compat_applied()
 check("compat state loads appids and factory default",
       loaded_state == {"appids": ["620"],
                        "protonDefault": "proton-cachyos-11.0-arm64"})
+for damaged in ("{", "[]"):
+    plugin_tweaks.COMPAT_APPLIED_STATE.write_text(damaged, encoding="utf-8")
+    try:
+        plugin_tweaks.load_compat_applied()
+        check(f"damaged compat state {damaged!r} is an error, not a fresh install", False)
+    except ValueError:
+        pass
+plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
+    "appids": ["620", 620, "bad"],
+    "protonDefault": "proton-cachyos-11.0-arm64",
+}), encoding="utf-8")
 compat_writes = []
 real_plugin_call = plugin_tweaks.call
 plugin_tweaks.call = lambda action, **payload: compat_writes.append((action, payload))

@@ -4,7 +4,6 @@ import { Content } from "./Content";
 import type { InstalledGame } from "./types";
 import {
   configureCompatPolicy,
-  defaultWindowsCompatTool,
   getProtonTools,
   getCompatPolicyRevision,
   initializeHandledGames,
@@ -78,9 +77,9 @@ export default definePlugin(() => {
           }
           const tools = await getProtonTools();
           if (cancelled) return;
-          const nextTool = defaultWindowsCompatTool(tools, config.protonDefaults);
-          if (!nextTool && config.protonDefaults.length) return "retry";
-          const transition = factoryDefaultTransition(explicitTool, handled.loaded, handled.state.protonDefault, nextTool);
+          const transition = factoryDefaultTransition(
+            explicitTool, handled.loaded, handled.state.protonDefault, config.protonDefaults, tools);
+          if (transition === "wait") return "retry";
           if (!transition) return persist();
           try {
             return await runGameSettingsMutation(async () => {
