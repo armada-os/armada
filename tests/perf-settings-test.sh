@@ -602,6 +602,57 @@ with patch.dict(os.environ, {"DXVK_HDR": "1"}):
     check("hdr off replaces Steam's DXVK_HDR", os.environ["DXVK_HDR"] == "0")
     check("hdr off disables HDR in the WSI layer", os.environ["GAMESCOPE_WSI_DISABLE_HDR"] == "1")
 
+# --- armada-game-launch: prefix links into other compat tools ---------------
+links_root = pathlib.Path(WORK) / "foreign-links"
+current = links_root / "current"
+other = links_root / "other"
+for tool in (current, other):
+    (tool / "files/lib/wine/aarch64-windows").mkdir(parents=True)
+    (tool / "files/share/default_pfx_arm64/drive_c/windows/system32").mkdir(parents=True)
+    (tool / "proton").write_text("")
+(current / "files/share/default_pfx_arm64/drive_c/windows/system32/kernel32.dll").write_text("")
+compatdata = links_root / "compatdata"
+sys32 = compatdata / "pfx/drive_c/windows/system32"
+(sys32 / "drivers").mkdir(parents=True)
+os.symlink(current, links_root / "current-link")
+links = {
+    # only the other tool ships it: dropped, even when the other tool is gone
+    "wpcap.dll": f"{other}/files/lib/wine/aarch64-windows/wpcap.dll",
+    "drivers/wdfldr.sys": f"{links_root}/removed/files/lib/wine/aarch64-windows/wdfldr.sys",
+    "umu.exe": f"{links_root}/old/files/lib64/wine/umu.exe",
+    # the current tool's own link, through a symlinked path
+    "winepulse.drv": f"{links_root}/current-link/files/lib/wine/aarch64-windows/winepulse.drv",
+    # in the current template: Proton relinks it
+    "kernel32.dll": f"{other}/files/lib/wine/aarch64-windows/kernel32.dll",
+    # the current tool's own link
+    "icuuc68.dll": f"{current}/files/lib/wine/icu/aarch64-windows/icuuc68.dll",
+    # not a Wine builtin
+    "game.dll": "/opt/somewhere/game.dll",
+}
+for rel, target in links.items():
+    os.symlink(target, sys32 / rel)
+(sys32 / "native.dll").write_text("")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": f"{current}:{links_root}/runtime",
+})
+check("foreign builtin links dropped",
+      not any(os.path.lexists(sys32 / rel) for rel in ("wpcap.dll", "drivers/wdfldr.sys", "umu.exe")))
+check("other prefix files kept",
+      all(os.path.lexists(sys32 / rel) for rel in ("kernel32.dll", "icuuc68.dll", "winepulse.drv", "game.dll", "native.dll")))
+os.symlink(links["wpcap.dll"], sys32 / "wpcap.dll")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": f"{links_root}/runtime",
+})
+check("no Proton in the tool paths leaves the prefix alone", os.path.lexists(sys32 / "wpcap.dll"))
+shutil.rmtree(current / "files/share/default_pfx_arm64")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": str(current),
+})
+check("a Proton without a prefix template leaves the prefix alone", os.path.lexists(sys32 / "wpcap.dll"))
+
 # --- armada-game-launch: Decky plugin wrappers -------------------------------
 import armada_launch_plugins
 
