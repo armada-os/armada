@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 13:06:18 -0800
+Subject: [PATCH] metal: return real air.arg_name and MTLDataType from
+ -[MTLFunction vertexAttributes]
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+No Man's Sky's `createFunction` (`0x1030255f4`) inspects `-[MTLFunction
+vertexAttributes]` and matches each attribute's `-name` against its semantic
+table (`mkLocalPositionVec4`, `mkTexCoordsVec4`, `mkTangentFrame`, ...).
+Returning synthetic `"attribute<n>"` names left every semantic unmapped
+(`0xFF`), so `ApplyVertexLayout` built 0-attribute `MTLVertexDescriptor`s and
+100% of 3D G-buffer and shadow PSOs drew with `kZeroVertexBinding` (`b31.0.0`,
+all-zero vertices — empty sky and no planet geometry).
+
+Decode `air.arg_name` alongside `air.arg_type_name` in `decode_air_module()`,
+expose `air::air_vertex_attributes()`, and populate `MlrMTLVertexAttribute`'s
+`-name` and `-attributeType` (`MTLDataType`) from AIR (reading back from the PSO
+library when bitcode was dropped from memory), falling back to `"attribute<n>"`
+only when AIR omits a name. Result: `Vertex input: ... b31.0.0` warnings drop
+to 0 and planet terrain, flora, and character geometry render with full vertex
+attributes.
+---
+ runtime/graphics/metal/air_decode.cpp         |  17 ++-
+ runtime/graphics/metal/air_module.hpp         |   9 ++
+ .../metal/metal_runtime_setup_register.inl    | 110 ++++++++++++++++--
+ 3 files changed, 124 insertions(+), 12 deletions(-)
+
+diff --git a/runtime/graphics/metal/air_decode.cpp b/runtime/graphics/metal/air_decode.cpp
+index dabcbd5..6e774f3 100644
+--- a/runtime/graphics/metal/air_decode.cpp
++++ b/runtime/graphics/metal/air_decode.cpp
+@@ -1599,8 +1599,10 @@ bool decode_air_module(const MetallibFunction& fn_in, AirModule& mod, std::strin
+                                     pm.arg_members.push_back(std::move(m));
+                                 }
+                             }
++                        } else if (s == "air.arg_name" && k + 1 < inode.elems.size()) {
++                            pm.arg_name = get_md_str(inode.elems[++k]);
+                         } else if (s == "air.arg_type_name" && k + 1 < inode.elems.size()) {
+-                            pm.type_name = get_md_str(inode.elems[k + 1]);
++                            pm.type_name = get_md_str(inode.elems[++k]);
+                         } else if (s.size() > 6 && s.rfind("user(", 0) == 0 && s.back() == ')') {
+                             pm.user_name = s.substr(5, s.size() - 6);
+                         } else if (pm.semantic == "air.fragment_input" && s.rfind("generated(", 0) == 0) {
+@@ -1637,4 +1639,17 @@ bool air_argument_buffer_layout(const MetallibFunction& fn, uint32_t buffer_inde
+     return false;
+ }
+ 
++bool air_vertex_attributes(const MetallibFunction& fn, std::vector<AirVertexAttrInfo>& out) {
++    out.clear();
++    AirModule mod;
++    std::string err;
++    if (!decode_air_module(fn, mod, err)) return false;
++    for (const AirParamMeta& pm : mod.param_meta) {
++        if (pm.semantic == "air.vertex_input" && !pm.unused && pm.location_idx < 32) {
++            out.push_back({pm.location_idx, pm.arg_name, pm.type_name});
++        }
++    }
++    return true;
++}
++
+ }  // namespace machlator::gfx::metal::air
+diff --git a/runtime/graphics/metal/air_module.hpp b/runtime/graphics/metal/air_module.hpp
+index 73b959d..fd24595 100644
+--- a/runtime/graphics/metal/air_module.hpp
++++ b/runtime/graphics/metal/air_module.hpp
+@@ -108,6 +108,7 @@ struct AirParamMeta {
+     uint32_t location_idx = UINT32_MAX;
+     uint32_t location_count = 1;  // array<texture2d<...>, N>: N slots from location_idx on
+     bool unused = false;
++    std::string arg_name;     // air.arg_name (e.g. vertex attribute name for -[MTLFunction vertexAttributes])
+     std::string type_name;    // air.arg_type_name ("float4", "uint2", "int", ...): signedness of vertex inputs
+     // [[stage_in]] fragment inputs: the [[user(name)]] they link by and their interpolation qualifiers.
+     std::string user_name;
+@@ -134,6 +135,14 @@ struct AirParamMeta {
+ // buffer there (a plain buffer, or nothing) or its bitcode cannot be decoded (`err`).
+ bool air_argument_buffer_layout(const MetallibFunction& fn, uint32_t buffer_index, AirParamMeta& out, std::string& err);
+ 
++// One vertex attribute ([[attribute(n)]]) declared in a vertex function's AIR metadata, for -[MTLFunction vertexAttributes].
++struct AirVertexAttrInfo {
++    uint32_t location = 0;
++    std::string name;       // air.arg_name (e.g. "mkLocalPositionVec4"); empty when AIR omits it
++    std::string type_name;  // air.arg_type_name (e.g. "float4", "uint", "uchar4")
++};
++bool air_vertex_attributes(const MetallibFunction& fn, std::vector<AirVertexAttrInfo>& out);
++
+ struct AirOutputMeta {
+     uint32_t field_idx = 0;
+     std::string semantic;     // "air.position", "air.render_target"
+diff --git a/runtime/graphics/metal/metal_runtime_setup_register.inl b/runtime/graphics/metal/metal_runtime_setup_register.inl
+index 134086f..b00deea 100644
+--- a/runtime/graphics/metal/metal_runtime_setup_register.inl
++++ b/runtime/graphics/metal/metal_runtime_setup_register.inl
+@@ -1520,20 +1520,25 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
+     // -vertexAttributes (vertex functions; nil for the others, as Metal answers): one MTLVertexAttribute per
+     // [[attribute(n)]] the function reads. Unity 2022 and later ask for it (Combat Master, Saleblazers, Soulstone
+     // Survivors; UnityPlayer.dylib + 0x11f2280 in Combat Master): for a draw that comes without a vertex layout it gives
+-    // every listed attribute a format and one constant 16-byte layout, and binds a buffer for it. Up to 0.2.33 the
+-    // selector was unimplemented (nil): such a draw had no attribute described at all. The SPIR-V keeps the Locations and
+-    // the numeric class of each input; every input is fetched four lanes wide, so the four-lane MTLDataType is reported
+-    // (Float4 6, Int4 32, UInt4 36). Only the attributes the function reads are listed (all active).
++    // every listed attribute a format and one constant 16-byte layout, and binds a buffer for it. No Man's Sky's
++    // createFunction (`0x1030255f4`) matches each attribute's -name against its semantic table (mkLocalPositionVec4,
++    // mkTexCoordsVec4, mkTangentFrame, ...) to record attributeIndex; returning synthetic "attribute<n>" names left
++    // every semantic unmapped (0xFF), so ApplyVertexLayout built 0-attribute layouts and every 3D G-buffer mesh drew
++    // with kZeroVertexBinding (zeros). Decode real air.arg_name and air.arg_type_name from the function's AIR (falling
++    // back to the PSO library when bitcode was dropped from memory), and fall back to "attribute<n>" only if AIR omits
++    // a name. Only the attributes the function reads are listed (all active).
+     struct VertexAttribute : objc::ObjcObject {
+         uint32_t index = 0;
+         uint32_t data_type = 0;
+         bool patch_cp = false;  // a control-point field of a post-tessellation vertex function (stageInputAttributes)
++        void* ns_name = nullptr;  // owned NSString from air.arg_name (nullptr -> fallback "attribute<n>")
+     };
+     static objc::ObjcClass* cls_vattr = objc::register_class("MlrMTLVertexAttribute", nsobj, sizeof(VertexAttribute));
+-    // -name: "attribute<n>", one string per index for the whole run (Metal has at most 31 attributes).
++    // -name: the attribute's real air.arg_name when AIR provides it, else "attribute<n>".
+     objc::register_method(cls_vattr, "name", reinterpret_cast<objc::IMP>(+[](VertexAttribute* a, objc::SEL) -> void* {
+-        static std::atomic<void*> names[32];
+         if (!a || a->index >= 32) return nullptr;
++        if (a->ns_name) return a->ns_name;
++        static std::atomic<void*> names[32];
+         std::atomic<void*>& slot = names[a->index];
+         if (void* s = slot.load(std::memory_order_acquire)) return s;
+         char name[32];
+@@ -1601,19 +1606,102 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
+         if (!arr_cls) return nullptr;
+         void* arr = objc::mlr_objc_msgSend(arr_cls, objc::register_selector("array"));
+         if (!arr) return nullptr;
++        // Decode real attribute names & types from the vertex function's AIR (or PSO library if bitcode was dropped).
++        std::array<air::AirVertexAttrInfo, 32> air_attrs{};
++        uint32_t air_attr_mask = 0;
++        if (!f->is_passthrough) {
++            MetallibFunction tmp;
++            const MetallibFunction* src = &f->meta;
++            if (f->meta.bitcode.empty()) {
++                std::string dir;
++                {
++                    std::lock_guard dl(g_dump_mtx);
++                    dir = g_debug_opts.pso_library_dir;
++                }
++                if (f->lib_key && psolib_load_fn(dir, f->lib_key, tmp)) {
++                    tmp.name = f->meta.name;
++                    tmp.stage = f->meta.stage;
++                    src = &tmp;
++                } else {
++                    src = nullptr;
++                }
++            }
++            std::vector<air::AirVertexAttrInfo> decoded;
++            if (src && !src->bitcode.empty() && air::air_vertex_attributes(*src, decoded)) {
++                for (auto& info : decoded) {
++                    if (info.location < 32) {
++                        air_attrs[info.location] = std::move(info);
++                        air_attr_mask |= 1u << info.location;
++                    }
++                }
++            }
++        }
++        auto mtl_data_type = [](const std::string& tn, uint32_t fallback) -> uint32_t {
++            if (tn == "float") return 3;
++            if (tn == "float2") return 4;
++            if (tn == "float3") return 5;
++            if (tn == "float4") return 6;
++            if (tn == "half") return 16;
++            if (tn == "half2") return 17;
++            if (tn == "half3") return 18;
++            if (tn == "half4") return 19;
++            if (tn == "int") return 29;
++            if (tn == "int2") return 30;
++            if (tn == "int3") return 31;
++            if (tn == "int4") return 32;
++            if (tn == "uint") return 33;
++            if (tn == "uint2") return 34;
++            if (tn == "uint3") return 35;
++            if (tn == "uint4") return 36;
++            if (tn == "short") return 37;
++            if (tn == "short2") return 38;
++            if (tn == "short3") return 39;
++            if (tn == "short4") return 40;
++            if (tn == "ushort") return 41;
++            if (tn == "ushort2") return 42;
++            if (tn == "ushort3") return 43;
++            if (tn == "ushort4") return 44;
++            if (tn == "char") return 45;
++            if (tn == "char2") return 46;
++            if (tn == "char3") return 47;
++            if (tn == "char4") return 48;
++            if (tn == "uchar") return 49;
++            if (tn == "uchar2") return 50;
++            if (tn == "uchar3") return 51;
++            if (tn == "uchar4") return 52;
++            if (tn == "bool") return 53;
++            return fallback;
++        };
++        const uint32_t mask = f->vertex_input_mask | air_attr_mask;
++        std::string names_log;
+         for (uint32_t loc = 0; loc < 32; ++loc) {
+             const uint32_t bit = 1u << loc;
+-            if (!(f->vertex_input_mask & bit)) continue;
++            if (!(mask & bit)) continue;
+             auto* a = static_cast<VertexAttribute*>(objc::alloc_object(cls_vattr, sizeof(VertexAttribute)));
+             a->index = loc;
+-            a->data_type = !(f->vertex_input_int_mask & bit) ? 6u : (f->vertex_input_sint_mask & bit) ? 32u : 36u;
++            const uint32_t fb_dt = !(f->vertex_input_int_mask & bit) ? 6u : (f->vertex_input_sint_mask & bit) ? 32u : 36u;
++            if (air_attr_mask & bit) {
++                a->data_type = mtl_data_type(air_attrs[loc].type_name, fb_dt);
++                if (!air_attrs[loc].name.empty()) {
++                    a->ns_name = owned_string(air_attrs[loc].name.c_str());
++                    objc::set_object_dtor(a, +[](objc::ObjcObject* o) {
++                        auto* va = static_cast<VertexAttribute*>(o);
++                        if (va->ns_name) objc::release_object(static_cast<objc::ObjcObject*>(va->ns_name));
++                    });
++                    if (!names_log.empty()) names_log += ", ";
++                    names_log += std::to_string(loc) + ":" + air_attrs[loc].name + "(" + air_attrs[loc].type_name + ")";
++                }
++            } else {
++                a->data_type = fb_dt;
++            }
+             objc::mlr_objc_msgSend(arr, objc::register_selector("addObject:"), a);
+             objc::release_object(a);
+         }
+         static std::atomic<uint32_t> s_logged{0};
+-        if (s_logged.fetch_add(1, std::memory_order_relaxed) < 6) {
+-            MLR_LOGI(kTag, "MTLFunction vertexAttributes of %s: attribute mask 0x%x (integer 0x%x, signed 0x%x)",
+-                     f->meta.name.c_str(), f->vertex_input_mask, f->vertex_input_int_mask, f->vertex_input_sint_mask);
++        if (s_logged.fetch_add(1, std::memory_order_relaxed) < 8) {
++            MLR_LOGI(kTag, "MTLFunction vertexAttributes of %s: mask 0x%x (air 0x%x, int 0x%x, sint 0x%x) [%s]",
++                     f->meta.name.c_str(), f->vertex_input_mask, air_attr_mask, f->vertex_input_int_mask,
++                     f->vertex_input_sint_mask, names_log.c_str());
+         }
+         return MlrMTLFunction::keep_list(f->vertex_attributes, arr);
+     }));
+-- 
+2.56.0
+

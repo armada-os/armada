@@ -39,8 +39,8 @@ const ended = (appId, installType, action, phase = "done") =>
   const { context, out } = harness();
   let seed = 7;
   const random = (n) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n;
-  const apps = [["p", "proton"], ["t", "turnip"], ["f", "flatpak"]];
-  const log = [ended("p", "proton", "uninstall")];
+  const apps = [["p", "compattool"], ["t", "turnip"], ["f", "flatpak"]];
+  const log = [ended("p", "compattool", "uninstall")];
   const expected = { toasts: 0, flags: new Map([["p", true]]) };
   context.reportJobs({ ended: [...log] });
   const sent = [];
@@ -80,7 +80,7 @@ const ended = (appId, installType, action, phase = "done") =>
   const installed = (value) => ({ installed: { p: { installed: value } } });
   context.reportJobs({ ended: [] });
   context.panelOpen = false;
-  context.reportJobs({ ended: [ended("p", "proton", "install")] });
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
   await flush();
   assert.deepEqual(out.toasts.at(-1), ["P", "notifications.restartSteamToUse"]);
   context.showPendingRestart(installed(true));
@@ -103,7 +103,7 @@ const ended = (appId, installType, action, phase = "done") =>
   steam.gate = new Promise((resolve) => { open = resolve; });
   context.restartPending.add("p");
   context.showPendingRestart(installed(true));
-  context.reportJobs({ ended: [ended("q", "proton", "install")] });
+  context.reportJobs({ ended: [ended("q", "compattool", "install")] });
   steam.gate = null;
   open();
   await flush();
@@ -111,15 +111,15 @@ const ended = (appId, installType, action, phase = "done") =>
   assert.equal(out.prompts, 2);
   context.restartPending.clear();
 
-  context.reportJobs({ ended: [ended("p", "proton", "install")] });
-  context.reportJobs({ ended: [ended("p", "proton", "uninstall")] });
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
+  context.reportJobs({ ended: [ended("p", "compattool", "uninstall")] });
   await flush();
   context.showPendingRestart(installed(false));
   await flush();
   assert.equal(out.prompts, 2, "a removed tool is not asked about");
 
   steam.registered.add("p");
-  context.reportJobs({ ended: [ended("p", "proton", "install")] });
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
   await flush();
   assert.deepEqual(out.toasts.at(-1), ["P", "common.installed"]);
   assert.equal(context.restartPending.size, 0);

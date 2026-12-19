@@ -87,7 +87,6 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "@decky/ui": { PanelSection: "PanelSection" },
     "./backend": {
       getConfig: () => request("full"), getInitialConfig: () => request("initial"), getStartupConfig: () => request("startup"),
-      getStartupInstalledGames: async () => games,
     },
     "./lib/configSections": configSections,
     "./lib/configMutation": { configFieldRevision },
@@ -96,6 +95,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
     "./hooks/useLocale": { useLocale: () => {} },
     "./lib/games": steamGames,
+    "./lib/steamCompat": { setPluginLaunchWrappers: () => {} },
     "./lib/gameSettingsShortcut": { onGameSettingsRequest: (handler: (game: Game) => void) => {
       requestGameSettings = handler;
       return () => { if (requestGameSettings === handler) requestGameSettings = null; };

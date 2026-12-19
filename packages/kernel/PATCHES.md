@@ -131,6 +131,29 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/portare-ch/portareos/blob/be06100b6d127692ed99401d23980fc04888ae01/projects/PortareOS/devices/SM8550/patches/linux/1098-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch
   upstream: unknown
   notes: Companion flip-event ordering fix for AVR; refreshed offsets for Armada and added the source link to the patch header. Armada restricts the kickoff-count wait to encoders that receive the vblank irq: a bonded DSI slave never does, so on dual-DSI panels (AYANEO Pocket S 2K) every commit hit the 50 ms timeout.
+- `patches/0109-drm-msm-dpu-sm8250-fetch-qos-fixes.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0380-drm-msm-dpu-sm8250-fetch-qos-fixes.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0110-drm-msm-dpu-offline-sde-rotator.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0385-drm-msm-dpu-offline-sde-rotator.patch
+  upstream: unknown
+  notes: Ported to Linux 7.2.6 without the source tree's msm_framebuffer_cleanup() crtc and msm_gem_new() reservation arguments (its 0330 and 0230), and to Armada's SSPP requirements, including the plane's LUT requirement, with fixes to job locking, power, scratch slot reuse, release and unmapping, rotated plane checks and teardown.
+- `patches/0110a-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0389-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch
+  upstream: unknown
+  notes: Refreshed for Armada; only context lines differ.
+- `patches/0110b-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0391-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0397-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch`
+  source: armada
+  upstream: local
 - `patches/0062-gpu-drm-panel-add-wt0630-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0062-gpu-drm-panel-add-wt0630-panel.patch
   upstream: https://lore.kernel.org/r/20260625-topic-sm8650-ayaneo-pocket-s2-r63419-v8-2-8570e692143e@linaro.org
@@ -916,6 +939,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8250-mangmi-pocket-max.dts.patch`
   source: armada
   notes: Drops ROCKNIX's kernel thermal-zone fan include after copying the DTS; Armada powerd owns the PWM fan curve and must not race a second controller.
+- `dts/sm8250-sde-rotator.dtsi`
+  source: https://github.com/ROCKNIX/distribution/blob/0ecdf311d929cd4ec16941c97835e1a8ecf38583/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-sde-rotator.dtsi
+- `dts/sm8250-sde-rotator-boards.patch`
+  source: armada
 - `dts/sm8250-retroidpocket-flip2.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-flip2.dts
 - `dts/sm8250-retroidpocket-flip2-visionox.dts`
@@ -1110,6 +1137,54 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Standalone Duo board description using the shared IL97680A driver for the bottom panel, with three supplies and normal orientation.
+
+- `dts/sm7750-retroidpocket-duo-lite-plus.dts`
+  source: https://github.com/spycat88/os-build/blob/a1d66cddb35e90c4160afcb53f1ff874a9bfcdbd/kernel/dts/qcom/sm7750-retroidpocket-duo-lite-plus.dts
+  upstream: unknown
+  notes: Use Armada's Duo fallback, Android panel supply limits, a driver-managed touchscreen supply and distinct backlight names.
+
+- `patches/1309-clk-qcom-eliza-support-pwm-on-gp1-and-gp3.patch`
+  source: armada
+  upstream: local
+
+- `patches/1310-dt-bindings-describe-retroid-pocket-duo-lite-plus-and-touch.patch`
+  source: armada
+  upstream: local
+
+- `patches/1311-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0563-drm-panel-add-the-retroid-pocket-duo-lite-plus-top-panel.patch
+  upstream: unknown
+  notes: Rebase panel registration and orientation lookup onto Linux 7.2.6 and shorten the vendor sequence comments.
+
+- `patches/1312-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0564-drm-panel-add-the-retroid-pocket-duo-lite-plus-bottom-panel.patch
+  upstream: unknown
+  notes: Rebase panel registration and orientation lookup onto Linux 7.2.6 and shorten the vendor sequence comments.
+
+- `patches/1313-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0695-pwm-clk-park-the-line-in-its-sleep-state-at-zero-duty.patch
+  upstream: unknown
+
+- `patches/1314-input-himax_hx83112b-add-hx83112a.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/19d2594377f2a5bc529918278f33d40edf2c2c62/projects/ROCKNIX/devices/SM6115/patches/linux/0064-input-himax_hx83112b-add-hx83112a.patch
+  upstream: unknown
+
+- `patches/1315-input-himax-hx83112b-follow-the-panel.patch`
+  source: https://github.com/spycat88/os-build/blob/a1d66cddb35e90c4160afcb53f1ff874a9bfcdbd/kernel/patches/0734-input-himax-hx83112b-follow-the-panel.patch
+  upstream: unknown
+
+- `patches/1316-input-himax-support-vdd-and-label.patch`
+  source: armada
+  upstream: local
+
+- `patches/1317-input-rsinput-add-digital-triggers.patch`
+  source: https://github.com/ROCKNIX/distribution/blob/19d2594377f2a5bc529918278f33d40edf2c2c62/projects/ROCKNIX/devices/SM4450/patches/linux/0059-input-rsinput-add-digital-triggers.patch
+  upstream: unknown
+  notes: Rebase the receive buffer and force feedback context onto Armada's rsinput stack.
+
+- `patches/1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch`
+  source: https://github.com/spycat88/os-build/blob/1d4ab5e4884522cb6e9755979778eb30caa12d07/kernel/patches/0772-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+  upstream: unknown
 
 - `patches/1100-drm-msm-a6xx-fix-a730-hwcg.patch`
   source: https://git.kernel.org/torvalds/c/01bcc0398f43099acb407a6067481e635c3e1b84

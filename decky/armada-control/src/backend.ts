@@ -2,7 +2,7 @@ import { call } from "@decky/api";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, InstalledGame, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
 
 function shareStartupRead<T>(read: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | undefined;
@@ -16,9 +16,7 @@ export const getControllerConfig = () => call<[], ControllerConfig>("get_control
 export const getDeviceConfig = () => call<[], DeviceConfig>("get_device_config");
 export const getExperimentalConfig = () => call<[], ExperimentalConfig>("get_experimental_config");
 export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
-export const getInstalledGames = () => call<[], InstalledGame[]>("get_installed_games");
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
-export const getStartupInstalledGames = shareStartupRead(getInstalledGames);
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
 export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);
 export const clearShaderCache = (appid: string) => call<[string], GameMaintenanceState>("clear_shader_cache", appid);

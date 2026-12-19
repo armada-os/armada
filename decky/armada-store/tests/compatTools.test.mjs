@@ -53,7 +53,7 @@ const labels = async () => (await transport.SendMsg("CompatManager.GetCompatTool
 assert.deepEqual(await labels(), ["A 1", "B 2"]);
 // Only Proton tools the Store installed get its name; one installed by hand under a catalog id keeps Steam's.
 const sync = (owned) => second.syncCompatToolLabels(
-  { apps: [{ id: "b", name: "B", installType: "proton" }] }, { jobs: [], installed: { b: { installed: true, owned } } });
+  { apps: [{ id: "b", name: "B", installType: "compattool" }] }, { jobs: [], installed: { b: { installed: true, owned } } });
 sync(false);
 assert.deepEqual(await labels(), ["A 1", undefined]);
 sync(true);

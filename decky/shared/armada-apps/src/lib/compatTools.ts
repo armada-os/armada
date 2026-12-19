@@ -186,12 +186,12 @@ export async function registeredCompatTools(): Promise<Set<string>> {
   return new Set<string>(response.Body().names);
 }
 
-// Installed Proton tools, labelled with the release they are at.
+// Installed compatibility tools, labelled with the release they are at.
 export function syncCompatToolLabels(catalog: Catalog, status: Status): boolean {
   const next: Record<string, string> = {};
   for (const app of catalog.apps) {
     const info = status.installed[app.id];
-    if (app.installType !== "proton" || !info?.installed || info.owned === false) continue;
+    if (app.installType !== "compattool" || !info?.installed || info.owned === false) continue;
     const version = displayVersion(getCurrentLocale(), info.version, info.date);
     next[app.id] = version ? `${app.name} ${version}` : app.name;
   }

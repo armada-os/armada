@@ -607,28 +607,9 @@ def _inside(tree, path):
     return folder
 
 
-def _proton_payload(tree, names, app_id, path, name=None):
-    """The tool folder, re-registered under app_id: Steam stores each game's
-    pick by the tool's internal name, and releases put the version in it. A
-    given name replaces the release's display name, which Steam keeps until it
-    restarts."""
-    if path:
-        folder = _inside(tree, path)
-    else:
-        names = [name[2:] if name.startswith("./") else name for name in names]
-        top = {name.split("/", 1)[0] for name in names if name and not name.startswith((".", "/"))}
-        if len(top) != 1:
-            raise RuntimeError("Unexpected archive layout: " + ", ".join(sorted(top)[:4]))
-        folder = os.path.join(tree, top.pop())
-    manifest = os.path.join(folder, "compatibilitytool.vdf")
-    if not (os.path.isfile(os.path.join(folder, "proton")) and os.path.isfile(manifest)):
-        raise RuntimeError("Release is not a Proton build")
-    with open(manifest, encoding="utf-8", errors="replace") as fh:
-        found = re.search(r'"display_name"\s+"([^"\n]*)"', fh.read())
-    display = vdf_safe(name) or (found.group(1) if found else app_id)
-    with open(manifest, "w", encoding="utf-8") as fh:
-        fh.write(PROTON_MANIFEST.format(name=app_id, display=display))
-    return folder
+def _vdf_value(text, key):
+    found = re.search(r'"{}"\s+"([^"\n]*)"'.format(re.escape(key)), text)
+    return found.group(1) if found else None
 
 
 def vdf_safe(name):
@@ -643,8 +624,46 @@ def vdf_safe(name):
     return name
 
 
-PROTON_MANIFEST_NAME = "compatibilitytool.vdf"
-PROTON_MANIFEST = """"compatibilitytools"
+def _compat_tool_payload(tree, names, app_id, install, name=None):
+    """The tool folder, re-registered under app_id: Steam stores each game's
+    pick by the tool's internal name, and releases put the version in it. The
+    tool must run games for the catalog's platform on Linux: a Windows tool
+    given a macOS game's pick makes Steam swap the game's depot. A given name
+    replaces the release's display name, which Steam keeps until it restarts."""
+    path = install.get("path")
+    if path:
+        folder = _inside(tree, path)
+    else:
+        names = [name[2:] if name.startswith("./") else name for name in names]
+        top = {name.split("/", 1)[0] for name in names if name and not name.startswith((".", "/"))}
+        if len(top) != 1:
+            raise RuntimeError("Unexpected archive layout: " + ", ".join(sorted(top)[:4]))
+        folder = os.path.join(tree, top.pop())
+    try:
+        with open(os.path.join(folder, "compatibilitytool.vdf"), encoding="utf-8", errors="replace") as fh:
+            tool = fh.read()
+        with open(os.path.join(folder, "toolmanifest.vdf"), encoding="utf-8", errors="replace") as fh:
+            command = (_vdf_value(fh.read(), "commandline") or "").split()
+    except OSError:
+        raise RuntimeError("Release is not a compatibility tool")
+    # Steam runs the command line from the tool folder.
+    program = command[0].lstrip("/") if command else ""
+    entry = os.path.join(folder, program)
+    if not (program and os.path.isfile(entry) and os.access(entry, os.X_OK)):
+        raise RuntimeError("Release has no tool program")
+    platforms = (_vdf_value(tool, "from_oslist"), _vdf_value(tool, "to_oslist"))
+    if platforms != (install["from"], "linux"):
+        raise RuntimeError("Release is a tool from {} to {}, not from {} to linux".format(
+            *(name or "no platform" for name in platforms), install["from"]))
+    # A trailing backslash would escape the closing quote.
+    display = vdf_safe(name) or (_vdf_value(tool, "display_name") or app_id).replace("\\", "")
+    with open(os.path.join(folder, "compatibilitytool.vdf"), "w", encoding="utf-8") as fh:
+        fh.write(COMPAT_TOOL_MANIFEST.format(name=app_id, display=display, source=install["from"]))
+    return folder
+
+
+TOOL_MANIFEST_NAME = "compatibilitytool.vdf"
+COMPAT_TOOL_MANIFEST = """"compatibilitytools"
 {{
   "compat_tools"
   {{
@@ -652,7 +671,7 @@ PROTON_MANIFEST = """"compatibilitytools"
     {{
       "install_path" "."
       "display_name" "{display}"
-      "from_oslist" "windows"
+      "from_oslist" "{source}"
       "to_oslist" "linux"
     }}
   }}
@@ -676,8 +695,8 @@ def _turnip_payload(tree, install):
 
 
 def install_component(app_id, install, cancel, on_download, on_extract, name=None):
-    """A Proton build or Turnip driver, unpacked into its kind's folder under
-    the name app_id, so an update replaces it in place."""
+    """A Steam compatibility tool or Turnip driver, unpacked into its kind's
+    folder under the name app_id, so an update replaces it in place."""
     kind = install["type"]
     tag, url, stamp, checksum_url = resolve_release(install["releases"], install["asset"], install.get("checksum"))
     asset_name = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])
@@ -693,8 +712,8 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
         tree = userfs.proc_path(staging_fd, "tree")
         names = _extract_archive(archive, tree, asset_name, cancel, on_extract)
         os.unlink("archive", dir_fd=staging_fd)
-        if kind == "proton":
-            payload = _proton_payload(tree, names, app_id, install.get("path"), name)
+        if kind == "compattool":
+            payload = _compat_tool_payload(tree, names, app_id, install, name)
         else:
             payload = _turnip_payload(tree, install)
         os.mkdir("out", dir_fd=staging_fd)
@@ -721,15 +740,15 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
 MANIFEST_LIMIT = 64 * 1024
 
 
-def rename_proton_tools(names):
-    """Gives installed Proton tools the version-free display name an install
+def rename_compat_tools(names):
+    """Gives installed compatibility tools the version-free display name an install
     now writes, in place: the folder and internal name stay, so Steam's
     per-game picks survive. names maps app id to display name."""
     try:
-        root_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS["proton"]))
+        root_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS["compattool"]))
     except FileNotFoundError:
         return []
-    temp = "." + PROTON_MANIFEST_NAME + ".armada"
+    temp = "." + TOOL_MANIFEST_NAME + ".armada"
     renamed = []
     try:
         for app_id, display in names.items():
@@ -741,7 +760,7 @@ def rename_proton_tools(names):
                 continue
             try:
                 # Non-blocking and size-bounded, so a damaged tool folder cannot hold up startup.
-                manifest_fd = os.open(PROTON_MANIFEST_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tool_fd)
+                manifest_fd = os.open(TOOL_MANIFEST_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tool_fd)
                 with os.fdopen(manifest_fd, "rb") as fh:
                     info = os.fstat(fh.fileno())
                     if not stat.S_ISREG(info.st_mode) or info.st_size > MANIFEST_LIMIT:
@@ -753,7 +772,7 @@ def rename_proton_tools(names):
                     continue
                 with userfs.create_file(tool_fd, temp) as out:
                     out.write(updated.encode("utf-8", errors="surrogateescape"))
-                userfs.rename(tool_fd, temp, tool_fd, PROTON_MANIFEST_NAME)
+                userfs.rename(tool_fd, temp, tool_fd, TOOL_MANIFEST_NAME)
                 renamed.append(app_id)
             except OSError:
                 userfs.unlink(tool_fd, temp)

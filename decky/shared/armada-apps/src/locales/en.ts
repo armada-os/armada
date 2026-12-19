@@ -15,7 +15,7 @@ export const en = {
   "updates.none": "No updates available",
   "updates.checking": "Checking for updates...",
   "updates.incomplete": "Some updates could not be checked",
-  "updates.gameRunning": "Close the running game to update Proton",
+  "updates.gameRunning": "Close the running game to update compatibility tools",
   "updates.updateAll": "Update All",
   "updates.cancelAll": "Cancel All",
   "updates.check": "Check for Updates",

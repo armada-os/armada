@@ -62,7 +62,7 @@ function reportEnded(job: Job) {
   if (job.phase !== "done") return;
   if (job.action === "uninstall") {
     notify(name, t("common.uninstalled"));
-  } else if (job.installType === "proton") {
+  } else if (job.installType === "compattool") {
     restartPending.add(job.appId);
     registeredCompatTools()
       .then((tools) => tools.has(job.appId))
@@ -85,8 +85,9 @@ function reportJobs(status: Status): boolean {
   const fresh = (status.ended || []).filter((job) => first || (job.id ?? 0) > (reportedThrough ?? 0));
   reportedThrough = Math.max(reportedThrough ?? 0, ...fresh.map((job) => job.id ?? 0));
   for (const job of fresh) {
-    if (job.phase === "done" && (job.installType === "proton" || job.installType === "turnip")) {
-      flagComponent(job.installType, job.appId, job.action === "uninstall");
+    if (job.phase === "done" && (job.installType === "compattool" || job.installType === "turnip")) {
+      // Armada Control knows compatibility tools as "proton".
+      flagComponent(job.installType === "turnip" ? "turnip" : "proton", job.appId, job.action === "uninstall");
     }
   }
   if (first) return false;

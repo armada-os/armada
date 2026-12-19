@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 07:33:42 -0800
+Subject: [PATCH] foundation: NSString -cString answers the UTF-8 text
+
+The Forge's crash handler (HandleSignal) calls -cString on every string it puts into its
+report; the selector was unimplemented, so it got nil in the middle of building that report
+(No Man's Sky 4.70, mac-experiment/recon/03-boot-log.md). -cString is deprecated since
+10.4 but a Mac still answers it with the string's C text.
+---
+ runtime/frameworks/frameworks_core.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/runtime/frameworks/frameworks_core.cpp b/runtime/frameworks/frameworks_core.cpp
+index 4b36e28..925c937 100644
+--- a/runtime/frameworks/frameworks_core.cpp
++++ b/runtime/frameworks/frameworks_core.cpp
+@@ -3908,6 +3908,9 @@ void register_framework_shims(loader::SymbolResolver& resolver) {
+     objc::register_method(g_cls_nsstring, "initWithUTF8String:", reinterpret_cast<objc::IMP>(&nsstr_initWithUTF8String));
+     objc::register_method(g_cls_nsstring, "initWithCString:encoding:", reinterpret_cast<objc::IMP>(&nsstr_initWithCStringEncoding));
+     objc::register_method(g_cls_nsstring, "UTF8String", reinterpret_cast<objc::IMP>(&nsstr_UTF8String));
++    // -cString (deprecated in 10.4, still asked for): The Forge's crash handler calls it on every string it reports,
++    // and an unimplemented one answers nil into the middle of that report (No Man's Sky 4.70, recon/03-boot-log.md).
++    objc::register_method(g_cls_nsstring, "cString", reinterpret_cast<objc::IMP>(&nsstr_UTF8String));
+     objc::register_method(g_cls_nsstring, "fileSystemRepresentation", reinterpret_cast<objc::IMP>(&nsstr_UTF8String));
+     objc::register_method(g_cls_nsstring, "cStringUsingEncoding:", reinterpret_cast<objc::IMP>(&nsstr_UTF8String));
+     objc::register_method(g_cls_nsstring, "getFileSystemRepresentation:maxLength:", reinterpret_cast<objc::IMP>(&nsstr_getFileSystemRepresentation));
+-- 
+2.56.0
+
