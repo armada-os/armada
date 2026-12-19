@@ -162,6 +162,42 @@ class PlanningTests(unittest.TestCase):
                     self.assertIn(i.part_node(t.device, p.number), t.info()["partition_names"])
                 plan.verify(applied(plan))
 
+    def test_repartition_an_existing_armada_layout(self):
+        for sector in (512, 4096):
+            t = table(["ARMADA", "ARMADA_BOOT", "ARMADA_ROOT"], sector=sector)
+            info = t.info()
+            self.assertEqual((info["mode"], info["android_min_gib"], info["android_max_gib"],
+                              info["allocation_gib"]), ("occupied", 8, 93, 127))
+            userdata, tail = t.layout()
+            for size in (16, 64, 93):
+                with self.subTest(sector=sector, size=size):
+                    plan = i.Plan.make(t, size, repartition=True)
+                    self.assertEqual(plan.operation, "repartition")
+                    self.assertEqual(plan.userdata, userdata)
+                    self.assertEqual(plan.remove, tail)
+                    self.assertEqual((plan.userdata_end - userdata.start) * sector, size * i.GIB)
+                    self.assertEqual(plan.create[0].start, plan.userdata_end)
+                    self.assertEqual(plan.create[-1].end, tail[-1].end)
+                    self.assertIn("Android user data", plan.describe())
+                    self.assertIn("Armada", plan.describe())
+                    plan.verify(applied(plan))
+            with self.assertRaises(i.Error):
+                i.Plan.make(t, 94, repartition=True)
+            with self.assertRaises(i.Error):
+                i.Plan.make(t, 64)
+
+    def test_repartition_refuses_unknown_tails_and_android_only_disks(self):
+        extra = table(["ARMADA", "ARMADA_BOOT", "vendor_data"])
+        wrong_type = table(["ARMADA", "ARMADA_BOOT", "ARMADA_ROOT"])
+        wrong_type = replace(wrong_type, parts=tuple(replace(p, type=i.ESP_TYPE)
+                             if p.name == "ARMADA_ROOT" else p for p in wrong_type.parts))
+        for t in (extra, wrong_type, table()):
+            with self.subTest(t=t):
+                if t == extra or t == wrong_type:
+                    self.assertNotIn("allocation_gib", t.info())
+                with self.assertRaises(i.Error):
+                    i.Plan.make(t, 16, repartition=True)
+
     def test_single_unknown_tail_partition_can_be_replaced(self):
         plan = i.Plan.make(table(["custom-storage"]))
         self.assertEqual(len(plan.remove), 1)
