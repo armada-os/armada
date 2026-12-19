@@ -11,6 +11,7 @@ import { t } from "./i18n";
 import { tabIcons } from "./icons";
 import { runningGame, sameGame, viewedGame } from "./lib/games";
 import { onGameSettingsRequest } from "./lib/gameSettingsShortcut";
+import { setPluginLaunchWrappers } from "./lib/steamCompat";
 import { ArmadaStyles } from "./components/ArmadaStyles";
 import { LoadingState } from "./components/LoadingState";
 import { ConfigSection } from "./components/ConfigSection";
@@ -77,6 +78,9 @@ export function Content() {
       loadRequest.current++;
     };
   }, [load]);
+  useEffect(() => {
+    if (config?.launchPlugins) setPluginLaunchWrappers(config.launchPlugins);
+  }, [config?.launchPlugins]);
   useEffect(() => {
     if (!config) return;
     const refreshRuntime = () => {

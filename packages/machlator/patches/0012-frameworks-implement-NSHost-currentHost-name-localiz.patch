@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 10:07:07 -0800
+Subject: [PATCH] frameworks: implement NSHost (currentHost, name,
+ localizedName, addresses, address)
+
+No Man's Sky asks +[NSHost currentHost] while it builds its device identity. The class did not exist: the
+loader logged "UNRESOLVED ObjC class ... NSHost: placeholder NSObject subclass" and every message answered
+nil, so the host and address strings it sends with its account and telemetry requests were empty.
+
+The names are the ones the rest of the runtime answers: "machlator" (kern.hostname) and "Machlator"
+(SCDynamicStoreCopyComputerName); the addresses are loopback. +hostWithName: / +hostWithAddress: answer the
+local host, -isEqualToHost: any host object.
+
+-addresses returns an owning NSArray via make_owning_array() + cf_array_obj_dtor so the array retains its
+NSString elements properly instead of over-releasing them when an autorelease pool drains.
+---
+ runtime/frameworks/frameworks_core.cpp | 47 ++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/runtime/frameworks/frameworks_core.cpp b/runtime/frameworks/frameworks_core.cpp
+index 4097c08..d46b87a 100644
+--- a/runtime/frameworks/frameworks_core.cpp
++++ b/runtime/frameworks/frameworks_core.cpp
+@@ -1718,6 +1718,41 @@ void* nspi_processInfo(objc::ObjcClass*, objc::SEL) {
+     if (!g_process_info) g_process_info = objc::alloc_object(g_cls_nsprocessinfo, sizeof(objc::ObjcObject));
+     return g_process_info;
+ }
++
++// +[NSHost currentHost] and its -name / -addresses / -address: the device's own host, as a Mac answers it. The class did
++// not exist at all until 2026-12-17 (the loader logged "UNRESOLVED ObjC class ... NSHost: placeholder NSObject subclass"
++// and every message came back nil), and No Man's Sky 4.70 asks for it while it builds its device/telemetry identity:
++// a nil host left the host and address strings empty in the data it sends to the Hello Games / PlayFab services. The
++// name is the one `kern.hostname` and SCDynamicStoreCopyComputerName answer ("Machlator"); the address is loopback,
++// which is what a single-homed Mac reports for itself when no interface address is wanted.
++void* nshost_currentHost(objc::ObjcClass* cls, objc::SEL) {
++    static objc::ObjcObject* s_host = nullptr;
++    if (!s_host) {
++        s_host = objc::alloc_object(cls ? cls : objc::lookup_class("NSHost"), sizeof(objc::ObjcObject));
++    }
++    return s_host;
++}
++void* nshost_cls_hostWithName(objc::ObjcClass* cls, objc::SEL, void* name) {
++    // Metal/Foundation answer a host for any name (a lookup may fail later): ours is always the local one.
++    if (!name) return nullptr;
++    return nshost_currentHost(cls, nullptr);
++}
++void* nshost_name(objc::ObjcObject*, objc::SEL) { return make_nsstring("machlator"); }
++void* nshost_localizedName(objc::ObjcObject*, objc::SEL) { return make_nsstring("Machlator"); }
++void* nshost_address(objc::ObjcObject*, objc::SEL) { return make_nsstring("127.0.0.1"); }
++void* nshost_addresses(objc::ObjcObject*, objc::SEL) {
++    auto* arr = static_cast<CFArrayObj*>(objc::alloc_object(g_cls_nsarray, sizeof(CFArrayObj)));
++    new (&arr->items) std::vector<void*>();
++    objc::set_object_dtor(arr, &cf_array_obj_dtor);
++    arr->items.push_back(make_nsstring("127.0.0.1"));
++    arr->items.push_back(make_nsstring("::1"));
++    // An NSArray holds a reference to each element (make_owning_array retains them): releasing the strings in this
++    // array's dtor without that reference freed them under the game, and the autorelease pool drain after a main-queue
++    // block then crashed in rt_objc_release (No Man's Sky, reaching the planet: the device identity asks for -addresses).
++    return make_owning_array(arr);
++}
++bool nshost_isEqualToHost(objc::ObjcObject*, objc::SEL, void* other) { return other != nullptr; }
++void* nshost_description(objc::ObjcObject*, objc::SEL) { return make_nsstring("<NSHost: machlator (127.0.0.1)>"); }
+ extern "C" uint64_t darwin_reported_memory_override();  // darwin_sysctl_env.cpp: 0 = no override
+ 
+ uint64_t nspi_physicalMemory(objc::ObjcObject*, objc::SEL) {
+@@ -4202,6 +4237,18 @@ void register_framework_shims(loader::SymbolResolver& resolver) {
+     objc::register_method(g_cls_nsprocessinfo, "operatingSystemVersion", reinterpret_cast<objc::IMP>(&nspi_operatingSystemVersion));
+     objc::register_method(g_cls_nsprocessinfo, "operatingSystemVersionString", reinterpret_cast<objc::IMP>(&nspi_operatingSystemVersionString));
+ 
++    // NSHost (see nshost_currentHost): the class No Man's Sky asks for while it builds its device identity.
++    objc::ObjcClass* g_cls_nshost = objc::register_class("NSHost", nsobj);
++    objc::register_class_method(g_cls_nshost, "currentHost", reinterpret_cast<objc::IMP>(&nshost_currentHost));
++    objc::register_class_method(g_cls_nshost, "hostWithName:", reinterpret_cast<objc::IMP>(&nshost_cls_hostWithName));
++    objc::register_class_method(g_cls_nshost, "hostWithAddress:", reinterpret_cast<objc::IMP>(&nshost_cls_hostWithName));
++    objc::register_method(g_cls_nshost, "name", reinterpret_cast<objc::IMP>(&nshost_name));
++    objc::register_method(g_cls_nshost, "localizedName", reinterpret_cast<objc::IMP>(&nshost_localizedName));
++    objc::register_method(g_cls_nshost, "address", reinterpret_cast<objc::IMP>(&nshost_address));
++    objc::register_method(g_cls_nshost, "addresses", reinterpret_cast<objc::IMP>(&nshost_addresses));
++    objc::register_method(g_cls_nshost, "isEqualToHost:", reinterpret_cast<objc::IMP>(&nshost_isEqualToHost));
++    objc::register_method(g_cls_nshost, "description", reinterpret_cast<objc::IMP>(&nshost_description));
++
+     g_cls_nsfilemanager = objc::register_class("NSFileManager", nsobj);
+     objc::register_class_method(g_cls_nsfilemanager, "defaultManager", reinterpret_cast<objc::IMP>(&nsfm_defaultManager));
+ 
+-- 
+2.56.0
+

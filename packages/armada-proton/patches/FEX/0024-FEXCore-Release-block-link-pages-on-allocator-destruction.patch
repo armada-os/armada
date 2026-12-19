@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 14 Dec 2026 13:10:19 -0500
+Subject: [PATCH] FEXCore: Release block link pages on allocator destruction
+
+The block link allocator owns its pages. Destroying the list of raw
+pointers leaves those pages mapped each time a code buffer is retired.
+The Dungeons & Dragons Online launcher can accumulate several GiB of
+these mappings while updating game data.
+
+Call release() on destruction and prevent copies from sharing ownership
+of the same pages.
+---
+ FEXCore/include/FEXCore/fextl/memory_resource.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/FEXCore/include/FEXCore/fextl/memory_resource.h b/FEXCore/include/FEXCore/fextl/memory_resource.h
+index 686feec..bf6b8c6 100644
+--- a/FEXCore/include/FEXCore/fextl/memory_resource.h
++++ b/FEXCore/include/FEXCore/fextl/memory_resource.h
+@@ -38,6 +38,13 @@ namespace pmr {
+     explicit named_monotonic_page_buffer_resource(const char* Name)
+       : Name {Name} {}
+ 
++    named_monotonic_page_buffer_resource(const named_monotonic_page_buffer_resource&) = delete;
++    named_monotonic_page_buffer_resource& operator=(const named_monotonic_page_buffer_resource&) = delete;
++
++    ~named_monotonic_page_buffer_resource() override {
++      release();
++    }
++
+     void release() noexcept {
+       for (auto& Iter : Buffers) {
+         FEXCore::Allocator::VirtualFree(Iter.Buffer, Iter.BufferSize);

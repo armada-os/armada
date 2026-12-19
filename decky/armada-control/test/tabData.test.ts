@@ -13,7 +13,7 @@ const seeds: Record<string, any> = {
   getExperimentalConfig: Object.fromEntries(configSections.experimentalConfigFields.map((field) => [field, false])),
   getAboutConfig: { osVersion: "OS", ablVersion: "ABL", sshEnabled: false },
   getRgb: { enabled: false }, getFansState: { fanCurves: {}, profiles: {} },
-  getStartupInstalledGames: [],
+  installedGames: [],
   getSleepLogsStatus: { enabled: false, directory: "/logs" }, getProtonTools: [],
 };
 
@@ -55,7 +55,7 @@ function setup() {
     if (modules.has(name)) return modules.get(name);
     const result = loadModule("hooks/" + name + ".ts", (id: string) => {
       if (id === "react") return react;
-      if (id === "../backend") return backend;
+      if (id === "../backend" || id === "../lib/steamLibrary") return backend;
       if (id === "../lib/configSections") return configSections;
       if (id === "../lib/configMutation") return configMutation;
       if (id === "../lib/configSaveQueue") return configSaveQueue;
@@ -81,7 +81,6 @@ function setup() {
     get state() { return state; }, requests, timers, listeners, settle, render,
     open: async () => { config = { tweaks: { global: {}, games: {} }, installedGames: [], rgbSupported: true }; render(); await settle(); },
     select: (tab: string) => { active = tab; render(); },
-    view: (viewedGame: { appid: string; installed: boolean }) => { config = { ...config, viewedGame }; render(); },
     resolve: (name: string, index = 0, value = seeds[name]) => requests.get(name)![index].resolve(value),
     reject: (name: string) => requests.get(name)![0].reject(new Error("offline")),
     unmount: hooks.unmount,
@@ -113,7 +112,7 @@ test("all tab payloads warm together without waiting for the first Game Settings
   await app.settle();
   app.select("Compatibility");
   assert.equal(app.state.game.loading, false);
-  assert.equal(app.timers.size, 1);
+  assert.equal(app.timers.size, 2);
   app.unmount();
   assert.ok([...app.listeners.values()].every((callbacks) => callbacks.size === 0));
 });
@@ -124,7 +123,7 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   app.resolve("getAboutConfig");
   app.resolve("getProtonTools");
   app.reject("getRgb");
-  app.reject("getStartupInstalledGames");
+  app.reject("installedGames");
   await app.settle();
   app.select("About");
   assert.equal(app.state.logs.loading, true);
@@ -144,34 +143,24 @@ test("an unfinished tab shares its warm read and another tab failure stays isola
   assert.equal(app.state.controller.loading, false);
   app.select("Compatibility");
   await app.settle();
-  assert.equal(app.state.library.loading, true);
-  app.resolve("getStartupInstalledGames", 1);
+  assert.equal(app.state.library.loading, false);
+  app.resolve("installedGames", 1);
   await app.settle();
   assert.equal(app.state.library.error, "");
   assert.equal(app.state.library.value.length, 0);
   app.unmount();
 });
 
-test("completing an install refreshes the game list in place", async () => {
+test("an open game picker refreshes when another title appears", async () => {
   const app = setup();
   await app.open();
-  const reader = "getStartupInstalledGames";
-  app.resolve(reader);
+  app.resolve("installedGames");
   await app.settle();
-  app.view({ appid: "1", installed: false });
-  assert.equal(app.requests.get(reader)!.length, 1);
-  app.view({ appid: "1", installed: true });
-  app.render();
-  assert.equal(app.requests.get(reader)!.length, 2);
-  assert.equal(app.state.library.value.length, 0);
-  app.resolve(reader, 1);
-  await app.settle();
-  assert.equal(app.timers.size, 2);
-  [...app.timers.values()].at(-1)!();
-  assert.equal(app.requests.get(reader)!.length, 3);
-  app.resolve(reader, 2, [{ appid: "1", name: "New title" }]);
+  for (const tick of app.timers.values()) tick();
+  assert.equal(app.requests.get("installedGames")!.length, 2);
+  assert.equal(app.state.library.loading, false);
+  app.resolve("installedGames", 1, [{ appid: "1", name: "New title" }]);
   await app.settle();
   assert.equal(app.state.library.value[0].appid, "1");
-  assert.equal(app.timers.size, 1);
   app.unmount();
 });

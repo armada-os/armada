@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 09:06:44 -0800
+Subject: [PATCH] metal: return MTLArgument reflection from
+ newArgumentEncoderWithBufferIndex:reflection:
+
+-[MTLFunction newArgumentEncoderWithBufferIndex:reflection:] always set
+*reflection = nil. No Man's Sky 4.70 (macOS) builds every shader's parameter
+lookup table from that reflection object in createFunction (0x3025868):
+
+  enc = [fn newArgumentEncoderWithBufferIndex:idx reflection:&refl];
+  for (MTLStructMember *m in refl.bufferStructType.members)
+      table[djb2(m.name.UTF8String)] = m.argumentIndex;
+
+With *refl == nil the parameter table stayed empty, so the engine never called
+constantDataAtIndex: / setTexture:atIndex: / setSamplerState:atIndex: on any
+encoder ("MTLArgumentEncoder: 256 encoders made, 256 layouts, 0 members
+written, 0 dropped"), left every shader's argument buffers zeroed or unbound,
+and every swapchain draw collapsed (e.g. vs:c718df134cc5 divided by an unbound
+buffer(1) viewport size -> NaN/Inf clip coordinates -> 100% black screen).
+
+argenc::Layout already decodes every member's name, offset, size, kind and
+[[id(n)]] argument index from AIR's air.struct_type_info. Cache one
+MlrMTLArgument / MlrMTLStructType / MlrMTLStructMember reflection tree per
+cached Layout (owned by the layout for the life of the run, matching
+-vertexAttributes) and hand it back through *refl. Also include each member's
+name and size in the first-six layout log lines.
+
+Validated on Odin 3 against No Man's Sky: argument encoder writes jump from
+0 to 360+ (0 dropped), real projection/transform matrices and bindless
+texture/sampler IDs appear in VS/FS[1..3], GPU time rises from 3.7 ms to
+12.7 ms/frame, and the present brightness probe rises above zero during the
+boot/splash frames (min 0 avg 2 max 6, previously 0/0/0 throughout).
+---
+ .../metal/metal_runtime_arg_encoder.inl       | 99 ++++++++++++++++++-
+ 1 file changed, 95 insertions(+), 4 deletions(-)
+
+diff --git a/runtime/graphics/metal/metal_runtime_arg_encoder.inl b/runtime/graphics/metal/metal_runtime_arg_encoder.inl
+index d8a1d62..dca6df2 100644
+--- a/runtime/graphics/metal/metal_runtime_arg_encoder.inl
++++ b/runtime/graphics/metal/metal_runtime_arg_encoder.inl
+@@ -14,11 +14,31 @@
+ // air.location_index, and element i of an array member has id + i, one element size after element i - 1.
+ namespace argenc {
+ 
++struct ReflMember : objc::ObjcObject {
++    void* ns_name = nullptr;
++    uint64_t offset = 0;
++    uint64_t argument_index = 0;
++    uint64_t data_type = 0;
++};
++
++struct ReflStruct : objc::ObjcObject {
++    void* members_arr = nullptr;
++};
++
++struct ReflArgument : objc::ObjcObject {
++    void* ns_name = nullptr;
++    uint64_t index = 0;
++    uint64_t buffer_data_size = 0;
++    uint64_t buffer_alignment = 8;
++    ReflStruct* struct_type = nullptr;
++};
++
+ struct Layout {
+     std::string fn_name;
+     uint32_t buffer_index = 0;
+     uint32_t size = 0, align = 8;
+     std::vector<air::AirParamMeta::ArgBufMember> members;
++    mutable std::atomic<ReflArgument*> refl{nullptr};
+ };
+ 
+ struct Encoder : objc::ObjcObject {
+@@ -31,10 +51,49 @@ struct Encoder : objc::ObjcObject {
+ };
+ 
+ objc::ObjcClass* g_cls = nullptr;
++objc::ObjcClass* g_cls_refl_arg = nullptr;
++objc::ObjcClass* g_cls_refl_struct = nullptr;
++objc::ObjcClass* g_cls_refl_member = nullptr;
+ std::mutex g_mtx;
+ std::unordered_map<uint64_t, std::shared_ptr<const Layout>> g_layouts;  // guarded by g_mtx
+ std::atomic<uint64_t> g_created{0}, g_writes{0}, g_misses{0};
+ 
++// Builds (once per cached Layout) the MTLArgument / MTLStructType / MTLStructMember reflection tree returned via
++// -[MTLFunction newArgumentEncoderWithBufferIndex:reflection:]. No Man's Sky's createFunction hashes each member's
++// -name and records its -argumentIndex into a lookup table; when *refl was nil the table stayed empty, so the engine
++// never wrote a single uniform, texture or sampler into any argument buffer and every draw rendered nothing.
++ReflArgument* ensure_reflection(const Layout& l) {
++    if (ReflArgument* r = l.refl.load(std::memory_order_acquire)) return r;
++    std::lock_guard lock(g_mtx);
++    if (ReflArgument* r = l.refl.load(std::memory_order_relaxed)) return r;
++    auto* arr_cls = objc::lookup_class("NSMutableArray");
++    void* arr = arr_cls ? objc::mlr_objc_msgSend(arr_cls, objc::register_selector("alloc")) : nullptr;
++    if (arr) arr = objc::mlr_objc_msgSend(arr, objc::register_selector("init"));
++    if (arr && g_cls_refl_member) {
++        const objc::SEL add_sel = objc::register_selector("addObject:");
++        for (const auto& m : l.members) {
++            auto* rm = static_cast<ReflMember*>(objc::alloc_object(g_cls_refl_member, sizeof(ReflMember)));
++            rm->ns_name = frameworks::cf_make_string(m.name.c_str());
++            rm->offset = m.offset;
++            rm->argument_index = (m.id == UINT32_MAX) ? 0u : static_cast<uint64_t>(m.id);
++            rm->data_type = (m.kind == "air.texture") ? 58u : (m.kind == "air.sampler") ? 59u :
++                            (m.kind == "air.buffer") ? 60u : 0u;
++            objc::mlr_objc_msgSend(arr, add_sel, rm);
++            objc::release_object(rm);
++        }
++    }
++    auto* st = static_cast<ReflStruct*>(objc::alloc_object(g_cls_refl_struct, sizeof(ReflStruct)));
++    st->members_arr = arr;
++    auto* arg = static_cast<ReflArgument*>(objc::alloc_object(g_cls_refl_arg, sizeof(ReflArgument)));
++    arg->ns_name = frameworks::cf_make_string(l.fn_name.c_str());
++    arg->index = l.buffer_index;
++    arg->buffer_data_size = l.size;
++    arg->buffer_alignment = l.align;
++    arg->struct_type = st;
++    l.refl.store(arg, std::memory_order_release);
++    return arg;
++}
++
+ uint64_t fnv1a(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ULL) {
+     for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ULL;
+     return h;
+@@ -88,8 +147,8 @@ std::shared_ptr<const Layout> layout_of(MlrMTLFunction* fn, uint32_t index) {
+             if (m.id == UINT32_MAX) {
+                 std::snprintf(b, sizeof(b), " %s@%u(%u)", m.name.c_str(), m.offset, m.size);
+             } else {
+-                std::snprintf(b, sizeof(b), " [%u%s%u]%s@%u", m.id, m.count > 1 ? "+" : "", m.count > 1 ? m.count : 0,
+-                              m.kind.size() > 4 ? m.kind.c_str() + 4 : m.kind.c_str(), m.offset);
++                std::snprintf(b, sizeof(b), " [%u%s%u]%s:%s@%u(%u)", m.id, m.count > 1 ? "+" : "", m.count > 1 ? m.count : 0,
++                              m.kind.size() > 4 ? m.kind.c_str() + 4 : m.kind.c_str(), m.name.c_str(), m.offset, m.size);
+             }
+             if (s.size() < 900) s += b;
+         }
+@@ -170,13 +229,45 @@ void* new_encoder(MlrMTLFunction* fn, uint64_t index) {
+ 
+ void register_classes(objc::ObjcClass* nsobj) {
+     g_cls = objc::register_class("MlrMTLArgumentEncoder", nsobj, sizeof(Encoder));
++    g_cls_refl_member = objc::register_class("MlrMTLStructMember", nsobj, sizeof(ReflMember));
++    g_cls_refl_struct = objc::register_class("MlrMTLStructType", nsobj, sizeof(ReflStruct));
++    g_cls_refl_arg = objc::register_class("MlrMTLArgument", nsobj, sizeof(ReflArgument));
+     using objc::IMP;
++    objc::register_method(g_cls_refl_member, "name",
++        reinterpret_cast<IMP>(+[](ReflMember* m, objc::SEL) -> void* { return m ? m->ns_name : nullptr; }));
++    objc::register_method(g_cls_refl_member, "offset",
++        reinterpret_cast<IMP>(+[](ReflMember* m, objc::SEL) -> uint64_t { return m ? m->offset : 0; }));
++    objc::register_method(g_cls_refl_member, "argumentIndex",
++        reinterpret_cast<IMP>(+[](ReflMember* m, objc::SEL) -> uint64_t { return m ? m->argument_index : 0; }));
++    objc::register_method(g_cls_refl_member, "dataType",
++        reinterpret_cast<IMP>(+[](ReflMember* m, objc::SEL) -> uint64_t { return m ? m->data_type : 0; }));
++    objc::register_method(g_cls_refl_struct, "members",
++        reinterpret_cast<IMP>(+[](ReflStruct* s, objc::SEL) -> void* { return s ? s->members_arr : nullptr; }));
++    objc::register_method(g_cls_refl_arg, "name",
++        reinterpret_cast<IMP>(+[](ReflArgument* a, objc::SEL) -> void* { return a ? a->ns_name : nullptr; }));
++    objc::register_method(g_cls_refl_arg, "type",
++        reinterpret_cast<IMP>(+[](ReflArgument*, objc::SEL) -> uint64_t { return 0; }));  // MTLArgumentTypeBuffer
++    objc::register_method(g_cls_refl_arg, "index",
++        reinterpret_cast<IMP>(+[](ReflArgument* a, objc::SEL) -> uint64_t { return a ? a->index : 0; }));
++    objc::register_method(g_cls_refl_arg, "access",
++        reinterpret_cast<IMP>(+[](ReflArgument*, objc::SEL) -> uint64_t { return 0; }));  // MTLArgumentAccessReadOnly
++    objc::register_method(g_cls_refl_arg, "isActive",
++        reinterpret_cast<IMP>(+[](ReflArgument*, objc::SEL) -> bool { return true; }));
++    objc::register_method(g_cls_refl_arg, "bufferDataSize",
++        reinterpret_cast<IMP>(+[](ReflArgument* a, objc::SEL) -> uint64_t { return a ? a->buffer_data_size : 0; }));
++    objc::register_method(g_cls_refl_arg, "bufferAlignment",
++        reinterpret_cast<IMP>(+[](ReflArgument* a, objc::SEL) -> uint64_t { return a ? a->buffer_alignment : 8; }));
++    objc::register_method(g_cls_refl_arg, "bufferDataType",
++        reinterpret_cast<IMP>(+[](ReflArgument*, objc::SEL) -> uint64_t { return 1; }));  // MTLDataTypeStruct
++    objc::register_method(g_cls_refl_arg, "bufferStructType",
++        reinterpret_cast<IMP>(+[](ReflArgument* a, objc::SEL) -> void* { return a ? a->struct_type : nullptr; }));
+     objc::register_method(g_cls_function, "newArgumentEncoderWithBufferIndex:",
+         reinterpret_cast<IMP>(+[](MlrMTLFunction* fn, objc::SEL, uint64_t index) -> void* { return new_encoder(fn, index); }));
+     objc::register_method(g_cls_function, "newArgumentEncoderWithBufferIndex:reflection:",
+         reinterpret_cast<IMP>(+[](MlrMTLFunction* fn, objc::SEL, uint64_t index, void** refl) -> void* {
+-            if (refl) *refl = nullptr;
+-            return new_encoder(fn, index);
++            auto* e = static_cast<Encoder*>(new_encoder(fn, index));
++            if (refl) *refl = (e && e->layout) ? ensure_reflection(*e->layout) : nullptr;
++            return e;
+         }));
+     objc::register_method(g_cls, "encodedLength", reinterpret_cast<IMP>(+[](Encoder* e, objc::SEL) -> uint64_t {
+         return e && e->layout ? e->layout->size : 0;
+-- 
+2.56.0
+

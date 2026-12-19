@@ -1,0 +1,622 @@
+From 35bf53362355604dee5e4966f91b949f621158d3 Mon Sep 17 00:00:00 2001
+From: Jacob Pyke <github@pyk.ee>
+Date: Fri, 18 Dec 2026 08:00:57 +1000
+Subject: [PATCH] wayland: add an opt-in video surface socket
+
+Players that put video behind a transparent UI need independent frame
+callbacks and a color description for each plane. Flatten the mapped
+surface tree into the Gamescope layer stack at commit time. Wait for
+the combined implicit fence before presenting it. Count PQ children
+when deciding whether to light a content-driven HDR panel.
+
+Publish the preferred description before the first video buffer so a
+player can select HDR while the panel is still in SDR. Keep this path
+on a separate socket: it handles at most two child layers and does not
+implement per-surface explicit sync or general desktop input routing.
+---
+ src/WaylandServer/WaylandServerLegacy.h       |   3 +
+ src/commit.cpp                                |   4 +-
+ src/commit.h                                  |   7 +
+ src/steamcompmgr.cpp                          |  95 +++++++++-
+ src/wlserver.cpp                              | 168 +++++++++++++++++-
+ src/wlserver.hpp                              |  10 ++
+ .../wlr/types/wlr_color_management_v1.h       |   4 +
+ .../wlroots/types/wlr_color_management_v1.c   |  35 +++-
+ 8 files changed, 311 insertions(+), 15 deletions(-)
+
+diff --git a/src/WaylandServer/WaylandServerLegacy.h b/src/WaylandServer/WaylandServerLegacy.h
+index ad6a19a..29c4eae 100644
+--- a/src/WaylandServer/WaylandServerLegacy.h
++++ b/src/WaylandServer/WaylandServerLegacy.h
+@@ -64,6 +64,9 @@ struct wlserver_wl_surface_info
+ 
+ 	struct wlr_surface *wlr = nullptr;
+ 	struct wl_listener commit;
++	struct wl_listener unmap;
++	bool videoClient = false;
++	bool hadChildren = false;
+ 	struct wl_listener destroy;
+ 
+ 	std::shared_ptr<wlserver_vk_swapchain_feedback> swapchain_feedback = {};
+diff --git a/src/commit.cpp b/src/commit.cpp
+index 456bae7..7766d77 100644
+--- a/src/commit.cpp
++++ b/src/commit.cpp
+@@ -36,7 +36,9 @@ commit_t::~commit_t()
+ GamescopeAppTextureColorspace commit_t::colorspace() const
+ {
+     VkColorSpaceKHR colorspace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+-    if (feedback && vulkanTex)
++    if (pq)
++        colorspace = VK_COLOR_SPACE_HDR10_ST2084_EXT;
++    else if (feedback && vulkanTex)
+         colorspace = feedback->vk_colorspace;
+ 
+     if (!vulkanTex)
+diff --git a/src/commit.h b/src/commit.h
+index be9c05a..05184de 100644
+--- a/src/commit.h
++++ b/src/commit.h
+@@ -60,6 +60,13 @@ struct commit_t final : public gamescope::RcObject, public gamescope::IWaitable,
+ 		return vulkanTex;
+ 	}
+ 
++	struct Child {
++		gamescope::Rc<commit_t> commit;
++		int x, y, width, height;
++		bool below;
++	};
++	std::vector<Child> children;
++	bool pq = false;
+ 	uint64_t commitID = 0;
+ 	bool done = false;
+ 	std::atomic<bool> abandoned = false;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 44f269e..bec4f14 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -74,6 +74,9 @@
+ #include <sys/resource.h>
+ #include <time.h>
+ #include <unistd.h>
++#include <linux/dma-buf.h>
++#include <linux/sync_file.h>
++#include <sys/ioctl.h>
+ #include <getopt.h>
+ #include <spawn.h>
+ #include <signal.h>
+@@ -2884,6 +2887,32 @@ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *
+ 	}
+ 
+ 	FrameInfo_t::Layer_t *layer = paint_window_commit( lastCommit, w, scaleW, frameInfo, cursor, flags, flOpacityScale, fit );
++	if ( layer && !lastCommit->children.empty() && frameInfo->layers.count() == 1 )
++	{
++		const auto parent = *layer;
++		for ( const auto &child : lastCommit->children )
++		{
++			auto *next = frameInfo->layers.push();
++			if ( !next )
++				break;
++			if ( child.below )
++			{
++				*next = *layer;
++				std::swap( layer, next );
++				layer->blackBorder = false;
++			}
++			*next = parent;
++			next->tex = child.commit->vulkanTex;
++			next->colorspace = child.commit->colorspace();
++			next->hdr_metadata_blob = nullptr;
++			next->ctm = nullptr;
++			next->blackBorder = next == &frameInfo->layers.get( 0 ) && parent.blackBorder;
++			next->offset.x -= child.x / parent.scale.x;
++			next->offset.y -= child.y / parent.scale.y;
++			next->scale.x *= float( next->tex->width() ) / child.width;
++			next->scale.y *= float( next->tex->height() ) / child.height;
++		}
++	}
+ 
+ 	if ( layer && ( flags & PaintWindowFlag::BasePlane ) )
+ 	{
+@@ -8693,9 +8722,52 @@ static std::optional<uint64_t> MergeBlitsOverOverride( steamcompmgr_win_t *w, co
+ 
+ gamescope::ConVar<bool> cv_surface_update_force_only_current_surface( "surface_update_force_only_current_surface", false, "Force updates to apply only to the current surface, ignoring commits for other surfaces." );
+ 
++// The image waiter must not release a tree until every implicit producer has finished.
++static bool merge_tree_fence( int &fence, wlr_buffer *buf )
++{
++	wlr_dmabuf_attributes dma{};
++	if ( !wlr_buffer_get_dmabuf( buf, &dma ) )
++		return true;
++	dma_buf_export_sync_file sync{ .flags = DMA_BUF_SYNC_READ, .fd = -1 };
++	if ( ioctl( dma.fd[0], DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &sync ) < 0 )
++		return false;
++	if ( fence < 0 )
++	{
++		fence = sync.fd;
++		return true;
++	}
++	sync_merge_data merge{ .name = "gamescope-tree", .fd2 = sync.fd, .fence = -1 };
++	const int result = ioctl( fence, SYNC_IOC_MERGE, &merge );
++	close( sync.fd );
++	if ( result < 0 )
++		return false;
++	close( fence );
++	fence = merge.fence;
++	return true;
++}
++
+ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, steamcompmgr_win_t *w, ResListEntry_t& reslistentry)
+ {
+ 	struct wlr_buffer *buf = reslistentry.buf;
++	// Consume every child lock even when the root is stale or fails import.
++	std::vector<commit_t::Child> children;
++	for ( auto &child : reslistentry.children )
++	{
++		if ( !w )
++		{
++			wlserver_lock();
++			wlr_buffer_unlock( child.buf );
++			wlserver_unlock();
++			continue;
++		}
++		auto plane = import_commit( w, nullptr, child.buf, false, nullptr, {}, {}, false );
++		if ( !plane )
++			continue;
++		plane->pq = child.pq;
++		if ( auto *fb = plane->vulkanTex->GetBackendFb() )
++			fb->SetBuffer( child.buf );
++		children.push_back( { plane, child.x, child.y, child.width, child.height, child.below } );
++	}
+ 
+ 	if ( w == nullptr )
+ 	{
+@@ -8754,7 +8826,7 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 	bool already_exists = false;
+ 	for ( const auto& existing_commit : w->commit_queue )
+ 	{
+-		if (existing_commit->buf == buf)
++		if (existing_commit->buf == buf && !reslistentry.treeChanged && existing_commit->pq == reslistentry.pq)
+ 			already_exists = true;
+ 	}
+ 
+@@ -8789,6 +8861,8 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 		return;
+ 	}
+ 
++	newCommit->children = std::move( children );
++	newCommit->pq = reslistentry.pq;
+ 	newCommit->bOverrideContent = reslistentry.surf == w->override_surface();
+ 	newCommit->pAcquirePoint = reslistentry.pAcquirePoint;
+ 	if ( newCommit->bOverrideContent )
+@@ -8943,6 +9017,19 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 		fence = eventFd.first;
+ 		bKnownReady = eventFd.second;
+ 	}
++	else if ( !newCommit->children.empty() )
++	{
++		if ( !merge_tree_fence( fence, buf ) || !std::all_of( newCommit->children.begin(), newCommit->children.end(),
++			[&]( const auto &child ) { return merge_tree_fence( fence, child.commit->buf ); } ) )
++		{
++			if ( fence >= 0 )
++				close( fence );
++			w->receivedDoneCommit = true;
++			xwm_log.errorf( "Failed to merge Wayland surface fences" );
++			return;
++		}
++		bKnownReady = fence < 0;
++	}
+ 	else if ( oTextureSeqNo )
+ 	{
+ 		vulkan_wait( *oTextureSeqNo, true );
+@@ -10660,6 +10747,8 @@ steamcompmgr_main(int argc, char **argv)
+ 		// Capability is advertised to clients regardless of the live "active"
+ 		// state below, so games can request HDR while the panel is idling in SDR.
+ 		const bool bOutputHDRCapable = (g_bSupportsHDR_CachedValue || g_bForceHDR10OutputDebug) && cv_hdr_enabled;
++		if ( currentHDRCapable != bOutputHDRCapable )
++			wlserver_set_video_hdr( bOutputHDRCapable );
+ 
+ 		{
+ 			gamescope::IBackendConnector *pConn = GetBackend()->GetCurrentConnector();
+@@ -10677,7 +10766,9 @@ steamcompmgr_main(int argc, char **argv)
+ 				for ( steamcompmgr_win_t *pWin : GetGlobalPossibleFocusWindows() )
+ 				{
+ 					commit_t *pCommit = get_window_last_done_commit_peek( pWin );
+-					if ( pCommit && ColorspaceIsHDR( pCommit->colorspace() ) )
++					if ( pCommit && ( ColorspaceIsHDR( pCommit->colorspace() ) ||
++						std::any_of( pCommit->children.begin(), pCommit->children.end(),
++							[]( const auto &child ) { return child.commit->pq; } ) ) )
+ 					{
+ 						bOutputHDRActive = true;
+ 						break;
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 731b17e..7aaad46 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -36,6 +36,8 @@
+ #include <wlr/interfaces/wlr_keyboard.h>
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/types/wlr_compositor.h>
++#include <wlr/types/wlr_subcompositor.h>
++#include <wlr/types/wlr_color_management_v1.h>
+ #include <wlr/types/wlr_keyboard.h>
+ #include <wlr/types/wlr_keyboard_group.h>
+ #include <wlr/types/wlr_pointer.h>
+@@ -232,6 +234,80 @@ void wlserver_xdg_commit( ResListEntry_t entry )
+ 	nudge_steamcompmgr();
+ }
+ 
++static wlr_color_manager_v1 *videoManager;
++static std::string videoSocket;
++
++void wlserver_set_video_hdr( bool enabled )
++{
++	if ( !videoManager )
++		return;
++	// Players query the preferred description before attaching the first frame.
++	wlr_image_description_v1_data desc{};
++	desc.tf_named = enabled ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22;
++	desc.primaries_named = enabled ? WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 : WP_COLOR_MANAGER_V1_PRIMARIES_SRGB;
++	if ( auto *connector = GetBackend()->GetCurrentConnector(); enabled && connector )
++	{
++		const auto &hdr = connector->GetHDRInfo();
++		desc.has_mastering_luminance = hdr.uMaxContentLightLevel > 0;
++		desc.mastering_luminance.min = hdr.uMinContentLightLevel / 10000.0f;
++		desc.mastering_luminance.max = hdr.uMaxContentLightLevel;
++	}
++	wlserver_lock();
++	wlr_color_manager_v1_set_default_description( videoManager, &desc );
++	wlserver_unlock();
++}
++
++static bool video_client( const wl_client *client )
++{
++	if ( videoSocket.empty() )
++		return false;
++	sockaddr_un address{};
++	socklen_t size = sizeof( address );
++	if ( getsockname( wl_client_get_fd( const_cast<wl_client *>( client ) ), reinterpret_cast<sockaddr *>( &address ), &size ) != 0 )
++		return false;
++	const char *name = strrchr( address.sun_path, '/' );
++	return name && videoSocket == name + 1;
++}
++
++static bool is_hdr10( wlr_surface *surface )
++{
++	const auto *desc = wlr_surface_get_image_description_v1_data( surface );
++	return desc && desc->tf_named == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ &&
++		desc->primaries_named == WP_COLOR_MANAGER_V1_PRIMARIES_BT2020;
++}
++
++static void snapshot_tree( ResListEntry_t &entry )
++{
++	struct Snapshot {
++		ResListEntry_t &entry;
++		bool below = true;
++	} snapshot{ entry };
++	wlr_surface_for_each_surface( entry.surf, []( wlr_surface *child, int x, int y, void *data ) {
++		auto &state = *static_cast<Snapshot *>( data );
++		auto &entry = state.entry;
++		if ( child == entry.surf )
++		{
++			state.below = false;
++			return;
++		}
++		auto *tex = reinterpret_cast<VulkanWlrTexture_t *>( wlr_surface_get_texture( child ) );
++		auto &pending = get_wl_surface_info( child )->pending_presentation_feedbacks;
++		if ( !tex || entry.children.size() >= 2 || child->current.width <= 0 || child->current.height <= 0 )
++		{
++			wlserver_presentation_feedback_discard( pending );
++			return;
++		}
++		entry.children.push_back( { wlr_buffer_lock( tex->buf ), x, y, child->current.width,
++			child->current.height, state.below, is_hdr10( child ) } );
++		entry.presentation_feedbacks.insert( entry.presentation_feedbacks.end(), pending.begin(), pending.end() );
++		pending.clear();
++	}, &snapshot );
++	auto *info = get_wl_surface_info( entry.surf );
++	entry.pq = is_hdr10( entry.surf );
++	entry.treeChanged = info->hadChildren || !entry.children.empty();
++	info->hadChildren = !entry.children.empty();
++}
++
+ void xwayland_surface_commit(struct wlr_surface *wlr_surface) {
+ 	wlr_surface->current.committed = 0;
+ 
+@@ -242,8 +318,15 @@ void xwayland_surface_commit(struct wlr_surface *wlr_surface) {
+ 	{
+ 		if ( !wlserver_xdg_surface_info->bDoneConfigure )
+ 		{
+-			if ( wlserver_xdg_surface_info->xdg_surface )
+-				wlr_xdg_surface_schedule_configure( wlserver_xdg_surface_info->xdg_surface );
++			if ( auto *xdg = wlserver_xdg_surface_info->xdg_surface )
++			{
++				if ( xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && get_wl_surface_info( wlr_surface )->videoClient )
++				{
++					wlr_xdg_toplevel_set_fullscreen( xdg->toplevel, true );
++					wlr_xdg_toplevel_set_size( xdg->toplevel, g_nNestedWidth, g_nNestedHeight );
++				}
++				wlr_xdg_surface_schedule_configure( xdg );
++			}
+ 
+ 			if ( wlserver_xdg_surface_info->layer_surface )
+ 				wlr_layer_surface_v1_configure( wlserver_xdg_surface_info->layer_surface, g_nNestedWidth, g_nNestedHeight );
+@@ -275,6 +358,8 @@ void xwayland_surface_commit(struct wlr_surface *wlr_surface) {
+ 	}
+ 	else if (wlserver_xdg_surface_info)
+ 	{
++		if ( get_wl_surface_info( wlr_surface )->videoClient )
++			snapshot_tree( entry );
+ 		wlserver_xdg_commit( std::move( entry ) );
+ 	}
+ 	else
+@@ -716,9 +801,30 @@ wlserver_wl_surface_info *get_wl_surface_info(struct wlr_surface *wlr_surf)
+ static void handle_wl_surface_commit( struct wl_listener *l, void *data )
+ {
+ 	wlserver_wl_surface_info *surf = wl_container_of( l, surf, commit );
++	if ( surf->videoClient )
++	{
++		if ( auto *sub = wlr_subsurface_try_from_wlr_surface( surf->wlr ) )
++		{
++			// Synchronized children are already part of the parent's next snapshot.
++			auto *root = wlr_surface_get_root_surface( surf->wlr );
++			auto *parent = get_wl_surface_info( root );
++			if ( !sub->synchronized && parent && parent->xdg_surface )
++				xwayland_surface_commit( root );
++			return;
++		}
++	}
+ 	xwayland_surface_commit(surf->wlr);
+ }
+ 
++static void handle_child_unmap( wl_listener *listener, void * )
++{
++	wlserver_wl_surface_info *info = wl_container_of( listener, info, unmap );
++	auto *root = wlr_surface_get_root_surface( info->wlr );
++	auto *parent = get_wl_surface_info( root );
++	if ( parent && root != info->wlr && root->mapped && parent->xdg_surface )
++		xwayland_surface_commit( root );
++}
++
+ static void wlserver_xdg_surface_info_finish( struct wlserver_xdg_surface_info *info )
+ {
+ 	{
+@@ -807,6 +913,8 @@ static void handle_wl_surface_destroy( struct wl_listener *l, void *data )
+ 	}
+ 
+ 	wl_list_remove( &surf->commit.link );
++	if ( surf->videoClient )
++		wl_list_remove( &surf->unmap.link );
+ 	wl_list_remove( &surf->destroy.link );
+ 
+ 	delete surf;
+@@ -823,6 +931,12 @@ static void wlserver_new_surface(struct wl_listener *l, void *data)
+ 	wl_surface_info->destroy.notify = handle_wl_surface_destroy;
+ 	wl_signal_add( &wlr_surf->events.destroy, &wl_surface_info->destroy );
+ 
++	wl_surface_info->videoClient = video_client( wl_resource_get_client( wlr_surf->resource ) );
++	if ( wl_surface_info->videoClient )
++	{
++		wl_surface_info->unmap.notify = handle_child_unmap;
++		wl_signal_add( &wlr_surf->events.unmap, &wl_surface_info->unmap );
++	}
+ 	wl_surface_info->commit.notify = handle_wl_surface_commit;
+ 	wl_signal_add( &wlr_surf->events.commit, &wl_surface_info->commit );
+ 
+@@ -2346,6 +2460,14 @@ static bool filter_global(const struct wl_client *client, const struct wl_global
+ {
+ 	const struct wl_interface *iface = wl_global_get_interface(global);
+ 
++	if ( videoManager )
++	{
++		if ( iface->name == "wl_subcompositor"sv || iface->name == "wp_color_manager_v1"sv )
++			return video_client( client );
++		// A tree snapshot has one implicit fence, not per-child timeline points.
++		if ( iface->name == "wp_linux_drm_syncobj_manager_v1"sv && video_client( client ) )
++			return false;
++	}
+ 	if ( cv_drm_debug_disable_explicit_sync && iface->name == "wp_linux_drm_syncobj_manager_v1"sv )
+ 		return false;
+ 
+@@ -2835,6 +2957,26 @@ bool wlserver_init( void ) {
+ 
+ 	wlserver.wlr.compositor = wlr_compositor_create(wlserver.display, 5, wlserver.wlr.renderer);
+ 
++	if ( const char *mode = getenv( "GAMESCOPE_WAYLAND_VIDEO" ); mode && !strcmp( mode, "1" ) )
++	{
++		const wp_color_manager_v1_render_intent intents[] = { WP_COLOR_MANAGER_V1_RENDER_INTENT_PERCEPTUAL };
++		const wp_color_manager_v1_transfer_function transfers[] = {
++			WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ };
++		const wp_color_manager_v1_primaries primaries[] = { WP_COLOR_MANAGER_V1_PRIMARIES_SRGB, WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 };
++		wlr_color_manager_v1_options options{};
++		options.features.parametric = true;
++		options.features.set_mastering_display_primaries = true;
++		options.render_intents = intents;
++		options.render_intents_len = std::size( intents );
++		options.transfer_functions = transfers;
++		options.transfer_functions_len = std::size( transfers );
++		options.primaries = primaries;
++		options.primaries_len = std::size( primaries );
++		// Gamescope's vendored protocol exports version 1 even when wlroots supports 2.
++		videoManager = wlr_color_manager_v1_create( wlserver.display, 1, &options );
++		if ( !videoManager || !wlr_subcompositor_create( wlserver.display ) )
++			return false;
++	}
+ 	wl_signal_add( &wlserver.wlr.compositor->events.new_surface, &new_surface_listener );
+ 
+ 	create_ime_manager( &wlserver );
+@@ -2925,6 +3067,15 @@ bool wlserver_init( void ) {
+ 		return false;
+ 	}
+ 
++	if ( videoManager )
++	{
++		videoSocket = std::string( wlserver.wl_display_name ) + "-video";
++		if ( wl_display_add_socket( wlserver.display, videoSocket.c_str() ) != 0 )
++		{
++			wl_log.errorf_errno( "Unable to open video socket" );
++			return false;
++		}
++	}
+ 	wlserver.wlr.seat = wlr_seat_create(wlserver.display, "seat0");
+ 	wlr_seat_set_capabilities( wlserver.wlr.seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_TOUCH );
+ 
+@@ -3092,7 +3243,13 @@ void wlserver_run(void)
+ 		{
+ 			std::unique_lock lock3(wlserver.xdg_commit_lock);
+ 			for ( auto &entry : wlserver.xdg_commit_queue )
++			{
+ 				wlserver_present_timing_discard( entry.present_timing );
++				wlserver_presentation_feedback_discard( entry.presentation_feedbacks );
++				for ( auto &child : entry.children )
++					wlr_buffer_unlock( child.buf );
++				wlr_buffer_unlock( entry.buf );
++			}
+ 			wlserver.xdg_commit_queue.clear();
+ 		}
+ 		wlserver_unlock();
+@@ -3800,7 +3957,12 @@ void wlserver_send_frame_done( struct wlr_surface *surf, const struct timespec *
+ {
+ 	assert( wlserver_is_lock_held() );
+ 
+-	wlr_surface_send_frame_done( surf, when );
++	if ( get_wl_surface_info( surf )->videoClient )
++		wlr_surface_for_each_surface( surf, []( wlr_surface *s, int, int, void *data ) {
++			wlr_surface_send_frame_done( s, *static_cast<const timespec **>( data ) );
++		}, &when );
++	else
++		wlr_surface_send_frame_done( surf, when );
+ }
+ 
+ bool wlserver_surface_is_async( struct wlr_surface *surf )
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index b975cc6..81c1cda 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -39,6 +39,8 @@ struct GamescopeAcquireTimelineState
+ 	bool bKnownReady = false;
+ };
+ 
++void wlserver_set_video_hdr( bool enabled );
++
+ struct ResListEntry_t {
+ 	struct wlr_surface *surf;
+ 	struct wlr_buffer *buf;
+@@ -51,6 +53,14 @@ struct ResListEntry_t {
+ 	std::shared_ptr<gamescope::CReleaseTimelinePoint> pReleasePoint;
+ 	pixman_box32_t damageExtents;
+ 	std::vector<pixman_box32_t> damage;
++	struct Child {
++		struct wlr_buffer *buf;
++		int x, y, width, height;
++		bool below, pq;
++	};
++	std::vector<Child> children;
++	bool treeChanged = false;
++	bool pq = false;
+ };
+ 
+ struct wlserver_content_override;
+diff --git a/subprojects/wlroots/include/wlr/types/wlr_color_management_v1.h b/subprojects/wlroots/include/wlr/types/wlr_color_management_v1.h
+index 2fc46d5..9389312 100644
+--- a/subprojects/wlroots/include/wlr/types/wlr_color_management_v1.h
++++ b/subprojects/wlroots/include/wlr/types/wlr_color_management_v1.h
+@@ -78,6 +78,7 @@ struct wlr_color_manager_v1 {
+ 		struct wl_list outputs; // wlr_color_management_output_v1.link
+ 		struct wl_list surface_feedbacks; // wlr_color_management_surface_feedback_v1.link
+ 
++		struct wlr_image_description_v1_data default_description;
+ 		uint64_t last_image_desc_identity;
+ 
+ 		struct wl_listener display_destroy;
+@@ -90,6 +91,9 @@ struct wlr_color_manager_v1 *wlr_color_manager_v1_create(struct wl_display *disp
+ const struct wlr_image_description_v1_data *
+ wlr_surface_get_image_description_v1_data(struct wlr_surface *surface);
+ 
++void wlr_color_manager_v1_set_default_description(struct wlr_color_manager_v1 *manager,
++	const struct wlr_image_description_v1_data *data);
++
+ void wlr_color_manager_v1_set_surface_preferred_image_description(
+ 	struct wlr_color_manager_v1 *manager, struct wlr_surface *surface,
+ 	const struct wlr_image_description_v1_data *data);
+diff --git a/subprojects/wlroots/types/wlr_color_management_v1.c b/subprojects/wlroots/types/wlr_color_management_v1.c
+index aa924e3..044355a 100644
+--- a/subprojects/wlroots/types/wlr_color_management_v1.c
++++ b/subprojects/wlroots/types/wlr_color_management_v1.c
+@@ -166,6 +166,10 @@ static void image_desc_handle_get_information(struct wl_client *client,
+ 		encode_cie1931_coord(primaries.green.x), encode_cie1931_coord(primaries.green.y),
+ 		encode_cie1931_coord(primaries.blue.x), encode_cie1931_coord(primaries.blue.y),
+ 		encode_cie1931_coord(primaries.white.x), encode_cie1931_coord(primaries.white.y));
++	if (image_desc->data.has_mastering_luminance) {
++		luminances.min = image_desc->data.mastering_luminance.min;
++		luminances.max = image_desc->data.mastering_luminance.max;
++	}
+ 	wp_image_description_info_v1_send_target_luminance(resource,
+ 		round(luminances.min * 10000), round(luminances.max));
+ 	// TODO: send target_max_cll and target_max_fall
+@@ -261,10 +265,7 @@ static void cm_output_handle_get_image_description(struct wl_client *client,
+ 		return;
+ 	}
+ 
+-	struct wlr_image_description_v1_data data = {
+-		.tf_named = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22,
+-		.primaries_named = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
+-	};
++	struct wlr_image_description_v1_data data = cm_output->manager->default_description;
+ 	const struct wlr_output_image_description *image_desc = cm_output->output->image_description;
+ 	if (image_desc != NULL) {
+ 		data.tf_named = wlr_color_manager_v1_transfer_function_from_wlr(image_desc->transfer_function);
+@@ -828,10 +829,7 @@ static void manager_handle_get_surface_feedback(struct wl_client *client,
+ 		surface_feedback, surface_feedback_handle_resource_destroy);
+ 
+ 	surface_feedback->surface = surface;
+-	surface_feedback->data = (struct wlr_image_description_v1_data){
+-		.tf_named = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22,
+-		.primaries_named = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
+-	};
++	surface_feedback->data = manager->default_description;
+ 
+ 	surface_feedback->surface_destroy.notify = surface_feedback_handle_surface_destroy;
+ 	wl_signal_add(&surface->events.destroy, &surface_feedback->surface_destroy);
+@@ -982,6 +980,10 @@ struct wlr_color_manager_v1 *wlr_color_manager_v1_create(struct wl_display *disp
+ 	}
+ 
+ 	manager->features = options->features;
++	manager->default_description = (struct wlr_image_description_v1_data){
++		.tf_named = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22,
++		.primaries_named = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
++	};
+ 
+ 	bool ok =
+ 		memdup(&manager->render_intents, options->render_intents, sizeof(options->render_intents[0]) * options->render_intents_len) &&
+@@ -1027,6 +1029,21 @@ wlr_surface_get_image_description_v1_data(struct wlr_surface *surface) {
+ 	return &cm_surface->current.image_desc_data;
+ }
+ 
++void wlr_color_manager_v1_set_default_description(struct wlr_color_manager_v1 *manager,
++		const struct wlr_image_description_v1_data *data) {
++	if (img_desc_data_equal(&manager->default_description, data)) {
++		return;
++	}
++	manager->default_description = *data;
++	wlr_color_manager_v1_set_surface_preferred_image_description(manager, NULL, data);
++	struct wlr_color_management_output_v1 *output;
++	wl_list_for_each(output, &manager->outputs, link) {
++		if (!output->output->image_description) {
++			wp_color_management_output_v1_send_image_description_changed(output->resource);
++		}
++	}
++}
++
+ void wlr_color_manager_v1_set_surface_preferred_image_description(
+ 		struct wlr_color_manager_v1 *manager, struct wlr_surface *surface,
+ 		const struct wlr_image_description_v1_data *data) {
+@@ -1037,7 +1054,7 @@ void wlr_color_manager_v1_set_surface_preferred_image_description(
+ 
+ 	struct wlr_color_management_surface_feedback_v1 *surface_feedback;
+ 	wl_list_for_each(surface_feedback, &manager->surface_feedbacks, link) {
+-		if (surface_feedback->surface != surface ||
++		if ((surface && surface_feedback->surface != surface) ||
+ 				img_desc_data_equal(&surface_feedback->data, data)) {
+ 			continue;
+ 		}

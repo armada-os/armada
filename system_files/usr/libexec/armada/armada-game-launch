@@ -15,6 +15,7 @@ import time
 sys.path.insert(0, "/usr/lib/armada")
 import armada_fex_thunks
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_perf
 import armada_turnip
 
@@ -29,6 +30,8 @@ GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.i686.json",
 )
 VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+# set while the plugin wrappers run, so the pass they exec back into skips them
+WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
 
 def is_appimage(command):
     try:
@@ -62,6 +65,33 @@ def prepare_appimage_path(args):
         paths.append(existing)
 
     os.environ["PATH"] = os.pathsep.join(paths)
+
+
+def plugin_wrappers(home=None):
+    wrappers = []
+    for plugin in armada_launch_plugins.declared(home or pathlib.Path.home()):
+        if plugin["disabled"]:
+            continue
+        path = plugin["path"]
+        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+            print(f"armada-game-launch: skipping wrapper {path!r} from "
+                  f"{plugin['name']}: not an executable file", file=sys.stderr)
+            continue
+        wrappers.append(path)
+    return wrappers
+
+
+def exec_plugin_wrappers(args):
+    # wrappers run first, as if typed before this script, so Armada's settings apply last
+    wrappers = plugin_wrappers()
+    os.environ[WRAPPED_ENV] = "1"
+    for index, wrapper in enumerate(wrappers):
+        try:
+            os.execv(wrapper, [*wrappers[index:], os.path.abspath(sys.argv[0]), *args])
+        except OSError as exc:
+            print(f"armada-game-launch: skipping wrapper {wrapper!r}: {exc}", file=sys.stderr)
+    os.environ.pop(WRAPPED_ENV, None)
+
 
 def appid():
     for key in ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"):
@@ -420,6 +450,12 @@ def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
+
+    if os.environ.pop(WRAPPED_ENV, None) is None:
+        try:
+            exec_plugin_wrappers(args)
+        except Exception as exc:
+            print(f"armada-game-launch: plugin wrappers skipped: {exc}", file=sys.stderr)
 
     # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
     # set. Keep Armada's default clean while preserving an explicit user HUD.
