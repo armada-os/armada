@@ -1,21 +1,13 @@
 import os
-import stat
-import threading
 
-from armada_apps import installers, userfs
-from armada_apps.paths import plugin_dir
+from armada_apps import catalog, installers, userfs
+from armada_apps.paths import user_home
+
+from . import defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, settings, useros
+from .report import ProgressCallback, SetupReport
 
 # Setup each emulator gets after every install or update. Updates reinstall,
 # so every step must be idempotent and never clobber a user edit.
-
-# Config templates shipped in templates/<folder>/, written under the user's
-# home only where nothing is there yet; Reset Configuration rewrites them.
-TEMPLATES = {
-    "melonds": ("melonds", (".config", "melonDS"), ("melonDS.toml",)),
-    "azahar": ("azahar", (".config", "azahar-emu"), ("qt-config.ini",)),
-    "azahar-rf": ("azahar-rf", (".config", "azahar-emu"), ("qt-config.ini",)),
-    "es-de": ("es-de", ("ES-DE", "custom_systems"), ("es_find_rules.xml", "es_systems.xml")),
-}
 
 # Emulator manifests rarely grant removable media, and DuckStation's grants no
 # filesystem access at all. Armada mounts cards under /run/media.
@@ -89,73 +81,298 @@ def retroarch():
 
 STEPS = {"retroarch": retroarch}
 
-_seed_lock = threading.Lock()
-
-
-def _seed_templates(files, dest_parts, overwrite=False):
-    """Write {name: bytes} under the user's home, leaving present files alone.
-    With overwrite, existing files are kept as .bak and replaced."""
-    # The staged names are fixed, so two seeds of one folder must not overlap.
-    with _seed_lock:
-        dir_fd = userfs.open_user_path(list(dest_parts), create=True)
-        try:
-            for name in sorted(files):
-                try:
-                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    info = None
-                # Never open what the user put there: a FIFO would block here.
-                if info is not None and not stat.S_ISREG(info.st_mode):
-                    raise RuntimeError("Not a regular file: " + name)
-                present = info is not None
-                if present and not overwrite:
-                    continue
-                staged = "." + name + ".armada-tmp"
-                with userfs.create_file(dir_fd, staged) as fh:
-                    fh.write(files[name])
-                if not present:
-                    userfs.rename(dir_fd, staged, dir_fd, name)
-                    continue
-                # The live file is never absent: swap in the staged template and
-                # only then park the old contents as the backup.
-                try:
-                    userfs.exchange(dir_fd, staged, dir_fd, name)
-                except NotImplementedError:
-                    userfs.rename(dir_fd, name, dir_fd, name + ".bak")
-                    try:
-                        userfs.rename(dir_fd, staged, dir_fd, name)
-                    except OSError:
-                        userfs.rename(dir_fd, name + ".bak", dir_fd, name)
-                        raise
-                    continue
-                userfs.rename(dir_fd, staged, dir_fd, name + ".bak")
-        finally:
-            os.close(dir_fd)
-
-
-def seed_config(app_id, overwrite=False):
-    """Apply the app's templates under the user's home; False when it has none.
-    Every file is read before any is written, so a missing one never leaves a
-    half-seeded folder."""
-    if app_id not in TEMPLATES:
-        return False
-    folder, dest, names = TEMPLATES[app_id]
-    files = {name: (plugin_dir() / "templates" / folder / name).read_bytes() for name in names}
-    _seed_templates(files, dest, overwrite)
-    return True
-
 
 def after_install(app):
-    seed_config(app.get("id"))
-    step = STEPS.get(app.get("id"))
+    app_id = app.get("id")
+    if app_id != esde.APP_ID:
+        esde.refresh()
+    if home.is_set_up() and any(layout.roms(emulator) for emulator in defs.emulators() if emulator["id"] == app_id):
+        try:
+            useros.call("rom_folders", {"emulators": [app_id]})
+        except (OSError, RuntimeError) as error:
+            print(f"armada-emulation: ROM folders for {app_id}: {error}", flush=True)
+    if prefs.get()["autoApplyConfigs"] and layers.covers(app_id):
+        failed = layers.failures(layers.run([app_id]))
+        if failed:
+            raise RuntimeError("; ".join(failed))
+        return
+    if app_id == esde.APP_ID:
+        esde.report(esde.run())
+    step = STEPS.get(app_id)
     if step:
         step()
 
 
+def after_uninstall(app):
+    esde.refresh()
+
+
+def save_prefs(changes):
+    """A switch turned on writes its values; "Set up emulators automatically"
+    turned on does not: the switches' values come with the next install."""
+    present = _present()
+    old = prefs.get()
+    saved = prefs.update(changes)
+    if not saved["autoApplyConfigs"]:
+        layers.drop_pending()
+    else:
+        _switched_on({app_id: sorted(set(optimize.chosen(app_id, saved)) - set(optimize.chosen(app_id, old))) for app_id in present})
+    return saved
+
+
+def _switched_on(turned: dict[str, list[str]]) -> None:
+    """A switch turned on writes its values, replacing the user's for its keys
+    (the old file kept as .bak). An open emulator gets them once it closes."""
+    turned = {app_id: switches for app_id, switches in turned.items() if switches and layers.has(app_id, layers.OPTIMIZE)}
+    if not turned:
+        return
+    opened = running.among([emulator for emulator in defs.emulators() if emulator["id"] in turned])
+    failed = []
+    ready = [app_id for app_id in turned if app_id not in opened]
+    if ready:
+        failed += layers.failures(layers.run(ready, layers=(layers.OPTIMIZE,), overwrite=True, switches=turned))
+    if opened:
+        layers.run(sorted(opened), layers=(layers.OPTIMIZE,))
+    for failure in failed:
+        print("armada-emulation: " + failure, flush=True)
+
+
+def optimize_now(app_id, switch):
+    """An emulator's page: one switch's values, or "all" of them, written now,
+    whatever the switches say, replacing the user's for their keys (the old
+    file kept as .bak)."""
+    found = [name for name in optimize.SWITCHES if name in optimize.table(app_id)]
+    chosen = found if switch == "all" else [switch]
+    if not chosen or not set(chosen) <= set(found):
+        raise ValueError(f"{app_id} has no {switch} values")
+    _create_configs([app_id])
+    failed = layers.failures(layers.run([app_id], layers=(layers.OPTIMIZE,), overwrite=True, switches={app_id: chosen}))
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
+def optimize_all():
+    """The General page: every switch's values in every emulator installed or
+    with a config, as each page's All does."""
+    switches = {app_id: found for app_id in _present()
+                if (found := [name for name in optimize.SWITCHES if name in optimize.table(app_id)])}
+    layers.require_closed(list(switches))
+    _create_configs(list(switches))
+    results = layers.run(list(switches), layers=(layers.OPTIMIZE,), overwrite=True, switches=switches)
+    changed = [app_id for app_id, files in results.items() if any(result.get("changed") for result in files.values())]
+    return {"emulators": _names(switches), "changed": _names(changed), "failed": layers.failures(results)}
+
+
+def _names(app_ids):
+    return [emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in app_ids]
+
+
+def home_paths_in_use():
+    return _names(layers.home_in_use())
+
+
+def restore_stock_paths():
+    outcome = layers.restore_paths()
+    return {"changed": _names(outcome["changed"]), "failed": outcome["failed"]}
+
+
+def use_home_paths():
+    """After migrating: emulators already configured get their Emulation home
+    paths where theirs are still the emulator's own."""
+    if not home.is_set_up():
+        raise RuntimeError("Set up the Emulation home first")
+    known = {emulator["id"]: emulator.get("name") or emulator["id"] for emulator in defs.emulators()
+             if defs.config_exists(emulator) and layers.has(emulator["id"], "home")}
+    results = layers.run(list(known), layers=("home",))
+    return {
+        "changed": [known[app_id] for app_id, files in results.items() if any(file.get("changed") for file in files.values())],
+        "waiting": [known[app_id] for app_id in known if app_id not in results],
+        "failed": layers.failures(results),
+    }
+
+
+def home_state():
+    """The Emulation home, with the emulators the user chose to keep on their
+    own folders apart from those still to decide on."""
+    state = home.get_emulation_home_state()
+    kept = layers.kept()
+    names = {emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in kept}
+    state["keptSaves"] = [name for name in state["saves"] if name in names]
+    state["saves"] = [name for name in state["saves"] if name not in names]
+    return state
+
+
+def _waiting():
+    names = set(migrate.pending())
+    return [emulator["id"] for emulator in defs.emulators() if (emulator.get("name") or emulator["id"]) in names]
+
+
+def keep_saves():
+    """The user chose not to move anything: what has data keeps its own folders."""
+    layers.keep_saves(_waiting())
+
+
+def reorganize():
+    """Data left in the earlier layout moves in on its own, for every emulator,
+    installed or not, except those the user keeps on their own folders."""
+    if not home.is_set_up():
+        return
+    kept = layers.kept()
+    ids = [app_id for app_id in useros.call("old_data", {}) if app_id not in kept and any(e["id"] == app_id for e in defs.emulators())]
+    failed = layers.failures(layers.run(ids, layers=("home",))) if ids else []
+    try:
+        useros.call("sync_patterns", {})
+    except (OSError, RuntimeError) as error:
+        failed.append(f"sync patterns: {error}")
+    for failure in failed:
+        print("armada-emulation: " + failure, flush=True)
+
+
+def data_moved(chosen):
+    """The chosen emulators use their data where it is now, whatever the
+    preference: moved and left hidden would look lost. The others keep their
+    own folders."""
+    layers.keep_saves([app_id for app_id in _waiting() if app_id not in chosen])
+    ids = [emulator["id"] for emulator in defs.emulators() if emulator["id"] in chosen and layers.has(emulator["id"], "home")]
+    failed = layers.failures(layers.run(ids, layers=("home",))) if ids else []
+    for failure in failed:
+        print("armada-emulation: " + failure, flush=True)
+
+
+
+def apply_pending():
+    """Configs that were waiting for their emulator to close or the Emulation home."""
+    if not layers.has_pending():
+        return
+    try:
+        failed = layers.failures(layers.run_pending(_installed()))
+    except (OSError, RuntimeError, ValueError) as error:
+        failed = [str(error)]
+    for failure in failed:
+        print("armada-emulation: " + failure, flush=True)
+
+
+def installed():
+    return sorted(_installed())
+
+
+def _installed():
+    return {app_id for app_id, info in catalog.installed_map().items() if info.get("installed")}
+
+
+def _reset(app_ids):
+    # Without the preference, the Emulation home's paths are not set later.
+    return layers.run(app_ids, reset=True, defer=prefs.get()["autoApplyConfigs"])
+
+
 def reset_config(app_id):
-    if not seed_config(app_id, overwrite=True):
-        raise RuntimeError("No configuration template for " + str(app_id))
+    if layers.covers(app_id):
+        failed = layers.failures(_reset([app_id]))
+        if failed:
+            raise RuntimeError("; ".join(failed))
+    elif app_id == esde.APP_ID:
+        esde.report(esde.run(reset=True))
+    else:
+        raise RuntimeError("This app has nothing to reset.")
+
+
+def _run_all(action, app_ids, dry_run, progress, work):
+    report = SetupReport(action, progress=progress)
+    report.add(("Mode: dry-run, " if dry_run else "") + "Emulators: " + (", ".join(_names(app_ids)) or "none"), percent=10)
+    results = work(app_ids) if app_ids and not dry_run else {}
+    names = {emulator["id"]: emulator.get("name") or emulator["id"] for emulator in defs.emulators()}
+    for app_id, files in results.items():
+        changed = [name for name, result in files.items() if result.get("changed")]
+        report.add(names[app_id] + ": " + (", ".join(changed) or "nothing to change"))
+    failed = layers.failures(results)
+    if failed:
+        raise RuntimeError("\n".join(failed))
+    return report
+
+
+def _present():
+    """Emulators with layers that are installed or have a config."""
+    installed = _installed()
+    return [emulator["id"] for emulator in defs.emulators()
+            if layers.covers(emulator["id"]) and (emulator["id"] in installed or defs.config_exists(emulator))]
+
+
+def reset_all(*, dry_run: bool = False, progress: ProgressCallback | None = None):
+    report = _run_all("install_emulator_configs", _present(), dry_run, progress, _reset)
+    report.add("Done", percent=100)
+    return report.as_dict()
+
+
+def set_all_controls(*, dry_run: bool = False, progress: ProgressCallback | None = None):
+    app_ids = [app_id for app_id in _present() if layers.has(app_id, "controls")]
+    report = _run_all("set_all_controls", app_ids, dry_run, progress,
+                      lambda chosen: layers.run(chosen, layers=("controls",), overwrite=True))
+    report.add("Done", percent=100)
+    return report.as_dict()
+
+
+def use_downloads():
+    """After a download; an open RetroArch gets it once it closes."""
+    failed = layers.failures(layers.run([downloads.RETROARCH], layers=(layers.FOLLOW_UP,)))
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
+def next_task(app, action):
+    """RetroArch is no use without cores: its first install downloads them and
+    the assets. An update leaves that to the user."""
+    if app.get("id") != downloads.RETROARCH or action not in ("install", "replace"):
+        return None
+    cores = user_home().joinpath(*RETROARCH_CONFIG_PARTS) / "cores"
+    return None if any(cores.glob("*_libretro.so")) else "downloadRetroArch"
+
+
+def _create_configs(app_ids):
+    """The ones not started yet, where the plugin manages configs; elsewhere the
+    first setting written starts from stock."""
+    if prefs.get()["autoApplyConfigs"]:
+        missing = [emulator["id"] for emulator in defs.emulators() if emulator["id"] in app_ids
+                   and layers.covers(emulator["id"]) and not defs.config_exists(emulator)]
+        failed = layers.failures(layers.run(missing)) if missing else []
+        if failed:
+            raise RuntimeError("; ".join(failed))
+
+
+def write_setting(name, key, value):
+    emulator = defs.find_emulator(name)
+    if emulator:
+        layers.require_closed([emulator["id"]])
+        _create_configs([emulator["id"]])
+    return useros.call("write_setting", {"emulator": name, "key": key, "value": value})
+
+
+def read_all_settings():
+    return useros.call("read_all_settings", {"installed": sorted(_installed())})
+
+
+def common_settings_plan(choices):
+    return settings.common_settings_plan(choices, _installed())
+
+
+def apply_common_settings(choices):
+    """Open emulators are reported and left alone."""
+    installed = _installed()
+    names = {entry["emulator"] for entry in settings.common_settings_plan(choices, installed)}
+    chosen = [emulator for emulator in defs.emulators() if emulator.get("name") in names]
+    opened = running.among(chosen)
+    _create_configs([emulator["id"] for emulator in chosen if emulator["id"] not in opened])
+    return useros.call("apply_common_settings", {"choices": choices, "installed": sorted(installed), "open": sorted(opened)})
+
+
+def reset_retroarch(options, progress: ProgressCallback | None = None):
+    """RetroArch's per-core settings: the cores layer's overrides, shaders and core options."""
+    layers.require_closed(["retroarch"])
+    report = _run_all("reset_retroarch", ["retroarch"], options["dryRun"], progress,
+                      lambda app_ids: layers.run(app_ids, layers=(layers.CORES,), overwrite=True))
+    report.add("Done", percent=100)
+    return report.as_dict()
 
 
 def payload_extra(app):
-    return {"hasConfig": app.get("id") in TEMPLATES and not app.get("retired")}
+    app_id = app.get("id")
+    return {"hasConfig": (app_id == esde.APP_ID or layers.covers(app_id)) and not app.get("retired")}

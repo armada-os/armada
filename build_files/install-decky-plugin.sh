@@ -17,6 +17,9 @@ for catalog in "${src}"/catalog.json "${src}"/catalog-v*.json; do
 done
 [[ ! -d "${src}/icons" ]] || cp -a "${src}/icons" "${dest}/"
 [[ ! -d "${src}/templates" ]] || cp -a "${src}/templates" "${dest}/"
+[[ ! -d "${src}/data" ]] || cp -a "${src}/data" "${dest}/"
+[[ ! -d "${dest}/data/layers" ]] || find "${dest}/data/layers" -name README.md -delete
+rm -f "${dest}/data/stock/versions.json"
 cp -a "${dist}" "${dest}/dist"
 rm -f "${dest}/dist/"*.map
 find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +

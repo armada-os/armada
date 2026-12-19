@@ -1,0 +1,3 @@
+[
+  { "path": "ux0", "by": "link", "holds": "data", "sync": ["app", "license", "user"] }
+]

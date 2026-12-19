@@ -1,35 +1,23 @@
-import { PanelSection, PanelSectionRow } from "@decky/ui";
-import { SectionMenu, SectionScreen, UpdatesScreen } from "./armada-apps/sections";
-import { styles } from "./armada-apps/styles";
-import { t } from "./armada-apps/i18n";
-import { UPDATES_VIEW, useAppManager } from "./armada-apps/useAppManager";
+import { PanelTabs } from "./armada-apps/components/PanelTabs";
+import { useLocale } from "./armada-apps/hooks/useLocale";
+import { localeStyle, t } from "./i18n";
+import { tabIcons } from "./icons";
+import { AppsTab } from "./tabs/Apps";
+import { FilesTab } from "./tabs/Files";
+import { SettingsTab } from "./tabs/Settings";
 
 export function Content() {
-  const manager = useAppManager("Armada Emulation");
-  const { locale, fontClass, catalog, message, view } = manager;
-
-  if (!catalog) {
-    return (
-      <div className={fontClass} lang={locale}>
-        <style>{styles}</style>
-        <PanelSection title="Armada Emulation">
-          <PanelSectionRow>
-            <div>{message ?? t("common.loading")}</div>
-          </PanelSectionRow>
-        </PanelSection>
-      </div>
-    );
-  }
-
-  const section = catalog.categories.find((entry) => entry.id === view);
+  const locale = useLocale();
   return (
-    <div className={fontClass} lang={locale}>
-      <style>{styles}</style>
-      {view === UPDATES_VIEW && catalog.categories.length
-        ? <UpdatesScreen manager={manager} />
-        : section
-        ? <SectionScreen manager={manager} category={section} />
-        : <SectionMenu manager={manager} title="Armada Emulation" />}
-    </div>
+    <PanelTabs
+      panelId="armada-emulation"
+      lang={locale}
+      style={localeStyle(locale)}
+      tabs={[
+        { id: "Apps", title: t("apps.title"), icon: tabIcons.Apps, content: <AppsTab /> },
+        { id: "Files", title: t("files.tab"), icon: tabIcons.Files, content: <FilesTab /> },
+        { id: "Settings", title: t("settings.title"), icon: tabIcons.Settings, content: <SettingsTab /> },
+      ]}
+    />
   );
 }

@@ -1,0 +1,196 @@
+{
+  "id": "xenia-edge",
+  "name": "Xenia Edge",
+  "system": "Microsoft Xbox 360",
+  "summary": "Microsoft Xbox 360",
+  "icon": "https://raw.githubusercontent.com/has207/xenia-edge/refs/heads/edge/assets/icon/128.png",
+  "configType": "toml",
+  "home": {
+    "folder": "xenia",
+    "roms": ["xbox360"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/Xenia",
+      "primary": true,
+      "config": ".local/share/Xenia/xenia-edge.config.toml",
+      "saves": ".local/share/Xenia/content"
+    }
+  },
+  "settings": [
+    {
+      "label": "Render Target Path",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[GPU]",
+      "property": "render_target_path",
+      "options": [
+        { "label": "Performance", "value": "performance" },
+        { "label": "Accuracy", "value": "accuracy" }
+      ]
+    },
+    {
+      "label": "Display Resolution",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[Console]",
+      "property": "internal_display_resolution",
+      "options": [
+        { "label": "640x480", "value": "0" },
+        { "label": "640x576", "value": "1" },
+        { "label": "720x480", "value": "2" },
+        { "label": "720x576", "value": "3" },
+        { "label": "800x600", "value": "4" },
+        { "label": "848x480", "value": "5" },
+        { "label": "1024x768", "value": "6" },
+        { "label": "1152x864", "value": "7" },
+        { "label": "1280x720", "value": "8" },
+        { "label": "1280x768", "value": "9" },
+        { "label": "1280x960", "value": "10" },
+        { "label": "1280x1024", "value": "11" },
+        { "label": "1360x768", "value": "12" },
+        { "label": "1440x900", "value": "13" },
+        { "label": "1680x1050", "value": "14" },
+        { "label": "1920x540", "value": "15" },
+        { "label": "1920x1080", "value": "16" },
+        { "label": "Custom", "value": "17" }
+      ]
+    },
+    {
+      "label": "Internal Resolution",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[GPU]",
+      "properties": [
+        { "property": "draw_resolution_scale_x" },
+        { "property": "draw_resolution_scale_y" }
+      ],
+      "options": [
+        { "label": "1x", "value": "1x", "values": ["1", "1"] },
+        { "label": "2x", "value": "2x", "values": ["2", "2"] },
+        { "label": "3x", "value": "3x", "values": ["3", "3"] },
+        { "label": "4x", "value": "4x", "values": ["4", "4"] }
+      ]
+    },
+    {
+      "label": "Aspect Ratio",
+      "category": "Graphics",
+      "common": "aspectRatio",
+      "file": "xenia-edge.config.toml",
+      "section": "[Console]",
+      "property": "widescreen",
+      "options": [
+        { "label": "4:3", "value": "false", "common": "4:3" },
+        { "label": "16:9", "value": "true", "common": ["auto", "16:9"] }
+      ]
+    },
+    {
+      "label": "Screen Filter",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[Display]",
+      "property": "postprocess_scaling_and_sharpening",
+      "options": [
+        { "label": "Bilinear", "value": "" },
+        { "label": "CAS", "value": "cas" },
+        { "label": "FSR", "value": "fsr" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "xenia-edge.config.toml",
+      "section": "[Vulkan]",
+      "property": "vulkan_allow_present_mode_immediate",
+      "options": [
+        { "label": "Off", "value": "true", "common": "off" },
+        { "label": "On", "value": "false", "common": "on" }
+      ]
+    },
+    {
+      "label": "Refresh Rate",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "properties": [
+        { "section": "[GPU]", "property": "guest_display_refresh_cap" },
+        { "section": "[Console]", "property": "use_50Hz_mode" }
+      ],
+      "options": [
+        { "label": "Uncapped", "value": "uncapped", "values": ["false", "false"] },
+        { "label": "50 Hz", "value": "50", "values": ["true", "true"] },
+        { "label": "60 Hz", "value": "60", "values": ["true", "false"] }
+      ]
+    },
+    {
+      "label": "Frame Limit",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[GPU]",
+      "property": "framerate_limit",
+      "options": [
+        { "label": "Off", "value": "0" },
+        { "label": "30 FPS", "value": "30" },
+        { "label": "60 FPS", "value": "60" },
+        { "label": "120 FPS", "value": "120" }
+      ]
+    },
+    {
+      "label": "Async Shader Compilation",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[GPU]",
+      "property": "async_shader_compilation",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Fullscreen",
+      "category": "Graphics",
+      "file": "xenia-edge.config.toml",
+      "section": "[Display]",
+      "property": "fullscreen",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Audio Buffer",
+      "category": "Audio",
+      "file": "xenia-edge.config.toml",
+      "section": "[APU]",
+      "property": "apu_max_queued_frames",
+      "options": [
+        { "label": "4 Frames", "value": "4" },
+        { "label": "6 Frames", "value": "6" },
+        { "label": "8 Frames", "value": "8" },
+        { "label": "16 Frames", "value": "16" }
+      ]
+    },
+    {
+      "label": "Dedicated XMA Thread",
+      "category": "Audio",
+      "file": "xenia-edge.config.toml",
+      "section": "[APU]",
+      "property": "use_dedicated_xma_thread",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Inline Guest Clock",
+      "category": "System",
+      "file": "xenia-edge.config.toml",
+      "section": "[CPU]",
+      "property": "inline_loadclock",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    }
+  ]
+}

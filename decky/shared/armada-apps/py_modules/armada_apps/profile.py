@@ -11,12 +11,18 @@ class Profile:
     source = None
     # Install types the plugin handles itself, by name. Each handler offers
     # installed_info(app), launch_command(app), install(app, cancel,
-    # on_download) and uninstall(app).
+    # on_download) and uninstall(app); removable = False hides Uninstall.
     kinds = {}
+    # Plugin work queued with the installs, by action name: each runs
+    # task(app, cancel, on_progress(percent)) and returns a short message or None.
+    tasks = {}
     extra_apps = staticmethod(lambda: [])  # apps from outside the catalog
     hidden_ids = frozenset()  # never offered, retired or acted on
     reserved_categories = ()  # filled by the plugin itself, shown when the catalog lists them
     after_install = None  # setup run after every install or update
+    after_uninstall = None  # run after every uninstall; a failure is only logged
+    # next_task(app, action): a task to queue once an install is done, or None.
+    next_task = None
     base_overrides = ()  # Flatpak overrides every install gets
     payload_extra = None  # extra per-app fields for the panel
 

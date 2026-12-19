@@ -13,6 +13,8 @@ import threading
 import urllib.parse
 import urllib.request
 import zipfile
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 
 from . import paths, userfs
 from .proc import clean_env
@@ -234,7 +236,27 @@ def _https_only(url):
     return os.environ.get("ARMADA_ALLOW_INSECURE_URLS") == "1"
 
 
+def http_stamp(value):
+    """A Last-Modified header as the UTC stamp release dates use, or ""."""
+    try:
+        return parsedate_to_datetime(value).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def url_stamp(url):
+    """When a fixed download URL last changed: a rolling build has no release
+    feed, so its Last-Modified date is what tells a new one apart."""
+    if not _https_only(url):
+        raise RuntimeError("Refusing non-HTTPS download URL")
+    request = _request(url)
+    request.method = "HEAD"
+    with urllib.request.urlopen(request, timeout=30, context=_ssl_context()) as resp:
+        return http_stamp(resp.headers.get("Last-Modified"))
+
+
 def download_to(fh, url, cancel, progress):
+    """Returns the response's Last-Modified header, or None."""
     if not _https_only(url):
         raise RuntimeError("Refusing non-HTTPS download URL")
     with urllib.request.urlopen(_request(url), timeout=60, context=_ssl_context()) as resp:
@@ -252,6 +274,7 @@ def download_to(fh, url, cancel, progress):
             fh.write(chunk)
             done += len(chunk)
             progress(done, total)
+        return resp.headers.get("Last-Modified")
 
 
 def _clean_output(raw):
@@ -375,7 +398,9 @@ def install_appimage(install, cancel, progress, tag=None):
     apps_fd = None
     try:
         with userfs.create_file(staging_fd, filename, 0o755) as fh:
-            download_to(fh, url, cancel, progress)
+            modified = download_to(fh, url, cancel, progress)
+        if install.get("url"):
+            stamp = http_stamp(modified)
         verify_download(userfs.proc_path(staging_fd, filename), url, checksum_url, cancel)
         apps_fd = userfs.open_user_path(["Applications"], create=True)
         userfs.rename(staging_fd, filename, apps_fd, filename)

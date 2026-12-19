@@ -24,6 +24,7 @@ class Job:
         self.phase = "queued"
         self.percent = None
         self.error = ""
+        self.message = ""
         self.finished_at = None
         self.cancel = threading.Event()
         self.app = app
@@ -36,18 +37,19 @@ class Job:
             "phase": self.phase,
             "percent": self.percent,
             "error": self.error,
+            "message": self.message,
         }
 
 
 def start(app_id, action, tag=None):
-    if action not in ("install", "uninstall", "replace"):
+    if action not in ("install", "uninstall", "replace") and action not in profile.tasks:
         raise ValueError("Unknown action: " + str(action))
     app = catalog.find_app(app_id)
     if app is None:
         raise ValueError("Unknown app: " + str(app_id))
-    if action != "uninstall" and not app.get("canInstall", True):
+    if action in ("install", "replace") and not app.get("canInstall", True):
         raise ValueError("This app cannot be downloaded")
-    if action != "uninstall" and app.get("retired"):
+    if action in ("install", "replace") and app.get("retired"):
         raise ValueError("The Store no longer offers this app")
     if action == "uninstall" and not catalog.removable(app):
         raise ValueError("This app ships with Armada")
@@ -121,6 +123,25 @@ def start_updates(app_ids):
     return [app["id"] for app in wanted]
 
 
+def start_installs(app_ids):
+    """Queue installs of the given apps that are not installed yet; returns the
+    ids queued. One with a rival packaging on the system is left for Replace."""
+    state, refs = records.load_state(), catalog.flatpak_refs()
+    wanted = []
+    for app_id in dict.fromkeys(app_ids):
+        app = catalog.find_app(app_id)
+        if (app and app.get("canInstall", True) and not app.get("retired")
+                and not catalog.installed_info(app, state, refs).get("installed")
+                and not catalog.present_conflicts(app, refs)):
+            wanted.append(app)
+
+    with _lock:
+        wanted = [app for app in wanted if not _active(app["id"])]
+        for app in wanted:
+            _enqueue(app["id"], "install", app)
+    return [app["id"] for app in wanted]
+
+
 def cancel(app_id):
     with _lock:
         return _cancel(app_id)
@@ -183,6 +204,18 @@ def _run():
         if job is not None:
             _execute(job)
             job.finished_at = time.monotonic()
+            _queue_next(job)
+
+
+def _queue_next(job):
+    if job.phase != "done" or not profile.next_task:
+        return
+    try:
+        action = profile.next_task(job.app or {}, job.action)
+        if action:
+            start(job.app_id, action)
+    except Exception as error:
+        print("{}: {} not queued: {}".format(profile.name, job.app_id, error))
 
 
 # Plugin installs download then extract; each phase reports 0-100 of itself,
@@ -220,7 +253,14 @@ def _execute(job):
     try:
         if app is None:
             raise RuntimeError("App is no longer in the catalog")
-        if job.action in ("install", "replace"):
+        if job.action in profile.tasks:
+            job.phase = "downloading"
+
+            def on_progress(percent):
+                job.percent = None if percent is None else max(0, min(100, int(percent)))
+
+            job.message = profile.tasks[job.action](app, job.cancel, on_progress) or ""
+        elif job.action in ("install", "replace"):
             _execute_install(job, app, install, kind)
             # After the install, never before: a download that fails partway
             # would otherwise leave the user with neither packaging.
@@ -234,7 +274,7 @@ def _execute(job):
                 try:
                     profile.after_install(app)
                 except Exception as error:
-                    raise RuntimeError("Installed, but its setup failed: {}".format(error))
+                    raise RuntimeError("Installed, but setup failed: {}".format(error))
         else:
             _execute_uninstall(job, install, kind, app)
             # A surviving Steam shortcut still needs the entry to be listed;
@@ -243,6 +283,11 @@ def _execute(job):
             if (kind not in profile.kinds and job.app_id not in (state.get("shortcuts") or {})
                     and job.app_id not in (state.get("pendingShortcuts") or [])):
                 records.clear_entry(job.app_id)
+            if profile.after_uninstall:
+                try:
+                    profile.after_uninstall(app)
+                except Exception as error:
+                    print("{}: after uninstalling {}: {}".format(profile.name, job.app_id, error), flush=True)
         job.phase = "done"
         job.percent = None
     except installers.Cancelled:

@@ -1,0 +1,8 @@
+{
+  "scummvm.ini": {
+    "[scummvm]": {
+      "opl_driver": "auto",
+      "fullscreen": "true"
+    }
+  }
+}

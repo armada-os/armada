@@ -1,0 +1,42 @@
+{
+  "settings.ini": {
+    "[AutoUpdater]": {
+      "CheckAtStartup": "false"
+    },
+    "[BIOS]": {
+      "PatchFastBoot": "true"
+    },
+    "[CDROM]": {
+      "LoadImagePatches": "true"
+    },
+    "[Display]": {
+      "AspectRatio": "4:3",
+      "Force4_3For24Bit": "true"
+    },
+    "[GPU]": {
+      "Renderer": "Vulkan",
+      "EnableTextureCache": "true"
+    },
+    "[Main]": {
+      "ConfirmPowerOff": "false",
+      "DefaultFullscreenUIGameView": "1",
+      "HideCursorInFullscreen": "false",
+      "NoDesktopFile": "true",
+      "SaveStateOnExit": "false",
+      "SetupWizardIncomplete": "false",
+      "StartFullscreen": "true",
+      "StartFullscreenUI": "true"
+    },
+    "[MemoryCards]": {
+      "FastForwardAccess": "true"
+    },
+    "[TextureReplacements]": {
+      "EnableTextureReplacements": "true",
+      "PreloadTextures": "false"
+    },
+    "[UI]": {
+      "GameListGridView": "true",
+      "RendererWarningShown": "true"
+    }
+  }
+}

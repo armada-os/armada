@@ -1,0 +1,49 @@
+{
+  "resolution": {
+    "PCSX2.ini": {
+      "[EmuCore/GS]": {
+        "upscale_multiplier": {
+          "1240x1080": {
+            "SM8250": "2",
+            "SM8650": "3"
+          },
+          "1280x960": {
+            "SM8250": "1",
+            "SM8550": "2"
+          },
+          "1920x1080": {
+            "SM8250": "2",
+            "SM8550": "3"
+          },
+          "2560x1440": {
+            "SM8250": "2",
+            "SM8550": "3",
+            "SM8750": "4"
+          }
+        }
+      }
+    }
+  },
+  "quality": {
+    "PCSX2.ini": {
+      "[EmuCore/GS]": {
+        "MaxAnisotropy": "16",
+        "HWAA1": "true",
+        "HWAccurateAlphaTest": "true",
+        "linear_present_mode": "1"
+      }
+    }
+  },
+  "latency": {
+    "PCSX2.ini": {
+      "[EmuCore/GS]": {
+        "VsyncQueueSize": "0",
+        "SkipDuplicateFrames": "false",
+        "AdvancedFrameDisplay": "true"
+      },
+      "[SPU2/Output]": {
+        "OutputLatencyMinimal": "true"
+      }
+    }
+  }
+}

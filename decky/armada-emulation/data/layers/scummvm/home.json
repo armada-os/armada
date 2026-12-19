@@ -1,0 +1,8 @@
+{
+  "scummvm.ini": {
+    "[scummvm]": {
+      "savepath": "{emulation}/data/scummvm/saves",
+      "browser_lastpath": "{emulation}/roms/scummvm"
+    }
+  }
+}

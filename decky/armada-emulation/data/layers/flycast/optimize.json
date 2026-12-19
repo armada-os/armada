@@ -1,0 +1,33 @@
+{
+  "resolution": {
+    "emu.cfg": {
+      "[config]": {
+        "rend.Resolution": {
+          "1240x1080": "1080",
+          "1280x960": "960",
+          "1920x1080": "1080",
+          "2560x1440": "1440"
+        }
+      }
+    }
+  },
+  "quality": {
+    "emu.cfg": {
+      "[config]": {
+        "rend.AnisotropicFiltering": "16",
+        "pvr.rend": {
+          "SM8250": "4",
+          "SM8750": "5"
+        }
+      }
+    }
+  },
+  "latency": {
+    "emu.cfg": {
+      "[config]": {
+        "aica.BufferSize": "1411",
+        "rend.DelayFrameSwapping": "yes"
+      }
+    }
+  }
+}

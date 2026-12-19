@@ -1,0 +1,3 @@
+[
+  { "path": ".", "by": "link", "holds": "data", "saves": ["*_eeprom.bigpeep"], "states": ["*_state*.bigpstate"] }
+]

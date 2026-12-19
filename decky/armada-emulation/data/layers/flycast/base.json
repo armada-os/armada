@@ -1,0 +1,15 @@
+{
+  "emu.cfg": {
+    "[config]": {
+      "aica.DSPEnabled": "yes",
+      "Dreamcast.Cable": "0",
+      "UsePhysicalVmuMemory": "no",
+      "pvr.rend": "4",
+      "rend.EmulateFramebuffer": "no",
+      "rend.NativeDepthInterpolation": "no",
+      "rend.DupeFrames": "no",
+      "rend.CustomTextures": "yes",
+      "rend.PreloadCustomTextures": "no"
+    }
+  }
+}

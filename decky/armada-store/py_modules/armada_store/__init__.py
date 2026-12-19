@@ -10,7 +10,7 @@ from . import android, remote_catalog
 MOVED_TO_EMULATION = frozenset((
     "retroarch", "dolphin", "cemu", "ppsspp", "duckstation", "armsx2", "rpcs3",
     "vita3k", "melonds", "azahar", "xemu", "flycast", "scummvm", "bigpemu",
-    "mame", "primehack", "ymir", "es-de", "steam-rom-manager",
+    "mame", "primehack", "ymir", "mgba", "xenia-edge", "es-de", "steam-rom-manager",
 ))
 
 # In the catalog only for older images that ship the package.

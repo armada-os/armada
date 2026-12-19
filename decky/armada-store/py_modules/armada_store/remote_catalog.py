@@ -212,7 +212,7 @@ def _bundled_path():
 def _stat_key(path):
     try:
         info = os.stat(path)
-        return (info.st_mtime_ns, info.st_size)
+        return (info.st_ino, info.st_mtime_ns, info.st_size)
     except OSError:
         return None
 

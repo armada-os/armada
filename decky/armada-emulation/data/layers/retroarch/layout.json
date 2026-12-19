@@ -1,0 +1,4 @@
+[
+  { "path": "saves", "by": "setting", "holds": "saves" },
+  { "path": "states", "by": "setting", "holds": "states" }
+]

@@ -1,0 +1,10 @@
+{
+  "Dolphin.ini": {
+    "[General]": {
+      "ISOPath0": "{emulation}/roms/gc",
+      "ISOPath1": "{emulation}/roms/wii",
+      "ISOPaths": "2",
+      "NANDRootPath": "{emulation}/data/dolphin/Wii"
+    }
+  }
+}

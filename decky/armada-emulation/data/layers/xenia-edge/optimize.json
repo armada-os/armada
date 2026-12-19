@@ -1,0 +1,33 @@
+{
+  "resolution": {
+    "xenia-edge.config.toml": {
+      "[Console]": {
+        "internal_display_resolution": {
+          "1240x1080": "0",
+          "1280x960": "10",
+          "1920x1080": {
+            "SM8250": "5",
+            "SM8650": "8"
+          },
+          "2560x1440": {
+            "SM8250": "5",
+            "SM8650": "8"
+          }
+        },
+        "widescreen": {
+          "1240x1080": "false",
+          "1280x960": "false",
+          "1920x1080": "true",
+          "2560x1440": "true"
+        }
+      }
+    }
+  },
+  "quality": {
+    "xenia-edge.config.toml": {
+      "[Display]": {
+        "postprocess_scaling_and_sharpening": "fsr"
+      }
+    }
+  }
+}

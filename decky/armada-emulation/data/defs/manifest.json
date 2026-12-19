@@ -1,0 +1,27 @@
+{
+  "_version": "0.0.1",
+  "emulators": [
+    "armsx2.json",
+    "azahar.json",
+    "bigpemu.json",
+    "cemu.json",
+    "dolphin.json",
+    "duckstation.json",
+    "eden.json",
+    "flycast.json",
+    "mame.json",
+    "melonds.json",
+    "mgba.json",
+    "ppsspp.json",
+    "primehack.json",
+    "rpcs3.json",
+    "ryujinx.json",
+    "scummvm.json",
+    "vita3k.json",
+    "xemu.json",
+    "xenia-edge.json",
+    "ymir.json",
+    "retroarch.json"
+  ],
+  "common": "common.json"
+}

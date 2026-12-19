@@ -1,0 +1,12 @@
+{
+  "config.ini": {
+    "[ports.qt]": {
+      "audioBuffers": "1536",
+      "audioSync": "0",
+      "fullscreen": "1",
+      "lockFrameSize": "0",
+      "sampleRate": "48000",
+      "videoSync": "1"
+    }
+  }
+}

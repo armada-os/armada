@@ -157,14 +157,33 @@
       "icon": "https://dl.flathub.org/media/net/kuribo64/melonDS/81b115ecef228fbc787c03d4808282f4/icons/128x128/net.kuribo64.melonDS.png",
       "install": {
         "type": "appimage",
-        "releases": "https://api.github.com/repos/virtudude/melonDS/releases/tags/drm-leasing",
-        "asset": "^melonDS-aarch64\\.AppImage$",
+        "releases": "https://api.github.com/repos/virtudude/melonds-drm-lease-appimage/releases?per_page=10",
+        "asset": "^melonDS-[0-9]{8}-[0-9a-f]+-aarch64\\.AppImage$",
         "filename": "melonDS.AppImage"
       },
       "conflicts": [
         {
           "type": "flatpak",
           "ref": "net.kuribo64.melonDS"
+        }
+      ]
+    },
+    {
+      "id": "mgba",
+      "name": "mGBA",
+      "summary": "Nintendo Game Boy Advance",
+      "category": "emulators",
+      "desktopCategory": "Game",
+      "icon": "https://dl.flathub.org/media/io/mgba/mGBA/2f65671469625509ad1786c4cce32b30/icons/128x128/io.mgba.mGBA.png",
+      "install": {
+        "type": "appimage",
+        "url": "https://s3.amazonaws.com/mgba/mGBA-build-latest-appimage-arm64.appimage",
+        "filename": "mGBA.AppImage"
+      },
+      "conflicts": [
+        {
+          "type": "flatpak",
+          "ref": "io.mgba.mGBA"
         }
       ]
     },
@@ -177,8 +196,8 @@
       "icon": "https://dl.flathub.org/media/org/azahar_emu/Azahar/dc321b338585729e498afdf244f0f09b/icons/128x128/org.azahar_emu.Azahar.png",
       "install": {
         "type": "appimage",
-        "releases": "https://api.github.com/repos/virtudude/Azahar-AppImage-Enhanced/releases/tags/drm-leasing",
-        "asset": "^Azahar-[0-9a-f]{6,}-anylinux-aarch64\\.AppImage$",
+        "releases": "https://api.github.com/repos/virtudude/azahar-drm-lease-appimage/releases?per_page=10",
+        "asset": "^Azahar-[0-9][0-9.]*-anylinux-aarch64\\.AppImage$",
         "filename": "Azahar-Enhanced.AppImage"
       },
       "conflicts": [
@@ -227,6 +246,20 @@
           "ref": "app.xemu.xemu"
         }
       ]
+    },
+    {
+      "id": "xenia-edge",
+      "name": "Xenia Edge",
+      "summary": "Xbox 360",
+      "category": "emulators",
+      "desktopCategory": "Game",
+      "icon": "https://raw.githubusercontent.com/has207/xenia-edge/refs/heads/edge/assets/icon/128.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/virtudude/xenia-edge-arm64-appimage/releases?per_page=10",
+        "asset": "^xenia_edge_[0-9][0-9.]*_linux_aarch64\\.AppImage$",
+        "filename": "xenia_edge.AppImage"
+      }
     },
     {
       "id": "flycast",

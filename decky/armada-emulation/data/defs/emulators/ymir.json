@@ -1,0 +1,173 @@
+{
+  "id": "ymir",
+  "name": "Ymir",
+  "system": "Sega Saturn",
+  "summary": "Sega Saturn",
+  "icon": "https://dl.flathub.org/media/io/github/strikerx3.ymir/436dc7a579f0d1fa0060245e6770bd81/icons/128x128/io.github.strikerx3.ymir.png",
+  "configType": "toml",
+  "home": {
+    "roms": ["saturn"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/StrikerX3/Ymir",
+      "config": ".local/share/StrikerX3/Ymir/Ymir.toml",
+      "saves": "",
+      "states": ".local/share/StrikerX3/Ymir/savestates",
+      "bios": ".local/share/StrikerX3/Ymir/roms"
+    },
+    "flatpak": {
+      "data": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir",
+      "primary": true,
+      "config": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml",
+      "saves": "",
+      "states": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/savestates",
+      "bios": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/roms"
+    },
+    "portable": {
+      "data": "Applications/Ymir",
+      "config": "Applications/Ymir/Ymir.toml",
+      "saves": "",
+      "states": "Applications/Ymir/savestates",
+      "bios": "Applications/Ymir/roms"
+    }
+  },
+  "settings": [
+    {
+      "label": "Aspect Ratio",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "ForcedAspect",
+      "options": [
+        { "label": "4:3", "value": "4:3" },
+        { "label": "3:2", "value": "3:2" },
+        { "label": "16:10", "value": "16:10" },
+        { "label": "16:9", "value": "16:9" }
+      ]
+    },
+    {
+      "label": "Lock Aspect Ratio",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "ForceAspectRatio",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Integer Scaling",
+      "category": "Graphics",
+      "common": "integerScaling",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "ForceIntegerScaling",
+      "options": [
+        { "label": "Off", "value": "false", "common": "off" },
+        { "label": "On", "value": "true", "common": "on" }
+      ]
+    },
+    {
+      "label": "Deinterlace",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video.Enhancements]",
+      "property": "Deinterlace",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "SyncInFullscreenMode",
+      "options": [
+        { "label": "Off", "value": "false", "common": "off" },
+        { "label": "On", "value": "true", "common": "on" }
+      ]
+    },
+    {
+      "label": "Full Refresh Rate",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "UseFullRefreshRateWithVideoSync",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Reduce Latency",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "ReduceLatency",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Threaded VDP1",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video.SoftwareRenderer]",
+      "property": "ThreadedVDP1",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Threaded VDP2",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video.SoftwareRenderer]",
+      "property": "ThreadedVDP2",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Fullscreen",
+      "category": "Graphics",
+      "file": "Ymir.toml",
+      "section": "[Video]",
+      "property": "FullScreen",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Threaded SCSP",
+      "category": "Audio",
+      "file": "Ymir.toml",
+      "section": "[Audio]",
+      "property": "ThreadedSCSP",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Rewind",
+      "category": "System",
+      "file": "Ymir.toml",
+      "section": "[General]",
+      "property": "EnableRewindBuffer",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    }
+  ]
+}

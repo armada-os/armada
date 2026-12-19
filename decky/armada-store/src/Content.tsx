@@ -1,10 +1,11 @@
 import { FileSelectionType, openFilePicker } from "@decky/api";
-import { Button, ButtonItem, Focusable, PanelSection, PanelSectionRow, TextField } from "@decky/ui";
+import { Button, ButtonItem, Focusable, GamepadButton, PanelSection, PanelSectionRow, TextField } from "@decky/ui";
 import { useState } from "react";
 import * as backend from "./armada-apps/backend";
-import { addIcon, searchIcon } from "./armada-apps/icons";
+import { AddNonSteamGameRow } from "./armada-apps/components/AddNonSteamGame";
+import { searchIcon } from "./armada-apps/icons";
+import { errorText } from "./armada-apps/lib/errors";
 import { forgetMenuFocus, type PageFocus } from "./armada-apps/lib/focus";
-import { addToSteam } from "./armada-apps/lib/shortcuts";
 import { AppRows, BackScope, SectionMenu, SectionScreen, UpdatesScreen, categoryTitle } from "./armada-apps/sections";
 import { styles } from "./armada-apps/styles";
 import type { CatalogApp } from "./armada-apps/types";
@@ -34,21 +35,6 @@ export function Content() {
   const { locale, fontClass, catalog, status, message, view, setView, run, toast, refreshCatalog } = manager;
   const [searchText, setSearchText] = useState(androidText);
   const [, redrawAndroid] = useState(0);
-
-  // Steam's own "Add a Non-Steam Game" browse button does nothing on the ARM
-  // client (ValveSoftware/steam-for-linux#9447).
-  const addNonSteamGame = () => {
-    const home = catalog?.home || "/var/home/armada";
-    openFilePicker(FileSelectionType.FILE, home, true, true)
-      .then((result) => {
-        const path = result.realpath || result.path;
-        if (!path) return;
-        backend.prepareShortcut(path)
-          .then((launch) => addToSteam(launch).then(() => toast(launch.name, t("notifications.addedToSteam"))))
-          .catch((error) => toast(t("notifications.couldNotAdd"), String(error)));
-      })
-      .catch(() => {});
-  };
 
   const searchAndroid = async (next = false, category = "") => {
     if (androidSearch.busy || (!next && !category && !searchText.trim())) return;
@@ -98,7 +84,7 @@ export function Content() {
       await refreshCatalog(true);
     } catch (error) {
       androidSearch.loaded = true;
-      androidSearch.message = String(error);
+      androidSearch.message = errorText(error);
     } finally {
       androidSearch.busy = false;
       redrawAndroid((value) => value + 1);
@@ -186,7 +172,12 @@ export function Content() {
           const pending = androidFocus ?? manager.takePageFocus();
           androidFocus = null;
           return pending;
-        }}>
+        }} onButtonDown={(event) => {
+          if (event.detail.button === GamepadButton.BUMPER_LEFT) {
+            event.stopPropagation();
+            if (!event.detail.is_repeat) androidBack();
+          }
+        }} actionDescriptionMap={{ [GamepadButton.BUMPER_LEFT]: t("common.back") }}>
           <PanelSection>
             <PanelSectionRow><ButtonItem layout="below" onClick={androidBack}>{t("common.back")}</ButtonItem></PanelSectionRow>
           </PanelSection>
@@ -242,16 +233,7 @@ export function Content() {
     <div className={fontClass} lang={locale}>
       <style>{styles}</style>
       <SectionMenu manager={manager} title="Armada Store">
-        <PanelSectionRow>
-          <ButtonItem layout="below" onClick={addNonSteamGame}>
-            <div className="armada-store-row">
-              {addIcon}
-              <div className="armada-store-row-text">
-                <div className="armada-store-row-name">{t("actions.addNonSteamGame")}</div>
-              </div>
-            </div>
-          </ButtonItem>
-        </PanelSectionRow>
+        <AddNonSteamGameRow home={catalog?.home} toast={toast} />
       </SectionMenu>
     </div>
   );

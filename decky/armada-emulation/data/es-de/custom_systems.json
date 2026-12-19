@@ -1,0 +1,162 @@
+{
+  "bundled": "usr/bin/resources/systems/linuxarm",
+  "es_find_rules.xml": {
+    "RYUJINX": {
+      "staticpath": [
+        "~/Applications/ryujinx*.AppImage",
+        "~/Applications/Ryujinx*.AppImage"
+      ]
+    },
+    "XENIAEDGE": {
+      "systempath": [
+        "xenia_edge"
+      ],
+      "staticpath": [
+        "~/Applications/xenia*edge*.AppImage",
+        "~/.local/share/applications/xenia*edge*.AppImage",
+        "~/.local/bin/xenia*edge*.AppImage",
+        "~/bin/xenia*edge*.AppImage",
+        "~/Applications/Xenia*Edge*.AppImage",
+        "~/.local/share/applications/Xenia*Edge*.AppImage",
+        "~/.local/bin/Xenia*Edge*.AppImage",
+        "~/bin/Xenia*Edge*.AppImage"
+      ]
+    }
+  },
+  "es_systems.xml": {
+    "atarijaguar": {
+      "default": "BigPEmu"
+    },
+    "atarilynx": {
+      "default": "Gearlynx"
+    },
+    "gamegear": {
+      "default": "Gearsystem"
+    },
+    "gc": {
+      "default": "Dolphin (Standalone)"
+    },
+    "mastersystem": {
+      "default": "Gearsystem"
+    },
+    "n64": {
+      "commands": {
+        "Mupen64Plus-Next": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/mupen64plus_next_libretro.so %ROM%"
+      }
+    },
+    "nds": {
+      "default": [
+        "melonDS (Standalone)",
+        "melonDS DS"
+      ]
+    },
+    "neogeo": {
+      "default": "Geolith"
+    },
+    "pcengine": {
+      "default": "Geargrafx"
+    },
+    "pcenginecd": {
+      "default": "Geargrafx"
+    },
+    "ps2": {
+      "default": "ARMSX2 (Standalone)"
+    },
+    "psp": {
+      "default": [
+        "PPSSPP (Standalone)",
+        "PPSSPP"
+      ]
+    },
+    "psx": {
+      "default": [
+        "DuckStation (Standalone)",
+        "SwanStation"
+      ]
+    },
+    "saturn": {
+      "default": [
+        "Ymir (Standalone)",
+        "Beetle Saturn"
+      ]
+    },
+    "scummvm": {
+      "commands": {
+        "ScummVM (Standalone)": "%STARTDIR%=%GAMEDIR% %EMULATOR_SCUMMVM% -p %ROM% --auto-detect"
+      }
+    },
+    "sfc": {
+      "default": "bsnes"
+    },
+    "snes": {
+      "default": "bsnes"
+    },
+    "snesna": {
+      "default": "bsnes"
+    },
+    "supergrafx": {
+      "default": "Geargrafx"
+    },
+    "tg-cd": {
+      "default": "Geargrafx"
+    },
+    "tg16": {
+      "default": "Geargrafx"
+    },
+    "wii": {
+      "default": "Dolphin (Standalone)"
+    },
+    "wiiu": {
+      "commands": {
+        "Cemu (Standalone)": "%EMULATOR_CEMU% -f -g %ROM%",
+        "Cemu": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/cemu_libretro.so %ROM%"
+      },
+      "default": [
+        "Cemu (Standalone)",
+        "Cemu"
+      ]
+    },
+    "xbox": {
+      "extension": ".chd .CHD .iso .ISO .xiso .XISO",
+      "commands": {
+        "hakuX-lr": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/hakux-lr_libretro.so %ROM%"
+      }
+    },
+    "xbox360": {
+      "fullname": "Microsoft Xbox 360",
+      "extension": ". .desktop .iso .ISO .sh .xex .XEX .zar .ZAR",
+      "commands": {
+        "Xenia Edge (Standalone)": "%EMULATOR_XENIAEDGE% %INJECT%=%BASENAME%.commands %ROM%",
+        "Shortcut or script": "%ENABLESHORTCUTS% %EMULATOR_OS-SHELL% %ROM%"
+      }
+    },
+    "gbh": {
+      "from": "gb",
+      "fullname": "Nintendo Game Boy (Hacks)"
+    },
+    "gbch": {
+      "from": "gbc",
+      "fullname": "Nintendo Game Boy Color (Hacks)"
+    },
+    "gbah": {
+      "from": "gba",
+      "fullname": "Nintendo Game Boy Advance (Hacks)"
+    },
+    "psxh": {
+      "from": "psx",
+      "fullname": "Sony PlayStation (Hacks)",
+      "default": [
+        "DuckStation (Standalone)",
+        "SwanStation"
+      ]
+    },
+    "pspminis": {
+      "from": "psp",
+      "fullname": "Sony PlayStation Portable Minis",
+      "default": [
+        "PPSSPP (Standalone)",
+        "PPSSPP"
+      ]
+    }
+  }
+}

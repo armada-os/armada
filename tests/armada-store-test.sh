@@ -1468,6 +1468,13 @@ jobs._jobs["plug"].action = "uninstall"
 assert jobs.cancel_updates(["a", "plug", "p", "gone"]) == ["a", "p"]
 assert jobs._jobs["a"].cancel.is_set() and jobs._jobs["a"].phase == "downloading"
 assert jobs._jobs["p"].phase == "cancelled" and jobs._queue == ["plug"]
+# Bulk installs: only what is not installed, can install and has no rival.
+real_info, catalog.installed_info = catalog.installed_info, lambda app, state, refs: {"installed": app["id"] == "b"}
+jobs._jobs.clear(); jobs._queue.clear()
+assert jobs.start_installs(["a", "b", "blocked", "rival", "a"]) == ["a"]
+assert jobs._queue == ["a"] and not jobs._jobs["a"].batch
+assert jobs.start_installs(["a"]) == []
+catalog.installed_info = real_info
 jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
 assert jobs.status_payload()["reload"] == ["Some Plugin"]
 records.clear_pending_reload("Some Plugin")

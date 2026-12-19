@@ -1,0 +1,25 @@
+{
+  "xenia-edge.config.toml": {
+    "[APU]": {
+      "use_dedicated_xma_thread": "true"
+    },
+    "[Content]": {
+      "license_mask": "1"
+    },
+    "[CPU]": {
+      "inline_loadclock": "true"
+    },
+    "[Display]": {
+      "fullscreen": "true"
+    },
+    "[General]": {
+      "discord": "false"
+    },
+    "[GPU]": {
+      "shared_memory_zero_copy": "true"
+    },
+    "[Kernel]": {
+      "kernel_display_gamma_type": "1"
+    }
+  }
+}

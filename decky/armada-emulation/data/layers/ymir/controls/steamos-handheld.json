@@ -1,0 +1,80 @@
+{
+  "Ymir.toml": {
+    "[Input.Gamepad]": {
+      "AnalogToDigitalSensitivity": "0.05000000074505806",
+      "LSDeadzone": "0.05000000074505806",
+      "RSDeadzone": "0.05000000074505806"
+    },
+    "[Input.Port1]": {
+      "PeripheralType": "ControlPad"
+    },
+    "[Input.Port1.AnalogPad.Binds]": {
+      "A": [
+        "GamepadX@0"
+      ],
+      "B": [
+        "GamepadA@0"
+      ],
+      "C": [
+        "GamepadB@0"
+      ],
+      "Start": [
+        "GamepadStart@0"
+      ],
+      "X": [
+        "GamepadLeftBumper@0"
+      ],
+      "Y": [
+        "GamepadY@0"
+      ],
+      "Z": [
+        "GamepadRightBumper@0"
+      ],
+      "AnalogStick": [
+        "GamepadLeftStick@0"
+      ],
+      "AnalogL": [
+        "GamepadLeftTrigger@0"
+      ],
+      "AnalogR": [
+        "GamepadRightTrigger@0"
+      ],
+      "DPad": [
+        "GamepadDPad@0"
+      ]
+    },
+    "[Input.Port1.ControlPad.Binds]": {
+      "A": [
+        "GamepadX@0"
+      ],
+      "B": [
+        "GamepadA@0"
+      ],
+      "C": [
+        "GamepadB@0"
+      ],
+      "DPad": [
+        "GamepadDPad@0",
+        "GamepadLeftStick@0"
+      ],
+      "L": [
+        "GamepadLeftTriggerButton@0"
+      ],
+      "R": [
+        "GamepadRightTriggerButton@0"
+      ],
+      "Start": [
+        "GamepadStart@0"
+      ],
+      "X": [
+        "GamepadLeftBumper@0"
+      ],
+      "Y": [
+        "GamepadY@0"
+      ],
+      "Z": [
+        "GamepadRightBumper@0"
+      ]
+    }
+  }
+}

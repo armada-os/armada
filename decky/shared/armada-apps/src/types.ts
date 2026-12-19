@@ -19,7 +19,7 @@ export interface CatalogApp {
   note: string;
   // Empty when installing asks nothing.
   confirmation: string;
-  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
+  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "detected" | "";
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;
@@ -56,10 +56,12 @@ export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
 
 export interface Job {
   appId: string;
-  action: "install" | "uninstall" | "replace";
+  // Or one of the plugin's own tasks.
+  action: "install" | "uninstall" | "replace" | (string & {});
   phase: string;
   percent: number | null;
   error: string;
+  message?: string;
 }
 
 export interface Conflict {

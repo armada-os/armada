@@ -41,7 +41,7 @@ INSTALL_FIELDS = {
     # driver. from: the platform a Steam compatibility tool runs games for
     # ("windows" for Proton), which its own manifest must declare.
     "flatpak": {"type", "ref", "overrides", "launchOptions"},
-    "appimage": {"type", "releases", "asset", "checksum", "version", "filename", "launchOptions"},
+    "appimage": {"type", "releases", "asset", "checksum", "version", "url", "filename", "launchOptions"},
     "system": {"type", "exec", "launchOptions"},
     "deckyplugin": {"type", "releases", "asset", "checksum", "version", "dir"},
     "compattool": {"type", "releases", "asset", "checksum", "version", "path", "from"},
@@ -184,6 +184,10 @@ def _valid_install(install):
         return _flatpak_id(install.get("ref")) and (
             overrides is None or (isinstance(overrides, list)
                                   and all(_str(o, True) and o.startswith("--") for o in overrides)))
+    if kind == "appimage" and install.get("url") is not None:
+        # A fixed URL to a rolling build, in place of a release feed.
+        return (_https(install["url"]) and all(install.get(key) is None for key in ("releases", "asset", "checksum", "version"))
+                and _safe_name(install.get("filename")))
     if kind in ("appimage", "deckyplugin", *COMPONENT_TYPES):
         if not (_https(install.get("releases")) and _str(install.get("asset"), True)):
             return False
@@ -609,6 +613,8 @@ def bundled_plugin(app):
 
 def removable(app):
     kind = (app.get("install") or {}).get("type")
+    if kind in profile.kinds:
+        return getattr(profile.kinds[kind], "removable", True)
     return kind != "system" and not bundled_plugin(app)
 
 

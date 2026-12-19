@@ -1,0 +1,41 @@
+{
+  "resolution": {
+    "ppsspp.ini": {
+      "[DisplayLayout.Landscape]": {
+        "DisplayIntegerScale": {
+          "1240x1080": "False",
+          "1280x960": "False",
+          "1920x1080": "True",
+          "2560x1440": "False"
+        }
+      },
+      "[Graphics]": {
+        "InternalResolution": "0"
+      }
+    }
+  },
+  "quality": {
+    "ppsspp.ini": {
+      "[Graphics]": {
+        "TextureFiltering": "4",
+        "Smart2DTexFiltering": "True",
+        "TexScalingLevel": "2",
+        "TexScalingType": "3",
+        "TexDeposterize": "True",
+        "MultiSampleLevel": {
+          "SM8250": "0",
+          "SM8750": "1"
+        }
+      }
+    }
+  },
+  "latency": {
+    "ppsspp.ini": {
+      "[Graphics]": {
+        "VerticalSync": "False",
+        "LowLatencyPresent": "True",
+        "InflightFrames": "1"
+      }
+    }
+  }
+}

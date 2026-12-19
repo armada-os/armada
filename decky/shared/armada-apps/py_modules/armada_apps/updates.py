@@ -5,7 +5,7 @@ import urllib.error
 
 from . import catalog, records
 from .proc import clean_env
-from .installers import resolve_release
+from .installers import resolve_release, url_stamp
 
 TTL = 3600.0
 RETRY = 300.0  # after a check some source did not answer
@@ -22,7 +22,7 @@ _check = {"state": "", "tried": None}
 def _release_key(install):
     # Keyed by where the release comes from, so a catalog change to an app's
     # feed or asset never compares against the old feed's tag.
-    return "\n".join(install.get(key) or "" for key in ("releases", "asset", "checksum"))
+    return "\n".join(install.get(key) or "" for key in ("releases", "asset", "checksum", "url"))
 
 
 def differs(have_tag, have_stamp, tag, stamp):
@@ -38,6 +38,8 @@ def latest_release(install):
     """(tag, stamp), ("", "") when the feed has no matching release, or None
     when it could not be asked."""
     try:
+        if install.get("url"):
+            return "", url_stamp(install["url"])
         # The same pick an install makes, checksum file included, so a
         # release still missing it is not offered.
         tag, _, stamp, _ = resolve_release(install["releases"], install["asset"], install.get("checksum"))
@@ -70,7 +72,7 @@ def _installed_release_apps(apps, state, refs):
     found = []
     for app in apps:
         install = app.get("install") or {}
-        if install.get("type") in RELEASE_BUCKETS and install.get("releases"):
+        if install.get("type") in RELEASE_BUCKETS and (install.get("releases") or install.get("url")):
             if catalog.installed_info(app, state, refs).get("installed"):
                 found.append(app)
     return found
@@ -185,7 +187,8 @@ def scan(current=None):
         elif kind in RELEASE_BUCKETS:
             key = _release_key(install)
             tag = tags.get(key)
-            if not tag:
+            # A fixed URL has no tag, only its Last-Modified stamp.
+            if not tag and not (install.get("url") and stamps.get(key)):
                 continue
             info = catalog.installed_info(app, state, refs)
             if not info.get("installed"):

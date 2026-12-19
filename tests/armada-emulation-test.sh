@@ -38,13 +38,10 @@ for app in apps:
     assert catalog.entry_problem(app, shown) is None, (app["id"], catalog.entry_problem(app, shown))
 assert [a["id"] for a in catalog.catalog_apps()] == [a["id"] for a in apps]
 # Setup is keyed by id, so a renamed id would silently lose its config.
-assert set(setup.TEMPLATES) | set(setup.STEPS) <= ids
-for app_id, (folder, dest, names) in setup.TEMPLATES.items():
-    for name in names:
-        assert (emu / "templates" / folder / name).is_file(), (app_id, name)
-on_disk = {p.relative_to(emu / "templates") for p in (emu / "templates").rglob("*") if p.is_file()}
-listed = {pathlib.Path(folder) / name for folder, _, names in setup.TEMPLATES.values() for name in names}
-assert on_disk == listed, on_disk ^ listed
+from armada_emulation import esde
+assert set(setup.STEPS) | {esde.APP_ID} <= ids
+on_disk = {p.relative_to(emu / "templates").as_posix() for p in (emu / "templates").rglob("*") if p.is_file()}
+assert on_disk == {"es-de/es_settings.xml"}, on_disk
 
 # Every app that changed packaging must declare the ref it displaces, or an
 # existing install is stranded with no way to remove it.
@@ -54,40 +51,122 @@ assert {"org.duckstation.DuckStation", "net.rpcs3.RPCS3", "net.kuribo64.melonDS"
 duck = next(a for a in apps if a["id"] == "duckstation")
 assert catalog.present_conflicts(duck, set()) == []
 assert len(catalog.present_conflicts(duck, {"org.duckstation.DuckStation"})) == 1
-print("emulation catalog: %d apps, %d with templates" % (len(apps), len(setup.TEMPLATES)))
+print("emulation catalog: %d apps" % len(apps))
 PY
 
-# ES-DE's custom files are XML that ES-DE parses at startup; malformed ones
-# are silently ignored and every custom emulator disappears.
-python3 - "$EMU" <<'PY'
-import sys, pathlib, re, xml.etree.ElementTree as ET
-emu = pathlib.Path(sys.argv[1])
-rules = ET.parse(emu / "templates/es-de/es_find_rules.xml").getroot()
-names = {e.get("name") for e in rules.findall("emulator")}
-# The emulators Emulation installs that ES-DE's linuxarm rules cannot find.
-assert names == {"ARMSX2", "BIGPEMU", "CEMU", "PICO-8_64", "VITA3K", "XENIAEDGE"}, names
-# Every entry here REPLACES the bundled one and takes its extensions and
-# alternative launch commands with it, so it must carry ES-DE's whole entry.
-systems = ET.parse(emu / "templates/es-de/es_systems.xml").getroot()
-assert {s.findtext("name") for s in systems.findall("system")} == {
-    "pico8", "ps2", "psvita", "scummvm", "wiiu", "xbox360"}
-ps2 = next(s for s in systems.findall("system") if s.findtext("name") == "ps2")
-assert {c.get("label") for c in ps2.findall("command")} == {
-    "ARMSX2", "LRPS2", "Shortcut or script"}
-assert ".desktop" in (ps2.findtext("extension") or "").split()
-# A system whose emulator is unreachable is worse than no override at all.
-BUNDLED = {"RETROARCH", "OS-SHELL", "PICO-8", "SCUMMVM", "DREAMM"}
-for system in systems.findall("system"):
-    for command in system.findall("command"):
-        for used in re.findall(r"%EMULATOR_([A-Z0-9_.!-]+)%", command.text or ""):
-            assert used in names | BUNDLED, (system.findtext("name"), used)
-    assert system.findtext("platform"), system.findtext("name")
-print("es-de templates: %d rules, %d systems" % (len(names), len(systems.findall("system"))))
+# ES-DE as an AppImage: an ELF runtime with the squashfs right after its
+# section headers, at 128. The fake unsquashfs serves the files of the image at
+# that offset from ESDE_SQUASHFS.
+export ESDE_SQUASHFS="$WORK/squashfs"
+BUNDLED="$ESDE_SQUASHFS/128/usr/bin/resources/systems/linuxarm"
+mkdir -p "$WORK/bin" "$BUNDLED"
+cat > "$WORK/bin/unsquashfs" <<'SH'
+#!/bin/sh
+[ "$1" = -o ] && [ "$3" = -cat ] || exit 1
+[ -f "$ESDE_SQUASHFS/$2/$5" ] || { echo "cat: no matches for $5" >&2; exit 2; }
+exec cat "$ESDE_SQUASHFS/$2/$5"
+SH
+chmod +x "$WORK/bin/unsquashfs"
+export PATH="$WORK/bin:$PATH"
+python3 - "$BUNDLED" <<'PY'
+import pathlib, sys
+bundled = pathlib.Path(sys.argv[1])
+def system(name, fullname, commands, extension=".zip .ZIP"):
+    lines = "".join("        <command%s>%s</command>\n" % (' label="%s"' % label if label else "", command) for label, command in commands)
+    return (f"    <system>\n        <name>{name}</name>\n        <fullname>{fullname}</fullname>\n        <path>%ROMPATH%/{name}</path>\n"
+            f"        <extension>{extension}</extension>\n{lines}        <platform>{name}</platform>\n        <theme>{name}</theme>\n    </system>\n")
+ra = lambda core: f"%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/{core}_libretro.so %ROM%"
+systems = [
+    system("gb", "Nintendo Game Boy", [("Gambatte", ra("gambatte")), ("mGBA (Standalone)", "%EMULATOR_MGBA% -f %ROM%")]),
+    system("gbc", "Nintendo Game Boy Color", [("Gambatte", ra("gambatte"))]),
+    system("gba", "Nintendo Game Boy Advance", [("mGBA", ra("mgba"))]),
+    system("psx", "Sony PlayStation", [("Beetle PSX", ra("mednafen_psx")), ("SwanStation", ra("swanstation")),
+                                       ("DuckStation (Standalone)", "%EMULATOR_DUCKSTATION% -batch %ROM%")]),
+    system("psp", "Sony PlayStation Portable", [("PPSSPP", ra("ppsspp")), ("PPSSPP (Standalone)", "%EMULATOR_PPSSPP% %ROM%")]),
+    system("ps2", "Sony PlayStation 2", [("PCEE2", ra("pcee2")), ("LRPS2", ra("pcsx2")), ("ARMSX2 (Standalone)", "%EMULATOR_ARMSX2% %ROM%"),
+                                         ("Shortcut or script", "%ENABLESHORTCUTS% %EMULATOR_OS-SHELL% %ROM%")]),
+    system("scummvm", "ScummVM Game Engine", [("ScummVM", ra("scummvm")), ("ScummVM (Standalone)", "%STARTDIR%=%GAMEDIR% %EMULATOR_SCUMMVM% %BASENAME%")]),
+    system("wiiu", "Nintendo Wii U", [("Cemu (Standalone)", "%EMULATOR_CEMU% -g %ROM%")]),
+    system("xbox360", "Microsoft Xbox 360", [(None, "PLACEHOLDER %ROM%")], ".7z .7Z .zip .ZIP"),
+    system("xbox", "Microsoft Xbox", [("xemu (Standalone)", "%EMULATOR_XEMU% -dvd_path %ROM%")], ".iso .ISO"),
+    system("gamegear", "Sega Game Gear", [("Genesis Plus GX", ra("genesis_plus_gx")), ("Gearsystem", ra("gearsystem"))]),
+    system("mastersystem", "Sega Master System", [("Genesis Plus GX", ra("genesis_plus_gx")), ("Gearsystem", ra("gearsystem"))]),
+    system("n64", "Nintendo 64", [("ParaLLEl N64", ra("parallel_n64")), ("Mupen64Plus (Standalone)", "%EMULATOR_MUPEN64PLUS% --nogui %ROM%")]),
+    system("psvita", "Sony PlayStation Vita", [("Vita3K (Standalone)", "%EMULATOR_VITA3K% -r %INJECT%=%BASENAME%.psvita")], ".psvita"),
+    system("atarijaguar", "Atari Jaguar", [("Virtual Jaguar", ra("virtualjaguar")), ("BigPEmu", "%EMULATOR_BIGPEMU% %ROM%")]),
+    system("atarilynx", "Atari Lynx", [("Handy", ra("handy")), ("Gearlynx", ra("gearlynx"))]),
+    system("saturn", "Sega Saturn", [("Beetle Saturn", ra("mednafen_saturn")), ("Ymir (Standalone)", "%EMULATOR_YMIR% %ROM%")]),
+    *(system(name, name, [("Dolphin", ra("dolphin")), ("Dolphin (Standalone)", "%EMULATOR_DOLPHIN% -b -e %ROM%")]) for name in ("gc", "wii")),
+    *(system(name, name, [("Beetle PCE", ra("mednafen_pce")), ("Geargrafx", ra("geargrafx"))])
+      for name in ("pcengine", "pcenginecd", "tg16", "tg-cd", "supergrafx")),
+    *(system(name, name, [("Snes9x - Current", ra("snes9x")), ("bsnes", ra("bsnes"))]) for name in ("sfc", "snes", "snesna")),
+    system("neogeo", "SNK Neo Geo", [("FinalBurn Neo", ra("fbneo")), ("Geolith", ra("geolith"))]),
+    system("nds", "Nintendo DS", [("melonDS DS", ra("melondsds")), ("melonDS (Standalone)", "%EMULATOR_MELONDS% -f %ROM%")]),
+]
+(bundled / "es_systems.xml").write_text('<?xml version="1.0"?>\n<!-- ES-DE &amp; friends -->\n<systemList>\n' + "".join(systems) + "</systemList>\n")
+def rule(name, systempath, staticpath=()):
+    entries = lambda kind, items: f'        <rule type="{kind}">\n' + "".join(f"            <entry>{item}</entry>\n" for item in items) + "        </rule>\n"
+    return f'    <emulator name="{name}">\n' + entries("systempath", systempath) + (entries("staticpath", staticpath) if staticpath else "") + "    </emulator>\n"
+rules = [rule("OS-SHELL", ["bash", "sh"]), rule("RETROARCH", ["retroarch", "org.libretro.RetroArch"]),
+         rule("ARMSX2", ["armsx2-qt", "armsx2"], ["~/Applications/ARMSX2*.AppImage"]),
+         rule("CEMU", ["cemu", "Cemu"], ["~/Applications/Cemu*.AppImage"]),
+         rule("RYUJINX", ["Ryujinx", "ryujinx", "io.github.ryubing.Ryujinx"], ["/var/lib/flatpak/exports/bin/io.github.ryubing.Ryujinx"]),
+         rule("SCUMMVM", ["scummvm", "org.scummvm.ScummVM"])]
+(bundled / "es_find_rules.xml").write_text('<?xml version="1.0"?>\n<ruleList>\n' + "".join(rules) + "</ruleList>\n")
+PY
+
+# What Armada adds to ES-DE is data: check its shape, and that the earlier
+# versions' entries it recognises still parse.
+python3 - "$EMU" "$BUNDLED" <<'PY'
+import json, pathlib, re, sys, xml.etree.ElementTree as ET
+emu, bundled = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+from armada_emulation import esde_files
+spec = esde_files.data()
+assert set(spec) == {"bundled", *esde_files.FILES}, spec.keys()
+for name, rule in spec["es_find_rules.xml"].items():
+    assert name == name.upper() and rule and set(rule) <= {"systempath", "staticpath"}, name
+    assert all(isinstance(entry, str) and entry for entries in rule.values() for entry in entries), name
+for name, system in spec["es_systems.xml"].items():
+    assert set(system) <= {"from", "default", "commands", *esde_files.SYSTEM_FIELDS} - {"name"}, name
+    assert all(isinstance(text, str) and text for text in (system.get("commands") or {}).values()), name
+for value in esde_files.settings_keys().values():
+    assert isinstance(value, (bool, int, float, str)), value
+for name in esde_files.FILES:
+    keys, comments = esde_files._earlier(name)
+    assert keys and comments, name
+# Every emulator Armada's own commands name must be found by a rule.
+rules = {e.get("name") for e in ET.parse(bundled / "es_find_rules.xml").getroot().iter("emulator")} | set(spec["es_find_rules.xml"])
+built, missing, lost = esde_files.wanted("es_systems.xml", (bundled / "es_systems.xml").read_text(), spec["es_systems.xml"])
+assert not missing and not lost, (missing, lost)
+_, _, lost = esde_files.wanted("es_systems.xml", (bundled / "es_systems.xml").read_text(), {"n64": {"default": "Gone"}})
+assert lost == ["n64 (Gone)"], lost
+# A default can depend on what is installed: the first of its labels whose app
+# is there, else the first; a variable no app provides counts as there.
+apps = esde_files.emulator_apps()
+assert set(apps.values()) <= {app["id"] for app in json.loads((emu / "catalog.json").read_text())["apps"]} | {"eden", "ryujinx"}, apps
+def first(system, installed):
+    text = (bundled / "es_systems.xml").read_text()
+    built, _, _ = esde_files.wanted("es_systems.xml", text, {system: spec["es_systems.xml"][system]}, installed, apps)
+    # An entry no different from ES-DE's own is not written.
+    entry = built.get(system) or next(e for e in ET.fromstring(text).iter("system") if e.findtext("name") == system)
+    return entry.find("command").get("label")
+assert first("psx", {"retroarch"}) == "SwanStation" and first("psx", {"retroarch", "duckstation"}) == "DuckStation (Standalone)"
+assert first("psx", set()) == "DuckStation (Standalone)" and first("psx", None) == "DuckStation (Standalone)"
+assert first("psp", {"retroarch"}) == "PPSSPP" and first("psp", {"ppsspp"}) == "PPSSPP (Standalone)"
+assert first("wiiu", {"retroarch"}) == "Cemu" and first("wiiu", {"retroarch", "cemu"}) == "Cemu (Standalone)"
+assert first("nds", {"retroarch"}) == "melonDS DS" and first("nds", {"retroarch", "melonds"}) == "melonDS (Standalone)"
+built, _, _ = esde_files.wanted("es_systems.xml", (bundled / "es_systems.xml").read_text(), {"wiiu": spec["es_systems.xml"]["wiiu"]}, {"retroarch"}, apps)
+assert [c.get("label") for c in built["wiiu"].findall("command")] == ["Cemu", "Cemu (Standalone)"]
+for name, system in spec["es_systems.xml"].items():
+    for command in (system.get("commands") or {}).values():
+        for used in re.findall(r"%EMULATOR_([A-Z0-9_.!-]+)%", command):
+            assert used in rules, (name, used)
+print("es-de data: %d find rules, %d systems" % (len(spec["es_find_rules.xml"]), len(spec["es_systems.xml"])))
 PY
 
 # Setup, overrides, takeover from the Store and the rollback guard.
 python3 - "$EMU" "$WORK" <<'PY'
-import asyncio, json, os, pathlib, sys, threading
+import asyncio, json, os, pathlib, sys, threading, time
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 home, state, bundled = work / "home", work / "state", work / "bundled"
 for path in (home / "Applications", state, bundled):
@@ -119,32 +198,195 @@ cfg.write_text('%s = ""\n' % setup.CORES_URL_KEY)
 setup.after_install(retroarch)
 assert setup.CORES_URL in cfg.read_text(), "empty value was not seeded"
 
-# ES-DE templates land once and are then left alone; Reset rewrites them and
-# keeps the old file.
+# ES-DE's custom files get only what the installed ES-DE lacks or Armada
+# changes, built from its own entries read out of the AppImage.
+import re
+import xml.etree.ElementTree as ET
+from armada_emulation import esde, esde_files, prefs
 es_de = catalog.find_app("es-de")
+appimage = home / "Applications/ES-DE.AppImage"
+elf = bytearray(128)
+elf[:6] = b"\x7fELF\x02\x01"
+elf[0x28:0x30] = (64).to_bytes(8, "little")
+elf[0x3A:0x3E] = (64).to_bytes(2, "little") + (1).to_bytes(2, "little")
+appimage.write_bytes(bytes(elf) + b"hsqs" + bytes(60))
+records.record_appimage("es-de", "ES-DE.AppImage", "v3.5.0")
+custom = home / "ES-DE/custom_systems"
+rules, systems = custom / "es_find_rules.xml", custom / "es_systems.xml"
+es_settings = home / "ES-DE/settings/es_settings.xml"
+inside = pathlib.Path(os.environ["ESDE_SQUASHFS"]) / "128/usr/bin/resources/systems/linuxarm"
+shipped = {path.name: path.read_text() for path in inside.iterdir()}
+def names(path, tag):
+    return [esde_files._name(tag, element) for element in ET.parse(path).getroot().iter(tag)]
+def system(name):
+    return next(element for element in ET.parse(systems).getroot().iter("system") if element.findtext("name") == name)
+def labels(name):
+    return [command.get("label") for command in system(name).findall("command")]
+def files():
+    return {path.name: path.read_bytes() for path in custom.iterdir()}
+HACKS = {"gbh", "gbch", "gbah", "psxh", "pspminis"}
+
 setup.after_install(es_de)
-rules = home / "ES-DE/custom_systems/es_find_rules.xml"
-assert "ARMSX2" in rules.read_text()
-rules.write_text("<ruleList/>\n")
+assert names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"], names(rules, "emulator")
+# Nothing is installed here, so a default with fallbacks is its first choice.
+DEFAULTS = {"atarijaguar": "BigPEmu", "atarilynx": "Gearlynx", "gc": "Dolphin (Standalone)", "wii": "Dolphin (Standalone)",
+            "saturn": "Ymir (Standalone)", **dict.fromkeys(("pcengine", "pcenginecd", "tg16", "tg-cd", "supergrafx"), "Geargrafx"),
+            **dict.fromkeys(("sfc", "snes", "snesna"), "bsnes"), "psx": "DuckStation (Standalone)", "psxh": "DuckStation (Standalone)",
+            "neogeo": "Geolith", "nds": "melonDS (Standalone)"}
+assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", *DEFAULTS, *HACKS}, names(systems, "system")
+assert all(labels(name)[0] == label for name, label in DEFAULTS.items()), {name: labels(name)[0] for name in DEFAULTS}
+assert labels("ps2") == ["ARMSX2 (Standalone)", "PCEE2", "LRPS2", "Shortcut or script"], labels("ps2")
+assert labels("n64") == ["Mupen64Plus-Next", "ParaLLEl N64", "Mupen64Plus (Standalone)"], labels("n64")
+assert labels("scummvm") == ["ScummVM (Standalone)", "ScummVM"] and "--auto-detect" in system("scummvm").find("command").text
+assert labels("xbox360") == ["Xenia Edge (Standalone)", "Shortcut or script"] and ".xex" in system("xbox360").findtext("extension")
+gbh = system("gbh")
+assert (gbh.findtext("path"), gbh.findtext("platform"), labels("gbh")) == ("%ROMPATH%/gbh", "gb", ["Gambatte", "mGBA (Standalone)"])
+ryujinx = [entry.text for entry in ET.parse(rules).getroot().find("emulator[@name='RYUJINX']").iter("entry")]
+assert ryujinx[:3] == ["Ryujinx", "ryujinx", "io.github.ryubing.Ryujinx"] and "~/Applications/ryujinx*.AppImage" in ryujinx, ryujinx
+assert not es_settings.exists(), "an install wrote ES-DE's settings"
+written = files()
 setup.after_install(es_de)
-assert rules.read_text() == "<ruleList/>\n", "reinstall clobbered a customised file"
-setup.reset_config("es-de")
-assert "ARMSX2" in rules.read_text() and (rules.parent / "es_find_rules.xml.bak").read_text() == "<ruleList/>\n"
+assert files() == written, "a reinstall changed unchanged files"
+
+# The user's entries survive; one the user removed stays removed.
+text = systems.read_text().replace("-p %ROM% --auto-detect", "-p %ROM%").replace("</systemList>", "    <system>\n        <name>mine</name>\n    </system>\n</systemList>")
+systems.write_text(re.sub(r"[ \t]*<system>\s*<name>gbh</name>.*?</system>\n", "", text, flags=re.S))
+setup.after_install(es_de)
+text = systems.read_text()
+assert "-p %ROM%</command>" in text and "--auto-detect" not in text, "a user's change was overwritten"
+assert "<name>gbh</name>" not in text and "<name>mine</name>" in text, text
+ET.fromstring(text)
+
+# What ES-DE itself comes to cover is dropped, and comes back when it no longer does.
+xenia = ET.tostring(ET.parse(rules).getroot().find("emulator[@name='XENIAEDGE']"), encoding="unicode")
+cemu_core = '\n        <command label="Cemu">%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/cemu_libretro.so %ROM%</command>'
+(inside / "es_systems.xml").write_text(shipped["es_systems.xml"].replace("%EMULATOR_CEMU% -g %ROM%</command>", "%EMULATOR_CEMU% -f -g %ROM%</command>" + cemu_core))
+(inside / "es_find_rules.xml").write_text(shipped["es_find_rules.xml"].replace("</ruleList>", xenia + "</ruleList>"))
+setup.after_install(es_de)
+assert "wiiu" not in names(systems, "system") and names(rules, "emulator") == ["RYUJINX"]
+for name, text in shipped.items():
+    (inside / name).write_text(text)
+setup.after_install(es_de)
+assert "wiiu" in names(systems, "system") and names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"]
+
+# An AppImage that cannot be read changes nothing.
+written = files()
+image = appimage.read_bytes()
+appimage.write_bytes(image.replace(b"hsqs", b"dwfs"))
 try:
-    setup.reset_config("dolphin")
+    setup.after_install(es_de)
+    raise AssertionError("set up ES-DE without its own systems")
+except RuntimeError as error:
+    assert "squashfs" in str(error), error
+appimage.write_bytes(image)
+(inside / "es_systems.xml").unlink()
+try:
+    setup.after_install(es_de)
+    raise AssertionError("set up ES-DE without its own systems")
+except RuntimeError as error:
+    assert "es_systems.xml" in str(error), error
+(inside / "es_systems.xml").write_text(shipped["es_systems.xml"])
+assert files() == written
+
+# At plugin start only a changed AppImage, data or plugin runs it again; a
+# failure is logged and retried at the next start.
+setup.after_install(es_de)
+real_bundled, reads = esde_files._bundled, []
+esde_files._bundled = lambda *args: reads.append(args) or real_bundled(*args)
+esde.at_start()
+assert reads == [], "ran again with nothing changed"
+real_squashfs = os.environ["ESDE_SQUASHFS"]
+os.environ["ESDE_SQUASHFS"] = str(work / "nowhere")
+os.utime(appimage, ns=(1, 1))
+esde.at_start()
+assert len(reads) == 1 and files() == written
+esde_files._bundled = real_bundled
+os.environ["ESDE_SQUASHFS"] = real_squashfs
+stamp = json.loads((state / esde.STATE_FILE).read_text())["stamp"]
+esde.at_start()
+assert files() == written and json.loads((state / esde.STATE_FILE).read_text())["stamp"] != stamp
+
+# Files from earlier versions: their entries and comments are Armada's, the
+# rest the user's. Systems they had that are gone were removed by the user.
+def earlier(name, tag):
+    blocks, comments = {}, []
+    for match in esde_files._tokens(tag).finditer((emu / "data/es-de/earlier" / name).read_text()):
+        if match.group(0).startswith("<!--"):
+            comments.append(match.group(0))
+        else:
+            blocks[esde_files._name(tag, ET.fromstring(match.group(0)))] = match.group(0)
+    return blocks, comments[-1]
+(state / esde.STATE_FILE).unlink()
+(state / esde.EARLIER_STATE).write_text(json.dumps(sorted(HACKS)) + "\n")
+blocks, comment = earlier("es_systems.xml", "system")
+blocks["wiiu"] = blocks["wiiu"].replace("-f -g", "-g -f")
+systems.write_text('<?xml version="1.0"?>\n' + comment + "\n<systemList>\n"
+                   + "".join("    " + block + "\n" for name, block in blocks.items() if name != "gbh")
+                   + "    <system>\n        <name>mine</name>\n    </system>\n</systemList>\n")
+blocks, comment = earlier("es_find_rules.xml", "emulator")
+rules.write_text('<?xml version="1.0"?>\n' + comment + "\n<ruleList>\n" + "".join("    " + block + "\n" for block in blocks.values()) + "</ruleList>\n")
+setup.after_install(es_de)
+text = systems.read_text()
+assert "REPLACES" not in text and "REPLACES" not in rules.read_text(), text
+assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", "mine", *DEFAULTS, *HACKS - {"gbh"}}, names(systems, "system")
+assert "-g -f" in text and labels("ps2")[:2] == ["ARMSX2 (Standalone)", "PCEE2"], text
+assert names(rules, "emulator") == ["XENIAEDGE", "RYUJINX"], names(rules, "emulator")
+assert not (state / esde.EARLIER_STATE).exists()
+
+# A file that is not valid XML is left as it is.
+rules.write_text("<ruleList>")
+setup.after_install(es_de)
+assert rules.read_text() == "<ruleList>"
+rules.unlink()
+
+# Reset starts the files over, keeping the old ones.
+rules.write_text('<ruleList>\n    <emulator name="MINE" />\n</ruleList>\n')
+es_settings.parent.mkdir()
+es_settings.write_text("mine")
+setup.reset_config("es-de")
+assert names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"] and "MINE" in (custom / "es_find_rules.xml.bak").read_text()
+assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", *DEFAULTS, *HACKS} and "mine" in (custom / "es_systems.xml.bak").read_text()
+assert "ROMDirectory" in es_settings.read_text() and (es_settings.parent / "es_settings.xml.bak").read_text() == "mine"
+try:
+    setup.reset_config("steam-rom-manager")
     raise AssertionError("reset an app without templates")
 except RuntimeError:
     pass
-# A FIFO in the destination is refused, not opened.
-melon = home / ".config/melonDS"
-melon.mkdir(parents=True)
-os.mkfifo(melon / "melonDS.toml")
+# A FIFO in the destination is refused, not opened, and nothing is written.
+written = files()
+rules.unlink()
+os.mkfifo(rules)
 try:
-    setup.after_install(catalog.find_app("melonds"))
-    raise AssertionError("seeded over a FIFO")
+    setup.after_install(es_de)
+    raise AssertionError("wrote over a FIFO")
 except RuntimeError as error:
     assert "regular file" in str(error), error
-(melon / "melonDS.toml").unlink()
+rules.unlink()
+assert files() == {name: data for name, data in written.items() if name != "es_find_rules.xml"}
+setup.after_install(es_de)
+
+# Settings keys are data too: written where missing or still as Armada wrote
+# them, and only with "Set up emulators automatically" on.
+was = prefs.get()["autoApplyConfigs"]
+real_keys = esde_files.settings_keys
+keys = {"ROMDirectory": "{emulation}/roms", "ShowHiddenFiles": True, "ScreenWidth": 0}
+esde_files.settings_keys = lambda: dict(keys)
+es_settings.write_text('<?xml version="1.0"?>\n<bool name="ShowHiddenFiles" value="false" />\n<string name="ThemeSet" value="mine" />\n')
+prefs.update({"autoApplyConfigs": False})
+setup.after_install(es_de)
+assert "ROMDirectory" not in es_settings.read_text()
+prefs.update({"autoApplyConfigs": True})
+setup.after_install(es_de)
+text = es_settings.read_text()
+assert f'<string name="ROMDirectory" value="{home}/Emulation/roms" />' in text and '<int name="ScreenWidth" value="0" />' in text, text
+assert '<bool name="ShowHiddenFiles" value="false" />' in text and 'value="mine"' in text, text
+es_settings.write_text(text.replace("/Emulation/roms", "/Games"))
+keys["ScreenWidth"] = 1
+setup.after_install(es_de)
+text = es_settings.read_text()
+assert f'value="{home}/Games"' in text and '<int name="ScreenWidth" value="1" />' in text, text
+esde_files.settings_keys = real_keys
+prefs.update({"autoApplyConfigs": was})
 
 # Every emulator Flatpak gets removable media, plus anything its entry asks for.
 sent = []
@@ -156,7 +398,155 @@ jobs._execute(job)
 assert job.phase == "done", job.error
 assert sent == [("org.DolphinEmu.dolphin-emu", list(setup.BASE_OVERRIDES))], sent
 payload = {a["id"]: a for a in catalog.catalog_payload()["apps"]}
-assert payload["es-de"]["hasConfig"] and not payload["dolphin"]["hasConfig"]
+assert payload["es-de"]["hasConfig"] and payload["dolphin"]["hasConfig"] and not payload["steam-rom-manager"]["hasConfig"]
+
+# RetroArch updates wait their turn behind installs, and failed downloads fail the job.
+from armada_emulation import actions, useros
+order, release = [], threading.Event()
+def slow_install(ref, cancel, on_percent):
+    order.append("install")
+    release.wait(10)
+def fake_call(op, kwargs, progress=None, timeout=120, cancel=None):
+    if op != "action":
+        order.append(kwargs["layers"])
+        return {"results": {}, "owned": {}}
+    order.append(kwargs["action"])
+    progress(50, "half")
+    return {"failed": 1, "succeeded": 2, "messages": ["Completed: a", "ERROR [b] boom"]}
+installers.install_flatpak, real_call, useros.call = slow_install, useros.call, fake_call
+jobs.start("dolphin", "install")
+jobs.start("retroarch", "updateRetroArchCores")
+time.sleep(0.2)
+snap = {j["appId"]: j for j in jobs.status()}
+assert order == ["install"] and snap["retroarch"]["phase"] == "queued", (order, snap)
+release.set()
+for _ in range(100):
+    snap = {j["appId"]: j for j in jobs.status()}
+    if snap["retroarch"]["phase"] not in jobs.ACTIVE_PHASES:
+        break
+    time.sleep(0.05)
+assert order == ["install", "updateRetroArchCores", ["follow-up"]], order
+assert snap["retroarch"]["phase"] == "error" and "1 of 3 downloads failed: b" == snap["retroarch"]["error"], snap
+try:
+    jobs.start("retroarch", "notATask")
+    raise AssertionError("queued an unknown task")
+except ValueError:
+    pass
+# Installing RetroArch queues its cores and assets once, as one task that
+# reports every failure; an update and other apps queue nothing.
+installers.install_flatpak = lambda ref, cancel, on_percent: None
+def finish(app_id):
+    for _ in range(200):
+        snap = {j["appId"]: j for j in jobs.status()}
+        if snap.get(app_id, {}).get("phase") not in jobs.ACTIVE_PHASES and jobs._worker is None:
+            return snap[app_id]
+        time.sleep(0.05)
+    raise AssertionError("still running: " + app_id)
+seen = []
+def cores_then_assets(op, kwargs, progress=None, timeout=120, cancel=None):
+    if op != "action":
+        return {"results": {}, "owned": {}}
+    progress(50, "half")
+    seen.append((kwargs["action"], jobs._jobs["retroarch"].percent))
+    return {"failed": 1, "succeeded": 2, "messages": ["ERROR [%s]" % kwargs["action"]]}
+useros.call = cores_then_assets
+real_kind = setup.STEPS.pop("retroarch")
+jobs.start("retroarch", "install")
+snap = finish("retroarch")
+assert seen == [("updateRetroArchCores", 25), ("updateRetroArchAssets", 75)], seen
+assert snap["action"] == "downloadRetroArch" and snap["error"] == "2 of 6 downloads failed, including updateRetroArchCores", snap
+core = home.joinpath(*setup.RETROARCH_CONFIG_PARTS) / "cores/snes9x_libretro.so"
+core.parent.mkdir(parents=True, exist_ok=True)
+core.write_text("")
+for app_id in ("retroarch", "dolphin"):
+    jobs.start(app_id, "install")
+    assert finish(app_id)["action"] == "install"
+assert len(seen) == 2, seen
+core.unlink()
+setup.STEPS["retroarch"] = real_kind
+useros.call = real_call
+
+# Emulators with defs but no download show while their app or config is there.
+from armada_emulation import detected
+def listed():
+    detected._cache["at"] = None
+    return {a["id"]: a for a in catalog.catalog_payload()["apps"]}
+assert not {"eden", "ryujinx"} & set(listed())
+assert listed()["xenia-edge"]["installType"] == "appimage"
+(home / ".config/Ryujinx").mkdir(parents=True, exist_ok=True)
+(home / ".config/Ryujinx/Config.json").write_text("")
+(home / "Applications").mkdir(exist_ok=True)
+(home / "Applications/Eden-Linux-v0.1-amd64.AppImage").write_text("")
+apps = listed()
+ryujinx, eden = apps["ryujinx"], apps["eden"]
+assert ryujinx["installType"] == "detected" and ryujinx["category"] == "emulators", ryujinx
+assert not ryujinx["canInstall"] and not ryujinx["removable"] and ryujinx["launch"] is None, ryujinx
+assert eden["launch"]["exe"].endswith("Applications/Eden-Linux-v0.1-amd64.AppImage"), eden
+installed = catalog.installed_map()
+assert installed["eden"]["installed"] and not installed["ryujinx"]["installed"], installed
+try:
+    jobs.start("eden", "install")
+    raise AssertionError("installed a detected emulator")
+except ValueError:
+    pass
+try:
+    jobs.start("eden", "uninstall")
+    raise AssertionError("uninstalled a detected emulator")
+except ValueError:
+    pass
+# mGBA installs from a fixed URL to its rolling build, whose Last-Modified
+# date stands in for a release date.
+from armada_apps import updates
+mgba = catalog.find_app("mgba")
+assert catalog.entry_problem(mgba, {"emulators"}) is None, catalog.entry_problem(mgba, {"emulators"})
+for bad in ({"url": "http://example.com/a.AppImage"}, {"releases": "https://api.github.com/x", "asset": "a"}):
+    broken = {**mgba, "install": {**mgba["install"], **bad}}
+    assert catalog.entry_problem(broken, {"emulators"}) is not None, bad
+assert installers.http_stamp("Thu, 26 Nov 2026 00:11:14 GMT") == "2026-11-26T00:11:14Z"
+assert installers.http_stamp("junk") == "" and installers.http_stamp(None) == ""
+(home / "Applications/mGBA.AppImage").write_text("")
+records.record_appimage("mgba", "mGBA.AppImage", "", "2026-11-26T00:11:14Z")
+real_resolve, real_url_stamp = updates.resolve_release, updates.url_stamp
+updates.resolve_release = lambda *args: ("", "", "", None)  # other installed AppImages stay offline
+updates.url_stamp = lambda url: "2026-11-28T00:00:00Z"
+assert updates.available(force=True)["mgba"]["date"] == "2026-11-28T00:00:00Z"
+updates.url_stamp = lambda url: "2026-11-26T00:11:14Z"
+assert "mgba" not in updates.available(force=True)
+updates.resolve_release, updates.url_stamp = real_resolve, real_url_stamp
+mgba_launch = listed()["mgba"]["launch"]
+assert mgba_launch["exe"].endswith("Applications/mGBA.AppImage") and mgba_launch["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS
+records.clear_appimage("mgba")
+(home / "Applications/mGBA.AppImage").unlink()
+(home / "Applications/Eden-Linux-v0.1-amd64.AppImage").unlink()
+(home / ".config/Ryujinx/Config.json").unlink()
+assert not {"eden", "ryujinx"} & set(listed())
+
+# Def versions: first sight records the current one; a bump migrates, logs, and reruns change nothing.
+import copy, re
+from armada_emulation import defs, migrations
+from armada_apps.paths import state_root
+(state_root() / migrations.VERSIONS_FILE).unlink(missing_ok=True)
+eden_ini = home / ".config/eden/qt-config.ini"
+eden_ini.parent.mkdir(parents=True, exist_ok=True)
+eden_ini.write_text("[Renderer]\nresolution_setup=7\nold_key=5\n")
+assert migrations.run() == {} and migrations.recorded()["eden"] == 1
+real_emulators = defs.emulators
+bumped = copy.deepcopy(next(e for e in real_emulators() if e["id"] == "eden"))
+bumped.update(version=2, migrations=[
+    {"version": 2, "file": "qt-config.ini", "section": "[Renderer]", "property": "resolution_setup", "values": {"7": "3"}},
+    {"version": 2, "file": "qt-config.ini", "section": "[Renderer]", "property": "old_key", "moveTo": {"property": "new_key"}},
+])
+defs.emulators = lambda: [bumped if e["id"] == "eden" else e for e in real_emulators()]
+outcome = migrations.run()
+assert outcome["eden"]["from"] == 1 and len(outcome["eden"]["applied"]) == 2 and "error" not in outcome["eden"], outcome
+text = eden_ini.read_text()
+assert "resolution_setup=3" in text and re.search(r"^new_key\s*=\s*5$", text, re.M) and "old_key=5" in text, text
+assert migrations.recorded()["eden"] == 2
+logged = (state_root() / migrations.LOG_FILE).read_text()
+assert "eden 1 -> 2: qt-config.ini [Renderer] resolution_setup: 7 -> 3" in logged, logged
+assert migrations.run(rerun_all=True)["eden"]["applied"] == [] and eden_ini.read_text() == text
+defs.emulators = real_emulators
+eden_ini.unlink()
 
 # Taking over from the Store: entries, live AppImage records and shortcuts for
 # Emulation's own apps, without touching the Store's file.
@@ -220,6 +610,1769 @@ except RuntimeError:
 payload = asyncio.run(plugin.get_catalog())
 assert "notice" not in payload and len(payload["apps"]) == len(json.loads((emu / "catalog.json").read_text())["apps"]), payload.get("notice")
 print("emulation: setup, overrides, takeover and rollback guard OK")
+PY
+
+# Emulator settings and the Files/Setup tabs: defs, settings, Emulation home,
+# config resets, backups and controls, all against a scratch home.
+if command -v node >/dev/null; then
+    node "$EMU/scripts/validate-defs.mjs"
+fi
+python3 - "$EMU" "$WORK" <<'PY'
+import asyncio, os, pathlib, sys, tarfile
+emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+home = work / "tabs-home"
+home.mkdir()
+os.environ.update({"DECKY_USER_HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
+                   "ARMADA_EMULATION_STATE_DIR": str(work / "tabs-state")})
+sys.path.insert(0, str(emu))
+import main
+import shutil
+from armada_emulation import actions, configs, defs, home as emu_home, settings, setup
+
+loaded = defs.load_defs()
+assert loaded["emulators"] and loaded["common"], "defs did not load from data/defs"
+# Defs paths are under the user's home, never root's.
+assert defs.user_path("~/.config/x") == home / ".config/x"
+assert defs.user_path(".config/x") == home / ".config/x"
+
+# Only shortcuts for emulators with defs get "Configure Emulator...".
+from armada_apps import records
+records.record_shortcut("dolphin", 123)
+records.record_shortcut("es-de", 456)
+assert settings.emulator_shortcuts() == {"123": "dolphin"}, settings.emulator_shortcuts()
+
+plugin = main.Plugin()
+state = asyncio.run(plugin.get_emulation_home_state())
+assert state["state"] == "setup" and state["targets"][0]["path"] == str(home / "Emulation"), state
+
+def run(action, **options):
+    result = actions.run({"action": action, **options})
+    assert result["status"] in ("ok", "empty"), result
+    return result
+
+# An Emulation home outside the offered locations is refused.
+try:
+    actions.run({"action": "createFolder", "emulationRoot": "/etc"})
+    raise AssertionError("created an Emulation home at an arbitrary path")
+except ValueError:
+    pass
+# It holds bios, roms and data, with the ROM folders of the emulators installed.
+from armada_apps import catalog
+real_installed = catalog.installed_map
+catalog.installed_map = lambda current=None: {"mgba": {"installed": True}, "dolphin": {"installed": True}}
+run("createFolder")
+assert all((home / "Emulation" / name).is_dir() for name in ("bios", "roms", "data"))
+assert {p.name for p in (home / "Emulation/roms").iterdir()} == {"gb", "gba", "gbah", "gbc", "gbch", "gbh", "gc", "wii"}
+# A roms folder linked elsewhere stays a link, and one the user removed is not forced back.
+(home / "Emulation/roms").rename(work / "my-roms")
+(home / "Emulation/roms").symlink_to(work / "my-roms")
+shutil.rmtree(work / "my-roms/gc")
+catalog.installed_map = lambda current=None: {"duckstation": {"installed": True}}
+run("createFolder")
+assert (home / "Emulation/roms").is_symlink() and (work / "my-roms/psxh").is_dir() and not (work / "my-roms/gc").exists()
+(home / "Emulation/roms").unlink()
+(work / "my-roms").rename(home / "Emulation/roms")
+catalog.installed_map = real_installed
+home_state = asyncio.run(plugin.get_emulation_home_state())
+assert home_state["currentPath"] == "~/Emulation" and home_state["activeTarget"] == str(home / "Emulation"), home_state
+assert home_state["location"] == "internal" and home_state["setUp"], home_state
+run("createFolder")  # idempotent
+# Moving to a card keeps the folder and says where it went.
+card = work / "card"
+card.mkdir()
+real_mounts, emu_home._media_mounts = emu_home._media_mounts, lambda: [card]
+moved = emu_home.create_emulation_folder(emulation_root=str(card / "Emulation"))["movedTo"]
+kept = home / moved.removeprefix("~/")
+assert moved.startswith("~/Emulation_Backup_") and (kept / "roms/gba").is_dir(), moved
+assert os.readlink(home / "Emulation") == str(card / "Emulation")
+card_state = emu_home.get_emulation_home_state()
+assert card_state["location"] == "external" and card_state["activeTarget"] == str(card / "Emulation"), card_state
+# A card's Emulation folder with no link to it is offered, not taken as set up.
+(home / "Emulation").unlink()
+unlinked = emu_home.get_emulation_home_state()
+assert unlinked["state"] == "setup" and not unlinked["setUp"], unlinked
+assert [target["path"] for target in unlinked["targets"] if target.get("existing")] == [str(card / "Emulation")], unlinked
+# A link to a card that is gone is not set up.
+(home / "Emulation").symlink_to(work / "gone/Emulation")
+broken = emu_home.get_emulation_home_state()
+assert broken["state"] == "info" and not broken["setUp"] and not broken["isSymlinkValid"], broken
+(home / "Emulation").unlink()
+emu_home._media_mounts = real_mounts
+kept.rename(home / "Emulation")
+shutil.rmtree(card)
+
+# Moving the data in: from the emulators' own folders and the earlier layout. A
+# file in both places goes to the newer one, the other aside; empty folders and
+# what is not data stay; the emulators moved use it at once.
+from armada_emulation import layers, migrate
+assert home_state["saves"] == [], home_state
+def save(rel, text, mtime=None):
+    path = home / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if mtime:
+        os.utime(path, (mtime, mtime))
+    return path
+retroarch = ".var/app/org.libretro.RetroArch/config/retroarch"
+(home / retroarch / "saves/empty").mkdir(parents=True)
+save(".var/app/org.flycast.Flycast/data/flycast/other.bin", "not a save")
+assert asyncio.run(plugin.get_emulation_home_state())["saves"] == []
+save(retroarch + "/saves/Snes9x/game.srm", "mine", 2000)
+save(retroarch + "/states/Snes9x/game.state1", "state")
+save(".local/share/Xenia/content/E000000000000001/save", "x")
+save(".local/share/Xenia/content/0000000000000000/dlc/pack", "dlc")
+save(".var/app/org.flycast.Flycast/data/flycast/vmu_save_A1.bin", "vmu")
+save(".var/app/org.flycast.Flycast/data/flycast/game.state", "state")
+dolphin_gc = home / ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC"
+save(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC/JAP/Card A/01-GALJ-x.gci", "gci")
+save(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC/USA/IPL.bin", "bios")
+# The earlier layout: an older copy of the same save, its links, and the user's own link.
+save("Emulation/saves/retroarch/saves/Snes9x/game.srm", "old", 1000)
+save("Emulation/saves/retroarch/saves/Snes9x/other.srm", "other")
+save("Emulation/storage/azahar/sdmc/Nintendo 3DS/a/b/title/00040000/0007ae00/data/00000001/save.dat", "3ds")
+(home / "Emulation/saves/dolphin").mkdir(parents=True)
+(home / "Emulation/saves/dolphin/GC").symlink_to(dolphin_gc)
+(work / "elsewhere").mkdir()
+(home / "Emulation/storage/rpcs3").mkdir(parents=True)
+(home / "Emulation/storage/rpcs3/dev_hdd0").symlink_to(work / "elsewhere")
+pending = asyncio.run(plugin.get_emulation_home_state())["saves"]
+assert pending == ["Azahar", "Dolphin", "Flycast", "RetroArch", "Xenia Edge"], pending
+plan = {item["id"]: item for item in asyncio.run(plugin.get_migration_plan())}
+assert set(plan) == {"azahar", "dolphin", "flycast", "retroarch", "xenia-edge"}, plan
+assert plan["retroarch"]["files"] == 4 and not plan["retroarch"]["copies"], plan["retroarch"]
+result = run("migrateData", emulators=["retroarch", "flycast", "xenia-edge", "dolphin"])
+assert (result["failed"], result["conflicts"]) == (0, 1), result
+data = home / "Emulation/data"
+assert (data / "retroarch/saves/Snes9x/game.srm").read_text() == "mine" and (data / "retroarch/saves/Snes9x/other.srm").read_text() == "other"
+assert (home / "Emulation/conflicts/retroarch/saves/Snes9x/game.srm").read_text() == "old"
+assert (data / "retroarch/states/Snes9x/game.state1").read_text() == "state" and not (home / retroarch / "saves").exists()
+assert (data / "flycast/vmu_save_A1.bin").read_text() == "vmu" and (data / "flycast/game.state").read_text() == "state"
+assert (home / ".var/app/org.flycast.Flycast/data/flycast/other.bin").is_file() and not (data / "flycast/other.bin").exists()
+assert (data / "xenia/content/0000000000000000/dlc/pack").read_text() == "dlc"
+# Xenia Edge's data folder was named after its id; what is there moves in.
+save("Emulation/data/xenia-edge/content/E1/save", "old name")
+assert "xenia-edge" in migrate.old_data()
+migrate.reorganize(next(e for e in defs.emulators() if e["id"] == "xenia-edge"))
+assert (data / "xenia/content/E1/save").read_text() == "old name" and not (data / "xenia-edge").exists()
+assert (data / "dolphin/GC/JAP/Card A/01-GALJ-x.gci").read_text() == "gci" and (data / "dolphin/GC/USA/IPL.bin").is_file(), sorted(str(p.relative_to(data)) for p in (data / "dolphin").rglob("*"))
+assert os.readlink(dolphin_gc) == str(data / "dolphin/GC")
+assert not (home / "Emulation/saves").exists() and os.readlink(home / "Emulation/storage/rpcs3/dev_hdd0") == str(work / "elsewhere")
+assert result["left"] == ["~/Emulation/storage"], result["left"]
+assert not list((home / "Emulation").rglob("*.armada-*"))
+# Moved, they use it whatever the preference; Azahar, left, keeps its own folders.
+assert f'savefile_directory = "{data}/retroarch/saves"' in (home / retroarch / "retroarch.cfg").read_text()
+assert f"NANDRootPath = {data}/dolphin/Wii" in (dolphin_ini := (home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini").read_text()) and "GCIFolder" not in dolphin_ini
+assert layers._state()["kept"] == {"azahar": True}, layers._state()["kept"]
+left_state = asyncio.run(plugin.get_emulation_home_state())
+assert (left_state["saves"], left_state["keptSaves"]) == ([], ["Azahar"]), left_state
+# A blank folder memory card is not data, gives way to a card file, and never replaces a card in use.
+save(".config/ARMSX2/memcards/Mcd001.ps2/_pcsx2_superblock", "")
+assert "ARMSX2" not in asyncio.run(plugin.get_emulation_home_state())["saves"]
+formatted = save("Emulation/data/pcsx2/memcards/Mcd001.ps2/_pcsx2_superblock", "formatted")
+save(".config/ARMSX2/memcards/Mcd001.ps2/BASLUS/data", "game")
+save(".config/ARMSX2/memcards/Mcd002.ps2", "card file")
+save("Emulation/data/pcsx2/memcards/Mcd002.ps2/_pcsx2_superblock", "")
+assert run("migrateData", emulators=["armsx2"])["failed"] == 0
+assert formatted.read_text() == "formatted" and (formatted.parent / "BASLUS/data").read_text() == "game"
+assert (data / "pcsx2/memcards/Mcd002.ps2").read_text() == "card file"
+# mGBA's saves beside their ROMs, and pico-8's folder, which links in.
+save("Emulation/roms/gba/Game.gba", "rom")
+save("Emulation/roms/gba/Game.sav", "sav")
+save("Emulation/roms/gba/Notes.sav", "no rom")
+save(".lexaloffle/pico-8/cdata/cart.p8d.txt", "pico")
+run("migrateData", emulators=["mgba", "pico-8"])
+assert (data / "mgba/saves/Game.sav").read_text() == "sav" and (home / "Emulation/roms/gba/Notes.sav").is_file()
+assert os.readlink(home / ".lexaloffle/pico-8") == str(data / "pico-8") and (data / "pico-8/cdata/cart.p8d.txt").is_file()
+# The earlier script's layout: links inside the Emulation home, cards it moved
+# where ARMSX2 does not look, every Flycast .bin, and MAME in two cases.
+save("Emulation/storage/pcsx2/saves/Mcd003.ps2", "stranded card")
+save("Emulation/storage/Cemu/mlc01/usr/save/00050000/1010ed00/user/80000001/save.dat", "wii u")
+(home / "Emulation/saves/Cemu").mkdir(parents=True)
+(home / "Emulation/saves/Cemu/saves").symlink_to(home / "Emulation/storage/Cemu/mlc01/usr/save")
+save("Emulation/saves/flycast/saves/vmu_save_A1.bin", "old vmu", 1000)
+save("Emulation/saves/flycast/saves/dc_nvmem.bin", "nvmem")
+save("Emulation/storage/MAME/artwork/a.zip", "art")
+save("Emulation/storage/mame/hash/b.xml", "hash")
+result = run("migrateData", emulators=["armsx2", "cemu", "flycast", "mame"])
+assert result["failed"] == 0 and result["left"] == ["~/Emulation/storage"], result
+assert (data / "pcsx2/memcards/Mcd003.ps2").read_text() == "stranded card"
+assert (data / "cemu/mlc01/usr/save/00050000/1010ed00/user/80000001/save.dat").read_text() == "wii u"
+assert (data / "flycast/vmu_save_A1.bin").read_text() == "vmu" and (home / "Emulation/conflicts/flycast/vmu_save_A1.bin").read_text() == "old vmu"
+assert (home / ".var/app/org.flycast.Flycast/data/flycast/dc_nvmem.bin").read_text() == "nvmem"
+assert (data / "mame/artwork/a.zip").is_file() and (data / "mame/hash/b.xml").is_file()
+assert not (home / "Emulation/saves").exists() and sorted(p.name for p in (home / "Emulation/storage").iterdir()) == ["azahar", "rpcs3"]
+# To another drive it is a copy: the original goes, or stays beside its folder when kept.
+real_crosses, migrate._crosses = migrate._crosses, lambda move: True
+save(".var/app/org.scummvm.ScummVM/data/scummvm/saves/game.s01", "scumm")
+save(".local/share/duckstation/memcards/card.mcd", "card")
+migrate.run(["scummvm"], ["scummvm"])
+assert (data / "scummvm/saves/game.s01").read_text() == "scumm"
+assert (home / ".var/app/org.scummvm.ScummVM/data/scummvm/saves.before-emulation-home/game.s01").is_file()
+real_usage = migrate.shutil.disk_usage
+migrate.shutil.disk_usage = lambda path: shutil._ntuple_diskusage(10, 10, 0)
+try:
+    migrate.run(["duckstation"], [])
+    raise AssertionError("moved without room")
+except RuntimeError as error:
+    assert "Not enough space" in str(error)
+migrate.shutil.disk_usage = real_usage
+migrate.run(["duckstation"], [])
+assert not (home / ".local/share/duckstation/memcards").exists()
+migrate._crosses = real_crosses
+for rel in (".config/ARMSX2", ".var", ".local", ".lexaloffle", "Emulation/storage", "Emulation/conflicts"):
+    shutil.rmtree(home / rel, ignore_errors=True) if not (home / rel).is_symlink() else (home / rel).unlink()
+shutil.rmtree(data)
+(data).mkdir()
+layers._save({"owned": {}, "pending": {}, "kept": {}})
+# A ~/Emulation an emulator created is still to be set up.
+(home / "Emulation/data").rename(home / "Emulation/parked")
+assert asyncio.run(plugin.get_emulation_home_state())["state"] == "setup"
+(home / "Emulation/parked").rename(home / "Emulation/data")
+
+# Resetting configs starts those there over from stock and the layers, but leaves
+# ES-DE and RetroArch's per-core configs to their own resets.
+(home / "ES-DE/custom_systems").mkdir(parents=True)
+(home / "ES-DE/custom_systems/es_systems.xml").write_text("<systemList/>\n")
+from armada_emulation import layers
+for emulator in defs.emulators():
+    if layers.covers(emulator["id"]):
+        path = defs.config_file(emulator)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mine\n")
+defs.config_file(defs.find_emulator("Dolphin")).unlink()
+result = run("installEmulatorConfigs", dryRun=True)
+assert (home / ".config/melonDS/melonDS.toml").read_text() == "mine\n"
+run("installEmulatorConfigs")
+for emulator in defs.emulators():
+    path = defs.config_file(emulator)
+    if emulator["id"] == "dolphin":
+        assert not path.exists(), "reset an emulator that is not there"
+    elif layers.covers(emulator["id"]):
+        assert "mine\n" != path.read_text() and path.with_name(path.name + ".bak").read_text() == "mine\n", path
+run("installEmulatorConfigs")
+assert (home / ".config/melonDS/melonDS.toml.bak").read_text() == "mine\n", "an unchanged config was backed up over the user's"
+defs.config_file(defs.find_emulator("Dolphin")).parent.mkdir(parents=True, exist_ok=True)
+setup.reset_config("dolphin")
+assert [path.relative_to(home).as_posix() for path in (home / "ES-DE").rglob("*") if path.is_file()] == ["ES-DE/custom_systems/es_systems.xml"]
+assert (home / "ES-DE/custom_systems/es_systems.xml").read_text() == "<systemList/>\n"
+cores = home / ".var/app/org.libretro.RetroArch/config/retroarch/config"
+# A reset writes only the switches' keys into core files, and starts none over.
+assert {path.relative_to(cores).as_posix() for path in cores.rglob("*") if path.is_file()} <= {"PPSSPP/PPSSPP.opt"}, "reset emulator configs touched RetroArch core configs"
+run("installRetroArchConfigs")
+# The reset above wrote PPSSPP.opt for the switches; starting it over keeps that as .bak.
+assert (cores / "Snes9x/Snes9x.opt").is_file() and {p.name for p in cores.rglob("*.bak")} <= {"PPSSPP.opt.bak"}
+shipped = (cores / "Snes9x/Snes9x.opt").read_bytes()
+# Each core's stock options with the cores layer's over them.
+assert b'snes9x_overscan = "auto"\n' in shipped and b'snes9x_region = "auto"\n' in shipped, shipped
+assert 'genesis_plus_gx_left_border = "left border"\n' in (cores / "Genesis Plus GX/mastersystem.opt").read_text()
+(cores / "Snes9x/Snes9x.opt").write_text("mine")
+for _ in range(2):
+    run("installRetroArchConfigs")
+    assert [path.name for path in cores.rglob("*.bak") if path.name != "PPSSPP.opt.bak"] == ["Snes9x.opt.bak"] and (cores / "Snes9x/Snes9x.opt").read_bytes() == shipped
+assert (cores / "Snes9x/Snes9x.opt.bak").read_text() == "mine"
+real_running, layers._running = layers._running, lambda ids: set(ids)
+try:
+    run("installRetroArchConfigs")
+    raise AssertionError("reset RetroArch's configs while it was open")
+except RuntimeError as error:
+    assert "RetroArch" in str(error), error
+layers._running = real_running
+
+# Settings round-trip through the defs.
+emulator = next(e for e in settings.emulator_catalog()["emulators"] if e.get("settings") and e["configFound"])
+values = asyncio.run(plugin.read_emulator_settings(emulator["name"]))
+key = next(iter(values))
+assert asyncio.run(plugin.write_emulator_setting(emulator["name"], key, values[key])) == {key: values[key]}
+try:
+    asyncio.run(plugin.write_emulator_setting(emulator["name"], "no::such::setting", 1))
+    raise AssertionError("wrote an unknown setting")
+except (RuntimeError, ValueError):
+    pass
+
+run("setAllControls")
+# Control edits keep every config readable and write lists as lists.
+import tomllib
+for rel in (".local/share/xemu/xemu/xemu.toml", ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml",
+            ".config/melonDS/melonDS.toml", ".local/share/Xenia/xenia-edge.config.toml"):
+    tomllib.loads((home / rel).read_text())
+ymir_toml = tomllib.loads((home / ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml").read_text())
+assert ymir_toml["Input"]["Port1"]["PeripheralType"] == "ControlPad", ymir_toml["Input"]["Port1"]
+assert ymir_toml["Input"]["Port1"]["ControlPad"]["Binds"]["A"] == ["GamepadX@0"]
+xemu_toml = tomllib.loads((home / ".local/share/xemu/xemu/xemu.toml").read_text())
+assert xemu_toml["input"]["gamepad_mappings"] == [{"gamepad_id": "030079f6de280000ff11000001000000"}]
+vita = (home / ".config/Vita3K/config.yml").read_text()
+assert "controller-binds:\n  - 0\n  - 1\n" in vita and "controller-binds: [" not in vita, vita[vita.find("controller-binds"):][:80]
+from armada_emulation import formats as control_formats
+axes = control_formats.get("yaml", vita, {"section": "root", "property": "controller-axis-binds"})
+assert axes == ["0", "1", "2", "3", "4", "5"], axes
+# mGBA saves -1 for every unbound button, which overrides its own defaults.
+mgba_ini = home / ".config/mgba/config.ini"
+mgba_ini.write_text(mgba_ini.read_text().replace("keyA=1", "keyA=-1").replace("keyL=9", "keyL=-1"))
+# A file only the controls layer touches starts over; the rest of others stays.
+pad = home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GCPadNew.ini"
+pad.write_text(pad.read_text() + "[GCPad2]\nDevice = mine\n")
+main_ini = pad.with_name("Dolphin.ini")
+main_ini.write_text(main_ini.read_text() + "[Mine]\nkey = 1\n")
+run("setAllControls")
+assert "mine" not in pad.read_text() and "Device = mine" in pad.with_name("GCPadNew.ini.bak").read_text()
+assert "[Mine]" in main_ini.read_text()
+mgba_binds = control_formats.get("ini", mgba_ini.read_text(), {"section": "[gba.input.SDLC]", "property": "keyA"})
+mgba_profile_l = control_formats.get("ini", mgba_ini.read_text(), {"section": "[gba.input-profile.SteamOS Handheld Controller]", "property": "keyL"})
+assert (mgba_binds, mgba_profile_l) == ("1", "9"), (mgba_binds, mgba_profile_l)
+
+# Backups land in the home and restore only from there.
+melon = home / ".config/melonDS/melonDS.toml"
+original = melon.read_bytes()
+backup = run("backup")
+listed = configs.get_emulator_config_backups()
+assert listed and listed[0]["name"].startswith("emu-configs_"), listed
+melon.write_text("changed\n")
+run("restoreEmulatorConfigs", archivePath=listed[0]["path"])
+assert melon.read_bytes() == original, "restore did not bring the config back"
+assert not (home / "status.txt").exists(), "restore wrote the archive's status file"
+# An open emulator would write over what is restored.
+from armada_emulation import layers, running
+real_among, running.among = running.among, lambda emulators: {"melonds"}
+melon.write_text("changed\n")
+try:
+    actions.run({"action": "restoreEmulatorConfigs", "archivePath": listed[0]["path"]})
+    raise AssertionError("restored under an open emulator")
+except RuntimeError as error:
+    assert "Close first: melonDS" in str(error), error
+assert melon.read_text() == "changed\n"
+running.among = real_among
+melon.write_bytes(original)
+outside = work / "emu-configs_1.tar.gz"
+outside.write_bytes(pathlib.Path(listed[0]["path"]).read_bytes())
+for bad in (str(outside), str(home / "notes.tar.gz")):
+    try:
+        actions.run({"action": "restoreEmulatorConfigs", "archivePath": bad})
+        raise AssertionError("restored " + bad)
+    except (ValueError, FileNotFoundError):
+        pass
+evil = home / "emu-configs_evil.tar.gz"
+with tarfile.open(evil, "w:gz") as tar:
+    info = tarfile.TarInfo("../escape")
+    tar.addfile(info, None)
+try:
+    actions.run({"action": "restoreEmulatorConfigs", "archivePath": str(evil)})
+    raise AssertionError("restored an archive member outside the home")
+except ValueError:
+    pass
+assert not (home.parent / "escape").exists()
+# A member through a link out of the home is refused before anything is restored.
+outside_dir = work / "outside"
+outside_dir.mkdir()
+(home / "linked").symlink_to(outside_dir)
+sneaky = home / "emu-configs_link.tar.gz"
+with tarfile.open(sneaky, "w:gz") as tar:
+    for name, data in (("first.txt", b"1"), ("linked/second.txt", b"2")):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        tar.addfile(info, __import__("io").BytesIO(data))
+try:
+    actions.run({"action": "restoreEmulatorConfigs", "archivePath": str(sneaky)})
+    raise AssertionError("restored through a link out of the home")
+except ValueError:
+    pass
+assert not (home / "first.txt").exists() and not (outside_dir / "second.txt").exists(), "partial restore"
+(home / "linked").unlink()
+sneaky.unlink()
+
+# Settings: defaults, checks, and the backup folder they choose.
+from armada_emulation import prefs
+assert prefs.snapshot()["backupPath"] == str(home) and prefs.get()["listBy"] == "name"
+for bad in ({"listBy": "size"}, {"backupDir": "relative"}, {"backupDir": str(work / "missing")},
+            {"collectionName": " "}, {"addToCollection": "yes"}, {"nope": 1}):
+    try:
+        prefs.update(bad)
+        raise AssertionError("accepted " + repr(bad))
+    except ValueError:
+        pass
+chosen = work / "backups"
+chosen.mkdir()
+assert prefs.update({"backupDir": str(chosen), "collectionName": " Games "})["collectionName"] == "Games"
+assert asyncio.run(plugin.get_prefs())["backupPath"] == str(chosen)
+elsewhere = set(work.glob("emu-configs_*.tar.gz"))
+job = asyncio.run(plugin.start_setup_action({"action": "backup", "backupDir": str(work)}))
+for _ in range(500):
+    snapshot = asyncio.run(plugin.get_setup_action_status(job["jobId"]))
+    if snapshot["status"] != "running":
+        break
+    import time; time.sleep(0.01)
+assert snapshot["status"] == "ok", snapshot
+assert list(chosen.glob("emu-configs_*.tar.gz")), "backup ignored the chosen folder"
+assert set(work.glob("emu-configs_*.tar.gz")) == elsewhere, "the panel chose the backup folder"
+names = [entry["name"] for entry in asyncio.run(plugin.get_emulator_config_backups())]
+assert any((chosen / name).exists() for name in names) and any((home / name).exists() for name in names), names
+melon.write_text("changed again\n")
+from_chosen = next(entry["path"] for entry in asyncio.run(plugin.get_emulator_config_backups()) if entry["path"].startswith(str(chosen)))
+configs.restore_emulator_configs(archive_path=from_chosen, backup_dir=str(chosen))
+assert melon.read_bytes() == original
+made = asyncio.run(plugin.create_backup_folder(str(chosen), " Saves "))
+assert made["backupDir"] == str(chosen / "Saves") and (chosen / "Saves").is_dir(), made
+for parent, name in ((str(chosen), "../out"), (str(chosen), ".."), (str(chosen), ""), ("relative", "x"), (str(chosen), "Saves")):
+    try:
+        asyncio.run(plugin.create_backup_folder(parent, name))
+        raise AssertionError(f"made {name!r} in {parent!r}")
+    except (RuntimeError, ValueError):
+        pass
+# A folder under the Emulation link stays put when storage moves the link; a
+# missing one is reported, never swapped for the home.
+store_a, store_b, emu_link = work / "store-a", work / "store-b", work / "emu-link"
+for store in (store_a, store_b):
+    (store / "bk").mkdir(parents=True)
+emu_link.symlink_to(store_a)
+pinned = pathlib.Path(os.path.realpath(store_a / "bk"))
+assert prefs.update({"backupDir": str(emu_link / "bk")})["backupPath"] == str(pinned)
+emu_link.unlink()
+emu_link.symlink_to(store_b)
+assert prefs.backup_dir() == pinned
+pinned.rmdir()
+snap = prefs.snapshot()
+assert snap["backupPath"] == str(pinned) and snap["backupMissing"], snap
+try:
+    configs.backup_emulator_configs(backup_dir=str(pinned))
+    raise AssertionError("backed up into a missing folder")
+except RuntimeError as error:
+    assert "not found" in str(error), error
+prefs.update({"backupDir": ""})
+assert not prefs.snapshot()["backupMissing"]
+
+# The General page: one option per emulator for each common value, written as the user.
+common = {entry["id"]: {option["value"] for option in entry["options"]} for entry in loaded["common"]}
+for emulator in loaded["emulators"]:
+    for setting in emulator.get("settings") or []:
+        if "common" in setting:
+            assert setting["common"] in common, (emulator["id"], setting["label"])
+plan = settings.common_settings_plan({"aspectRatio": "4:3", "vsync": "on"})
+assert plan and all(change["setting"] for entry in plan for change in entry["changes"]), plan
+result = asyncio.run(plugin.apply_common_settings({"aspectRatio": "4:3", "vsync": "on"}))
+assert not result["failed"] and len(result["applied"]) == sum(len(entry["changes"]) for entry in plan), result
+for entry in plan:
+    values = settings.read_emulator_settings(entry["emulator"])
+    for change in entry["changes"]:
+        # TOML booleans read back as Python's True/False.
+        assert str(values.get(change["key"])).lower() == str(change["value"]).lower(), (entry["emulator"], change, values)
+assert settings.common_settings_plan({}) == []
+# Eden ignores a key while its \default flag is true, so writes clear it.
+eden_config = (home / ".config/eden/qt-config.ini").read_text()
+assert "use_vsync\\default=false" in eden_config and "use_vsync=2" in eden_config, "Eden vsync still on its default"
+
+# Writers keep awkward values intact and leave no scratch files behind.
+from armada_emulation.settings import write_setting
+plain = home / "plain.cfg"
+plain.write_text("video_scale = 1\nname = old\n")
+write_setting(plain, "kv", {"property": "video_scale"}, "12")
+write_setting(plain, "kv", {"property": "name"}, "a\\b")
+assert plain.read_text() == "video_scale = 12\nname = a\\b\n", plain.read_text()
+colors = home / "colors.ini"
+colors.write_text("[UI]\nColor = #FF0000 ; accent\n")
+write_setting(colors, "ini", {"section": "[UI]", "property": "Color"}, "#00FF00")
+assert colors.read_text() == "[UI]\nColor = #00FF00 ; accent\n", colors.read_text()
+assert not [path for path in home.iterdir() if ".armada-" in path.name], "scratch file left behind"
+
+# One setup action at a time, whatever the panel thinks.
+blocker = actions.Job(actions._normalize({"action": "backup"}))
+actions._jobs[blocker.job_id] = blocker
+try:
+    asyncio.run(plugin.start_setup_action({"action": "removeEmulationHomeLink"}))
+    raise AssertionError("started a second action while one was running")
+except RuntimeError:
+    pass
+finally:
+    blocker.ended_at = "test"
+
+# "Add Non-Steam Game" from the Apps tab.
+tool = home / "my-tool.sh"
+tool.write_text("#!/bin/sh\n")
+spec = asyncio.run(plugin.prepare_shortcut(str(tool)))
+assert spec["name"] == "my tool" and spec["exe"] == str(tool) and os.access(tool, os.X_OK), spec
+
+# Jobs: the panel starts one and polls it to the end.
+job = asyncio.run(plugin.start_setup_action({"action": "removeEmulationHomeLink"}))
+for _ in range(200):
+    snapshot = asyncio.run(plugin.get_setup_action_status(job["jobId"]))
+    if snapshot["status"] != "running":
+        break
+    import time; time.sleep(0.01)
+assert snapshot["status"] == "ok" and snapshot["percent"] == 100, snapshot
+try:
+    asyncio.run(plugin.start_setup_action({"action": "rm -rf"}))
+    raise AssertionError("started an unknown action")
+except ValueError:
+    pass
+
+# Core downloads use the URL setup.py seeds into retroarch.cfg.
+from armada_emulation import retroarch
+assert all(job.url.startswith(setup.CORES_URL) for job in retroarch._core_jobs() if job.mode == "zip" and "buildbot" in job.url)
+# Sharp Shimmerless 2: each shader folder of the GitHub zip goes under pixel-art-scaling, the rest stays out.
+import io, json as _json, shutil, zipfile
+shimmerless = next(job for job in retroarch._asset_jobs() if job.label == "sharp-shimmerless-2")
+source_zip = io.BytesIO()
+with zipfile.ZipFile(source_zip, "w") as archive:
+    for name in ("repo-main/README.md", "repo-main/shaders_slang/a.slangp", "repo-main/shaders_slang/shaders/a.slang",
+                 "repo-main/shaders_glsl/extras/b.glslp", "repo-main/tests/verify.py"):
+        archive.writestr(name, "x")
+real_fetch, retroarch._fetch = retroarch._fetch, lambda url, out, timeout, retries: out.write(source_zip.getvalue())
+try:
+    assert retroarch._run(shimmerless, 1, 0, False) == 3
+finally:
+    retroarch._fetch = real_fetch
+shaders = retroarch.config_dir() / "shaders"
+assert sorted(path.relative_to(shaders).as_posix() for path in shaders.rglob("*") if path.is_file()) == [
+    "shaders_glsl/pixel-art-scaling/extras/b.glslp", "shaders_slang/pixel-art-scaling/a.slangp", "shaders_slang/pixel-art-scaling/shaders/a.slang"]
+shutil.rmtree(shaders)
+# A GitHub release core: the asset picked by pattern, only the named files placed.
+haku = next(job for job in retroarch._core_jobs() if job.label == "core:hakux-lr")
+assert haku.mode == "github" and haku.github["repo"] == "portare-ch/hakuX-lr"
+release_tar = io.BytesIO()
+with tarfile.open(fileobj=release_tar, mode="w:gz") as tar:
+    for name, data in (("lib/libretro/hakux-lr_libretro.so", b"ELF"), ("lib/libretro/hakux-lr_libretro.info", b"display_name"),
+                       ("lib/libretro/extra.txt", b"x")):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+listing = {"assets": [{"name": "hakux-lr-1.0-x86_64.tar.gz", "browser_download_url": "https://x/x86.tar.gz"},
+                      {"name": "hakux-lr-1.0-aarch64.tar.gz", "browser_download_url": "https://x/hakux-lr-1.0-aarch64.tar.gz"}]}
+fetched = []
+def fake_fetch(url, out, timeout, retries):
+    fetched.append(url)
+    out.write(_json.dumps(listing).encode() if "api.github.com" in url else release_tar.getvalue())
+real_fetch, retroarch._fetch = retroarch._fetch, fake_fetch
+try:
+    assert retroarch._run(haku, 1, 0, False) == 2
+    assert fetched == ["https://api.github.com/repos/portare-ch/hakuX-lr/releases/latest", "https://x/hakux-lr-1.0-aarch64.tar.gz"], fetched
+    ra = retroarch.config_dir()
+    assert (ra / "cores/hakux-lr_libretro.so").read_bytes() == b"ELF" and os.access(ra / "cores/hakux-lr_libretro.so", os.X_OK)
+    assert (ra / "info/hakux-lr_libretro.info").read_bytes() == b"display_name"
+    assert not list(ra.rglob("extra.txt")), "copied a file the entry does not name"
+    listing["assets"] = listing["assets"][:1]
+    try:
+        retroarch._run(haku, 1, 0, False)
+        raise AssertionError("used an asset that does not match")
+    except RuntimeError:
+        pass
+finally:
+    retroarch._fetch = real_fetch
+# The other installed cores come from the buildbot, if it has them; a locked one stays.
+listed = retroarch._core_jobs()
+for name in ("snes9x_libretro.so", "2048_libretro.so", "mine_libretro.so", "gw_libretro.so", "gw_libretro.so.lck", "mgba_libretro.so.lck"):
+    (ra / "cores" / name).write_text("x")
+index = b"2026-12-01 0a1b2c3d 2048_libretro.so.zip\n2026-12-01 0a1b2c3d gw_libretro.so.zip\n2026-12-01 0a1b2c3d other_libretro.so.zip\n"
+retroarch._fetch = lambda url, out, timeout, retries: out.write(index)
+extra = retroarch._installed_core_jobs(listed, 1, 0)
+assert [(job.label, job.url) for job in extra] == [("core:2048", setup.CORES_URL + "2048_libretro.so.zip"), ("core:gw", setup.CORES_URL + "gw_libretro.so.zip")], extra
+real_update, retroarch._update = retroarch._update, lambda jobs, *args, **kwargs: [job.label for job in jobs]
+labels = retroarch.update_retroarch_cores()
+assert "core:2048" in labels and "core:snes9x" in labels and not {"core:gw", "core:mgba", "core:mine"} & set(labels), labels
+retroarch._update, retroarch._fetch = real_update, real_fetch
+for path in (ra / "cores").glob("*_libretro.so*"):
+    path.unlink()
+# RetroArch reads the downloaded core info once there is more than a release's own.
+from armada_emulation import running
+ra_cfg = ra / "retroarch.cfg"
+def info_path():
+    return control_formats.get("cfg", ra_cfg.read_text(), {"property": "libretro_info_path"})
+running.PROC = work / "no-proc"
+running.PROC.mkdir()
+ra_cfg.write_text('libretro_info_path = "/app/share/libretro/info"\n')
+setup.use_downloads()
+assert info_path() == "/app/share/libretro/info"
+(ra / "info/snes9x_libretro.info").write_text("x")
+real_running, layers._running = layers._running, lambda ids: set(ids)
+setup.use_downloads()
+assert info_path() == "/app/share/libretro/info" and layers._state()["pending"] == {"retroarch": ["follow-up"]}
+layers._running = real_running
+layers.run_pending({"retroarch"})
+assert info_path() == str(ra / "info") and not layers.has_pending()
+# Each of the others moves once it has been downloaded, and only those.
+from armada_emulation import downloads
+stock_cfg = (emu / "data/stock/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg").read_text()
+def ra_value(key):
+    return control_formats.get("cfg", ra_cfg.read_text(), {"property": key})
+for key, (bundled, own) in downloads.FOLDERS.items():
+    assert control_formats.get("cfg", stock_cfg, {"property": key}).rstrip("/") == downloads.BUNDLED + bundled, key
+ra_cfg.write_text(stock_cfg)
+(ra / "shaders/shaders_slang").mkdir(parents=True)
+(ra / "assets").mkdir()
+setup.use_downloads()
+assert ra_value("video_shader_dir") == str(ra / "shaders") and ra_value("assets_directory") == "/app/share/libretro/assets/"
+assert ra_value("video_filter_dir") == "/app/lib/retroarch/filters/video"
+shutil.rmtree(ra / "shaders")
+(ra / "assets").rmdir()
+ra_cfg.write_text('libretro_info_path = "/mine"\n')
+setup.use_downloads()
+assert info_path() == "/mine" and ra_cfg.read_text() == 'libretro_info_path = "/mine"\n'
+layers.run(["retroarch"], reset=True)
+assert info_path() == str(ra / "info"), info_path()
+layers.drop_pending()
+shutil.rmtree(ra / "info")
+assert retroarch._info_job().url.endswith("/info.zip")
+print("emulation tabs: defs, settings, prefs, General page, Emulation home, configs, backups and controls OK")
+PY
+
+# Each config format, on strings.
+python3 - <<'PY'
+from armada_emulation import formats
+
+def get(kind, text, section, prop):
+    return formats.get(kind, text, {"section": section, "property": prop})
+
+def put(kind, text, section, prop, value, qt=False):
+    return formats.set(kind, text, {"section": section, "property": prop}, value, qt)
+
+# INI: sections, keys before the first section, comments and line endings kept.
+ini = "top=1\n[Video]\nScale = 2 ; native x2\nColor = #FF0000\n[Audio]\nVolume=5\n"
+assert get("ini", ini, "", "top") == "1" and get("ini", ini, "[Video]", "Scale") == "2"
+assert get("ini", ini, "[Audio]", "Scale") is None
+assert put("ini", ini, "[Video]", "Scale", 3) == ini.replace("Scale = 2 ;", "Scale = 3 ;")
+assert put("ini", ini, "[Video]", "Color", "#00FF00") == ini.replace("#FF0000", "#00FF00")
+assert put("ini", ini, "[Video]", "New", "x") == ini.replace("[Audio]", "New = x\n[Audio]")
+assert put("ini", ini, "[Input]", "Pad", "1").endswith("Volume=5\n\n[Input]\nPad = 1\n")
+assert put("ini", "[A]\r\nk=1\r\n", "[A]", "k", 2) == "[A]\r\nk=2\r\n"
+assert put("ini", None, "[A]", "k", True) == "[A]\nk = true"
+assert put("ini", "[R]\nuse_vsync=0\nuse_vsync\\default=true\n", "[R]", "use_vsync", 1, qt=True) == "[R]\nuse_vsync=1\nuse_vsync\\default=false\n"
+
+# Plain key = value .cfg (RetroArch): quotes kept and used for new keys when the file quotes.
+cfg = 'video_vsync = "true"\nvideo_scale = "3"\n'
+assert get("cfg", cfg, "", "video_vsync") == "true"
+assert put("cfg", cfg, "", "video_vsync", "false") == cfg.replace('"true"', '"false"')
+assert put("cfg", cfg, "", "new_key", "x").endswith('new_key = "x"\n')
+assert put("cfg", "a = 1\n", "", "a", "12") == "a = 12\n" and put("kv", "a = 1\n", "", "a", "x\\y") == "a = x\\y\n"
+assert get("cfg", "[S]\nk = v\n", "[S]", "k") == "v"
+assert get("kv", "[A]\nk = 1\n[B]\nk = 2\n", "[B]", "k") == "2"
+
+# TOML: nested tables, types, quote style, [[array]] boundaries.
+toml = '[3D.GL]\nScaleFactor = 2\n[Screen]\nVSync = false\nName = "x"\n[[Profiles]]\nVSync = true\n'
+assert get("toml", toml, "[3D.GL]", "ScaleFactor") == 2 and get("toml", toml, "[Screen]", "VSync") is False
+assert "VSync = true\nName" in put("toml", toml, "[Screen]", "VSync", True)
+assert 'Name = "y"' in put("toml", toml, "[Screen]", "Name", "y")
+assert put("toml", toml, "[Screen]", "Added", 4).index("Added = 4") < toml.index("[[Profiles]]") + 12
+assert put("toml", toml, "[Screen]", "Added", 4).count("[[Profiles]]\nVSync = true") == 1
+# Multi-line values are replaced whole, lists and tables written as TOML, and
+# new keys land before the blank line that ends a section.
+pads = "[input]\nmappings = [\n    { id = 'a', name = \"x]\" },  # ]\n    ]\nport = 'a'\n\n[next]\nk = 1\n"
+mapped = put("toml", pads, "[input]", "mappings", [{"id": "b"}, {"id": "c d"}])
+assert mapped == "[input]\nmappings = [{ id = \"b\" }, { id = \"c d\" }]\nport = 'a'\n\n[next]\nk = 1\n", mapped
+assert get("toml", mapped, "[input]", "mappings") == [{"id": "b"}, {"id": "c d"}]
+assert put("toml", pads, "[input]", "port", "b").count("port = 'b'") == 1
+assert "port = 'a'\nadded = 2\n\n[next]" in put("toml", pads, "[input]", "added", 2)
+assert put("toml", 'notes = """\na = [\n"""\nafter = 1\n', "", "notes", "x") == 'notes = "x"\nafter = 1\n'
+
+# PPSSPP's files start with a byte-order mark, right before the first section.
+bom = "\ufeff[General]\nCheats = False\n[Graphics]\nMode = 1\n"
+assert put("ini", bom, "[General]", "Cheats", "True") == bom.replace("False", "True")
+assert put("ini", bom, "[General]", "Added", 1).count("[General]") == 1
+
+# YAML: the indented subset, quoting what YAML would misread.
+yaml = "Video:\n  Renderer: Vulkan\n  VSync: false\nAudio:\n  Volume: 100\n"
+assert get("yaml", yaml, "Video", "VSync") == "false" and get("yaml", yaml, "Audio", "Volume") == "100"
+assert put("yaml", yaml, "Video", "VSync", True) == yaml.replace("VSync: false", "VSync: true")
+assert put("yaml", yaml, "Video", "Mode", "a: b") == yaml.replace("  VSync: false\n", '  VSync: false\n  Mode: "a: b"\n')
+assert put("yaml", yaml, "Input", "Pad", "x").endswith("\n\nInput:\n  Pad: x\n")
+# A nested section is found by its own name, reading as well as writing.
+deep = "Video:\n  Vulkan:\n    ReBAR: true\n  Mode: a\n"
+assert get("yaml", deep, "Vulkan", "ReBAR") == "true" and get("yaml", deep, "Video", "Mode") == "a"
+assert put("yaml", deep, "Vulkan", "ReBAR", False) == deep.replace("true", "false")
+# Lists are block sequences, and a replaced value takes its old items with it.
+binds = "binds:\n  - 3\n  - 4\nnext: 1\nnested:\n  pads:\n  - a\n  after: 2\n"
+assert put("yaml", binds, "", "binds", [0, 1]) == binds.replace("  - 3\n  - 4\n", "  - 0\n  - 1\n")
+assert put("yaml", binds, "nested", "pads", ["b", "c d"]) == binds.replace("  pads:\n  - a\n", "  pads:\n    - b\n    - c d\n")
+assert get("yaml", binds, "", "binds") == ["3", "4"] and get("yaml", binds, "nested", "after") == "2"
+assert put("yaml", binds, "", "next", "x").count("next: x") == 1
+
+# XML: path lookup, comments and declaration kept, missing elements created.
+xml = "<?xml version='1.0' encoding='UTF-8'?>\n<content><!-- keep --><Graphic><VSync>0</VSync></Graphic></content>"
+assert get("xml", xml, "", "Graphic.VSync") == "0" and get("xml", "<broken", "", "a") is None
+changed = put("xml", xml, "", "Graphic.VSync", 1)
+assert changed.startswith("<?xml") and "<!-- keep -->" in changed and "<VSync>1</VSync>" in changed
+assert "<Graphic><VSync>0</VSync><Upscale>2</Upscale></Graphic>" in put("xml", xml, "", "Graphic.Upscale", 2)
+try:
+    put("xml", "<broken", "", "a", 1)
+    raise AssertionError("wrote into malformed XML")
+except ValueError:
+    pass
+
+# JSON: dotted paths, indent kept.
+json_text = '{\n    "a": {\n        "b": 1\n    },\n    "c": true\n}\n'
+assert get("json", json_text, "", "a.b") == 1 and get("json", json_text, "", "c") is True
+assert put("json", json_text, "", "a.b", "2") == json_text.replace('"b": 1', '"b": 2')
+assert get("json", put("json", json_text, "", "c", "false"), "", "c") is False and get("json", put("json", json_text, "", "c", "Off"), "", "c") == "Off"
+assert put("json", json_text, "", "a.b", 2) == json_text.replace('"b": 1', '"b": 2')
+assert put("json", None, "", "x.y", "z") == '{\n  "x": {\n    "y": "z"\n  }\n}\n'
+
+# Spaced key value (MAME): column kept, empty values, comments and longer keys left alone.
+mame = "# video  bgfx\nvideo                     opengl\nvideodriver               auto\nbgfx_screen_chains\nwaitvsync 0\n"
+assert get("spaced", mame, "", "video") == "opengl" and get("spaced", mame, "", "bgfx_screen_chains") == ""
+assert get("spaced", mame, "", "waitvsync") == "0" and get("spaced", mame, "", "missing") is None
+assert put("spaced", mame, "", "video", "bgfx") == mame.replace("video                     opengl", "video                     bgfx")
+assert put("spaced", mame, "", "bgfx_screen_chains", "crt-geom") == mame.replace("bgfx_screen_chains\n", "bgfx_screen_chains crt-geom\n")
+assert put("spaced", mame, "", "filter", 1).endswith("waitvsync 0\nfilter                    1\n")
+
+try:
+    put("nope", "", "", "a", 1)
+    raise AssertionError("accepted an unknown format")
+except ValueError:
+    pass
+print("emulation formats: ini, cfg, kv, toml, yaml, xml, json and spaced")
+PY
+
+# The plugin process runs in Decky's frozen Python, which lacks these.
+python3 - "$EMU" <<'PY'
+import sys
+class Missing:
+    def find_spec(self, name, path=None, target=None):
+        if name in ("tomllib", "xml.etree", "xml.etree.ElementTree"):
+            raise ModuleNotFoundError(f"No module named '{name}'")
+sys.meta_path.insert(0, Missing())
+sys.path.insert(0, sys.argv[1])
+import main
+print("emulation: plugin loads without tomllib and xml.etree")
+PY
+
+# The data folder: made before the settings name it, own folders linked in, and
+# an entry whose data is still only in the own folder left until it is moved.
+DECKY_USER_HOME="$WORK/data-home" HOME="$WORK/data-home" ARMADA_EMULATION_STATE_DIR="$WORK/data-state" python3 - <<'PY'
+import os, pathlib, shutil
+from armada_emulation import home as emulation_home, layers, setup
+home = pathlib.Path(os.environ["HOME"])
+home.mkdir()
+emulation_home.create_emulation_folder()
+data = home / "Emulation/data"
+assert not layers.failures(layers.run(["eden"]))
+assert all((data / "eden" / name).is_dir() for name in ("nand", "sdmc", "load"))
+assert f"nand_directory={data}/eden/nand\n" in (home / ".config/eden/qt-config.ini").read_text()
+# A config already in the own folder moves along with the link.
+bigpemu = home / ".bigpemu_userdata"
+bigpemu.mkdir()
+(bigpemu / "BigPEmuConfig.bigpcfg").write_text("{}\n")
+assert not layers.failures(layers.run(["bigpemu"]))
+assert os.readlink(bigpemu) == str(data / "bigpemu") and (data / "bigpemu/BigPEmuConfig.bigpcfg").is_file()
+psp = home / ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP"
+(psp / "PPSSPP_STATE").mkdir(parents=True)
+assert not layers.failures(layers.run(["ppsspp"]))
+assert os.readlink(psp / "SAVEDATA") == str(data / "ppsspp/PSP/SAVEDATA") and os.readlink(psp / "PPSSPP_STATE") == str(data / "ppsspp/PSP/PPSSPP_STATE")
+# Saves only in the own folder keep the emulator there until they are in the Emulation home.
+cemu_save = home / ".local/share/Cemu/mlc01/usr/save/game/data"
+cemu_save.parent.mkdir(parents=True)
+cemu_save.write_text("save")
+states = home / ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/StateSaves"
+states.mkdir(parents=True)
+(states / "GALE01.s01").write_text("state")
+assert not layers.failures(layers.run(["cemu", "dolphin"]))
+settings_xml = home / ".config/Cemu/settings.xml"
+assert str(data / "cemu/mlc01") not in settings_xml.read_text() and not (data / "cemu/mlc01").exists()
+assert not states.is_symlink() and str(data / "dolphin/Wii") in (home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini").read_text()
+shutil.move(str(home / ".local/share/Cemu/mlc01"), str(data / "cemu/mlc01"))
+# A file in both places that differs is never dropped; the same one gives way.
+(data / "dolphin/StateSaves").mkdir(parents=True)
+(data / "dolphin/StateSaves/GALE01.s01").write_text("other")
+left = layers.run(["dolphin"])["dolphin"]["data"]
+assert left["kept"] == 1 and "GALE01.s01" in left["left"][0] and (states / "GALE01.s01").read_text() == "state", left
+(data / "dolphin/StateSaves/GALE01.s01").write_text("state")
+assert not layers.failures(layers.run(["cemu", "dolphin"]))
+assert f"<mlc_path>{data}/cemu/mlc01</mlc_path>" in settings_xml.read_text()
+assert os.readlink(states) == str(data / "dolphin/StateSaves") and (data / "dolphin/StateSaves/GALE01.s01").read_text() == "state"
+# Default folders again: the links go, the data stays, and a config beside it comes back.
+assert not layers.restore_paths()["failed"]
+assert not bigpemu.is_symlink() and (bigpemu / "BigPEmuConfig.bigpcfg").is_file() and not (data / "bigpemu/BigPEmuConfig.bigpcfg").exists()
+assert not states.is_symlink() and (data / "dolphin/StateSaves/GALE01.s01").is_file()
+# An install makes its ROM folders.
+setup.after_install({"id": "ymir"})
+assert (home / "Emulation/roms/saturn").is_dir() and not (home / "Emulation/roms/gba").exists()
+print("emulation data folder: folders, settings, links, waiting and ROM folders OK")
+PY
+
+# An Emulation home linked to a card: the earlier layout's data moves in on its
+# own, for every emulator, before any path points away from it.
+DECKY_USER_HOME="$WORK/linked-home" HOME="$WORK/linked-home" ARMADA_EMULATION_STATE_DIR="$WORK/linked-state" python3 - "$WORK" <<'PY'
+import os, pathlib, shutil, sys
+from armada_emulation import home as emulation_home, layers, migrate, setup
+work = pathlib.Path(sys.argv[1])
+home = pathlib.Path(os.environ["HOME"])
+card = work / "linked-card/Emulation"
+def save(path, text, mtime=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if mtime:
+        os.utime(path, (mtime, mtime))
+    return path
+home.mkdir()
+for name in ("bios", "roms"):
+    (card / name).mkdir(parents=True)
+(home / "Emulation").symlink_to(card)
+save(card / "saves/pcsx2/saves/Mcd001.ps2/_pcsx2_superblock", "formatted", 1000)
+save(card / "saves/pcsx2/saves/Mcd001.ps2/BASLUS-20151/save", "game", 1000)
+save(card / "saves/ymir/saves/bup.bin", "saturn")
+assert emulation_home.get_emulation_home_state()["oldLayout"]
+emulation_home._media_mounts = lambda: [card.parent]
+emulation_home.create_emulation_folder(emulation_root=str(card))
+assert (home / "Emulation").is_symlink() and (card / "data").is_dir()
+assert migrate.old_data() == ["armsx2", "ymir"], migrate.old_data()
+# Blank cards made in the new folder before the move give way to the real ones.
+save(card / "data/pcsx2/memcards/Mcd001.ps2/_pcsx2_superblock", "")
+# Nothing points at the new folders while the earlier layout still holds data.
+setup.save_prefs({"autoApplyConfigs": True})
+real_reorganize, migrate.reorganize = migrate.reorganize, lambda emulator: {"moved": 0, "conflicts": 0, "failed": []}
+held = layers.apply(["armsx2"], ["base", "home"], {}, False)
+assert not layers.failures(held["results"]), held["results"]
+pcsx2 = home / ".config/ARMSX2/inis/PCSX2.ini"
+assert "data/pcsx2" not in pcsx2.read_text()
+migrate.reorganize = real_reorganize
+# Ymir is not installed; its data moves all the same, and it is pointed there.
+setup.reorganize()
+assert migrate.old_data() == [] and not (card / "saves").exists()
+assert (card / "data/pcsx2/memcards/Mcd001.ps2/_pcsx2_superblock").read_text() == "formatted"
+assert (card / "data/pcsx2/memcards/Mcd001.ps2/BASLUS-20151/save").read_text() == "game"
+assert (card / "data/ymir/backup/bup.bin").read_text() == "saturn"
+assert f"MemoryCards = {home}/Emulation/data/pcsx2/memcards" in pcsx2.read_text()
+assert "data/ymir/backup" in (home / ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml").read_text()
+# A reinstall finds data the earlier layout got since.
+save(card / "saves/pcsx2/states/game.p2s", "state")
+setup.after_install({"id": "armsx2"})
+assert (card / "data/pcsx2/sstates/game.p2s").read_text() == "state" and not (card / "saves").exists()
+# A config the earlier setup script wrote names the earlier layout without any
+# record of ours; those paths are Armada's to change all the same.
+assert not layers.failures(layers.run(["cemu"], layers=("home",)))
+cemu_xml = home / ".config/Cemu/settings.xml"
+cemu_xml.write_text(cemu_xml.read_text().replace(f"{home}/Emulation/data/cemu/mlc01", f"{home}/Emulation/storage/Cemu/mlc01"))
+layers._save({**layers._state(), "owned": {}})
+assert not layers.failures(layers.run(["cemu"], layers=("home",)))
+assert f"<mlc_path>{home}/Emulation/data/cemu/mlc01</mlc_path>" in cemu_xml.read_text(), cemu_xml.read_text()
+# What the earlier layout keeps that is only a link into the data folder, or a
+# blank card, goes; a link of the user's stays.
+(card / "data/ppsspp/PSP/SAVEDATA").mkdir(parents=True)
+(card / "saves/ppsspp").mkdir(parents=True)
+(card / "saves/ppsspp/saves").symlink_to(card / "data/ppsspp/PSP/SAVEDATA")
+save(card / "saves/pcsx2/saves/Mcd002.ps2/_pcsx2_superblock", "")
+(card / "storage/rpcs3").mkdir(parents=True)
+(card / "storage/rpcs3/dev_hdd0").symlink_to(work)
+assert migrate.old_data() == [] and not (card / "saves").exists() and (card / "storage/rpcs3/dev_hdd0").is_symlink()
+# Cards an earlier version kept by region without Card A, or all in one
+# folder, go back to Dolphin's own layout, and the setting that did it goes.
+save(card / "data/dolphin/GC/JPN/01-GALJ-a.gci", "dolphin card")
+save(card / "data/primehack/GC/01-GM8E-b.gci", "prime card")
+dolphin_ini = home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"
+save(dolphin_ini, f"[Core]\nGCIFolderAPath = {home}/Emulation/data/dolphin/GC\n")
+assert migrate.old_data() == ["dolphin", "primehack"], migrate.old_data()
+own_gc = home / ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC"
+save(own_gc / "USA/IPL.bin", "bios")
+(own_gc / "JAP/Card A").mkdir(parents=True)
+setup.reorganize()
+assert (card / "data/dolphin/GC/JAP/Card A/01-GALJ-a.gci").read_text() == "dolphin card" and not (card / "data/dolphin/GC/JPN").exists()
+assert (card / "data/primehack/GC/USA/Card A/01-GM8E-b.gci").read_text() == "prime card"
+assert "GCIFolderAPath" not in dolphin_ini.read_text()
+# The setting alone, with no cards to move, is reason enough.
+prime_ini = home / ".var/app/io.github.shiiion.primehack/config/dolphin-emu/Dolphin.ini"
+save(prime_ini, "[Core]\nGCIFolderAPathOverride = " + str(home / "Emulation/data/primehack/GC") + "\n")
+assert migrate.old_data() == ["primehack"], migrate.old_data()
+setup.reorganize()
+assert "GCIFolderAPathOverride" not in prime_ini.read_text() and migrate.old_data() == []
+# Dolphin's own GC merges into the one in the Emulation home, nested folders and all.
+assert os.readlink(own_gc) == str(home / "Emulation/data/dolphin/GC") and (card / "data/dolphin/GC/USA/IPL.bin").read_text() == "bios"
+# Sync patterns: one file per data folder and one for all, matching what is
+# synced on Windows wherever the share starts at the same place.
+from armada_emulation import sync
+assert sync.NAME == ".stignore" and (card / "data/pcsx2" / sync.NAME).read_text() == "!/memcards\n!/sstates\n*\n"
+everything = (card / "data" / sync.NAME).read_text()
+assert "!/pcsx2/memcards\n" in everything and "!/dolphin/GC/MemoryCard*.raw\n" in everything and everything.endswith("\n*\n")
+# Armada's is rewritten, and an empty one filled; one with anything else is the user's.
+(card / "data/pcsx2" / sync.NAME).write_text("!/memcards\n*\n")
+(card / "data/dolphin" / sync.NAME).write_text("")
+(card / "data/primehack" / sync.NAME).write_text("// mine\n!saves\n*\n")
+assert sync.write() == 2 and (card / "data/pcsx2" / sync.NAME).read_text() == "!/memcards\n!/sstates\n*\n"
+assert (card / "data/dolphin" / sync.NAME).read_text().startswith("!/") and (card / "data/primehack" / sync.NAME).read_text() == "// mine\n!saves\n*\n"
+# An earlier version's .stignore-armada: kept up to date while a .stignore includes it, else gone.
+(card / "data/primehack" / sync.NAME).write_text("#include .stignore-armada\n")
+earlier = sync.EARLIER_HEADER + "\n// #include .stignore-armada in the share's .stignore.\n!/saves\n*\n"
+for folder in ("primehack", "pcsx2"):
+    (card / "data" / folder / sync.EARLIER).write_text(earlier)
+sync.write()
+included = (card / "data/primehack" / sync.EARLIER).read_text()
+primehack = next(e for e in sync.emulators() if e["id"] == "primehack")
+assert included.startswith(sync.EARLIER_HEADER) and included.endswith("\n" + sync.emulator_text(primehack)), included
+assert not (card / "data/pcsx2" / sync.EARLIER).exists()
+(card / "data/primehack" / sync.NAME).unlink()
+(card / "data/primehack" / sync.EARLIER).unlink()
+assert sync.write() == 1
+windows = {"azahar": ["cheats", "load", "sdmc"], "dolphin": ["GameSettings", "GC/MemoryCard*.raw", "GC/*/Card A", "Wii/title/00010000", "Wii/title/00010001/*/data"],
+           "armsx2": ["memcards", "sstates"], "rpcs3": ["dev_hdd0/home"], "retroarch": ["saves", "states"],
+           "eden": ["keys", "load", "nand"], "vita3k": ["ux0/app", "ux0/license", "ux0/user"],
+           "cemu": ["mlc01/usr/save", "mlc01/usr/title"], "xenia-edge": ["content"],
+           "ppsspp": ["PSP/Cheats", "PSP/PPSSPP_STATE", "PSP/SAVEDATA", "PSP/TEXTURES"]}
+by_id = {emulator["id"]: emulator for emulator in sync.emulators()}
+for app_id, paths in windows.items():
+    assert set(paths) <= set(sync.patterns(by_id[app_id])), (app_id, sync.patterns(by_id[app_id]))
+assert all(sync.patterns(emulator) for emulator in sync.emulators()), [e["id"] for e in sync.emulators() if not sync.patterns(e)]
+# Ryujinx's save folders are numbered by its save index, which has to travel with them.
+assert "bis/system/save/8000000000000000" in sync.patterns(by_id["ryujinx"])
+# Ymir's internal backup RAM is in its persistent state folder, beside per-device files.
+assert {"state/bup-int.bin", "state/bup-ext-*.bin"} <= set(sync.patterns(by_id["ymir"])) and "state" not in sync.patterns(by_id["ymir"])
+# Flycast: per-game VMUs and the arcade boards' saves.
+assert {"*vmu_save_*.bin", "*.nvmem", "*.eeprom", "*.card"} <= set(sync.patterns(by_id["flycast"]))
+# Dolphin: memory cards and game saves, not the BIOS, system titles, WiiWare content or texture packs.
+for app_id in ("dolphin", "primehack"):
+    assert not {"GC", "Wii/title", "Load/Textures"} & set(sync.patterns(by_id[app_id])), sync.patterns(by_id[app_id])
+# An original whose copy failed is not set aside, so nothing hides it.
+own_psp = home / ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP"
+save(own_psp / "SAVEDATA/ULUS10064/DATA.BIN", "psp")
+real_crosses, real_place = migrate._crosses, migrate._place
+migrate._crosses = lambda move: True
+def failing(path, target, cross, keep):
+    raise OSError("card removed")
+migrate._place = failing
+result = migrate.run(["ppsspp"], ["ppsspp"])
+assert result["failed"] == 1 and (own_psp / "SAVEDATA/ULUS10064/DATA.BIN").is_file()
+assert not (own_psp / "SAVEDATA.before-emulation-home").exists()
+migrate._crosses, migrate._place = real_crosses, real_place
+print("emulation linked home: earlier layout moved for every emulator, paths held until then, failed copies kept in place")
+PY
+
+# The Optimize switches: the screen class and SoC, and each value for them.
+python3 - "$WORK" <<'PY'
+import os, pathlib, sys
+from armada_emulation import cores, optimize
+work = pathlib.Path(sys.argv[1]) / "optimize"
+real_drm, cores.DRM = cores.DRM, work / "drm"
+def screen(**modes):
+    import shutil
+    shutil.rmtree(cores.DRM, ignore_errors=True)
+    for name, mode in modes.items():
+        connector = cores.DRM / ("card0-" + name.replace("_", "-"))
+        connector.mkdir(parents=True)
+        (connector / "modes").write_text(mode)
+    return optimize.screen()
+# By landscape resolution, whichever way the panel is mounted.
+assert screen(DSI_1="1080x1920\n") == "1920x1080"
+assert screen(DSI_1="1280x960\n") == "1280x960"
+assert screen(DSI_1="1240x1080\n") == "1240x1080"
+assert screen(DSI_1="1440x2560\n") == "2560x1440"
+# The largest built-in screen; an external one does not count.
+assert screen(DSI_1="1080x1920\n", DSI_2="1240x1080\n", DP_1="3840x2160\n") == "1920x1080"
+# Another panel goes to the nearest in shape, then height.
+assert screen(DSI_1="2400x1080\n") == "1920x1080"
+assert screen(DSI_1="1920x1200\n") == "1920x1080"
+assert screen(DSI_1="2560x1600\n") == "2560x1440"
+assert screen(DSI_1="1024x768\n") == "1280x960"
+assert screen() is None
+cores.DRM = real_drm
+# The SoC comes from the device profile.
+env = work / "device-env"
+env.write_text("#!/bin/sh\necho ARMADA_DEVICE_ID=retroid-pocket-6\necho ARMADA_SOC_CLASS=SM8550\n")
+env.chmod(0o755)
+real_env, optimize.DEVICE_ENV = optimize.DEVICE_ENV, env
+optimize.device.cache_clear()
+assert optimize.soc() == "SM8550" and not optimize.dual_screen()
+# A second screen, from device-env's shell-quoted output.
+env.write_text(r"""#!/bin/sh
+cat <<'EOF'
+ARMADA_SOC_CLASS=SM8550
+ARMADA_PRIMARY_TOUCHSCREEN=generic\ ft5x06\ \(44\)
+ARMADA_SECONDARY_CONNECTOR=DSI-1
+ARMADA_HDR_NITS=''
+EOF
+""")
+optimize.device.cache_clear()
+assert optimize.soc() == "SM8550" and optimize.dual_screen()
+assert optimize.device()["ARMADA_PRIMARY_TOUCHSCREEN"] == "generic ft5x06 (44)" and optimize.device()["ARMADA_HDR_NITS"] == ""
+optimize.DEVICE_ENV = work / "missing"
+optimize.device.cache_clear()
+assert optimize.soc() is None and not optimize.dual_screen()
+optimize.DEVICE_ENV = real_env
+optimize.device.cache_clear()
+# A SoC takes the nearest at or below it; one below all, or unknown, the lowest.
+tiers = {"SM8250": "1", "SM8550": "2", "SM8650": "3"}
+value = {"1920x1080": tiers, "1280x960": "2"}
+assert [optimize.resolve(value, "1920x1080", chip) for chip in optimize.SOCS] == ["1", "1", "2", "3", "3"]
+assert optimize.resolve(value, "1920x1080", None) == "1" and optimize.resolve(value, "1920x1080", "SM9999") == "1"
+assert optimize.resolve({"1920x1080": {"SM8550": "2"}}, "1920x1080", "SM8250") == "2"
+assert optimize.resolve(value, "1280x960", "SM8750") == "2"
+assert optimize.resolve(value, "1240x1080", "SM8550") is optimize.SKIP and optimize.resolve(value, None, "SM8550") is optimize.SKIP
+assert optimize.resolve("16", None, None) == "16"
+# Per SoC alone: the same on every screen, an unknown screen included.
+by_soc = {"SM8250": 1, "SM8650": 3}
+assert [optimize.resolve(by_soc, screen, chip) for screen in ("1920x1080", "2560x1440", None) for chip in ("SM8250", "SM8550", "SM8750")] == [1, 1, 3] * 3
+assert not optimize.per_soc({}) and not optimize.per_soc({"1920x1080": 2, "SM8250": 1})
+# Only the switches asked for, and only the keys this screen has a value for.
+real_table, optimize.table = optimize.table, lambda app_id: {
+    "resolution": {"PCSX2.ini": {"[EmuCore/GS]": {"upscale_multiplier": value}}},
+    "quality": {"PCSX2.ini": {"[EmuCore/GS]": {"MaxAnisotropy": "16"}}},
+    "latency": {"PCSX2.ini": {"[SPU2/Output]": {"OutputLatencyMinimal": "true"}}}}
+assert optimize.patches("armsx2", ["resolution", "latency"], "1920x1080", "SM8650") == {
+    "PCSX2.ini": {"[EmuCore/GS]": {"upscale_multiplier": "3"}, "[SPU2/Output]": {"OutputLatencyMinimal": "true"}}}
+assert optimize.patches("armsx2", ["resolution"], "1240x1080", "SM8650") == {}
+assert optimize.patches("armsx2", ["quality"], "1240x1080", "SM8650") == {"PCSX2.ini": {"[EmuCore/GS]": {"MaxAnisotropy": "16"}}}
+optimize.table = real_table
+print("emulation optimize: screen classes, SoC, values per screen and SoC")
+PY
+
+# The Optimize switches as layers: what is written at install, when a switch is
+# turned on or off, by an emulator's button, and not at all without config setup.
+DECKY_USER_HOME="$WORK/switch-home" HOME="$WORK/switch-home" ARMADA_EMULATION_STATE_DIR="$WORK/switch-state" python3 - <<'PY'
+import json, os, pathlib
+from armada_emulation import defs, formats, layers, optimize, prefs, setup
+home = pathlib.Path(os.environ["HOME"])
+home.mkdir()
+# Every optimize.json names known switches, screens and SoCs, and a key in only one place.
+for emulator in defs.emulators():
+    table = optimize.table(emulator["id"])
+    assert set(table) <= set(optimize.SWITCHES), (emulator["id"], set(table))
+    seen = set()
+    for group in table.values():
+        for name, sections in group.items():
+            for section, keys in sections.items():
+                for key, value in keys.items():
+                    assert (name, section, key) not in seen, (emulator["id"], key)
+                    seen.add((name, section, key))
+                    for screen, by_soc in (value.items() if isinstance(value, dict) and not optimize.per_soc(value) else ()):
+                        assert screen in optimize.SCREENS, (emulator["id"], key, screen)
+                        assert not isinstance(by_soc, dict) or set(by_soc) <= set(optimize.SOCS), (emulator["id"], key, by_soc)
+    # Base may hold a key too: its value is the one without the switch.
+    for layer in ("home", "controls"):
+        for name, sections in layers.patches(emulator["id"], [layer]).items():
+            for section, keys in sections.items():
+                clash = {(name, section, key) for key in keys} & seen
+                assert not clash, (emulator["id"], layer, clash)
+# Eden's GPU accuracy: base's value, unless Quality is on and the SoC has one of its own.
+def accuracy(switches, soc):
+    found = layers.patches("eden", ["base", "optimize"], {"switches": switches, "screen": "1920x1080", "soc": soc})
+    return found["qt-config.ini"]["[Renderer]"]["gpu_accuracy"]
+assert accuracy([], "SM8750") == "0" and accuracy(["quality"], "SM8550") == "0" and accuracy(["quality"], "SM8650") == "1"
+# Base values per screen and SoC; a screen it does not list leaves the key alone, and other dicts are values.
+real_read = layers._read
+layers._read = lambda app_id, name: {"emu.ini": {"[A]": {
+    "wide": {"1240x1080": "false", "1920x1080": "true"}, "tier": {"SM8250": "1", "SM8650": "2"},
+    "both": {"1920x1080": {"SM8250": "low", "SM8650": "high"}}, "table": {"x": 1}}}} if name == "base" else {}
+def base(screen, soc):
+    return layers.patches("demo", ["base"], {"switches": [], "screen": screen, "soc": soc})["emu.ini"]["[A]"]
+assert base("1920x1080", "SM8550") == {"wide": "true", "tier": "1", "both": "low", "table": {"x": 1}}
+assert base("1240x1080", "SM8750") == {"wide": "false", "tier": "2", "table": {"x": 1}}
+assert layers.patches("demo", ["base"])["emu.ini"]["[A]"]["both"] == {"1920x1080": {"SM8250": "low", "SM8650": "high"}}
+layers._read = real_read
+optimize.screen, optimize.soc = lambda: "1920x1080", lambda: "SM8550"
+# Fixed ARMSX2 values, so retuning its optimize.json does not change what this checks.
+real_table = optimize.table
+optimize.table = lambda app_id: {
+    "resolution": {"PCSX2.ini": {"[EmuCore/GS]": {"upscale_multiplier": {"1920x1080": {"SM8250": "1", "SM8550": "2", "SM8650": "3"}}}}},
+    "quality": {"PCSX2.ini": {"[EmuCore/GS]": {"MaxAnisotropy": "16"}}},
+    "latency": {"PCSX2.ini": {"[SPU2/Output]": {"OutputLatencyMinimal": "true"}}}} if app_id == "armsx2" else real_table(app_id)
+pcsx2 = home / ".config/ARMSX2/inis/PCSX2.ini"
+def value(section, key):
+    return formats.get("ini", pcsx2.read_text(), {"section": section, "property": key})
+# Without config setup no switch writes, a reset included.
+prefs.update({"autoApplyConfigs": False})
+layers.run(["armsx2"], reset=True)
+assert value("[EmuCore/GS]", "upscale_multiplier") != "2" and value("[EmuCore/GS]", "MaxAnisotropy") != "16"
+assert value("[EmuCore/GS]", "Renderer") == "14"
+# An install writes the switches that are on, for this screen and SoC.
+prefs.update({"autoApplyConfigs": True, "optimizeQuality": False})
+pcsx2.unlink()
+layers.run(["armsx2"])
+assert value("[EmuCore/GS]", "upscale_multiplier") == "2" and value("[SPU2/Output]", "OutputLatencyMinimal") == "true"
+assert value("[EmuCore/GS]", "MaxAnisotropy") != "16"
+# Turning a switch on writes its keys, the user's included; the old file is kept.
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "upscale_multiplier"}, "1"))
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "MaxAnisotropy"}, "2"))
+setup.save_prefs({"optimizeQuality": True})
+assert value("[EmuCore/GS]", "MaxAnisotropy") == "16" and (pcsx2.parent / "PCSX2.ini.bak").is_file()
+assert value("[EmuCore/GS]", "upscale_multiplier") == "1", "only the switch turned on"
+# Turning one off writes nothing.
+setup.save_prefs({"optimizeResolution": False})
+assert value("[EmuCore/GS]", "upscale_multiplier") == "1"
+# An emulator's button runs one switch now, even one turned off, and only that switch.
+optimize.soc = lambda: "SM8650"
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "MaxAnisotropy"}, "2"))
+setup.optimize_now("armsx2", "resolution")
+assert value("[EmuCore/GS]", "upscale_multiplier") == "3" and value("[EmuCore/GS]", "MaxAnisotropy") == "2"
+# All runs every switch the emulator has.
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "upscale_multiplier"}, "1"))
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[SPU2/Output]", "property": "OutputLatencyMinimal"}, "false"))
+setup.optimize_now("armsx2", "all")
+assert (value("[EmuCore/GS]", "upscale_multiplier"), value("[EmuCore/GS]", "MaxAnisotropy"), value("[SPU2/Output]", "OutputLatencyMinimal")) == ("3", "16", "true")
+# The General page's Optimize All does the same for every emulator present.
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "upscale_multiplier"}, "1"))
+found = setup.optimize_all()
+assert "ARMSX2" in found["emulators"] and "ARMSX2" in found["changed"] and not found["failed"], found
+assert value("[EmuCore/GS]", "upscale_multiplier") == "3"
+assert setup.optimize_all()["changed"] == [], "a second run changes nothing"
+for app_id, switch in (("ryujinx", "resolution"), ("scummvm", "all"), ("armsx2", "speed")):
+    try:
+        setup.optimize_now(app_id, switch)
+        raise AssertionError((app_id, switch))
+    except ValueError:
+        pass
+setup.save_prefs({"optimizeResolution": True})
+assert optimize.switches_on("armsx2") == ["resolution", "quality", "latency"]
+# Per-emulator overrides from an earlier build are dropped on the next save.
+pathlib.Path(os.environ["ARMADA_EMULATION_STATE_DIR"], "prefs.json").write_text('{"autoApplyConfigs": true, "optimizeOverrides": {"armsx2": {"latency": false}}}')
+assert "optimizeOverrides" not in prefs.get() and optimize.switches_on("armsx2") == ["resolution", "quality", "latency"]
+prefs.update({"listBy": "name"})
+assert "optimizeOverrides" not in pathlib.Path(os.environ["ARMADA_EMULATION_STATE_DIR"], "prefs.json").read_text()
+# The settings page offers an emulator the switches it has values for.
+from armada_emulation import settings
+offered = {entry["id"]: entry["optimize"] for entry in settings.emulator_catalog()["emulators"]}
+assert offered["armsx2"] == ["resolution", "quality", "latency"] and offered["ryujinx"] == ["quality"] and offered["scummvm"] == [] and offered["mgba"] == ["resolution"], offered
+print("emulation optimize switches: install, on, off, an emulator's buttons, and nothing without config setup")
+PY
+
+# A device with a second screen: <layer>-dual.json's keys replace its layer's.
+DECKY_USER_HOME="$WORK/dual-home" HOME="$WORK/dual-home" ARMADA_EMULATION_STATE_DIR="$WORK/dual-state" python3 - "$WORK" <<'PY'
+import json, os, pathlib, shutil, sys
+from armada_emulation import formats, layers, optimize
+home = pathlib.Path(os.environ["HOME"])
+home.mkdir()
+copy = pathlib.Path(sys.argv[1]) / "dual-layers/azahar"
+shutil.copytree(layers._root("azahar"), copy)
+def layer(name, sections):
+    (copy / (name + ".json")).write_text(json.dumps({"qt-config.ini": sections}))
+layer("base", {"[UI]": {"fullscreen": "true"}})
+layer("controls/steamos-handheld", {"[Layout]": {"layout_option": "5"}})
+layer("base-dual", {"[UI]": {"fullscreen": "false"}, "[Layout]": {"swap_screen": "true"}})
+layer("controls/steamos-handheld-dual", {"[Layout]": {"layout_option": "1"}})
+real_root, layers._root = layers._root, lambda app_id: copy if app_id == "azahar" else real_root(app_id)
+tuned = "5"
+config = home / ".config/azahar-emu/qt-config.ini"
+def value(section, key):
+    return formats.get("ini", config.read_text(), {"section": section, "property": key})
+real_dual = optimize.dual_screen
+for dual in (False, True):
+    optimize.dual_screen = lambda: dual
+    config.unlink(missing_ok=True)
+    assert not layers.failures(layers.run(["azahar"]))
+    found = (value("[UI]", "fullscreen"), value("[Layout]", "swap_screen"), value("[Layout]", "layout_option"))
+    assert found == ("false", "true", "1") if dual else (found[0], found[2]) == ("true", tuned) and found[1] != "true", (dual, found)
+# A later layer still wins over an earlier one's dual file.
+layer("base-dual", {"[UI]": {"fullscreen": "false"}, "[Layout]": {"layout_option": "2"}})
+assert layers.patches("azahar", ["base", "controls"], dual=True)["qt-config.ini"]["[Layout]"]["layout_option"] == "1"
+# Without the device, both lists of keys: everything the layers may write.
+assert set(layers.patches("azahar", ["base"])["qt-config.ini"]) == {"[UI]", "[Layout]"}
+assert set(layers.patches("azahar", ["base"], dual=False)["qt-config.ini"]) == {"[UI]"}
+assert layers.dual_patches("azahar", "optimize") == {}
+optimize.dual_screen, layers._root = real_dual, real_root
+print("emulation dual screen: <layer>-dual.json over its layer only on a device with a second screen")
+PY
+
+# Every setting of an emulator reads back from its stock and layers as one of its options.
+DECKY_USER_HOME="$WORK/multi-home" HOME="$WORK/multi-home" ARMADA_EMULATION_STATE_DIR="$WORK/multi-state" python3 - <<'PY'
+import os
+from armada_emulation import defs, home, layers
+os.mkdir(os.environ["HOME"])
+home.create_emulation_folder()
+failed = layers.failures(layers.run([emulator["id"] for emulator in defs.emulators() if layers.covers(emulator["id"])]))
+assert not failed, failed
+PY
+DECKY_USER_HOME="$WORK/multi-home" HOME="$WORK/multi-home" python3 - <<'PY'
+from armada_emulation import defs, settings
+text = lambda value: str(value).lower() if isinstance(value, bool) else str(value)
+problems, checked = [], 0
+for emulator in defs.emulators():
+    if not defs.config_exists(emulator):
+        continue
+    values = settings.read_emulator_settings(emulator["name"])
+    for setting in defs.settings_of(emulator):
+        checked += 1
+        options = [text(option.get("value")) for option in setting.get("options") or []]
+        value = values.get(setting["key"])
+        if value is None or (options and text(value) not in options):
+            problems.append(f"{emulator['id']} {setting['label']}: {value!r}")
+assert not problems, problems
+print(f"emulation templates: {checked} settings match their options")
+PY
+
+# Settings with several keys: every option round-trips, an unmatched mix reads
+# as custom, and a failed write leaves the whole file as it was.
+DECKY_USER_HOME="$WORK/multi-home" HOME="$WORK/multi-home" python3 - <<'PY'
+import os
+from armada_emulation import defs, settings
+checked = 0
+for emulator in defs.emulators():
+    for setting in defs.settings_of(emulator):
+        if "properties" not in setting:
+            continue
+        path = defs.setting_file(emulator, setting)
+        for option in setting["options"]:
+            settings.write_emulator_setting(emulator["name"], setting["key"], option["value"])
+            assert settings.read_emulator_settings(emulator["name"])[setting["key"]] == option["value"], (emulator["id"], option)
+            checked += 1
+        before = path.read_bytes()
+        try:
+            settings.write_emulator_setting(emulator["name"], setting["key"], "nope")
+            raise AssertionError("wrote an unknown option")
+        except ValueError:
+            pass
+        real_replace = os.replace
+        os.replace = lambda *args: (_ for _ in ()).throw(OSError("full"))
+        try:
+            settings.write_emulator_setting(emulator["name"], setting["key"], setting["options"][0]["value"])
+            raise AssertionError("ignored a failed write")
+        except OSError:
+            pass
+        finally:
+            os.replace = real_replace
+        assert path.read_bytes() == before and not list(path.parent.glob("*.armada-*"))
+assert checked == 11, checked
+
+def find(app_id, label):
+    emulator = next(e for e in defs.emulators() if e["id"] == app_id)
+    setting = next(s for s in defs.settings_of(emulator) if s["label"] == label)
+    return emulator["name"], setting["key"], defs.setting_file(emulator, setting), defs.config_type(emulator, setting)
+
+name, key, path, kind = find("retroarch", "Run-Ahead")
+def flags():
+    keys = ("run_ahead_enabled", "run_ahead_secondary_instance", "preemptive_frames_enable")
+    return [settings._value(kind, {"property": prop}, path.read_text()) for prop in keys]
+settings.write_emulator_setting(name, key, "second")
+assert flags() == ["true", "true", "false"], flags()
+# Off ends run-ahead itself, and its null leaves the instance choice alone.
+settings.write_emulator_setting(name, key, "off")
+assert flags() == ["false", "true", "false"], flags()
+# A def's single-key writer can still make a mix no option describes.
+settings.write_setting(path, kind, {"property": "run_ahead_enabled"}, "true")
+settings.write_setting(path, kind, {"property": "preemptive_frames_enable"}, "true")
+assert settings.read_emulator_settings(name)[key] == settings.CUSTOM
+
+name, key, path, kind = find("xenia-edge", "Internal Resolution")
+settings.write_emulator_setting(name, key, "1x")
+settings.write_setting(path, kind, {"section": "[GPU]", "property": "draw_resolution_scale_x"}, "3")
+assert settings.read_emulator_settings(name)[key] == settings.CUSTOM
+path.write_text("")
+assert key not in settings.read_emulator_settings(name)
+print(f"emulation multi-key settings: {checked} options round-trip")
+PY
+
+# Layers: a missing config starts from stock plus ours, a user's change survives,
+# a return to the default included, and overwrite replaces it.
+DECKY_USER_HOME="$WORK/layer-home" HOME="$WORK/layer-home" ARMADA_EMULATION_STATE_DIR="$WORK/layer-state" python3 - <<'PY'
+import json, os, pathlib
+from armada_emulation import defs, formats, layers, optimize
+home = pathlib.Path(os.environ["HOME"])
+home.mkdir()
+stock = defs.data_dir() / "stock"
+# A 1920x1080 SM8550, which the switches' values below are for. The switches
+# write only while the plugin sets up configs.
+real_screen = optimize.screen
+optimize.screen, optimize.soc = lambda: "1920x1080", lambda: "SM8550"
+from armada_emulation import prefs
+prefs.update({"autoApplyConfigs": True})
+duck = home / ".local/share/duckstation/settings.ini"
+def value(section, key, path=duck):
+    return formats.get("ini", path.read_text(), {"section": section, "property": key})
+def edit(section, key, new):
+    duck.write_text(formats.set("ini", duck.read_text(), {"section": section, "property": key}, new))
+
+# The Emulation paths wait until the Files tab has set the folder up.
+from armada_emulation import home as emulation_home
+(home / "Emulation").mkdir()
+first = layers.run(["duckstation", "mgba"])["duckstation"]["settings.ini"]
+assert first == {"created": True, "changed": True, "kept": 0}, first
+assert value("[Main]", "SetupWizardIncomplete") == "false" and value("[GPU]", "ResolutionScale") == "5"
+assert value("[BIOS]", "SearchDirectory") != str(home / "Emulation/bios")
+assert layers._state()["pending"] == {"duckstation": ["home"], "mgba": ["home"]}, layers._state()["pending"]
+assert layers.run_pending({"duckstation"}) == {} and layers.has_pending()
+emulation_home.create_emulation_folder()
+assert layers.run_pending({"duckstation"})["duckstation"]["settings.ini"]["changed"] and not layers.has_pending()
+assert value("[BIOS]", "SearchDirectory") == str(home / "Emulation/bios")
+assert value("[Main]", "EmulationSpeed") == "1"  # from stock, not a layer
+assert layers.run(["duckstation"])["duckstation"]["settings.ini"] == {"created": False, "changed": False, "kept": 0}
+
+edit("[GPU]", "ResolutionScale", "1")
+edit("[Pad1]", "Cross", "SDL-0/Y")
+assert layers.run(["duckstation"])["duckstation"]["settings.ini"] == {"created": False, "changed": False, "kept": 2}
+assert value("[GPU]", "ResolutionScale") == "1" and value("[Pad1]", "Cross") == "SDL-0/Y"
+# A new value from us replaces the old one only where it is still ours.
+real = layers.patches
+def newer(app_id, chosen, *switched):
+    found = real(app_id, chosen, *switched)
+    found["settings.ini"]["[GPU]"].update(ResolutionScale="6", PGXPEnable="false")
+    return found
+layers.patches = newer
+layers.run(["duckstation"])
+assert value("[GPU]", "ResolutionScale") == "1" and value("[GPU]", "PGXPEnable") == "false"
+layers.patches = real
+# Asked for: the user's buttons are replaced, and the old file kept.
+layers.run(["duckstation"], layers=("controls",), overwrite=True)
+assert value("[Pad1]", "Cross") == "SDL-0/A" and value("[GPU]", "ResolutionScale") == "1"
+assert value("[Pad1]", "Cross", duck.with_name("settings.ini.bak")) == "SDL-0/Y"
+
+# A config that was there first: untouched defaults become ours, the rest stays.
+dolphin = home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu"
+dolphin.mkdir(parents=True)
+(dolphin / "GFX.ini").write_text("[Settings]\nInternalResolution = 2\n")
+(dolphin / "Dolphin.ini").write_text("[Core]\nGFXBackend = OGL\n[General]\nMine = 1\n")
+done = layers.run(["dolphin"])["dolphin"]
+assert done["GFX.ini"]["kept"] == 1 and done["GCPadNew.ini"]["created"], done
+assert "InternalResolution = 2" in (dolphin / "GFX.ini").read_text() and "ShaderCompilationMode = 2" in (dolphin / "GFX.ini").read_text()
+main = (dolphin / "Dolphin.ini").read_text()
+assert "GFXBackend = OGL" in main and "Mine = 1" in main and "PermissionAsked = True" in main
+assert "Button E" in (dolphin / "GCPadNew.ini").read_text()
+
+# Whole files: written when missing, updated while ours, left once edited.
+done = layers.run(["retroarch"])["retroarch"]
+pad = next(name for name in done if name.endswith("Steam Virtual Gamepad.cfg"))
+assert done[pad]["created"] and done["retroarch.cfg"]["created"], done
+(home / pad).write_text("# mine\n")
+assert layers.run(["retroarch"])["retroarch"][pad]["kept"] == 1 and (home / pad).read_text() == "# mine\n"
+layers.run(["retroarch"], layers=("controls",), overwrite=True)
+assert (home / pad).read_text() != "# mine\n" and (home / (pad + ".bak")).read_text() == "# mine\n"
+
+# RetroArch's per-core overrides and shader presets, from the profiles.
+import shutil
+from armada_emulation import cores as core_layer
+ra_cores = home / ".var/app/org.libretro.RetroArch/config/retroarch/config"
+table = core_layer.table("retroarch")
+listed = json.loads((defs.data_dir() / "retroarch-core-config.json").read_text())["cores"]
+assert set(table["cores"]) == {core["name"] for core in listed.values()}
+# Core options: by core or content folder, each with a stock copy that has its keys.
+stock_options = defs.data_dir() / "stock/.var/app/org.libretro.RetroArch/config/retroarch/config"
+for name, sections in table["options"].items():
+    assert name.startswith("config/") and name.endswith(".opt") and name.split("/")[1] in table["cores"] and list(sections) == [""], name
+    keys = sections[""]
+    stock_text = (stock_options.parent / name).read_text()
+    assert keys and all(f"\n{key} = " in "\n" + stock_text or key == "neocd_bios" for key in keys), name
+def entries(choices):
+    for choice in choices.values():
+        yield choice
+        yield from entries(choice.get("folders") or {})
+from armada_emulation import optimize as core_optimize
+# A core names its profile on every screen class; a folder too, or has none.
+assert all("profile" in choice for choice in table["cores"].values())
+for choice in entries(table["cores"]):
+    assert set(choice) <= {"profile", "shader", "folders", "keys"} and (choice.get("profile") or choice.get("shader")), choice
+    assert "profile" not in choice or set(choice["profile"]) == set(core_optimize.SCREENS), choice
+    assert set((choice.get("profile") or {}).values()) <= set(table["profiles"]), choice
+    shader = choice.get("shader")
+    assert not isinstance(shader, dict) or set(shader) == set(core_optimize.SCREENS), choice
+    assert set(shader.values() if isinstance(shader, dict) else [shader]) <= {*table["shaders"], None}, choice
+assert {profile.get("shader") for profile in table["profiles"].values()} <= {*table["shaders"], None}
+layers.run(["retroarch"], overwrite=True)
+assert (ra_cores / "mGBA/mGBA.cfg").read_text() == 'video_scale_integer = "false"\nvideo_shader_enable = "true"\n'
+assert (ra_cores / "Snes9x/Snes9x.slangp").read_text() == ('#reference "../../shaders/shaders_slang/pixel-art-scaling/sharp-shimmerless-2-gamma-modern-hq.slangp"\n'
+                                                     'GAMMA_MODE = "1.000000"\nGAMMA_OUT = "2.000000"\n')
+# A shader without a reference is a whole preset.
+real_table, core_layer.table = core_layer.table, lambda app_id: {
+    "profiles": {}, "shaders": {"chain": {"shaders": "2", "shader0": "a.slang"}}, "cores": {"mGBA": {"shader": "chain"}}}
+assert core_layer.presets("retroarch") == {"config/mGBA/mGBA.slangp": 'shaders = "2"\nshader0 = "a.slang"\n'}
+core_layer.table = real_table
+# A core's own keys go over its profile's; a folder turns its shader on when the core has none.
+assert 'video_driver = "glcore"\n' in (ra_cores / "Mupen64Plus-Next/Mupen64Plus-Next.cfg").read_text()
+assert "video_shader_enable" not in (ra_cores / "Gearsystem/Gearsystem.cfg").read_text()
+assert 'video_shader_enable = "true"\n' in (ra_cores / "Gearsystem/mastersystem.cfg").read_text()
+assert (ra_cores / "Gearsystem/gamegear.cfg").read_text() == 'aspect_ratio_index = "21"\nvideo_scale_integer = "true"\nvideo_scale_integer_scaling = "0"\nvideo_shader_enable = "true"\n'
+assert 'ia_saturation = "0.900000"\n' in (ra_cores / "Gearsystem/gamegear.slangp").read_text()
+assert 'video_shader_enable = "true"\n' in (ra_cores / "Gambatte/Gambatte.cfg").read_text()
+assert (ra_cores / "Gambatte/gbc.slangp").is_file() and not (ra_cores / "Gambatte/gbc.cfg").exists()
+assert not (ra_cores / "Handy/Handy.slangp").exists() and not (ra_cores / "hakuX-lr/hakuX-lr.slangp").exists()
+assert not (ra_cores / "Beetle NeoPop/Beetle NeoPop.slangp").exists()
+assert "video_shader_enable" not in (ra_cores / "hakuX-lr/hakuX-lr.cfg").read_text()
+# The user's own overrides stay; a reset of these starts them over, one of RetroArch does not.
+(ra_cores / "mGBA/mGBA.cfg").write_text('video_scale_integer = "true"\nvideo_smooth = "true"\n')
+(ra_cores / "mGBA/mGBA.slangp").write_text("mine\n")
+mine = (ra_cores / "mGBA/mGBA.cfg").read_bytes()
+layers.run(["retroarch"])
+layers.run(["retroarch"], reset=True)
+layers.drop_pending()
+assert (ra_cores / "mGBA/mGBA.cfg").read_bytes() == mine and (ra_cores / "mGBA/mGBA.slangp").read_text() == "mine\n"
+assert 'snes9x_overscan = "auto"\n' in (ra_cores / "Snes9x/Snes9x.opt").read_text(), "a reset dropped the core options"
+# A switch's keys in a core's options come with the cores layer, so starting that file over keeps them.
+def core_keys(switches):
+    return layers.patches("retroarch", [layers.CORES], {"switches": switches, "screen": "1920x1080", "soc": "SM8550"})
+assert core_keys(["latency"])["config/PPSSPP/PPSSPP.opt"][""]["ppsspp_inflight_frames"] == "No buffer"
+assert "ppsspp_inflight_frames" not in core_keys([])["config/PPSSPP/PPSSPP.opt"][""] and "retroarch.cfg" not in core_keys(["latency"])
+layers.run(["retroarch"], layers=(layers.CORES,), overwrite=True)
+assert (ra_cores / "mGBA/mGBA.cfg").read_text() == 'video_scale_integer = "false"\nvideo_shader_enable = "true"\n'
+assert (ra_cores / "mGBA/mGBA.cfg.bak").read_bytes() == mine and (ra_cores / "mGBA/mGBA.slangp.bak").read_text() == "mine\n"
+backed_up = layers.files(defs.find_emulator("RetroArch"))
+assert {".var/app/org.libretro.RetroArch/config/retroarch/config/mGBA/" + name for name in ("mGBA.cfg", "mGBA.slangp")} <= backed_up
+# The largest built-in screen's class picks the profiles; a docked display does not.
+real_drm, core_layer.DRM = core_layer.DRM, home / "drm"
+stubbed_screen, core_optimize.screen = core_optimize.screen, real_screen
+def screens(**modes):
+    shutil.rmtree(core_layer.DRM, ignore_errors=True)
+    for name, mode in modes.items():
+        (core_layer.DRM / ("card1-" + name.replace("_", "-"))).mkdir(parents=True)
+        (core_layer.DRM / ("card1-" + name.replace("_", "-")) / "modes").write_text(mode)
+    return core_layer.patches("retroarch")["config/Handy/Handy.cfg"][""]["video_scale_integer"], core_optimize.screen()
+assert screens() == ("true", None)
+assert screens(DSI_1="1080x1920\n", DSI_2="1024x768\n") == ("true", "1920x1080")
+assert screens(DSI_1="960x1280\n640x480\n", DP_1="3840x2160\n", Writeback_1="") == ("false", "1280x960")
+# A shader can be per screen class too.
+assert "config/Beetle NeoPop/Beetle NeoPop.slangp" in core_layer.presets("retroarch")
+assert screens(eDP_1="", DP_1="1280x960\n") == ("true", None)
+assert screens(DSI_1="2560x1440\n") == ("true", "2560x1440")
+core_layer.DRM, core_optimize.screen = real_drm, stubbed_screen
+
+# Nothing we wrote reads back as a change of the user's.
+for emulator in defs.emulators():
+    layers.run([emulator["id"]], overwrite=True)
+    for name, result in layers.run([emulator["id"]]).get(emulator["id"], {}).items():
+        assert result == {"created": False, "changed": False, "kept": 0}, (emulator["id"], name, result)
+
+# Every emulator's layers apply over its stock config.
+for emulator in defs.emulators():
+    for name, result in layers.run([emulator["id"]], overwrite=True).get(emulator["id"], {}).items():
+        assert "error" not in result, (emulator["id"], name, result)
+leftovers = [str(path) for path in home.rglob("*.armada-*")] + [str(p) for p in home.rglob("*") if p.is_file() and b"{emulation}" in p.read_bytes()]
+assert not leftovers, leftovers
+# Without the Emulation home a reset goes back to the stock paths, and waits for
+# it only if asked to.
+layers._save({"owned": {}, "pending": {}})
+(home / "Emulation").rename(home / "Parked")
+layers.run(["mame", "rpcs3"], reset=True, defer=False)
+assert not (home / ".config/rpcs3/vfs.yml").exists() and (home / ".config/rpcs3/vfs.yml.bak").is_file()
+assert "infoBoxEnabledWelcome=false" in (home / ".config/rpcs3/GuiConfigs/CurrentSettings.ini").read_text()
+assert str(home) not in (home / ".mame/ui.ini").read_text() and (home / ".mame/ui.ini").read_bytes() == (stock / ".mame/ui.ini").read_bytes()
+assert not layers.has_pending()
+layers.run(["mame"], reset=True)
+assert layers._state()["pending"] == {"mame": ["home"]}
+layers.drop_pending()
+(home / "Parked").rename(home / "Emulation")
+# An open emulator's config waits until it closes; being asked to replace it fails.
+from armada_emulation import prefs, running, setup
+proc = home / "proc"
+def process(pid, *, ref=None, appimage=None):
+    folder = proc / str(pid)
+    (folder / "root").mkdir(parents=True)
+    (folder / "exe").symlink_to(appimage if pid == 12 else "/usr/bin/x")
+    (folder / "environ").write_bytes(b"A=1\0" + (b"APPIMAGE=" + appimage.encode() + b"\0" if appimage else b""))
+    if ref:
+        (folder / "root/.flatpak-info").write_text("[Application]\nname=" + ref + "\n[Instance]\nname=x\n")
+    return folder
+process("self", appimage="/home/x/Cemu.AppImage")
+process(10)
+process(11, ref="org.DolphinEmu.dolphin-emu")
+process(15, ref="com.richwhitehouse.BigPEmu")
+process(12, appimage="/home/x/Applications/Vita3K.AppImage")
+pad = process(13, appimage="/home/x/Azahar-Enhanced.AppImage")
+running.PROC = proc
+assert running.among(defs.emulators()) == {"bigpemu", "dolphin", "vita3k", "azahar"}, running.among(defs.emulators())
+azahar = home / ".config/azahar-emu/qt-config.ini"
+azahar.unlink()
+azahar.with_name(azahar.name + ".bak").unlink(missing_ok=True)
+layers._save({**layers._state(), "owned": {}})
+assert layers.run(["azahar"], layers=("base",)) == {} and not azahar.exists()
+assert layers.run(["azahar"], layers=("controls",)) == {} and layers._state()["pending"] == {"azahar": ["base", "controls"]}
+try:
+    layers.run(["azahar"], overwrite=True)
+    raise AssertionError("replaced an open emulator's config")
+except RuntimeError as error:
+    assert "Azahar" in str(error), error
+assert layers.run_pending({"azahar"}) == {} and not azahar.exists() and layers.has_pending()
+
+# The install hook runs only with the preference on.
+(proc / "13/environ").write_bytes(b"")
+setup.save_prefs({"autoApplyConfigs": False})
+setup.apply_pending()
+assert layers._state()["pending"] == {} and not azahar.exists()
+calls = []
+from armada_emulation import esde
+real_esde, real_run = esde.run, layers.run
+esde.run = lambda **kwargs: calls.append(("esde", kwargs.get("force", True))) or {}
+layers.run = lambda *args, **kwargs: calls.append(("layers", *args)) or real_run(*args, **kwargs)
+for app_id in ("azahar", "es-de"):
+    setup.after_install({"id": app_id})
+# Another app coming or going rechecks ES-DE's defaults, only if what is installed changed.
+assert calls == [("esde", False), ("esde", True)], calls
+del calls[:]
+setup.after_uninstall({"id": "azahar"})
+assert calls == [("esde", False)], calls
+prefs.update({"autoApplyConfigs": True})
+del calls[:]
+for app_id in ("azahar", "es-de"):
+    setup.after_install({"id": app_id})
+assert calls == [("esde", False), ("layers", ["azahar"]), ("esde", True)] and azahar.is_file(), calls
+# Deferred by the hook, then written once the emulator has closed.
+process(14, appimage="/home/x/Azahar.AppImage")
+azahar.unlink()
+from armada_apps import catalog
+catalog.installed_map = lambda current=None: {"azahar": {"installed": True}}
+setup.after_install({"id": "azahar"})
+setup.apply_pending()
+assert not azahar.exists()
+(proc / "14/environ").write_bytes(b"")
+setup.apply_pending()
+assert azahar.is_file() and layers._state()["pending"] == {}
+# Uninstalled while it waited; pending from before setup and tuning became base.
+layers._save({**layers._state(), "pending": {"azahar": ["setup", "tuning"]}})
+assert layers._state()["pending"] == {"azahar": ["base"]}
+catalog.installed_map = lambda current=None: {"azahar": {"installed": False}}
+azahar.unlink()
+setup.apply_pending()
+assert not azahar.exists() and not layers.has_pending()
+# Setting the folder up applies what waited for it; no other layer has its paths.
+import shutil
+from armada_emulation import actions
+catalog.installed_map = lambda current=None: {"azahar": {"installed": True}}
+shutil.rmtree(home / "Emulation")
+setup.after_install({"id": "azahar"})
+assert "Emulation/roms" not in azahar.read_text()
+job = actions.Job({**actions._normalize({"action": "createFolder"}), "backupDir": ""})
+actions._execute(job)
+assert job.status == "ok" and str(home / "Emulation/roms/n3ds") in azahar.read_text(), job.error
+for emulator in defs.emulators():
+    others = [layer for layer in layers.LAYERS if layer != "home"]
+    found = json.dumps(layers.patches(emulator["id"], others)) + "".join(path.read_text() for path in layers.whole_files(emulator["id"], others).values())
+    assert "{emulation}" not in found and "~/Emulation" not in found, emulator["id"]
+# Asked for with the preference off: default paths become the Emulation home's,
+# the user's stay, an open emulator follows later, and unused ones are not created.
+setup.save_prefs({"autoApplyConfigs": False})
+shutil.rmtree(home / "Emulation")
+for used in (duck, azahar):
+    used.unlink()
+layers._save({"owned": {}, "pending": {}})
+layers.run(["duckstation", "azahar"])
+layers.drop_pending()
+edit("[MemoryCards]", "Directory", "/cards")
+try:
+    setup.use_home_paths()
+    raise AssertionError("set paths into a missing Emulation home")
+except RuntimeError:
+    pass
+emulation_home.create_emulation_folder()
+(proc / "14/environ").write_bytes(b"APPIMAGE=/home/x/Azahar.AppImage\0")
+
+used = setup.use_home_paths()
+assert "DuckStation" in used["changed"] and "Azahar" in used["waiting"] and not used["failed"], used
+assert value("[BIOS]", "SearchDirectory") == str(home / "Emulation/bios") and value("[MemoryCards]", "Directory") == "/cards"
+(proc / "14/environ").write_bytes(b"")
+setup.apply_pending()
+assert str(home / "Emulation/roms/n3ds") in azahar.read_text()
+setup.save_prefs({"autoApplyConfigs": True})
+from armada_emulation import migrate
+# Not moving keeps the data folders of what has data, and only those, until moved.
+def home_paths(app_id, name):
+    emulator = next(item for item in defs.emulators() if item["id"] == app_id)
+    text, kind = defs.user_path(layers._relative(emulator, defs.emulator_variant(emulator)[0], name)).read_text(), defs.config_type(emulator)
+    return {key: layers._same(formats.get(kind, text, {"section": section, "property": key}), layers._fill(wanted))
+            for section, keys in layers.patches(app_id, ["home"])[name].items() for key, wanted in keys.items()}
+for stale in (home / ".var", home / ".config", home / ".local"):
+    shutil.rmtree(stale, ignore_errors=True)
+layers._save({"owned": {}, "pending": {}})
+own = {"duckstation": ".local/share/duckstation/memcards/a.mcd", "retroarch": ".var/app/org.libretro.RetroArch/config/retroarch/saves/a.srm",
+       "armsx2": ".config/ARMSX2/memcards/Mcd001.ps2", "cemu": ".local/share/Cemu/mlc01/usr/save/a", "rpcs3": ".config/rpcs3/dev_hdd0/home/a",
+       "xemu": ".local/share/xemu/xemu/eeprom.bin", "xenia-edge": ".local/share/Xenia/content/E1/a"}
+assert migrate.pending() == [], migrate.pending()
+for path in own.values():
+    (home / path).parent.mkdir(parents=True, exist_ok=True)
+    (home / path).write_text("save")
+every = [emulator["id"] for emulator in defs.emulators() if layers.covers(emulator["id"])]
+actions.run({"action": "createFolder"})
+setup.keep_saves()
+assert set(layers._state()["kept"]) == set(own), layers._state()["kept"]
+for again in range(2):  # created, then updated
+    assert not layers.failures(layers.run(every))
+    assert home_paths("duckstation", "settings.ini") == {"SaveStates": False, "RecursivePaths": True, "SearchDirectory": True, "Directory": False}
+    assert home_paths("retroarch", "retroarch.cfg") == {"rgui_browser_directory": True, "savefile_directory": False, "savestate_directory": False, "system_directory": True}
+    assert home_paths("armsx2", "PCSX2.ini") == {"Bios": True, "Savestates": False, "MemoryCards": False, "RecursivePaths": True}
+    assert home_paths("cemu", "settings.xml") == {"mlc_path": False, "GamePaths.Entry": True}
+    assert home_paths("xenia-edge", "xenia-edge.config.toml") == {"content_root": False}
+    assert home_paths("xemu", "xemu.toml")["bootrom_path"] and not home_paths("xemu", "xemu.toml")["eeprom_path"]
+    assert not (home / ".config/rpcs3/vfs.yml").exists()
+    assert all(home_paths("ymir", "Ymir.toml").values()) and all(home_paths("flycast", "emu.cfg").values())
+assert (home / own["armsx2"]).read_text() == "save"
+layers.run(["duckstation"], reset=True)
+assert not home_paths("duckstation", "settings.ini")["Directory"]
+# One already in the Emulation home stays there, a reset included.
+edit("[MemoryCards]", "Directory", str(home / "Emulation/data/duckstation/memcards"))
+layers.run(["duckstation"], reset=True)
+assert home_paths("duckstation", "settings.ini") == {"SaveStates": False, "RecursivePaths": True, "SearchDirectory": True, "Directory": True}
+# Moving the folder asks nothing, so changes nothing; moving the data lifts it.
+actions.run({"action": "createFolder"})
+assert set(layers._state()["kept"]) == set(own)
+actions.run({"action": "migrateData", "emulators": sorted(own)})
+assert layers._state()["kept"] == {} and migrate.pending() == [], (layers._state()["kept"], migrate.pending())
+setup.use_home_paths()
+for app_id, name in (("duckstation", "settings.ini"), ("retroarch", "retroarch.cfg"), ("armsx2", "PCSX2.ini"), ("cemu", "settings.xml"),
+                     ("xenia-edge", "xenia-edge.config.toml"), ("xemu", "xemu.toml")):
+    assert all(home_paths(app_id, name).values()), (app_id, home_paths(app_id, name))
+assert (home / ".config/rpcs3/vfs.yml").is_file()
+setup.keep_saves()
+assert layers._state()["kept"] == {}
+(home / "Emulation/data/pcsx2/memcards/Mcd001.ps2").unlink()
+# Every home path goes back to stock, and comes back when asked again.
+for stale in (home / ".var", home / ".config", home / ".local", home / ".mame", home / ".bigpemu_userdata"):
+    shutil.rmtree(stale, ignore_errors=True)
+running.PROC = home / "no-proc"
+running.PROC.mkdir()
+layers._save({"owned": {}, "pending": {}})
+ids = [emulator["id"] for emulator in defs.emulators()]
+managed = [app_id for app_id in ids if layers.has(app_id, "home")]
+layers.run(ids, layers=("home",))
+assert layers.home_in_use() == managed, (layers.home_in_use(), managed)
+done = layers.restore_paths()
+assert done["changed"] == managed and not done["failed"], done
+assert layers.home_in_use() == [], layers.home_in_use()
+for emulator in defs.emulators():
+    for name, sections in layers.patches(emulator["id"], ["home"]).items():
+        kind, now = defs.config_type(emulator), defs.user_path(layers._relative(emulator, defs.emulator_variant(emulator)[0], name)).read_text()
+        for section, keys in sections.items():
+            for key in keys:
+                place = {"section": section, "property": key}
+                default = formats.get(kind, layers._stock(emulator, name) or "", place) if layers._stock(emulator, name) else None
+                default = default.replace("/var/home/armada", str(home)) if isinstance(default, str) else default
+                assert formats.get(kind, now, place) == default, (emulator["id"], section, key, formats.get(kind, now, place), default)
+assert not (home / ".config/rpcs3/vfs.yml").exists()
+# ARMSX2's memory cards are folders, made once where its config puts them.
+pcsx2 = home / ".config/ARMSX2/inis/PCSX2.ini"
+stock_cards, home_cards = home / ".config/ARMSX2/memcards", home / "Emulation/data/pcsx2/memcards"
+block = "Mcd001.ps2/_pcsx2_superblock"
+for cards in (stock_cards, home_cards):
+    assert sorted(path.name for path in cards.iterdir()) == ["Mcd001.ps2", "Mcd002.ps2"] and (cards / block).read_bytes() == b"", cards
+assert pcsx2.stat().st_uid == (home_cards / block).stat().st_uid
+(home_cards / block).write_text("formatted")
+shutil.rmtree(home_cards / "Mcd002.ps2")
+(home_cards / "Mcd002.ps2").write_text("file card")
+layers.run(ids, layers=("home",))
+layers.run(["armsx2"], overwrite=True)
+assert (home_cards / block).read_text() == "formatted" and (home_cards / "Mcd002.ps2").read_text() == "file card"
+for path in (home_cards / "Mcd001.ps2", stock_cards / "Mcd001.ps2"):
+    shutil.rmtree(path)
+text = pcsx2.read_text()
+pcsx2.write_text(text.replace("Slot1_Filename = Mcd001.ps2", "Slot1_Filename = mine.ps2"))
+layers.run(["armsx2"], layers=("base",))
+assert (home_cards / "mine.ps2").is_dir() and not (home_cards / "Mcd001.ps2").exists()
+shutil.rmtree(home_cards / "mine.ps2")
+for name in ("Slot1_Filename = ../out.ps2", "Slot1_Filename = ", "Slot1_Enable = false"):
+    pcsx2.write_text(text.replace("Slot1_Filename = Mcd001.ps2" if "Filename" in name else "Slot1_Enable = true", name))
+    layers.run(["armsx2"], layers=("base",))
+    assert [path.name for path in home_cards.iterdir()] == ["Mcd002.ps2"] and not (home_cards.parent / "out.ps2").exists(), name
+pcsx2.write_text(text.replace(str(home_cards), str(home / "unplugged/cards")))
+assert not layers.failures(layers.run(["armsx2"], layers=("base",))) and not (home / "unplugged").exists()
+pcsx2.write_text(text)
+(home_cards / "Mcd002.ps2").unlink()
+layers.run(["armsx2"], layers=("base",))
+assert (home_cards / block).is_file()
+shutil.rmtree(stock_cards)
+layers.run(ids, layers=("home",))
+assert layers.home_in_use() == managed
+# The user's own path and list stay, the older spelling of ours does not.
+edit("[MemoryCards]", "Directory", "/cards")
+dolphin_ini = dolphin / "Dolphin.ini"
+dolphin_ini.write_text(dolphin_ini.read_text().replace("ISOPaths = 2", "ISOPaths = 3\nISOPath2 = /mine"))
+azahar.write_text(azahar.read_text().replace(str(home / "Emulation/roms/n3ds"), "/elsewhere"))
+done = layers.restore_paths()
+assert value("[MemoryCards]", "Directory") == "/cards" and value("[BIOS]", "SearchDirectory") is None
+assert "ISOPaths = 3" in dolphin_ini.read_text() and str(home / "Emulation/roms/gc") in dolphin_ini.read_text()
+assert "/elsewhere" in azahar.read_text() and "NANDRootPath" not in dolphin_ini.read_text(), done
+assert layers._ours("/home/armada/Emulation/bios", "/var/home/armada/Emulation/bios")
+# An open emulator is asked to close first, before anything is written.
+layers.run(ids, layers=("home",))
+running.PROC = proc
+process(16, appimage="/home/x/DuckStation.AppImage")
+before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+try:
+    layers.restore_paths()
+    raise AssertionError("restored an open emulator's paths")
+except RuntimeError as error:
+    assert "DuckStation" in str(error), error
+assert before == {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+# Settings are not written while their emulator is open.
+from armada_emulation import settings
+def pick(app_id, label):
+    emulator = next(item for item in defs.emulators() if item["id"] == app_id)
+    setting = next(item for item in defs.settings_of(emulator) if item["label"] == label)
+    return emulator["name"], setting["key"], setting
+name, key, setting = pick("duckstation", "Internal Resolution")
+before = duck.read_bytes()
+try:
+    setup.write_setting(name, key, setting["options"][0]["value"])
+    raise AssertionError("wrote an open emulator's config")
+except RuntimeError as error:
+    assert "Close first: DuckStation" in str(error) and duck.read_bytes() == before, error
+common = {"aspectRatio": "4:3"}
+planned = {entry["emulator"] for entry in setup.common_settings_plan(common)}
+result = setup.apply_common_settings(common)
+opened = {item["name"] for item in defs.emulators() if item["id"] in running.among(defs.emulators())}
+assert "DuckStation" in planned & opened and {entry["emulator"] for entry in result["failed"]} == planned & opened, result["failed"]
+assert all("Close first: " + entry["emulator"] in entry["error"] for entry in result["failed"]) and duck.read_bytes() == before
+assert {entry["emulator"] for entry in result["applied"]} == planned - opened and planned - opened
+# One installed but never started reads as stock, and its first change creates
+# the config: from stock alone, or with the layers where the plugin manages them.
+shutil.rmtree(proc / "16")
+shutil.rmtree(duck.parent)
+real_map = catalog.installed_map
+catalog.installed_map = lambda current=None: {"duckstation": {"installed": True}}
+layers._save({"owned": {}, "pending": {}})
+entry = next(item for item in settings.emulator_catalog()["emulators"] if item["id"] == "duckstation")
+assert entry["installed"] and not entry["configFound"]
+stock_text = (stock / ".local/share/duckstation/settings.ini").read_text()
+place = {"section": setting["section"], "property": setting["property"]}
+assert settings.text_value(setup.read_all_settings()["DuckStation"][key]) == formats.get("ini", stock_text, place)
+assert not duck.exists() and "DuckStation" in {item["emulator"] for item in setup.common_settings_plan(common)}
+for managed_configs in (False, True):
+    setup.save_prefs({"autoApplyConfigs": managed_configs})
+    setup.write_setting(name, key, "2")
+    assert value("[GPU]", "ResolutionScale") == "2" and value("[Main]", "EmulationSpeed") == "1"
+    assert (value("[Main]", "SetupWizardIncomplete") == "false") is managed_configs
+    assert setup.read_all_settings()["DuckStation"][key] == "2"
+    if managed_configs:
+        assert layers.run(["duckstation"])["duckstation"]["settings.ini"]["kept"] == 1 and value("[GPU]", "ResolutionScale") == "2"
+    shutil.rmtree(duck.parent)
+catalog.installed_map = lambda current=None: {}
+assert "DuckStation" not in setup.read_all_settings()
+catalog.installed_map = real_map
+# The home layer sets a path for every entry a setting moves, and none for a linked one.
+import re
+from armada_emulation import layout
+def home_text(emulator):
+    text = json.dumps(layers.patches(emulator["id"], ["home"])) + "".join(p.read_text() for p in layers.whole_files(emulator["id"], ["home"]).values())
+    return text.replace("{emulation}", "Emulation").replace("~/Emulation", "Emulation")
+folders = {layout.folder(e) for e in defs.emulators()}
+for emulator in defs.emulators():
+    text = home_text(emulator)
+    for entry in emulator["home"]["folders"]:
+        # Set itself, or through a folder above it (MAME's homepath).
+        parts = [] if entry["path"] == "." else entry["path"].split("/")
+        wheres = ["/".join(["Emulation/data", layout.folder(emulator), *parts[:depth]]) for depth in range(len(parts), -1, -1)]
+        set_somewhere = any(re.search(re.escape(where) + r"(?!/?[\w.-])", text) for where in wheres)
+        assert set_somewhere == (entry["by"] == "setting"), (emulator["id"], entry)
+    for used in re.findall(r"Emulation/data/([^/\"\s;]+)", text):
+        assert used == layout.folder(emulator), (emulator["id"], used)
+    assert "Emulation/saves" not in text and "Emulation/storage" not in text, emulator["id"]
+# The earlier layout's folders go where the defs put them.
+ids = {emulator["id"] for emulator in migrate.emulators()}
+for old, app_id, where in migrate.OLD:
+    emulator = next(item for item in migrate.emulators() if item["id"] == app_id)
+    paths = {entry["path"] for entry in emulator["home"]["folders"]}
+    # The entry itself, a folder in it, or one holding entries (PPSSPP's PSP); MAME's extras have none.
+    near = any(where == path or where.startswith(path + "/") or path.startswith(where + "/") for path in paths)
+    assert where == "." or near or app_id == "mame", (old, where)
+assert {link.split("/")[0] for link, _ in migrate.OLD_LINKS} <= set(migrate.OLD_ROOTS) and {app_id for _, app_id in migrate.OLD_LINKS} <= ids
+# A file that could not be written fails the install's setup.
+layers.run = lambda emulators: {"azahar": {"qt-config.ini": {"error": "disk full"}}}
+try:
+    setup.after_install({"id": "azahar"})
+    raise AssertionError("a failed config passed")
+except RuntimeError as error:
+    assert "disk full" in str(error)
+esde.run, layers.run = real_esde, real_run
+print("emulation layers: seed, keep, update, overwrite, open emulators and install hook OK")
+PY
+
+# SIGTERM ends the plugin even while its loop spins the way Decky's socket
+# reader does at EOF, after running the cleanup, with a thread call in flight.
+python3 - "$WORK" <<'PY'
+import pathlib, signal, subprocess, sys, time
+marker = pathlib.Path(sys.argv[1]) / "cleaned"
+script = f"""
+import asyncio, pathlib, time
+from armada_apps import proc
+async def main():
+    proc.exit_on_sigterm(lambda: pathlib.Path({str(marker)!r}).write_text("yes"))
+    asyncio.get_running_loop().run_in_executor(None, time.sleep, 30)
+    print("ready", flush=True)
+    while True:
+        pass
+asyncio.run(main())
+"""
+child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+assert child.stdout.readline().strip() == "ready"
+started = time.monotonic()
+child.send_signal(signal.SIGTERM)
+code = child.wait(timeout=10)
+elapsed = time.monotonic() - started
+assert code == 0 and elapsed < 2 and marker.read_text() == "yes", (code, elapsed)
+print(f"emulation: SIGTERM exits a spinning plugin in {elapsed:.1f}s")
 PY
 
 printf 'Armada Emulation test passed\n'

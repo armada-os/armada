@@ -1,0 +1,602 @@
+[APU]
+apu = "sdl"                                       	# Audio system. Use: [sdl, nop]
+apu_max_queued_frames = 8                         	# Allows changing max buffered audio frames to reduce audio delay. Lowering this value might cause performance issues. Value range: [4-64]
+enable_xmp = true                                 	# Enables Music Player playback.
+ffmpeg_verbose = false                            	# Verbose FFmpeg output (debug and above)
+use_dedicated_xma_thread = false                  	# Decode XMA on a separate thread.
+                                                  	# Off decodes on the guest thread that kicked the context, costing that thread the decode but leaving the title's data always current.
+                                                  	# On returns from the kick before the decode finishes, moving the work off the guest thread at the cost of a title that reads its context straight afterwards seeing stale data.
+
+volume = 100                                      	# Master volume for all audio output, from 0 (silent) to 100 (full volume).
+xma_decoder = "new"                               	# Decoder version used to process XMA audio.
+                                                  	# Use: [fake, master, old, new]
+                                                  	#  fake: 
+                                                  	#   No audio will be decoded.
+                                                  	#  master: 
+                                                  	#   Version of decoder exactly like on base version of Xenia.
+                                                  	#  old: 
+                                                  	#   Decoder based on master version of decoder with few improvements.
+                                                  	#  new: 
+                                                  	#   New version of decoder. Provides highest stability, but isn't yet finished.
+
+
+[CPU]
+accurate_vmx_denormal_flush = false               	# Flush denormals in the VMX multiply-add and dot product opcodes even while the guest has NJM cleared, which is what hardware does. Costs performance in vector heavy code and only matters to a title that clears VSCR.NJ through mtvscr.
+break_condition_gpr = -1                          	# GPR compared to
+break_condition_op = "eq"                         	# comparison operator
+break_condition_truncate = true                   	# truncate value to 32-bits
+break_condition_value = 0                         	# value compared against
+break_on_debugbreak = true                        	# int3 on JITed __debugbreak requests.
+break_on_instruction = 0                          	# int3 before the given guest address is executed.
+break_on_start = false                            	# Break into the debugger on startup.
+break_on_unimplemented_instructions = true        	# Break to the host debugger (or crash if no debugger attached) if an unimplemented PowerPC instruction is encountered.
+clock_no_scaling = false                          	# Disable scaling code. Time management and locking is bypassed. Guest system time is directly pulled from host.
+clock_source_raw = false                          	# On x64, Use the RDTSC instruction as the time source. Requires invariant TSC. On a64, Use the CNTVCT_EL0 register as the time source
+context_promote_vec128 = true                     	# Promote VMX (VEC128) context loads/stores to SSA values and strip dead VEC128 context stores, letting the backend keep vectors in host registers. This restores upstream behavior from before 2026-01-25, when upstream excluded VEC128 to work around undiagnosed instability in some games. The range-keyed validity tracking here fixes a real offset aliasing hazard, but whether that was upstream's problem was never established. Disabling trades performance for current upstream's conservative behavior: every vector register access round-trips through guest context memory. Forced off by disable_context_promotion.
+cpu = "any"                                       	# Does nothing. CPU backend [any, x64].
+cpu_trace_mask = 0                                	# JIT execution trace modes to log (bitmask): 1=instructions, 2=data, 4=function calls (7=all). Each mode must be compiled in to be usable.
+disable_context_promotion = false                 	# Disables Context Promotion optimizations, this may be needed for some sports games, but will reduce performance.
+disable_instruction_infocache = false             	# Disables caching records of called instructions/mmio accesses.
+disable_prefetch_and_cachecontrol = true          	# Disables translating ppc prefetch/cache flush instructions to host prefetch/cacheflush instructions. This may improve performance as these instructions were written with the Xbox 360's cache in mind, and modern processors do their own automatic prefetching.
+disassemble_functions = false                     	# Disassemble functions during generation.
+dump_translated_hir_functions = false             	# dumps translated hir
+emit_inline_mmio_checks = false                   	# Emit inline MMIO range checks for all I32 loads/stores instead of relying on exception-based MMIO detection.
+emit_mmio_aware_stores_for_recorded_exception_addresses = true	# Uses info gathered via record_mmio_access_exceptions to emit special stores that are faster than trapping the exception
+enable_early_precompilation = false               	# Enable pre-compiling guest functions that we know we've called/that we've recognized as being functions via simple heuristics, good for error finding/stress testing with the JIT
+full_optimization_even_with_debug = false         	# For developer use to analyze the quality of the generated code, not intended for actual debugging of the code
+ignore_trap_instructions = true                   	# Generate no code for powerpc trap instructions, can result in better performance in games that aggressively check with trap.
+inline_loadclock = false                          	# Directly read cached guest clock without calling the LoadClock method (it gets repeatedly updated by calls from other threads)
+inline_mmio_access = true                         	# Inline constant MMIO loads and stores.
+load_module_map = ""                              	# Loads a .map for symbol names and to diff with the generated symbol database.
+no_reserved_ops = false                           	# For testing whether a game may have races with a broken reserved load/store impl
+permit_float_constant_evaluation = false          	# Allow float constant evaluation, may produce incorrect results and break games math
+pvr = 7407360                                     	# Known PVR's.
+                                                  	#  0x710200 = Used by Zephyr 
+                                                  	#  0x710300 = Used by Zephyr
+                                                  	#  0x710500 = Used by Jasper
+                                                  	#  0x710700 = Default
+                                                  	#  0x710800 = Used by Corona V1 & V2
+                                                  	# Processor version and revision number.
+                                                  	# Bits 0 to 15 are the version number.
+                                                  	# Bits 16 to 31 are the revision number.
+                                                  	# Note: Some XEXs (such as mfgbootlauncher.xex) may check for a value that's less than 0x710700.
+
+record_mmio_access_exceptions = true              	# For guest addresses records whether we caught any mmio accesses for them. This info can then be used on a subsequent run to instruct the recompiler to emit checks
+store_all_context_values = false                  	# Don't strip dead context stores to aid in debugging.
+trace_function_coverage = false                   	# Count how many times each guest instruction executes and report the totals in the guestcoverage section of the profiler dump.
+validate_hir = false                              	# Perform validation checks on the HIR during compilation.
+writable_code_segments = false                    	# Enables a program to write to its own code segments in memory.
+
+
+[Config]
+defaults_date = 2026082100                        	# Do not modify - internal version of the default values in the config, for seamless updates if default value of any option is changed.
+
+
+[Console]
+allow_nui_initialization = false                  	# Enable NUI initialization
+                                                  	#  Only set true when testing kinect games. Certain games may
+                                                  	#  require avatar implementation.
+
+audio_flag = 65537                                	# Audio Mode Analog.
+                                                  	#  0x00000001 = Dolby Pro Logic
+                                                  	#  0x00000002 = Analog Mono
+                                                  	# Audio Mode Digital.
+                                                  	#  0x00000000 = Digital Stereo (choose one of the above by itself)
+                                                  	#  0x00010000 = Dolby Digital
+                                                  	#  0x00030000 = Dolby Digital with WMA PRO
+                                                  	# Special Flags.
+                                                  	#  0x00000003 = Stereo Bypass
+                                                  	#  0x80000000 = Low Latency
+                                                  	#  This Config requires you to pair an analog and digitial flag together
+                                                  	#  while digital stereo only requires an analog flag. Bonus flags are
+                                                  	#  optional. Ex) 0x00010001
+
+internal_display_resolution = 8                   	# Allow games that support different resolutions to render in a specific resolution.
+                                                  	# This is not guaranteed to work with all games or improve performance.
+                                                  	#    0=640x480
+                                                  	#    1=640x576
+                                                  	#    2=720x480
+                                                  	#    3=720x576
+                                                  	#    4=800x600
+                                                  	#    5=848x480
+                                                  	#    6=1024x768
+                                                  	#    7=1152x864
+                                                  	#    8=1280x720 (Default)
+                                                  	#    9=1280x768
+                                                  	#    10=1280x960
+                                                  	#    11=1280x1024
+                                                  	#    12=1360x768
+                                                  	#    13=1440x900
+                                                  	#    14=1680x1050
+                                                  	#    15=1920x540
+                                                  	#    16=1920x1080
+                                                  	#    17=internal_display_resolution_x/y
+
+use_50Hz_mode = false                             	# Enables usage of PAL-50 mode.
+user_country = 103                                	# User country ID.
+                                                  	#    1=AE   2=AL   3=AM   4=AR   5=AT   6=AU   7=AZ   8=BE   9=BG
+                                                  	#   10=BH  11=BN  12=BO  13=BR  14=BY  15=BZ  16=CA  18=CH  19=CL
+                                                  	#   20=CN  21=CO  22=CR  23=CZ  24=DE  25=DK  26=DO  27=DZ  28=EC
+                                                  	#   29=EE  30=EG  31=ES  32=FI  33=FO  34=FR  35=GB  36=GE  37=GR
+                                                  	#   38=GT  39=HK  40=HN  41=HR  42=HU  43=ID  44=IE  45=IL  46=IN
+                                                  	#   47=IQ  48=IR  49=IS  50=IT  51=JM  52=JO  53=JP  54=KE  55=KG
+                                                  	#   56=KR  57=KW  58=KZ  59=LB  60=LI  61=LT  62=LU  63=LV  64=LY
+                                                  	#   65=MA  66=MC  67=MK  68=MN  69=MO  70=MV  71=MX  72=MY  73=NI
+                                                  	#   74=NL  75=NO  76=NZ  77=OM  78=PA  79=PE  80=PH  81=PK  82=PL
+                                                  	#   83=PR  84=PT  85=PY  86=QA  87=RO  88=RU  89=SA  90=SE  91=SG
+                                                  	#   92=SI  93=SK  95=SV  96=SY  97=TH  98=TN  99=TR 100=TT 101=TW
+                                                  	#  102=UA 103=US 104=UY 105=UZ 106=VE 107=VN 108=YE 109=ZA
+
+user_language = 1                                 	# User language ID.
+                                                  	#   1=en  2=ja  3=de  4=fr  5=es  6=it  7=ko  8=zh
+                                                  	#   9=pt 11=pl 12=ru 13=sv 14=tr 15=nb 16=nl 17=zh
+
+video_standard = 1                                	# Enables switching between different video signals.
+                                                  	#    1=NTSC
+                                                  	#    2=NTSC-J
+                                                  	#    3=PAL
+
+widescreen = true                                 	# Toggles between 16:9 and 4:3 aspect ratio.
+xmp_default_volume = 70                           	# Default music volume if game doesn't set it [0-100].
+
+
+[Content]
+license_mask = 0                                  	# Set license mask for activated content.
+                                                  	#  0 = No licenses enabled.
+                                                  	#  1 = First license enabled. Generally the full version license in
+                                                  	#      Xbox Live Arcade titles.
+                                                  	#  -1 or 0xFFFFFFFF = All possible licenses enabled. Generally a
+                                                  	#                     bad idea, could lead to undefined behavior.
+
+
+[D3D12]
+d3d12_install_missing_runtime = true              	# When a required Direct3D 12 runtime DLL (the DXIL shader compiler, the Agility SDK, or the debug layer) is missing, offer to download it from Microsoft. Disable to manage the DLLs manually.
+
+
+[Display]
+fullscreen = false                                	# Whether to launch the emulator in fullscreen.
+host_present_from_non_ui_thread = true            	# Allow the GPU emulation thread to present the guest output to the host surface directly instead of requesting the UI thread to do so through the host window system.
+postprocess_antialiasing = ""                     	# Post-processing anti-aliasing effect to apply to the image output of the game.
+                                                  	# Using post-process anti-aliasing is heavily recommended when AMD FidelityFX Contrast Adaptive Sharpening or Super Resolution 1.0 is active.
+                                                  	# Use: [none, fxaa, fxaa_extreme]
+                                                  	#  none (or any value not listed here):
+                                                  	#   Don't alter the original image.
+                                                  	#  fxaa:
+                                                  	#   NVIDIA Fast Approximate Anti-Aliasing 3.11, normal quality preset (12).
+                                                  	#  fxaa_extreme:
+                                                  	#   NVIDIA Fast Approximate Anti-Aliasing 3.11, extreme quality preset (39).
+
+postprocess_dither = true                         	# Dither the final image output from the internal precision to 8 bits per channel so gradients are smoother.
+                                                  	# On a 10bpc display, the lower 2 bits will still be kept, but noise will be added to them - disabling may be recommended for 10bpc, but it depends on the 10bpc displaying capabilities of the actual display used.
+
+postprocess_ffx_cas_additional_sharpness = 0      	# Additional sharpness for AMD FidelityFX Contrast Adaptive Sharpening (CAS), from 0 to 1.
+                                                  	# Higher is sharper.
+
+postprocess_ffx_fsr_max_upsampling_passes = 4     	# Maximum number of upsampling passes performed in AMD FidelityFX Super Resolution 1.0 (FSR) before falling back to bilinear stretching after the final pass.
+                                                  	# Each pass upscales only to up to 2x2 the previous size. If the game outputs a 1280x720 image, 1 pass will upscale it to up to 2560x1440 (below 4K), after 2 passes it will be upscaled to a maximum of 5120x2880 (including 3840x2160 for 4K), and so on.
+                                                  	# This variable has no effect if the display resolution isn't very high, but may be reduced on resolutions like 4K or 8K in case the performance impact of multiple FSR upsampling passes is too high, or if softer edges are desired.
+                                                  	# The default value is the maximum internally supported by Xenia.
+
+postprocess_ffx_fsr_sharpness_reduction = 0.20000000298023224	# Sharpness reduction for AMD FidelityFX Super Resolution 1.0 (FSR), in stops.
+                                                  	# Lower is sharper.
+
+postprocess_scaling_and_sharpening = ""           	# Post-processing effect to use for resampling and/or sharpening of the final display output.
+                                                  	# Use: [bilinear, cas, fsr]
+                                                  	#  bilinear (or any value not listed here):
+                                                  	#   Original image at 1:1, simple bilinear stretching for resampling.
+                                                  	#  cas:
+                                                  	#   Use AMD FidelityFX Contrast Adaptive Sharpening (CAS) for sharpening at scaling factors of up to 2x2, with additional bilinear stretching for larger factors.
+                                                  	#  fsr:
+                                                  	#   Use AMD FidelityFX Super Resolution 1.0 (FSR) for highest-quality upscaling, or AMD FidelityFX Contrast Adaptive Sharpening for sharpening while not scaling or downsampling.
+                                                  	#   For scaling by factors of more than 2x2, multiple FSR passes are done.
+
+present_letterbox = true                          	# Maintain aspect ratio when stretching by displaying bars around the image when there's no more overscan area to crop out.
+present_render_pass_clear = true                  	# On graphics backends where this is supported, use the clear render pass load operation in presentation instead of clear commands clearing only the letterbox area.
+present_safe_area_x = 100                         	# Percentage of the image width that can be kept when presenting to maintain aspect ratio without letterboxing or stretching.
+present_safe_area_y = 100                         	# Percentage of the image height that can be kept when presenting to maintain aspect ratio without letterboxing or stretching.
+
+
+[GPU]
+anisotropic_override = -1                         	# Forces anisotropic filtering (AF) for eligible textures.
+                                                  	# Higher values keep textures sharper at oblique angles at the cost of GPU bandwidth, though most GPUs handle up to 16x fine.
+                                                  	# In rare cases, forcing AF can introduce visual artifacts.
+                                                  	#  -1 = No override
+                                                  	#   0 = Disable anisotropic filtering
+                                                  	#   1 = Force 1x anisotropic filtering
+                                                  	#   2 = Force 2x anisotropic filtering
+                                                  	#   3 = Force 4x anisotropic filtering
+                                                  	#   4 = Force 8x anisotropic filtering
+                                                  	#   5 = Force 16x anisotropic filtering
+
+async_shader_compilation = true                   	# Compile shaders and create pipelines asynchronously in background threads. Eliminates shader compilation stutter but may cause brief rendering artifacts while pipelines are being created. When disabled, pipelines are created synchronously which causes stutter but no visual artifacts.
+async_shader_skip_draws = true                    	# Skip draws whose shaders can't render immediately via a placeholder (no interpreter stand-in, e.g. tessellation or textured/memexport/loop vertex shaders) until their real pipeline compiles in the background, instead of translating them on the draw thread. Avoids stutter but the geometry pops in a few frames later.
+async_shader_vs_interpreter = true                	# Render new vertex shaders with the ucode interpreter while they translate and compile in the background, instead of stalling on translation. Requires async_shader_compilation.
+async_shader_vs_interpreter_debug_color = false   	# Draw ucode interpreter VS placeholders with a flat grey pixel shader so the interim geometry is visible (host render target path only). Requires async_shader_vs_interpreter.
+clear_memory_page_state = false                   	# Refresh state of memory pages to enable gpu written data. Uses mostly lock-free double-buffering for minimal overhead. (Enable if rendering breaks, at a minor performance cost)
+depth_bias_shader_offset = false                  	# Route decal host render target draws with polygon offset through shader depth. This avoids Z-fighting in games that rely on tiny depth bias values that host fixed function depth bias cannot reproduce reliably.This likely causes some minor performance penalty, but the cost should be minimal if only a small portion of the scene is affected.
+depth_float24_convert_in_pixel_shader = false     	# Whether to convert the depth values to 24-bit floating-point (20e4) from the host precision (32-bit floating point) directly in the pixel shaders of guest draws when using a host depth buffer.
+                                                  	# This prevents visual artifacts (interleaved stripes of parts of surfaces rendered and parts not rendered, having either the same width in case of the "greater or equal" depth test function, or the former being much thinner than the latter with the "equal" function) if the full host precision depth data is lost.
+                                                  	# This issue may happen if the game reloads the depth data previously evicted from the EDRAM to the RAM back to the EDRAM, but the EDRAM region that previously contained that depth buffer was overwritten by another depth buffer, or the game loads it to a different location in the EDRAM than it was previously placed at, thus Xenia is unable to restore the depth data with the original precision, and instead falls back to converting the lower-precision values, so in subsequent rendering passes for the same geometry, the actual depth values of the surfaces don't match those stored in the depth buffer anymore.
+                                                  	# This is a costly option because it makes the GPU unable to use depth buffer compression, and also with MSAA, forces the pixel shader to run for every subpixel sample rather than for the entire pixel, making pixel shading 2 or 4 times heavier depending on the MSAA sample count.
+                                                  	# The rounding direction is controlled by the depth_float24_round configuration variable.
+                                                  	# Note that with depth_float24_round = true, this becomes even more costly because pixel shaders must be executed regardless of whether the surface is behind the previously drawn surfaces. With depth_float24_round = false, conservative depth output is used, however, so depth rejection before the pixel shader may still work.
+                                                  	# If sample-rate shading is not supported by the host GPU, the conversion in the pixel shader is done only when MSAA is not used.
+                                                  	# When the depth buffer is emulated in software (via the fragment shader interlock / rasterizer-ordered view), this is ignored because 24-bit depth is always used directly.
+
+depth_float24_round = false                       	# Whether to round to the nearest even, rather than truncating (rounding towards zero), the depth when converting it to 24-bit floating-point (20e4) from the host precision (32-bit floating point) when using a host depth buffer.
+                                                  	# false:
+                                                  	#  Recommended.
+                                                  	#  The conversion may move the depth values farther away from the camera.
+                                                  	#  Without depth_float24_convert_in_pixel_shader:
+                                                  	#   The "greater or equal" depth test function continues to work fine if the full host precision depth data is lost, it's still possible to draw another pass of the same geometry with it.
+                                                  	#   (See the description of depth_float24_convert_in_pixel_shader for more information about full precision depth data loss.)
+                                                  	#  With depth_float24_convert_in_pixel_shader:
+                                                  	#   Faster - the pixel shader for hidden surfaces may still be skipped (using conservative depth output).
+                                                  	# true:
+                                                  	#  Only for special cases of issues caused by minor 32-bit floating-point rounding errors, for instance, when the game tries to draw something at the camera plane by setting Z of the vertex position to W.
+                                                  	#  The conversion may move the depth values closer or farther.
+                                                  	#  Using the same rounding mode as in the Direct3D 9 reference rasterizer.
+                                                  	#  Without depth_float24_convert_in_pixel_shader:
+                                                  	#   Not possible to recover from a full host precision depth data loss - in subsequent passes of rendering the same geometry, half of the samples will be failing the depth test with the "greater or equal" depth test function.
+                                                  	#  With depth_float24_convert_in_pixel_shader:
+                                                  	#   Slower - depth rejection before the pixel shader is not possible.
+                                                  	# When the depth buffer is emulated in software (via the fragment shader interlock / rasterizer-ordered view), this is ignored, and rounding to the nearest even is always done.
+
+depth_transfer_not_equal_test = true              	# When transferring data between depth render targets, use the "not equal" test to avoid writing rewriting depth via shader depth output if it's the same as the one currently in the depth buffer in case of round trips of the data.
+                                                  	# Settings this to true may make transfer round trips more friendly to depth compression depending on how the GPU implements it (as arbitrary depth output may result in it being disabled completely), which is beneficial to subsequent rendering, while setting this to false may reduce bandwidth usage during transfers as the previous depth won't need to be read.
+
+direct_host_resolve = true                        	# Resolve host render targets straight into shared memory where the copy needs no format conversion, instead of dumping them into the EDRAM buffer and copying back out of it. Saves a compute pass and its barrier per resolve.
+                                                  	# Set to false to always take the EDRAM path.
+
+disassemble_pm4 = false                           	# Only does anything in debug builds, if set will disassemble and log all PM4 packets sent to the CP.
+draw_resolution_scale_threshold = 0               	# Surface pitch in pixels at or below render targets skip being upscaled by draw_resolution_scale_x/y. 0 disables it.
+                                                  	# Small offscreen surfaces like bloom or depth of field buffers often break when upscaled and keeping them native avoids that. The pitch is compared after alignment to 80 pixel EDRAM tiles, so prefer conservative values, only as high as the broken effects need.
+                                                  	# Host render targets only.
+
+draw_resolution_scale_x = 1                       	# Integer pixel width scale used for scaling the rendering resolution opaquely to the game.
+                                                  	# Values from 1 to 7 may be supported, depending on device capabilities. Requires sparse binding (Vulkan) or tiled resources (D3D12) for scales above 1x1. The emulator will automatically clamp to the maximum supported scale if the requested value exceeds device limits.
+                                                  	# Various effects and parts of game rendering pipelines may work incorrectly as pixels become ambiguous from the game's perspective and because half-pixel offset (which normally doesn't affect coverage when MSAA isn't used) becomes full-pixel.
+
+draw_resolution_scale_y = 1                       	# Integer pixel width scale used for scaling the rendering resolution opaquely to the game.
+                                                  	# See draw_resolution_scale_x for more information.
+
+draw_resolution_scaled_texture_offsets = true     	# Apply offsets from texture fetch instructions taking resolution scale into account for render-to-texture, for more correct shadow filtering, bloom, etc., in some cases.
+dump_shaders = ""                                 	# For shader debugging, path to dump GPU shaders to as they are compiled.
+dxbc_source_map = false                           	# Disassemble Xenos instructions as comments in the resulting DXBC for debugging.
+dxbc_switch = true                                	# Use switch rather than if for flow control. Turning this off or on may improve stability, though this heavily depends on the driver - on AMD, it's recommended to have this set to true, as some titles appear to crash when if is used for flow control (possibly the shader compiler tries to flatten them). On Intel HD Graphics, this is ignored because of a crash with the switch instruction.
+execute_unclipped_draw_vs_on_cpu = true           	# Execute the vertex shader for draws with clipping disabled, primarily screen-space draws (such as clears), on the CPU when possible to estimate the extent of the EDRAM involved in the draw.
+                                                  	# Enabling this may significantly improve GPU performance as otherwise up to the entire EDRAM may be considered used in draws without clipping, potentially resulting in spurious EDRAM range ownership transfer round trips between host render targets.
+                                                  	# Also, on hosts where certain render target formats have to be emulated in a lossy way (for instance, 16-bit fixed-point via 16-bit floating-point), this prevents corruption of other render targets located after the current ones in the EDRAM by lossy range ownership transfers done for those draws.
+
+execute_unclipped_draw_vs_on_cpu_for_psi_render_backend = true	# If execute_unclipped_draw_vs_on_cpu is enabled, execute the vertex shader for unclipped draws on the CPU even when using the pixel shader interlock (rasterizer-ordered view) implementation of the render backend on the host, for which no expensive copying between host render targets is needed when the ownership of a EDRAM range is changed.
+                                                  	# If this is enabled, excessive barriers may be eliminated when switching between different render targets in separate EDRAM locations.
+
+execute_unclipped_draw_vs_on_cpu_with_scissor = false	# Don't restrict the usage of execute_unclipped_draw_vs_on_cpu to only non-scissored draws (with the right and the bottom sides of the scissor rectangle at 8192 or beyond) even though if the scissor rectangle is present, it's usually sufficient for esimating the height of the render target.
+                                                  	# Enabling this may cause excessive processing of vertices on the CPU, as some games draw rectangles (for their UI, for instance) without clipping, but with a proper scissor rectangle.
+
+force_convert_line_loops_to_strips = false        	# For host graphics API downlevel support testing only, force CPU conversion of line loops to line strips even if the host supports line loop primitives natively.
+force_convert_quad_lists_to_triangle_lists = false	# For host graphics API downlevel support testing only, force CPU conversion of quad lists to quad strips even if the host supports quad list primitives natively or via geometry shader emulation.
+                                                  	# May also be useful for graphics debugging when the debugger doesn't display the geometry generated by geometry shaders properly.
+
+force_convert_triangle_fans_to_lists = false      	# For host graphics API downlevel support testing only, force CPU conversion of triangle fans to triangle lists even if the host supports triangle fan primitives natively.
+force_convert_triangle_strips_to_lists = false    	# Force CPU conversion of triangle strips to triangle lists. This may help diagnose rendering issues related to triangle strip handling.
+force_depth_clamp = false                         	# Use host depth clamping instead of near and far plane clipping when guest clipping is enabled. X/Y/W clipping is unaffected. On Vulkan, this requires depthClamp support.
+framerate_limit = 0                               	# Host frame rate limit in FPS. 0 = unlimited.
+                                                  	# Throttles presentation without affecting guest vblank timing.
+                                                  	# Guest vblanks are controlled by use_50Hz_mode (50Hz PAL, 60Hz NTSC).
+
+gamma_render_target_as_unorm16 = true             	# When the host can't write 8 bits per component pixels with piecewise linear gamma encoding directly with correct blending, use the 16-bit unsigned normalized format, if supported, for conceptually correct 8_8_8_8_GAMMA render target format blending in linear color space. Greatly increases accuracy for this format, but may result in render target copying costs if the game switches between 8_8_8_8_GAMMA and 8_8_8_8 views for the same EDRAM render target.
+gpu = "vulkan"                                    	# Graphics system. Use: [vulkan, null]
+gpu_3d_to_2d_texture = true                       	# Handle shaders that sample 3D textures as 2D by creating a 2D texture from slice 0 of the guest memory.
+gpu_allow_invalid_fetch_constants = true          	# Allow texture and vertex fetch constants with invalid type - generally unsafe because the constant may contain completely invalid values, but may be used to bypass fetch constant type errors in certain games until the real reason why they're invalid is found.
+gpu_allow_invalid_upload_range = false            	# Allows games to read data from pages that are marked as no access.
+gpu_debug_markers = false                         	# Insert debug markers into GPU command streams for tools like RenderDoc. Annotates draw calls with Xbox 360 GPU context (primitive type, shader hashes, vertex count, etc). Automatically enabled when RenderDoc is detected. Has minimal overhead when disabled.
+guest_display_refresh_cap = true                  	# Control guest vblank timing.
+                                                  	#   true: Fixed rate vblanks (50Hz PAL, 60Hz NTSC based on use_50Hz_mode).
+                                                  	#   false: Unlimited vblanks, allows the guest to run as fast as possible.
+
+half_pixel_offset = true                          	# Enable support of vertex half-pixel offset (D3D9 PA_SU_VTX_CNTL PIX_CENTER). Generally games are aware of the half-pixel offset, and having this enabled is the correct behavior (disabling this may significantly break post-processing in some games), but in certain games it might have been ignored, resulting in slight blurriness of UI textures, for instance, when they are read between texels rather than at texel centers, or the leftmost/topmost pixels may not be fully covered when MSAA is used with fullscreen passes.
+ignore_32bit_vertex_index_support = false         	# For host graphics API downlevel testing only (useful only for Qualcomm Adreno 4xx-level host GPU testing), force indirection or pre-masking and pre-swapping of 32-bit vertex indices as if the host only supports 24-bit indices.
+log_guest_driven_gpu_register_written_values = false	# Only does anything in debug builds, if set will log every write to a gpu register done by a guest. Does not log writes that are done by the CP on its own, just ones the guest makes or instructs it to make.
+log_ringbuffer_kickoff_initiator_bts = false      	# Only does anything in debug builds, if set will log the pseudo-stacktrace of the guest thread that wrote the new read position.
+memexport_await_fences = true                     	# Wait for the GPU to finish outstanding memory export before signalling a fence the guest reads, so exported data is in guest RAM by the time the guest looks at it. Disabling it avoids the stall but games reading exported data on the CPU may see stale contents. Needs memexport_enable.
+memexport_enable = true                           	# Make memory export output visible to the CPU by routing the draws that write it to a buffer aliasing guest RAM. Needed by games that read exported data on the CPU. Disabling it keeps the output in device-local memory, which is faster for the draws that consume it on the GPU. Applies at title launch.
+mrt_edram_used_range_clamp_to_min = true          	# With host render targets, if multiple render targets are bound, estimate the EDRAM range modified in any of them to be not bigger than the distance between any two render targets in the EDRAM, rather than allowing the last one claim the rest of the EDRAM.
+                                                  	# Has effect primarily on draws without viewport clipping.
+                                                  	# Setting this to false results in higher accuracy in rare cases, but may increase the amount of copying that needs to be done sometimes.
+
+native_2x_msaa = true                             	# Use host 2x MSAA when available. Can be disabled for scalability testing on host GPU APIs where 2x is not mandatory, in this case, 2 samples of 4x MSAA will be used instead (with similar or worse quality and higher memory usage).
+native_stencil_value_output = true                	# Use pixel shader stencil reference output where available for purposes like copying between render targets. Can be disabled for scalability testing, in this case, much more expensive drawing of 8 quads will be done.
+no_discard_stencil_in_transfer_pipelines = false  	# Skip stencil bit discard in render target transfer pipelines. May improve performance on some GPUs.
+non_seamless_cube_map = true                      	# Disable filtering between cube map faces near edges where possible (Vulkan with VK_EXT_non_seamless_cube_map) to reproduce the Direct3D 9 behavior.
+occlusion_query = "fast"                          	# Controls hardware occlusion query behavior for EVENT_WRITE_ZPD.
+                                                  	# Used for effects like lens flares, object culling, and auto-exposure.
+                                                  	# Titles that use QueryBatch are not currently supported and fall back to
+                                                  	# fake mode, regardless of this setting.
+                                                  	#  fake: Write a fake result without asking the GPU. Safe for most games,
+                                                  	#        though some effects may look slightly wrong.
+                                                  	#  fast: Ask the GPU but don't wait for the answer. Writes a cached
+                                                  	#        result immediately and updates it when the GPU catches up.
+                                                  	#        Cached results bias toward visible when guessing. (default)
+                                                  	#  fast-alt: Variant of fast mode that keeps cached zero results for
+                                                  	#            unresolved reports. May improve effects relying on precise
+                                                  	#            visibility, but may be less stable for occlusion culling.
+                                                  	#  strict: Ask the GPU and wait for the real result before continuing.
+                                                  	#          Most accurate, but may be somewhat less performant.
+
+occlusion_query_fake_lower_threshold = 80         	# Lower end of the fake sample count value written on EVENT_WRITE_ZPD when real occlusion queries are disabled.
+                                                  	# -1 writes nothing, resulting in some games that sit and hang.
+                                                  	# 0 means the fake result stays fully occluded.
+
+occlusion_query_fake_upper_threshold = 100        	# Upper end of the fake sample count value written on EVENT_WRITE_ZPD when real occlusion queries are disabled.
+                                                  	# Keep this higher than occlusion_query_fake_lower_threshold.
+                                                  	# Ignored if occlusion_query_fake_lower_threshold is -1.
+
+occlusion_query_log = false                       	# Log occlusion query lifetime and summary stats.
+occlusion_query_querybatch_range = 0              	# Range of fake sample count values to walk for titles using the
+                                                  	# D3D QueryBatch standard before wrapping back to
+                                                  	# occlusion_query_fake_lower_threshold. This shouldn't be changed
+                                                  	# from the default value of 0 (disabled) unless necessary for a
+                                                  	# specific title.
+
+occlusion_query_saturation = 1                    	# Compress higher occlusion query sample counts before guest writeback.
+                                                  	# This can be useful if effects such as lens flares appear too bright
+                                                  	# or too strong.
+                                                  	# 1.0 = default behavior
+                                                  	# 0.0 = collapse all nonzero sample counts to 1
+                                                  	# Values around 0.90 are a good starting point for subtle tuning.
+
+precise_interpolation = true                      	# Manually interpolate pixel shader inputs with barycentric coordinates to exactly match the guest and avoid hardware interpolation precision differences. Fixes noise artifacts in games like Perfect Dark and Tenchu Z that do exact equality comparisons on interpolated values. Requires fragment shader barycentric support (VK_KHR_fragment_shader_barycentric on Vulkan, SV_Barycentrics on Direct3D 12).
+primitive_processor_cache_min_indices = 4096      	# Smallest number of guest indices to store in the cache to try reusing later in the same frame if processing (such as primitive type conversion or reset index replacement) is performed.
+                                                  	# Setting this to a very high value may result in excessive CPU processing, while a very low value may result in excessive locking and lookups.
+                                                  	# Negative values disable caching.
+
+readback_resolve = "fast"                         	# Controls which render-to-texture resolves are copied back into guest RAM.
+                                                  	#  fast: Copy only the resolves the guest actually reads back (default).
+                                                  	#        A resolve qualifies if the CPU is caught reading its destination, if
+                                                  	#        the destination cycles a ring of buffers the draw owns exclusively (so
+                                                  	#        something consumes it a frame or more later), or if the guest asks for
+                                                  	#        that exact range to be made coherent. Everything else stays in the GPU
+                                                  	#        buffer, which is where GPU-side consumers read it anyway.
+                                                  	#  all: Copy every resolve
+                                                  	#  none: Disable readback completely (improves performance).
+
+readback_resolve_half_pixel_offset = false        	# When resolution scaling is active, sample from the center of each scaled pixel block during readback resolve instead of the top-left corner. May improve image quality in some cases but can break games that rely on reading back specific pixel values (e.g., for gamma detection).
+readback_resolve_sync = false                     	# Stall the GPU after each readback_resolve copy so guest RAM is coherent in the same frame, instead of copying asynchronously.
+                                                  	# The copies a guest read actually waits on stall on their own, so this only adds a stall for the rest.
+
+render_target_path = "performance"                	# Render target emulation path to use across all GPU backends.
+                                                  	# Use: [performance, accuracy]
+                                                  	#  performance:
+                                                  	#   Host render targets and fixed-function blending and depth/stencil testing, copying between render targets when needed.
+                                                  	#   Lower accuracy (limited pixel format support).
+                                                  	#   Performance limited primarily by render target layout changes requiring copying, but generally higher.
+                                                  	#   Maps to 'fbo' on Vulkan and 'rtv' on D3D12.
+                                                  	#  accuracy:
+                                                  	#   Manual pixel packing, blending and depth/stencil testing, with free render target layout changes.
+                                                  	#   Requires GPU supporting fragment shader interlock (Vulkan) or rasterizer-ordered views (D3D12).
+                                                  	#   Highest accuracy (all pixel formats handled in software).
+                                                  	#   Performance limited primarily by overdraw.
+                                                  	#   Maps to 'fsi' on Vulkan and 'rov' on D3D12.
+
+resolve_resolution_scale_fill_half_pixel_offset = true	# When using resolution scaling, apply the hack that stretches the first surely covered host pixel in the left and top sides of render target resolve areas to eliminate the gap caused by the half-pixel offset (this is necessary for certain games to display the scene graphics).
+shader_profiling = false                          	# Log shader translation and host pipeline (PSO) creation timings, tagged with 'shader_profiling:'. Off by default because it logs per shader and per pipeline.
+shared_memory_zero_copy = true                    	# Alias guest RAM directly as the GPU shared-memory buffer instead of uploading dirty pages each frame. Removes upload copies and keeps memexport and resolve output coherent with the CPU for free. Default on for ARM64 (unified-memory) builds, off for x86-64. Turn off on discrete GPUs, where shared-memory fetches cross PCIe and are slow.
+snorm16_render_target_full_range = true           	# When the host can only support 16_16 and 16_16_16_16 render targets as -1...1, remap -32...32 to -1...1 to use the full possible range of values, at the expense of multiplicative blending correctness.
+spirv_disable_rounding_mode_rte = false           	# Disable RoundingModeRTE capability in SPIR-V shaders. Enable this to allow shader debugging in RenderDoc, which doesn't support this capability.
+spirv_moltenvk_allow_contraction = true           	# When translating SPIR-V for MoltenVK, omit NoContraction decorations so SPIRV-Cross doesn't emit MSL NoContraction helper wrappers with [[clang::optnone]]. Other Vulkan drivers keep NoContraction enabled.
+spirv_version_override = "1.0"                    	# Override the SPIR-V version used in shader translation.
+                                                  	# Use: [1.0, 1.3, 1.4, 1.5, 1.6, auto]
+                                                  	#  1.0: SPIR-V 1.0 (Vulkan 1.0) (default)
+                                                  	#  1.3: SPIR-V 1.3 (Vulkan 1.1)
+                                                  	#  1.4: SPIR-V 1.4 (Vulkan 1.1 with KHR_spirv_1_4 extension)
+                                                  	#  1.5: SPIR-V 1.5 (Vulkan 1.2+)
+                                                  	#  1.6: SPIR-V 1.6 (Vulkan 1.3+)
+                                                  	#  auto: Test for SPIR-V 1.5 support, fall back to 1.0
+
+store_shaders = true                              	# Store shaders persistently and load them when loading games to avoid runtime spikes and freezes when playing the game not for the first time.
+submit_on_primary_buffer_end = true               	# Submit the command buffer when a PM4 primary buffer ends if it's possible to submit immediately to try to reduce frame latency.
+target_trace_file = ""                            	# Specifies the trace file to load.
+texture_cache_memory_limit_hard = 768             	# Maximum host texture memory usage (in megabytes) above which textures will be destroyed as soon as possible.
+texture_cache_memory_limit_render_to_texture = 24 	# Part of the host texture memory budget (in megabytes) that will be scaled by the current drawing resolution scale.
+                                                  	# If texture_cache_memory_limit_soft, for instance, is 384, and this is 24, it will be assumed that the game will be using roughly 24 MB of render-to-texture (resolve) targets and 384 - 24 = 360 MB of regular textures - so with 2x2 resolution scaling, the soft limit will be 360 + 96 MB, and with 3x3, it will be 360 + 216 MB.
+
+texture_cache_memory_limit_soft = 384             	# Maximum host texture memory usage (in megabytes) above which old textures will be destroyed.
+texture_cache_memory_limit_soft_lifetime = 30     	# Seconds a texture should be unused to be considered old enough to be deleted if texture memory usage exceeds texture_cache_memory_limit_soft.
+tiled_shared_memory = true                        	# Enable tiled/sparse resources for efficient large address space support. Disable for graphics debugger compatibility.
+trace_dump_path = ""                              	# Output path for dumped files.
+trace_gpu_prefix = "scratch/gpu/"                 	# Prefix path for GPU trace files.
+trace_gpu_stream = false                          	# Trace all GPU packets.
+use_fuzzy_alpha_epsilon = false                   	# Use approximate compare for alpha values to prevent flickering on NVIDIA graphics cards
+value_convert_7e3_8888_reuse = true               	# Decode (HDR float to LDR unorm) instead of bit-reinterpreting when a 7e3 (2_10_10_10_FLOAT) EDRAM tile is reused in place as 8_8_8_8 and the reusing draw blends over it, so the background is not colored garbage (e.g. Deadly Premonition foliage).
+                                                  	# On by default. Set to false to force bit-exact reinterpretation if a title regresses.
+
+
+[General]
+allow_game_relative_writes = false                	# Not useful to non-developers. Allows code to write to paths relative to game://. Used for generating test data to compare with original hardware. 
+allow_plugins = false                             	# Allows loading of plugins/trainers from plugins\title_id\plugin.xex. Plugin are homebrew xex modules which can be used for making mods. This feature is experimental.
+apply_patches = true                              	# Enables custom patching functionality
+controller_hotkeys = false                        	# Hotkeys for Xbox and PS controllers.
+debug = false                                     	# Allow debugging and retain debug information.
+disable_doubleclick_fullscreen = false            	# Allows the user to disable the behavior where a fast double-click causes Xenia to enter fullscreen mode.
+disable_game_window_mouse = false                 	# Disables mouse interactions in the game window, including double-click to fullscreen and right-click context menu.
+discord = true                                    	# Enable Discord rich presence
+dump_xex = false                                  	# Dump the main XEX to current directory on launch
+gdbport = 0                                       	# Port for GDBStub debugger to listen on, requires --debug (0 = disable)
+launch_module = ""                                	# Executable to launch from the .iso or the package instead of default.xex or the module specified by the game. Leave blank to launch the default module.
+priority_class = 0                                	# Forces Xenia to use different process priority than default one. It might affect performance and cause unexpected bugs. Possible values: 0 - Normal, 1 - Above normal, 2 - High
+time_scalar = 1                                   	# Scalar used to speed or slow time (1x, 2x, 1/2x, etc).
+
+
+[HID]
+guide_button = true                               	# Forward guide button presses to guest.
+hid = "sdl"                                       	# Input system. Use: [sdl, nop]
+keyboard_passthrough = false                      	# When true, the keyboard surfaces raw keystrokes to the running title alongside any connected controller. When false (default), the keyboard is bindable to a guest slot via the Controllers menu and emulates a gamepad.
+left_stick_deadzone_percentage = 0                	# Defines deadzone level for left stick. Allowed range [0.0-1.0].
+right_stick_deadzone_percentage = 0               	# Defines deadzone level for right stick. Allowed range [0.0-1.0].
+vibration = true                                  	# Toggle controller vibration.
+
+
+[HID.Key]
+keybind_a = "0xBA"                                	# List of keys to bind to A, separated by spaces
+keybind_b = "0xDE"                                	# List of keys to bind to B, separated by spaces
+keybind_back = "Z"                                	# List of keys to bind to BACK, separated by spaces
+keybind_dpad_down = "^S"                          	# List of keys to bind to DPAD_DOWN, separated by spaces
+keybind_dpad_left = "^A"                          	# List of keys to bind to DPAD_LEFT, separated by spaces
+keybind_dpad_right = "^D"                         	# List of keys to bind to DPAD_RIGHT, separated by spaces
+keybind_dpad_up = "^W"                            	# List of keys to bind to DPAD_UP, separated by spaces
+keybind_guide = "0x08"                            	# List of keys to bind to GUIDE, separated by spaces
+keybind_left_shoulder = "1"                       	# List of keys to bind to LEFT_SHOULDER, separated by spaces
+keybind_left_thumb = "F"                          	# List of keys to bind to LEFT_THUMB_PRESSED, separated by spaces
+keybind_left_thumb_down = "_S"                    	# List of keys to bind to LEFT_THUMB_DOWN, separated by spaces
+keybind_left_thumb_left = "_A"                    	# List of keys to bind to LEFT_THUMB_LEFT, separated by spaces
+keybind_left_thumb_right = "_D"                   	# List of keys to bind to LEFT_THUMB_RIGHT, separated by spaces
+keybind_left_thumb_up = "_W"                      	# List of keys to bind to LEFT_THUMB_UP, separated by spaces
+keybind_left_trigger = "Q I"                      	# List of keys to bind to LEFT_TRIGGER, separated by spaces
+keybind_right_shoulder = "3"                      	# List of keys to bind to RIGHT_SHOULDER, separated by spaces
+keybind_right_thumb = "K"                         	# List of keys to bind to RIGHT_THUMB_PRESSED, separated by spaces
+keybind_right_thumb_down = "0x28"                 	# List of keys to bind to RIGHT_THUMB_DOWN, separated by spaces
+keybind_right_thumb_left = "0x25"                 	# List of keys to bind to RIGHT_THUMB_LEFT, separated by spaces
+keybind_right_thumb_right = "0x27"                	# List of keys to bind to RIGHT_THUMB_RIGHT, separated by spaces
+keybind_right_thumb_up = "0x26"                   	# List of keys to bind to RIGHT_THUMB_UP, separated by spaces
+keybind_right_trigger = "E O"                     	# List of keys to bind to RIGHT_TRIGGER, separated by spaces
+keybind_start = "X"                               	# List of keys to bind to START, separated by spaces
+keybind_x = "L"                                   	# List of keys to bind to X, separated by spaces
+keybind_y = "P"                                   	# List of keys to bind to Y, separated by spaces
+
+
+[Kernel]
+allow_avatar_initialization = false               	# Enable Avatar Initialization
+                                                  	# Only set true when testing Avatar games. Certain games may crash due to requirement of full avatar implementation.
+
+allow_incompatible_title_update = true            	# Allow title updates with mismatched signatures to be applied.
+allow_mic_initialization = false                  	# Enable Mic Initialization
+                                                  	#  Only set true when testing mic related functions
+
+apply_title_update = true                         	# Apply title updates.
+cl = ""                                           	# Specify additional command-line provided to guest.
+console_type = -1                                 	# Console Type Identifier: -1 - Retail, 0 - Development Kit, 1 - Test Kit
+default_achievements_backend = "GPD"              	# Defines which achievements backend should be used as an default. Possible options: GPD.
+guest_scheduler = true                            	# Run guest threads as cooperative fibers driven by an in-kernel scheduler instead of mapping each to its own host OS thread. Requires a restart to take effect.
+guest_scheduler_quantum_us = 1000                 	# Cooperative-scheduler timeslice in microseconds. A guest fiber running this long yields at its next JIT safepoint so co-resident fibers on the same dispatch thread make progress. Lower is fairer but switches more.
+ignore_thread_affinities = true                   	# Ignores game-specified thread affinities.
+ignore_thread_priorities = false                  	# Ignores game-specified thread priorities.
+in_process_title_relaunch = true                  	# Handle title-to-title launches in-process via full Shutdown/Setup cycle instead of spawning a new emulator process.
+kernel_build_version = 1888                       	# Define current kernel version
+kernel_cert_monitor = false                       	# Enable cert monitor.
+kernel_debug_monitor = false                      	# Enable debug monitor.
+kernel_display_gamma_power = 2.22222233           	# Display gamma to use with kernel_display_gamma_type 3.
+kernel_display_gamma_type = 2                     	# Display gamma type: 0 - linear, 1 - sRGB (CRT), 2 - BT.709 (HDTV), 3 - power specified via kernel_display_gamma_power.
+kernel_pix = false                                	# Enable PIX.
+staging_mode = false                              	# Enables preview mode in dashboards to render debug information.
+
+
+[Linux]
+use_gamemode = false                              	# Use Feral GameMode when launching games in separate processes.
+                                                  	# GameMode must be installed on your system for this to work.
+
+use_mangohud = false                              	# Enable MangoHUD overlay when launching games in separate processes.
+                                                  	# MangoHUD must be installed on your system for this to work.
+
+
+[Logging]
+flush_log = true                                  	# Flush log file after each log line batch.
+log_file = ""                                     	# Logs are written to the given file
+log_high_frequency_kernel_calls = false           	# Log kernel calls with the kHighFrequency tag.
+log_level = 2                                     	# Maximum level to be logged. (0=error, 1=warning, 2=info, 3=debug)
+log_mask = 0                                      	# Disables specific categorizes for more granular debug logging. Kernel = 1, Apu = 2, Cpu = 4, Gpu = 8.
+log_string_format_kernel_calls = false            	# Log usage of print formatters like sprintf.
+log_to_debugprint = false                         	# Dump the log to DebugPrint.
+log_to_stdout = true                              	# Write log output to stdout
+
+
+[Memory]
+ignore_offset_for_ranged_allocations = false      	# Allows to ignore 4k offset for physical allocations with provided range. Certain titles check if result matches provided lower range.
+protect_on_release = false                        	# Protect released memory to prevent accesses.
+protect_zero = true                               	# Protect the zero page from reads and writes.
+scribble_heap = false                             	# Scribble specific or random value into all allocated heap memory.
+scribble_heap_value = 0                           	# Value used to fill all allocated heap memory. 0 - Random value. Valid range: [1-255]
+writable_executable_memory = true                 	# Allow mapping memory with both write and execute access, for simulating behavior on platforms where that's not supported
+
+
+[Profiles]
+logged_profile_slot_0_xuid = ""                   	# XUID of the profile to load on boot in slot 0
+logged_profile_slot_1_xuid = ""                   	# XUID of the profile to load on boot in slot 1
+logged_profile_slot_2_xuid = ""                   	# XUID of the profile to load on boot in slot 2
+logged_profile_slot_3_xuid = ""                   	# XUID of the profile to load on boot in slot 3
+
+
+[SDL]
+mappings_file = ""                                	# Filename of a database with custom game controller mappings. Empty uses the bundled SDL_GameControllerDB.
+
+
+[Storage]
+cache_root = ""                                   	# Root path for files used to speed up certain parts of the emulator or the game. These files may be persistent, but they can be deleted without major side effects such as progress loss. If empty, the cache folder under the storage root, or, if available, the cache directory preferred for the OS, will be used.
+content_root = ""                                 	# Root path for guest content storage (saves, etc.), or empty to use the content folder under the storage root.
+force_mount_devkit = false                        	# Force devkit mount
+mount_cache = true                                	# Enable cache mount
+mount_memory_unit = false                         	# Enable memory unit (MU) mount
+mount_scratch = false                             	# Enable scratch mount
+storage_root = ""                                 	# Root path for persistent internal data storage (config, etc.), or empty to use the path preferred for the OS, such as the documents folder, or the emulator executable directory if portable.txt is present in it.
+
+
+[UI]
+achievement_notification_position_by_game = false 	# Use game-specified notification position for achievements. When disabled, achievements always appear at center-bottom.
+achievement_sound_path = ""                       	# Path (including filename) to achievement unlock sound. Supports WAV, MP3, OGG, FLAC, and other common formats.
+custom_font_path = ""                             	# Path to custom font file (overrides the embedded UI font). Empty uses the bundled Inter font.
+font_size = 13                                    	# Allows user to set custom font size.
+headless = false                                  	# Don't display any UI, using defaults for prompts as needed.
+imgui_debug = false                               	# Show ImGui debugging tools.
+profiler_dpi_scaling = false                      	# Apply window DPI scaling to the profiler.
+profiler_dump_html = false                        	# Dump the profiler capture as a browsable HTML timeline rather than aggregate CSV. Carries every logged scope, so it runs to hundreds of megabytes.
+show_achievement_notification = true              	# Show achievement notification on screen.
+show_profiler = false                             	# Show profiling UI by default.
+storage_selection_dialog = false                  	# Show storage device selection dialog when the game requests it.
+ui_locale = ""                                    	# UI locale as an ISO code (e.g. "en", "de", "ja"). Empty selects the system default.
+
+
+[Video]
+avpack = 8                                        	# Video modes
+                                                  	#  0 = PAL-60 Component (SD)
+                                                  	#  1 = Unused
+                                                  	#  2 = PAL-60 SCART
+                                                  	#  3 = 480p Component (HD)
+                                                  	#  4 = HDMI+A
+                                                  	#  5 = PAL-60 Composite/S-Video
+                                                  	#  6 = VGA
+                                                  	#  7 = TV PAL-60
+                                                  	#  8 = HDMI (default)
+
+enable_3d_mode = false                            	# Enables usage of stereoscopic mode in titles.
+interlaced = false                                	# Toggles interlaced mode.
+internal_display_resolution_x = 1280              	# Custom width. See internal_display_resolution. Range 1-1920.
+internal_display_resolution_y = 720               	# Custom height. See internal_display_resolution. Range 1-1080.
+
+
+[Vulkan]
+vulkan_allow_present_mode_fifo_relaxed = true     	# When available, allow the relaxed first-in-first-out presentation mode (3rd priority), which causes waiting for host display vertical sync, but may present with tearing if frames don't meet the host display refresh rate.
+vulkan_allow_present_mode_immediate = true        	# When available, allow the immediate presentation mode (1st priority), offering the lowest latency with the possibility of tearing in certain cases, and, depending on the configuration, variable refresh rate.
+vulkan_allow_present_mode_mailbox = true          	# When available, allow the mailbox presentation mode (2nd priority), offering low latency without the possibility of tearing.
+vulkan_device = -1                                	# Index of the preferred Vulkan physical device, or -1 to use any compatible device.
+vulkan_dynamic_rendering = true                   	# Use VK_KHR_dynamic_rendering instead of traditional render passes. May improve or worsen performance depending on driver. Requires Vulkan 1.3 or VK_KHR_dynamic_rendering extension support.
+vulkan_install_missing_loader = true              	# When the Vulkan loader (vulkan-1.dll) is missing, offer to download it from LunarG. Disable to manage it manually.
+vulkan_log_debug_messages = true                  	# Write Vulkan VK_EXT_debug_utils messages to the Xenia log, as opposed to the OS debug output.
+vulkan_pipeline_creation_threads = -1             	# Number of threads used for graphics pipeline creation. -1 to calculate automatically (75% of logical CPU cores), a positive number to specify the number of threads explicitly (up to the number of logical CPU cores), 0 to disable multithreaded pipeline creation.
+vulkan_rebar = false                              	# Use ReBAR/SAM (Resizable BAR / Smart Access Memory) for upload buffers when available. This places staging buffers in GPU VRAM. May improve or hurt performance depending on hardware - traditional staging via system memory is often faster due to async GPU DMA.
+vulkan_sparse_shared_memory = true                	# Enable sparse binding for shared memory emulation. Disabling it increases video memory usage - a 512 MB buffer is created - but allows graphics debuggers that don't support sparse binding to work.
+vulkan_validation = 0                             	# Vulkan validation level. 0=off, 1=standard (VK_LAYER_KHRONOS_validation: API correctness, object lifetime, parameter checks), 2=+synchronization validation (catches missing barriers and RAW/WAW hazards; 2-5x slowdown), 3=+GPU-assisted (catches OOB shader buffer accesses; 3-10x slowdown). Messages go to the Xenia log if 'vulkan_log_debug_messages' is enabled, or to the OS debug output otherwise.
+
+
+[Win32]
+update_vc_runtime = true                          	# When the Microsoft Visual C++ runtime is missing or outdated, offer to download it from Microsoft. Disabled when you decline; set false to manage it manually.
+
+
+[a64]
+a64_enable_host_guest_stack_synchronization = true	# Records entries for guest/host stack mappings at function starts and checks for reentry at return sites. Has slight performance impact, but fixes crashes in games that use setjmp/longjmp.
+a64_extension_mask = -1                           	# Allow the detection and utilization of specific instruction set features.
+                                                  	#     0 = armv8.0
+                                                  	#     1 = Large System Extensions(LSE) atomic operations
+                                                  	#     2 = FPCR.FZ flushes denormal inputs (skip software flush)
+                                                  	#    -1 = Detect and utilize all possible processor features
+
+a64_max_stackpoints = 65536                       	# Max number of host->guest stack mappings we can record.

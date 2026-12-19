@@ -1,0 +1,144 @@
+{
+  "id": "vita3k",
+  "name": "Vita3K",
+  "system": "Sony PlayStation Vita",
+  "summary": "Sony PlayStation Vita",
+  "icon": "https://github.com/Vita3K.png",
+  "configType": "yaml",
+  "home": {
+    "roms": ["psvita"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/Vita3K/Vita3K",
+      "primary": true,
+      "config": ".config/Vita3K/config.yml",
+      "saves": ".local/share/Vita3K/Vita3K/ux0/user/00/savedata"
+    }
+  },
+  "settings": [
+    {
+      "label": "Internal Resolution",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "resolution-multiplier",
+      "options": [
+        { "label": "960x544 (1x)", "value": "1" },
+        { "label": "1920x1088 (2x)", "value": "2" },
+        { "label": "2880x1632 (3x)", "value": "3" },
+        { "label": "3840x2176 (4x)", "value": "4" }
+      ]
+    },
+    {
+      "label": "Aspect Ratio",
+      "category": "Graphics",
+      "common": "aspectRatio",
+      "file": "config.yml",
+      "section": "root",
+      "property": "stretch_the_display_area",
+      "options": [
+        { "label": "Original", "value": "false", "common": "auto" },
+        { "label": "Stretch", "value": "true", "common": "stretch" }
+      ]
+    },
+    {
+      "label": "Screen Filter",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "screen-filter",
+      "options": [
+        { "label": "Nearest", "value": "Nearest" },
+        { "label": "Bilinear", "value": "Bilinear" },
+        { "label": "Bicubic", "value": "Bicubic" },
+        { "label": "FXAA", "value": "FXAA" },
+        { "label": "SMAA", "value": "SMAA" },
+        { "label": "AMD FSR", "value": "FSR" }
+      ]
+    },
+    {
+      "label": "Anisotropic Filtering",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "anisotropic-filtering",
+      "options": [
+        { "label": "1x", "value": "1" },
+        { "label": "2x", "value": "2" },
+        { "label": "4x", "value": "4" },
+        { "label": "8x", "value": "8" },
+        { "label": "16x", "value": "16" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "config.yml",
+      "section": "root",
+      "property": "v-sync",
+      "options": [
+        { "label": "Off", "value": "false", "common": "off" },
+        { "label": "On", "value": "true", "common": "on" }
+      ]
+    },
+    {
+      "label": "VBlank Rate",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "vblank-rate",
+      "defaultValue": "60",
+      "options": [
+        { "label": "60 Hz", "value": "60" },
+        { "label": "120 Hz", "value": "120" },
+        { "label": "Match Display", "value": "0" }
+      ]
+    },
+    {
+      "label": "Async Shader Compilation",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "async-pipeline-compilation",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Rendering Accuracy",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "high-accuracy",
+      "options": [
+        { "label": "Standard", "value": "false" },
+        { "label": "High", "value": "true" }
+      ]
+    },
+    {
+      "label": "Disable Surface Sync",
+      "category": "Graphics",
+      "file": "config.yml",
+      "section": "root",
+      "property": "disable-surface-sync",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "CPU Optimizations",
+      "category": "System",
+      "file": "config.yml",
+      "section": "root",
+      "property": "cpu-opt",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    }
+  ]
+}

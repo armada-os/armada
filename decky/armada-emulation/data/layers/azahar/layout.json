@@ -1,0 +1,7 @@
+[
+  { "path": "sdmc", "by": "setting", "holds": "data", "sync": true },
+  { "path": "nand", "by": "setting", "holds": "data" },
+  { "path": "states", "by": "link", "holds": "states" },
+  { "path": "load", "by": "link", "holds": "data", "sync": true },
+  { "path": "cheats", "by": "link", "holds": "data", "sync": true }
+]

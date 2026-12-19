@@ -9,6 +9,7 @@ export const getCatalog = () => call<[], CatalogData>("get_catalog");
 export const getStatus = () => call<[], Status>("get_status");
 export const checkUpdates = (force = false) =>
   call<[boolean], Updates>("check_updates", force);
+export const installApps = (appIds: string[]) => call<[string[]], string[]>("install_apps", appIds);
 export const updateApps = (appIds: string[]) => call<[string[]], string[]>("update_apps", appIds);
 export const cancelUpdates = (appIds: string[]) => call<[string[]], string[]>("cancel_updates", appIds);
 export const installApp = (appId: string) => call<[string], Job>("install_app", appId);
