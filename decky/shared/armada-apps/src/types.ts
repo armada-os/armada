@@ -14,7 +14,7 @@ export interface CatalogApp {
   category: string;
   icon: string;
   note: string;
-  installType: "flatpak" | "appimage" | "deckyplugin" | "proton" | "turnip" | "system" | "android" | "";
+  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;

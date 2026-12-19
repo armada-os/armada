@@ -26,10 +26,10 @@
       "icon": "plug.svg"
     },
     {
-      "id": "proton",
+      "id": "compattools",
       "name": {
-        "en": "Proton",
-        "zh-CN": "Proton"
+        "en": "Compatibility Tools",
+        "zh-CN": "Compatibility Tools"
       },
       "icon": "layers.svg"
     },
@@ -207,6 +207,21 @@
       }
     },
     {
+      "id": "plezy",
+      "name": "Plezy",
+      "summary": "Stream movies and TV from Plex and Jellyfin",
+      "category": "applications",
+      "icon": "https://raw.githubusercontent.com/edde746/plezy/671a0d7b7bf7dacf37dc4a6086b6a9c0734904f7/assets/plezy.png",
+      "note": "Gaming Mode playback requires an Armada image with Gamescope video support. On older images, use Desktop Mode.",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/edde746/plezy/releases/latest",
+        "asset": "^plezy-linux-arm64\\.AppImage$",
+        "filename": "Plezy.AppImage",
+        "launchOptions": "if [ -S \"$XDG_RUNTIME_DIR/$GAMESCOPE_WAYLAND_DISPLAY-video\" ]; then export WAYLAND_DISPLAY=\"$GAMESCOPE_WAYLAND_DISPLAY-video\" GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland; fi; %command%"
+      }
+    },
+    {
       "id": "quiver-launcher",
       "name": "Quiver Launcher",
       "summary": "App manager and launcher",
@@ -221,6 +236,21 @@
       }
     },
     {
+      "id": "respec-forever",
+      "name": "Respec: Forever",
+      "summary": "Launcher and dual-screen companion for World of Warcraft: Forever",
+      "category": "applications",
+      "icon": "https://raw.githubusercontent.com/JPyke3/Respec-Forever/df01bc00ec22078c34eb251b4a650b253d6f2fb3/armada/io.github.JPyke3.Respec.png",
+      "note": "Preview. Set up and play WoW from Steam Gaming Mode. Requires Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/JPyke3/Respec-Forever/releases?per_page=15",
+        "asset": "^Respec-Forever-aarch64\\.AppImage$",
+        "checksum": "^SHA256SUMS$",
+        "filename": "Respec-Forever-aarch64.AppImage"
+      }
+    },
+    {
       "id": "decky-lsfg-vk",
       "name": "Decky LSFG-VK",
       "summary": "Lossless Scaling frame generation",
@@ -228,20 +258,22 @@
       "icon": "https://raw.githubusercontent.com/xXJSONDeruloXx/decky-lsfg-vk/main/assets/decky-lossless-logo.png",
       "install": {
         "type": "deckyplugin",
-        "releases": "https://api.github.com/repos/xXJSONDeruloXx/decky-lsfg-vk/releases/364422297",
+        "releases": "https://api.github.com/repos/xXJSONDeruloXx/decky-lsfg-vk/releases/latest",
         "asset": "^Decky\\.LSFG-VK\\.zip$"
       }
     },
     {
-      "id": "optiscaler",
-      "name": "OptiScaler (ARM64EC)",
-      "summary": "Plugin for installing OptiScaler into games with minimal effort",
+      "id": "vela",
+      "name": "Vela",
+      "summary": "Game upscaling and frame generation for Snapdragon devices",
       "category": "plugins",
-      "icon": "https://github.com/user-attachments/assets/c7dad5da-0b29-4710-8a57-b58e4e407abd",
+      "icon": "https://raw.githubusercontent.com/zrprod9-cmyk/vela/v0.27.3/docs/icon.png",
       "install": {
         "type": "deckyplugin",
-        "releases": "https://api.github.com/repos/justradical/decky-optiscaler-arm64ec/releases/394141296",
-        "asset": "^OptiScaler\\.zip$"
+        "releases": "https://api.github.com/repos/zrprod9-cmyk/vela/releases/latest",
+        "asset": "^vela-[0-9.]+\\.zip$",
+        "checksum": "^vela-[0-9.]+\\.zip\\.sha256$",
+        "dir": "upscale"
       }
     },
     {
@@ -261,10 +293,11 @@
       "id": "armada-proton",
       "name": "Armada Proton",
       "summary": "Proton Experimental with Armada's ARM64 fixes",
-      "category": "proton",
+      "category": "compattools",
       "icon": "",
       "install": {
-        "type": "proton",
+        "type": "compattool",
+        "from": "windows",
         "releases": "https://api.github.com/repos/armada-os/armada-proton/releases/latest",
         "asset": "^armada-proton\\.tar\\.gz$",
         "checksum": "^armada-proton\\.tar\\.gz\\.sha256$",
@@ -276,10 +309,11 @@
       "id": "droiddeck-proton",
       "name": "DroidDeck Proton",
       "summary": "GE-Proton for ARM64 with Valve bleeding-edge Wine and DroidDeck fixes",
-      "category": "proton",
+      "category": "compattools",
       "icon": "https://avatars.githubusercontent.com/u/333418672?v=4",
       "install": {
-        "type": "proton",
+        "type": "compattool",
+        "from": "windows",
         "releases": "https://api.github.com/repos/Droid-Deck/DroidDeck-Proton/releases?per_page=20",
         "asset": "^DroidDeck-Proton-[0-9.-]+-aarch64\\.tar\\.gz$",
         "checksum": "^DroidDeck-Proton-[0-9.-]+-aarch64\\.sha512sum$",
@@ -290,14 +324,33 @@
       "id": "ge-proton",
       "name": "GE-Proton",
       "summary": "Proton with extra game fixes and media codecs",
-      "category": "proton",
+      "category": "compattools",
       "icon": "https://avatars.githubusercontent.com/u/11287837?v=4",
       "install": {
-        "type": "proton",
+        "type": "compattool",
+        "from": "windows",
         "releases": "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases?per_page=10",
         "asset": "^GE-Proton[0-9]+-[0-9]+-aarch64\\.tar\\.gz$",
         "checksum": "^GE-Proton[0-9]+-[0-9]+-aarch64\\.sha512sum$",
         "version": "^GE-Proton(.+)$"
+      }
+    },
+    {
+      "id": "machlator",
+      "name": "Machlator",
+      "summary": "Runs a game's macOS arm64 build",
+      "note": "Choose it under a game's Properties > Compatibility; Steam then installs the game's macOS version.",
+      "category": "compattools",
+      "icon": "https://raw.githubusercontent.com/K1rAQu/Machlator/544576e65184f849aa0ec4dc647a6f59ee016e36/android-app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "devices": [["SM8550", "SM8650", "SM8750"]],
+      "install": {
+        "type": "compattool",
+        "from": "macos",
+        "releases": "https://api.github.com/repos/armada-os/armada-machlator/releases/latest",
+        "asset": "^machlator\\.tar\\.gz$",
+        "checksum": "^machlator\\.tar\\.gz\\.sha256$",
+        "path": "machlator",
+        "version": "^v(.+)$"
       }
     },
     {

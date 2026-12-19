@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 21:01:24 -0500
+Subject: [PATCH] mangoapp: fit the overlay window around the HUD
+
+The overlay window covered a fixed 1280x800, or the whole screen for a
+horizontal HUD, so gamescope blended that much of every frame while the
+HUD was shown. The HUD is now laid out on the whole screen and the
+window is moved and sized to what it draws, on a 32 pixel grid. The
+window grows at once but shrinks only after the HUD has been smaller
+for a second, so text that changes width does not resize it every
+frame. The window is checked every frame, since gamescope resizes it
+to the screen whenever it is mapped. This needs a gamescope that keeps
+an external overlay window at its own position.
+
+The render loop's extra settling passes now run when the HUD changes
+size rather than whenever the window and the HUD differ in size, which
+was every frame.
+
+Over Hollow Knight, the four HUD presets cost mangoapp 3 to 16 ms of
+GPU time per second instead of 19 to 33 on a Retroid Pocket 5, and 9 to
+20 instead of 31 to 45 on an AYN Thor.
+---
+ src/app/main.cpp | 69 ++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 61 insertions(+), 8 deletions(-)
+
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index c1cdeed..36b1f6e 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -27,6 +27,9 @@
+ #include <X11/Xatom.h>
+ #include <X11/Xlib.h>
+ #include <poll.h>
++#include <algorithm>
++#include <cfloat>
++#include <cmath>
+ 
+ using namespace std;
+ 
+@@ -300,26 +303,75 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
+     }
+     ImGui_ImplGlfw_NewFrame();
+     ImGui_ImplOpenGL3_NewFrame();
++    // Lay the HUD out on the whole screen, whatever the window covers.
++    if (screenWidth && screenHeight)
++        ImGui::GetIO().DisplaySize = ImVec2(screenWidth, screenHeight);
+     ImGui::NewFrame();
+     overlay_new_frame(real_params);
+     position_layer(sw_stats, real_params, window_size);
+     render_imgui(sw_stats, real_params, window_size, true);
+     get_atom_info();
+     overlay_end_frame();
+-    static bool window_size_changed = false;
+-    int w, h;
+-    glfwGetWindowSize(window, &w, &h);
+-    window_size_changed = w != window_size.x || h != window_size.y;
+-    if (real_params.enabled[OVERLAY_PARAM_ENABLED_horizontal])
+-    // trying to reduce height will break direct scanout in some cases
+-    // just leave it for now, we'll revisit it in server
+-    glfwSetWindowSize(window, screenWidth, screenHeight);
++    static ImVec2 last_size;
++    bool window_size_changed = window_size.x != last_size.x || window_size.y != last_size.y;
++    last_size = window_size;
+ 
+     ImGui::EndFrame();
+ 
+     return window_size_changed;
+ }
+ 
++// Fit the window around what the HUD draws, so gamescope blends no more of
++// the screen than that. A coarse grid keeps changing text from resizing it.
++static void fit_window(GLFWwindow* window, ImDrawData* draw_data)
++{
++    if (!screenWidth || !screenHeight)
++        return;
++
++    float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
++    for (int i = 0; i < draw_data->CmdListsCount; i++) {
++        for (const ImDrawVert& v : draw_data->CmdLists[i]->VtxBuffer) {
++            x0 = std::min(x0, v.pos.x); y0 = std::min(y0, v.pos.y);
++            x1 = std::max(x1, v.pos.x); y1 = std::max(y1, v.pos.y);
++        }
++    }
++
++    const int grid = 32;
++    int rect[4] = { 0, 0, 1, 1 };
++    if (x0 < x1 && y0 < y1) {
++        rect[0] = std::clamp(int(floorf(x0 / grid)) * grid, 0, int(screenWidth) - 1);
++        rect[1] = std::clamp(int(floorf(y0 / grid)) * grid, 0, int(screenHeight) - 1);
++        rect[2] = std::clamp(int(ceilf(x1 / grid)) * grid, rect[0] + 1, int(screenWidth));
++        rect[3] = std::clamp(int(ceilf(y1 / grid)) * grid, rect[1] + 1, int(screenHeight));
++    }
++
++    // The compositor may resize the window (gamescope does on map), so
++    // compare with the window itself. Shrinking waits a second so text
++    // wavering across a grid line does not resize every frame.
++    static double larger_since = 0;
++    int x, y, w, h;
++    glfwGetWindowPos(window, &x, &y);
++    glfwGetFramebufferSize(window, &w, &h);
++    bool fits = x <= rect[0] && y <= rect[1] && x + w >= rect[2] && y + h >= rect[3];
++    bool exact = x == rect[0] && y == rect[1] && x + w == rect[2] && y + h == rect[3];
++    double now = glfwGetTime();
++    if (exact || !fits)
++        larger_since = now;
++    if (!fits || now - larger_since > 1.0) {
++        XMoveResizeWindow(glfwGetX11Display(), glfwGetX11Window(window),
++                          rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]);
++        // Reading the position back is a round trip, so the request is sent by then.
++        glfwGetWindowPos(window, &x, &y);
++        glfwGetFramebufferSize(window, &w, &h);
++    }
++
++    // Draw for the geometry the window has; a window manager may not have
++    // applied the resize yet.
++    draw_data->DisplayPos = ImVec2(x, y);
++    draw_data->DisplaySize = ImVec2(w, h);
++    draw_data->FramebufferScale = ImVec2(1, 1);
++}
++
+ int main(int, char**)
+ {
+     XInitThreads();
+@@ -431,6 +483,7 @@ int main(int, char**)
+             }
+             // Rendering
+             ImGui::Render();
++            fit_window(window, ImGui::GetDrawData());
+             glEnable(GL_DEPTH_TEST);
+             glEnable(GL_BLEND);
+             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

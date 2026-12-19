@@ -15,9 +15,13 @@ export function listedUpdates(apps: CatalogApp[], status: Status, jobs: Jobs, ke
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
-// Replacing a Proton tree deletes files a running game still loads.
+export function isCompatTool(app: CatalogApp): boolean {
+  return app.installType === "compattool";
+}
+
+// Replacing a compatibility tool deletes files a running game still loads.
 export function heldByGame(app: CatalogApp, gameRunning: boolean): boolean {
-  return gameRunning && app.installType === "proton";
+  return gameRunning && isCompatTool(app);
 }
 
 export function startableUpdates(apps: CatalogApp[], status: Status, jobs: Jobs, gameRunning: boolean): CatalogApp[] {

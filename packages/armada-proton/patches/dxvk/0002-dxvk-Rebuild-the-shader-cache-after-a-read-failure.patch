@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 14 Dec 2026 13:10:19 -0500
+Subject: [PATCH] dxvk: Ignore stale shader entries when rebuilding the cache
+
+A truncated index leaves the successfully parsed keys in the lookup
+table. When DXVK replaces the files, those keys suppress writes to the
+new cache. Clearing the table after a failed shader read can also
+invalidate iterators held by other threads.
+
+Keep the table immutable after initialization. Ignore its keys when
+writing a replacement and check the file mode after waiting for the
+file lock before loading an entry. Validate record ranges against the
+existing file size before allocating and read stream output entries
+one at a time so a short record can fail immediately.
+---
+ src/dxvk/dxvk_shader_cache.cpp | 41 +++++++++++++++++-----------------
+ 1 file changed, 20 insertions(+), 21 deletions(-)
+
+diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
+index 52bb5f3..304f315 100644
+--- a/src/dxvk/dxvk_shader_cache.cpp
++++ b/src/dxvk/dxvk_shader_cache.cpp
+@@ -1,7 +1,6 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <iomanip>
+-#include <limits>
+ #include <version.h>
+ 
+ #include "dxvk_shader_cache.h"
+@@ -57,16 +56,16 @@ namespace dxvk {
+     }
+ 
+     std::unique_lock lock(m_fileMutex);
++    if (m_status.load() != Status::OpenReadWrite)
++      return nullptr;
++
+     auto shader = loadCachedShaderLocked(entry->first, entry->second);
+ 
+     if (!shader) {
+       Logger::warn(str::format("Failed to load cached shader ", name));
+ 
+-      m_lut.clear();
+-      if (!openWriteOnlyLocked())
+-        Logger::warn(str::format("Failed to re-initialize shader cache ", name));
+-
+-      m_status.store(Status::OpenWriteOnly);
++      // Other threads can still hold iterators into the original lookup table.
++      m_status.store(openWriteOnlyLocked() ? Status::OpenWriteOnly : Status::CacheDisabled);
+     }
+ 
+     return shader;
+@@ -81,7 +80,7 @@ namespace dxvk {
+     k.name = shader->debugName();
+     k.createInfo = shader->getShaderCreateInfo();
+ 
+-    if (m_lut.find(k) == m_lut.end()) {
++    if (m_status.load() == Status::OpenWriteOnly || m_lut.find(k) == m_lut.end()) {
+       std::unique_lock lock(m_writeMutex);
+       m_writeQueue.push(std::move(shader));
+       m_writeCond.notify_one();
+@@ -285,11 +284,15 @@ namespace dxvk {
+       return false;
+     }
+ 
++    const size_t cacheSize = m_binFile.size();
++
+     while (stream.remaining()) {
+       LutKey k;
+       LutEntry e;
+ 
+-      if (!readShaderLutKey(stream, k) || !stream.read(e)) {
++      if (!readShaderLutKey(stream, k) || !stream.read(e)
++       || e.offset > cacheSize || e.binarySize > cacheSize - e.offset
++       || e.metadataSize > cacheSize - e.offset - e.binarySize) {
+         Logger::warn("Failed to parse cache look-up table.");
+         return false;
+       }
+@@ -297,8 +300,6 @@ namespace dxvk {
+       m_lut.insert_or_assign(k, e);
+     }
+ 
+-    auto cacheSize = m_binFile.size();;
+-
+     std::stringstream message;
+     message << "Cache: " << m_lut.size() << " shaders (";
+ 
+@@ -342,11 +343,6 @@ namespace dxvk {
+ 
+ 
+   Rc<DxvkIrShader> DxvkShaderCache::loadCachedShaderLocked(const LutKey& key, const LutEntry& entry) {
+-    constexpr auto maxOffset = std::numeric_limits<size_t>::max();
+-    if (entry.offset > maxOffset || entry.binarySize > maxOffset - entry.offset
+-     || entry.metadataSize > maxOffset - entry.offset - entry.binarySize)
+-      return nullptr;
+-
+     std::vector<uint8_t> ir(entry.binarySize);
+ 
+     if (!m_binFile.read(entry.offset, ir.size(), ir.data())) {
+@@ -529,14 +525,15 @@ namespace dxvk {
+                && stream.read(key.createInfo.rasterizedStream);
+ 
+     uint32_t xfbCount = 0u;
+-    status = status && stream.read(xfbCount);
+-
+-    key.createInfo.xfbEntries.resize(xfbCount);
++    if (!status || !stream.read(xfbCount))
++      return false;
+ 
+-    for (uint32_t i = 0u; i < xfbCount; i++)
+-      status = status && readShaderXfbInfo(stream, key.createInfo.xfbEntries[i]);
++    for (uint32_t i = 0u; i < xfbCount; i++) {
++      if (!readShaderXfbInfo(stream, key.createInfo.xfbEntries.emplace_back()))
++        return false;
++    }
+ 
+-    return status;
++    return true;
+   }
+ 
+ 
+@@ -569,6 +566,8 @@ namespace dxvk {
+ 
+       if (drain) {
+         std::unique_lock fileLock(m_fileMutex);
++        if (m_status.load() == Status::CacheDisabled)
++          return;
+ 
+         for (const auto& shader : localQueue) {
+           if (!writeShaderToCache(*shader)) {

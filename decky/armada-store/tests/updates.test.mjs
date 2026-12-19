@@ -11,7 +11,7 @@ const { heldByGame, listedUpdates, startableUpdates, runningUpdates } =
 
 const ids = (apps) => apps.map((app) => app.id);
 const app = (id, extra = {}) => ({ id, name: id.toUpperCase(), installType: "appimage", ...extra });
-const apps = [app("z"), app("b"), app("proton", { installType: "proton" }), app("conflict"),
+const apps = [app("z"), app("b"), app("proton", { installType: "compattool" }), app("conflict"),
   app("blocked", { canInstall: false }), app("done"), app("gone"), app("other")];
 const updates = Object.fromEntries(["z", "b", "proton", "conflict", "blocked"].map((id) => [id, { latest: "2" }]));
 const installed = { conflict: { installed: true, conflicts: [{ type: "flatpak" }] }, done: { installed: true } };
@@ -31,8 +31,8 @@ assert.deepEqual(ids(startableUpdates(apps, status, new Map([job("z", "queued"),
 assert.deepEqual(ids(runningUpdates(apps, new Map([job("z", "queued"), job("b", "done"), job("done", "removing", "uninstall")]))), ["z"]);
 
 // A running game holds Proton only, for updates and rollback alike.
-assert.equal(heldByGame(app("proton", { installType: "proton" }), true), true);
-assert.equal(heldByGame(app("proton", { installType: "proton" }), false), false);
+assert.equal(heldByGame(app("proton", { installType: "compattool" }), true), true);
+assert.equal(heldByGame(app("proton", { installType: "compattool" }), false), false);
 assert.equal(heldByGame(app("z"), true), false);
 
 console.log("updates tests passed: listed, startable and running apps, and apps a game holds");
