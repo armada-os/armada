@@ -47,8 +47,8 @@ case "${pkg}" in
         podman build --platform "${platform}" --from "${MACHLATOR_BUILDER_BASE}" \
             -t "${image}" "${pkg}/docker/" ;;
     # generate.sh gets no network, so its dependencies are baked into the image.
-    steam-bootstrap)
-        image=localhost/armada-steam-bootstrap-builder
+    steam)
+        image=localhost/armada-steam-builder
         podman build --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
             -t "${image}" -f "${pkg}/Containerfile" "${pkg}/"
         phase2=(bash generate.sh)
