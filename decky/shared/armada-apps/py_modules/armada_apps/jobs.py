@@ -16,8 +16,9 @@ _worker = None
 
 
 class Job:
-    def __init__(self, app_id, action, app=None):
+    def __init__(self, app_id, action, app=None, tag=None):
         self.app_id = app_id
+        self.tag = tag
         self.action = action
         self.phase = "queued"
         self.percent = None
@@ -37,7 +38,7 @@ class Job:
         }
 
 
-def start(app_id, action):
+def start(app_id, action, tag=None):
     if action not in ("install", "uninstall", "replace"):
         raise ValueError("Unknown action: " + str(action))
     app = catalog.find_app(app_id)
@@ -52,7 +53,42 @@ def start(app_id, action):
     with _lock:
         if _active(app_id):
             raise ValueError("Already in progress")
-        return _enqueue(app_id, action, app).snapshot()
+        return _enqueue(app_id, action, app, tag).snapshot()
+
+
+def rollback(app_id, tag):
+    """Installs one of the releases list_releases offers over the installed
+    copy. The installed release can be chosen too, so a stale version record
+    never hides the way back to it."""
+    if not tag or not isinstance(tag, str):
+        raise ValueError("No release chosen")
+    app = catalog.find_app(app_id)
+    if (app is None or not catalog.rollbackable(app) or not app.get("canInstall", True)
+            or app.get("retired")):
+        raise ValueError("This app has no other releases")
+    if tag not in {release["tag"] for release in _releases(app)}:
+        raise ValueError("Release " + tag + " is not offered")
+    # Checked under the lock against this same definition, the one queued, so
+    # an uninstall or catalog change in between is not undone or swapped in.
+    # No rollbackable type is a Flatpak, so no Flatpak refs are needed.
+    with _lock:
+        if _active(app_id):
+            raise ValueError("Already in progress")
+        if not catalog.installed_info(app, records.load_state(), set()).get("installed"):
+            raise ValueError("Not installed")
+        return _enqueue(app_id, "install", app, tag).snapshot()
+
+
+def _releases(app):
+    install = app["install"]
+    return installers.list_releases(install["releases"], install["asset"], install.get("checksum"))
+
+
+def list_releases(app_id):
+    app = catalog.find_app(app_id)
+    if app is None or not catalog.rollbackable(app):
+        return []
+    return [{**release, "version": catalog.version_label(app, release["tag"])} for release in _releases(app)]
 
 
 def _active(app_id):
@@ -60,9 +96,9 @@ def _active(app_id):
     return job is not None and job.phase in ACTIVE_PHASES
 
 
-def _enqueue(app_id, action, app):
+def _enqueue(app_id, action, app, tag=None):
     global _worker
-    job = Job(app_id, action, app)
+    job = Job(app_id, action, app, tag)
     _jobs[app_id] = job
     _jobs.move_to_end(app_id)
     _queue.append(app_id)
@@ -94,10 +130,12 @@ def cancel(app_id):
 
 
 def cancel_updates(app_ids):
-    # One lock hold, so no queued update starts mid-cancel.
+    # One lock hold, so no queued update starts mid-cancel. A rollback chosen
+    # after the request was sent is not an update, so it is left alone.
     with _lock:
         return [app_id for app_id in app_ids
-                if _active(app_id) and _jobs[app_id].action == "install" and _cancel(app_id)]
+                if _active(app_id) and _jobs[app_id].action == "install" and _jobs[app_id].tag is None
+                and _cancel(app_id)]
 
 
 def _cancel(app_id):
@@ -262,7 +300,8 @@ def _execute_install(job, app, install, kind):
     elif kind == "appimage":
         job.phase = "resolving"
         previous = ((records.load_state().get("appimages") or {}).get(job.app_id) or {}).get("filename")
-        filename, tag, stamp = installers.install_appimage(install, job.cancel, _download_progress(job))
+        filename, tag, stamp = installers.install_appimage(
+            install, job.cancel, _download_progress(job), job.tag)
         records.record_appimage(job.app_id, filename, tag, stamp)
         records.record_entry(job.app_id, app)
         # A catalog filename change (ES-DE matches emulators by name) would
@@ -278,8 +317,9 @@ def _execute_install(job, app, install, kind):
         except Exception as error:
             print("{}: desktop entry skipped: {}".format(profile.name, error))
         # An app with no launch spec can never become a shortcut, so a pending
-        # record for it would never clear.
-        if catalog.launch_spec(app) and not job.batch:
+        # record for it would never clear. Updates and rollbacks keep the
+        # user's choice of shortcut.
+        if catalog.launch_spec(app) and not job.batch and not job.tag:
             records.add_pending_shortcut(job.app_id)
     elif kind == "deckyplugin":
         job.phase = "resolving"
@@ -291,6 +331,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            job.tag,
         )
         records.record_plugin(job.app_id, dirname, tag, stamp)
         records.record_entry(job.app_id, app)
@@ -312,6 +353,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            tag=job.tag,
         )
         records.record_component(job.app_id, tag, stamp)
         records.record_entry(job.app_id, app)
