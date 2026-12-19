@@ -1,6 +1,7 @@
 import { definePlugin } from "@decky/api";
-import { getCompatApplied, getInitialConfig, getStartupConfig, saveCompatApplied } from "./backend";
+import { getCompatApplied, getCompatMappings, getInitialConfig, getStartupConfig, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
+import type { InstalledGame } from "./types";
 import {
   configureCompatPolicy,
   defaultWindowsCompatTool,
@@ -10,6 +11,7 @@ import {
   migrateWindowsCompatTool,
   persistHandledGames as persistCompatHandledGames,
   registerLibraryWatcher,
+  reconcileToolPins,
   setPluginLaunchWrappers,
 } from "./lib/steamCompat";
 import { factoryDefaultTransition } from "./lib/protonPolicy";
@@ -70,7 +72,7 @@ export default definePlugin(() => {
       const persist = handled.loaded ? persistHandledGames : () => {};
       window.setTimeout(() => {
         if (cancelled) return;
-        unregisterLibraryWatcher = registerLibraryWatcher(async (games) => {
+        const applyFactoryDefault = async (games: InstalledGame[]) => {
           if (!handled.loaded || explicitTool || !startupPolicyUnchanged || getCompatPolicyRevision() !== initialPolicyRevision) {
             return persist();
           }
@@ -96,6 +98,19 @@ export default definePlugin(() => {
           } catch {
             if (!cancelled) persist();
           }
+        };
+        // A retry for the pin check must not run the migration again and lose its result.
+        let migration: { result: Awaited<ReturnType<typeof applyFactoryDefault>> } | undefined;
+        // The watcher polls every 2 s; after a minute the migration result must not wait any longer.
+        let pinChecks = 30;
+        unregisterLibraryWatcher = registerLibraryWatcher(async (games) => {
+          const result = migration ? migration.result : await applyFactoryDefault(games);
+          if (result === "retry" || cancelled) return result;
+          migration = { result };
+          const reconciled = await reconcileToolPins(getCompatMappings).catch(() => "retry" as const);
+          if (reconciled === "retry") return --pinChecks > 0 ? reconciled : result;
+          if (reconciled) persist();
+          return result;
         }, persist);
       }, 3000);
     })

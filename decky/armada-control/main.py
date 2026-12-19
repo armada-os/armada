@@ -24,6 +24,7 @@ from armada_control.steam import (
     clear_fex_cache,
     clear_shader_cache,
     compat_mapped_appids,
+    compat_mappings,
     delete_game_prefix,
     game_maintenance,
 )
@@ -81,6 +82,9 @@ class Plugin:
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)
+
+    async def get_compat_mappings(self):
+        return await asyncio.to_thread(compat_mappings, True)
 
     async def get_game_maintenance(self, appid):
         return await asyncio.to_thread(game_maintenance, appid)

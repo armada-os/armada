@@ -3,6 +3,7 @@ import test from "node:test";
 import * as protonPolicy from "../src/lib/protonPolicy.ts";
 import * as settingsQueue from "../src/lib/gameSettingsQueue.ts";
 import { createSteamFixture as setup, experimental, stable } from "./helpers/steam.ts";
+import { loadModule } from "./helpers/loadModule.ts";
 
 test("failed history reads cannot replace unknown saved IDs", async () => {
   const { api } = setup();
@@ -87,6 +88,98 @@ test("current profile policy protects restored explicit choices from queued glob
   release();
   await Promise.all([restoring, migration]);
   assert.deepEqual(writes, [[1, stable]]);
+});
+
+test("games pinned to a missing tool move to the default, and a profile keeps naming its tool", async () => {
+  const { api, game, writes } = setup();
+  game(1, "", 0);
+  game(2, "", 0);
+  game(3, stable, 250);
+  game(4, "", 0);
+  game(5, "", 0, null);
+  const profiles = { "4": { enabled: true, steamCompatTool: "removed-proton" } };
+  api.configureCompatPolicy(experimental, true, [], [stable], profiles);
+  api.initializeHandledGames([]);
+  const pins = { "1": "removed-proton", "2": "steamlinuxruntime", "3": stable, "4": "removed-proton", "5": "removed-proton" };
+  assert.equal(await api.reconcileToolPins(async () => pins), true);
+  assert.deepEqual(writes, [[1, experimental], [4, experimental]]);
+  assert.deepEqual(profiles["4"], { enabled: true, steamCompatTool: "removed-proton" });
+});
+
+test("a profile gets its tool back once installed, unless the game moved to another tool", async () => {
+  const returned = "returned-proton";
+  const { api, game, writes } = setup([experimental, stable, returned]);
+  game(1, experimental, 250);
+  game(2, stable, 250);
+  game(3, returned, 250);
+  game(4, experimental, 250);
+  game(5, "", 0);
+  const profile = { enabled: true, steamCompatTool: returned };
+  api.configureCompatPolicy(experimental, true, [], [stable], { "1": profile, "2": profile, "3": profile, "5": profile });
+  api.initializeHandledGames([]);
+  const pins = { "1": experimental, "2": stable, "3": returned, "4": experimental, "5": "removed-proton" };
+  assert.equal(await api.reconcileToolPins(async () => pins), true);
+  assert.deepEqual(writes.sort(), [[1, returned], [5, returned]]);
+});
+
+test("pins to a missing tool are repaired whatever the new-game setting, and cleared under Follow Steam", async () => {
+  for (const [tool, autoApply, expected] of [
+    ["__steam_default__", true, [[1, ""]]],
+    [stable, false, [[1, stable]]],
+  ] as const) {
+    const { api, game, writes } = setup();
+    game(1, "", 0);
+    api.configureCompatPolicy(tool, autoApply, [], [stable]);
+    api.initializeHandledGames([]);
+    assert.equal(await api.reconcileToolPins(async () => ({ "1": "removed-proton" })), true);
+    assert.deepEqual(writes, expected);
+  }
+});
+
+test("Steam's own default naming a missing tool moves to the image default before games follow it", async () => {
+  const { api, game, writes } = setup();
+  game(1, "", 0);
+  api.configureCompatPolicy(api.FOLLOW_STEAM_COMPAT, true, [], [stable, experimental]);
+  api.initializeHandledGames([]);
+  assert.equal(await api.reconcileToolPins(async () => ({ "0": "removed-proton", "1": "removed-proton" })), true);
+  assert.deepEqual(writes, [[0, stable], [1, ""]]);
+  writes.length = 0;
+  assert.equal(await api.reconcileToolPins(async () => ({ "0": experimental })), false);
+  assert.deepEqual(writes, []);
+});
+
+test("pins wait while Steam lists only some tools", async () => {
+  const { api, game, writes } = setup([experimental]);
+  game(1, "", 0);
+  api.configureCompatPolicy("", true, [], [stable, experimental]);
+  api.initializeHandledGames([]);
+  assert.equal(await api.reconcileToolPins(async () => ({ "1": stable })), "retry");
+  assert.deepEqual(writes, []);
+});
+
+test("the game page keeps a profile's missing tool while the game runs on the default", () => {
+  const { api } = setup();
+  const settings = loadModule("lib/gameSettings.ts", { "./steamCompat": api, "./steamSettings": {} });
+  const installed = (tool: string) => tool !== "removed-proton";
+  const profile = { steamCompatTool: "removed-proton" };
+  assert.equal(settings.steamCompatSelection(profile, { tool: stable, priority: 250 }, stable, installed), "removed-proton");
+  assert.equal(settings.steamCompatSelection(profile, { tool: stable, priority: 0 }, stable, installed), "removed-proton");
+  assert.equal(settings.steamCompatSelection(profile, { tool: experimental, priority: 250 }, stable, installed), experimental);
+  const unknown = () => undefined;
+  assert.equal(settings.steamCompatSelection({ steamCompatTool: experimental }, { tool: stable, priority: 250 }, stable, unknown), experimental);
+  assert.equal(settings.steamCompatSelection({ steamCompatTool: experimental }, { tool: stable, priority: 250 }, stable, installed),
+    stable);
+});
+
+test("a new default moves games pinned to a missing saved default and games on its fallback", async () => {
+  const { api, game, writes } = setup();
+  game(1, "", 0);
+  game(2, stable, 250);
+  game(3, "external-proton", 250);
+  game(4, "", 0);
+  api.configureCompatPolicy("removed-proton", true, [], [stable]);
+  await api.migrateWindowsCompatTool(["1", "2", "3", "4"], stable, experimental, ["1"]);
+  assert.deepEqual(writes.sort(), [[1, experimental], [2, experimental]]);
 });
 
 test("resetting a shortcut to the default keeps its compatibility tool", async () => {
