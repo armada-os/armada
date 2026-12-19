@@ -185,7 +185,7 @@ export const zhCN = {
   "compatibility.defaultProton": "默认 Proton",
   "compatibility.chooseProton": "选择 Proton",
   "compatibility.missingTool": "{tool} 已被卸载。请为游戏选择新的默认工具。",
-  "compatibility.toolNotInstalled": "{tool} is not installed. Using {fallback} until it is.",
+  "compatibility.toolNotInstalled": "{tool} is not installed. Using {fallback}.",
   "compatibility.applyToNewGames": "应用于新游戏",
   "compatibility.gameResolution": "游戏分辨率",
   "compatibility.autoHdr": "自动 HDR",
