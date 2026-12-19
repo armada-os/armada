@@ -500,10 +500,6 @@ def main():
         except Exception as exc:
             print(f"armada-game-launch: plugin wrappers skipped: {exc}", file=sys.stderr)
 
-    # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
-    # set. Keep Armada's default clean while preserving an explicit user HUD.
-    os.environ.setdefault("DXVK_HUD", "none")
-
     game_id = appid()
     settings = {}
     try:

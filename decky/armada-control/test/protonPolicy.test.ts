@@ -27,11 +27,11 @@ test("missing candidates are skipped", () => {
   ], defaults), stable);
 });
 
-test("a device-specific list can require CachyOS", () => {
+test("a shorter candidate list is honored", () => {
   assert.equal(defaultWindowsCompatTool([
     tool(experimental),
-    tool(cachyos),
-  ], [cachyos]), cachyos);
+    tool(stable),
+  ], [stable]), stable);
 });
 
 test("no unavailable candidate is selected", () => {
