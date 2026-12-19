@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 20:54:17 -0500
+Subject: [PATCH] steamcompmgr: keep an external overlay window at its own
+ position
+
+An external overlay is painted unscaled, but always from the top left
+corner of the output, wherever its window is. Offset it by the window's
+position, so an overlay client can size and place its window around
+what it draws rather than cover the output.
+---
+ src/steamcompmgr.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index ee5644e..8553f88 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2805,6 +2805,13 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 		}
+ 	}
+ 
++	// An unscaled window keeps its own position, so a client can size it to just what it draws.
++	if ( flags & PaintWindowFlag::NoScale )
++	{
++		drawXOffset += w->GetGeometry().nX;
++		drawYOffset += w->GetGeometry().nY;
++	}
++
+ 	layer->opacity = ( (w->isOverlay || w->isExternalOverlay) ? w->opacity / (float)OPAQUE : 1.0f ) * flOpacityScale;
+ 
+ 	layer->scale.x = 1.0 / currentScaleRatio_x;
+-- 
+2.56.0
+

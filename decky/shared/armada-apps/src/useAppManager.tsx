@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, isActive, isCompatTool, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
@@ -159,7 +159,7 @@ export function useAppManager(title: string) {
         finished = true;
         if (job.action !== "uninstall") {
           // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
+          toast(app.name, isCompatTool(app) ? t("notifications.restartSteamToUse") : t("common.installed"));
         } else {
           toast(app.name, t("common.uninstalled"));
         }

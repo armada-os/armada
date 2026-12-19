@@ -1,0 +1,415 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0500
+Subject: [PATCH] drm/msm/dpu: set the SM8250 plane IGC and 3D LUT over MMIO
+
+The VIG pipes of SM8250 (DPU 6.0) have the inverse gamma LUT (IGC v6)
+and 17^3 3D LUT (gamut v6.0) behind the plane color pipeline of SM8550
+and later, with the same opmode, IGC ports and two banks per block. On
+this SoC both are plain registers rather than LUT bus blocks, so the
+pipeline is exposed on VIG0-3 and the CPU writes the idle banks instead
+of LUTDMA; the opmode, latched by the pipe's flush, switches banks as
+before. A pipe has the blocks if it has the LUTDMA engine or the
+catalog marks them as registers.
+
+The gamut takes the DSPP gamut's node order through TABLE_SEL, bit 11
+selecting the second bank, and the same color registers, but with
+10-bit values. Verified on the Retroid Pocket 5 with the encoder CRC:
+identity tables reproduce frames without the pipeline bit for bit
+except where a 10-bit node rounds, channel order and constant tables
+match, and loads cycling through three tables always show the one just
+loaded.
+
+The CPU write lands at once, which is safe because each commit waits
+for the previous flush before it updates the planes. The pipes' LUT
+state is dropped on every runtime resume and at teardown, not only with
+LUTDMA.
+---
+ .../msm/disp/dpu1/catalog/dpu_6_0_sm8250.h    |   8 +-
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c    |   7 +-
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h    |   4 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c   | 120 ++++++++++++++----
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h   |   1 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |  13 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |   7 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c        |   2 +-
+ 8 files changed, 120 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h
+index 2f4a57b77..462bbc9b4 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_0_sm8250.h
+@@ -69,7 +69,7 @@ static const struct dpu_sspp_cfg sm8250_sspp[] = {
+ 		.name = "sspp_0", .id = SSPP_VIG0,
+ 		.base = 0x4000, .len = 0x1f8,
+ 		.features = VIG_SDM845_MASK_SDMA,
+-		.sblk = &dpu_vig_sblk_qseed3_3_0,
++		.sblk = &dpu_vig_sblk_qseed3_3_0_lut,
+ 		.xin_id = 0,
+ 		.type = SSPP_TYPE_VIG,
+ 		.clk_ctrl = DPU_CLK_CTRL_VIG0,
+@@ -77,7 +77,7 @@ static const struct dpu_sspp_cfg sm8250_sspp[] = {
+ 		.name = "sspp_1", .id = SSPP_VIG1,
+ 		.base = 0x6000, .len = 0x1f8,
+ 		.features = VIG_SDM845_MASK_SDMA,
+-		.sblk = &dpu_vig_sblk_qseed3_3_0,
++		.sblk = &dpu_vig_sblk_qseed3_3_0_lut,
+ 		.xin_id = 4,
+ 		.type = SSPP_TYPE_VIG,
+ 		.clk_ctrl = DPU_CLK_CTRL_VIG1,
+@@ -85,7 +85,7 @@ static const struct dpu_sspp_cfg sm8250_sspp[] = {
+ 		.name = "sspp_2", .id = SSPP_VIG2,
+ 		.base = 0x8000, .len = 0x1f8,
+ 		.features = VIG_SDM845_MASK_SDMA,
+-		.sblk = &dpu_vig_sblk_qseed3_3_0,
++		.sblk = &dpu_vig_sblk_qseed3_3_0_lut,
+ 		.xin_id = 8,
+ 		.type = SSPP_TYPE_VIG,
+ 		.clk_ctrl = DPU_CLK_CTRL_VIG2,
+@@ -93,7 +93,7 @@ static const struct dpu_sspp_cfg sm8250_sspp[] = {
+ 		.name = "sspp_3", .id = SSPP_VIG3,
+ 		.base = 0xa000, .len = 0x1f8,
+ 		.features = VIG_SDM845_MASK_SDMA,
+-		.sblk = &dpu_vig_sblk_qseed3_3_0,
++		.sblk = &dpu_vig_sblk_qseed3_3_0_lut,
+ 		.xin_id = 12,
+ 		.type = SSPP_TYPE_VIG,
+ 		.clk_ctrl = DPU_CLK_CTRL_VIG3,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+index e7510ec3c..21e75d1d6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+@@ -253,13 +253,15 @@ static const u32 wb2_formats_rgb_yuv[] = {
+ #define SSPP_SCALER_VER(maj, min) (((maj) << 16) | (min))
+ 
+ /* SSPP common configuration */
+-#define _VIG_SBLK(scaler_ver) \
++#define _VIG_SBLK(scaler_ver) __VIG_SBLK(scaler_ver, false)
++#define __VIG_SBLK(scaler_ver, regs) \
+ 	{ \
+ 	.scaler_blk = {.name = "scaler", \
+ 		.version = scaler_ver, \
+ 		.base = 0xa00, .len = 0xa0,}, \
+ 	.csc_blk = {.name = "csc", \
+ 		.base = 0x1a00, .len = 0x100,}, \
++	.lut_regs = regs, \
+ 	.format_list = plane_formats_yuv, \
+ 	.num_formats = ARRAY_SIZE(plane_formats_yuv), \
+ 	.rotation_cfg = NULL, \
+@@ -371,6 +373,9 @@ static const struct dpu_sspp_sub_blks dpu_vig_sblk_qseed3_2_4 =
+ static const struct dpu_sspp_sub_blks dpu_vig_sblk_qseed3_3_0 =
+ 				_VIG_SBLK(SSPP_SCALER_VER(3, 0));
+ 
++static const struct dpu_sspp_sub_blks dpu_vig_sblk_qseed3_3_0_lut =
++				__VIG_SBLK(SSPP_SCALER_VER(3, 0), true);
++
+ static const struct dpu_sspp_sub_blks dpu_vig_sblk_qseed3_3_0_rot_v2 =
+ 			_VIG_SBLK_ROT(SSPP_SCALER_VER(3, 0),
+ 				      &dpu_rot_sc7280_cfg_v2, 0);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
+index e66050dde..9968934a5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
+@@ -316,8 +316,10 @@ struct dpu_sspp_sub_blks {
+ 	struct dpu_pp_blk csc_blk;
+ 	struct dpu_sspp_v13_rec_blk sspp_rec0_blk;
+ 	struct dpu_sspp_v13_rec_blk sspp_rec1_blk;
+-	/* LUTDMA window of the IGC v6 and gamut v6.1 LUTs, 0 without them */
++	/* LUTDMA window of the IGC v6 and gamut v6.1 LUTs, 0 if not loaded so */
+ 	u32 lut_top_off;
++	/* IGC v6 and gamut v6.0 LUTs, written through registers */
++	bool lut_regs;
+ 
+ 	const u32 *format_list;
+ 	u32 num_formats;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
+index 854e39c41..95ed4fa12 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
+@@ -759,11 +759,12 @@ struct dpu_hw_sspp *dpu_hw_sspp_init(struct drm_device *dev,
+ }
+ 
+ /*
+- * VIG IGC v6 and gamut v6.1 (SM8550, SM8650, SM8750), loaded through the
+- * LUTDMA double-buffered queue, which addresses the pipe from lut_top_off.
+- * The shared opmode register holds the gamut mode and enable in bits 4:0
+- * and the IGC enable and bank in bits 9:8. Each block has two banks: the
+- * idle one is written and the opmode, latched by the pipe's flush,
++ * VIG IGC v6 and gamut v6.1 (SM8550, SM8650, SM8750) load through the
++ * LUTDMA double-buffered queue, which addresses the pipe from lut_top_off;
++ * IGC v6 and gamut v6.0 (SM8250) through the same registers written by the
++ * CPU. The shared opmode register holds the gamut mode and enable in bits
++ * 4:0 and the IGC enable and bank in bits 9:8. Each block has two banks:
++ * the idle one is written and the opmode, latched by the pipe's flush,
+  * switches to it.
+  */
+ #define LUT_GAMUT_EN		BIT(0)
+@@ -776,6 +777,11 @@ struct dpu_hw_sspp *dpu_hw_sspp_init(struct drm_device *dev,
+ #define LUT_IGC_DITHER		0x1c0
+ #define LUT_IGC_LAST(c)		(0x1c4 + 4 * (c))
+ #define LUT_IGC_WORDS		((DPU_SSPP_IGC_SIZE - 1) / 2)
++#define LUT_GAMUT_TABLE_SEL	0x4
++#define LUT_GAMUT_UPPER		0x8
++#define LUT_GAMUT_LOWER		0xc
++#define LUT_GAMUT_TABLE(t)	(BIT(12) << (t))
++#define LUT_GAMUT_SEL_B		BIT(11)
+ #define LUT_GAMUT_TBL_NUM	4
+ #define LUT_GAMUT_TBL_LEN	1229
+ #define LUT_GAMUT_NODES		(DPU_SSPP_LUT3D_EDGE * DPU_SSPP_LUT3D_EDGE * DPU_SSPP_LUT3D_EDGE)
+@@ -791,6 +797,14 @@ static u32 igc_val(const struct drm_color_lut32 *lut, int i, int chan)
+ 	return drm_color_lut32_extract(v, 12);
+ }
+ 
++/* ports c0, c1, c2 carry green, blue, red, as the DSPP IGC does */
++static const int igc_chans[3] = { 1, 2, 0 };
++
++static u32 igc_word(const struct drm_color_lut32 *lut, int j, int c)
++{
++	return igc_val(lut, 2 * j, igc_chans[c]) | igc_val(lut, 2 * j + 1, igc_chans[c]) << 16;
++}
++
+ static int queue_gamut(struct dpu_hw_sspp *ctx, const struct drm_color_lut32 *lut,
+ 		       bool table_b)
+ {
+@@ -813,35 +827,28 @@ static int queue_gamut(struct dpu_hw_sspp *ctx, const struct drm_color_lut32 *lu
+ 	return 0;
+ }
+ 
+-/* ports c0, c1, c2 carry green, blue, red, as the DSPP IGC does */
+ static int queue_igc(struct dpu_hw_sspp *ctx, u32 blk, const struct drm_color_lut32 *lut)
+ {
+-	static const int chans[3] = { 1, 2, 0 };
+ 	struct dpu_reg_dma_buf *buf = &ctx->lut_buf;
+ 	int c, j, ret = 0;
+ 
+ 	for (c = 0; c < 3 && !ret; c++) {
+-		int chan = chans[c];
+-
+ 		ret = dpu_reg_dma_single_write(buf, blk + LUT_IGC_INDEX, 0);
+ 		for (j = 0; j < LUT_IGC_WORDS && !ret; j++)
+-			ret = dpu_reg_dma_single_write(buf, blk + LUT_IGC_DATA(c),
+-						       igc_val(lut, 2 * j, chan) |
+-						       igc_val(lut, 2 * j + 1, chan) << 16);
++			ret = dpu_reg_dma_single_write(buf, blk + LUT_IGC_DATA(c), igc_word(lut, j, c));
+ 		if (!ret)
+ 			ret = dpu_reg_dma_single_write(buf, blk + LUT_IGC_LAST(c),
+-						       igc_val(lut, DPU_SSPP_IGC_SIZE - 1, chan));
++						       igc_val(lut, DPU_SSPP_IGC_SIZE - 1, igc_chans[c]));
+ 	}
+ 	return ret ? ret : dpu_reg_dma_single_write(buf, blk + LUT_IGC_DITHER, 0);
+ }
+ 
+-int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *igc,
+-			   struct drm_property_blob *lut3d, int ctl_idx)
++static int dma_load_luts(struct dpu_hw_sspp *ctx, const struct drm_color_lut32 *igc,
++			 const struct drm_color_lut32 *lut3d, bool table_b, u32 opmode,
++			 int ctl_idx)
+ {
+-	const struct dpu_sspp_sub_blks *sblk = ctx->cap->sblk;
+ 	struct dpu_reg_dma_buf *buf = &ctx->lut_buf;
+-	u32 blk = DPU_SSPP_LUT_OPMODE - sblk->lut_top_off;
+-	u32 opmode = 0;
++	u32 blk = DPU_SSPP_LUT_OPMODE - ctx->cap->sblk->lut_top_off;
+ 	int ret;
+ 
+ 	if (ctx->reg_dma->db_stuck)
+@@ -851,16 +858,66 @@ int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *ig
+ 	if (!ret)
+ 		ret = dpu_reg_dma_decode_sel(ctx->reg_dma, buf,
+ 					     DPU_REG_DMA_SEL_VIG(ctx->idx - SSPP_VIG0));
++	if (!ret && lut3d)
++		ret = queue_gamut(ctx, lut3d, table_b);
++	if (!ret && igc)
++		ret = queue_igc(ctx, blk, igc);
++	if (!ret)
++		ret = dpu_reg_dma_single_write(buf, blk, opmode);
++	return ret ? ret : dpu_reg_dma_kick_off_db(ctx->reg_dma, ctl_idx, buf);
++}
+ 
+-	if (!ret && lut3d) {
+-		bool table_b = (ctx->lut_opmode & LUT_GAMUT_MASK) == LUT_GAMUT_EN;
++/*
++ * Gamut v6.0 takes the v6.1 node order through registers, as the SM8250
++ * DSPP gamut does: TABLE_SEL picks table t (bit 11 the second bank), then
++ * per node c2_c1 (G in bits 25:16, B in 9:0) at LOWER and c0 (R) at UPPER,
++ * which advances the node. Values are 10-bit, unlike the DSPP's 12. The
++ * IGC takes the same ports as through LUTDMA.
++ */
++static void mmio_load_luts(struct dpu_hw_sspp *ctx, const struct drm_color_lut32 *igc,
++			   const struct drm_color_lut32 *lut3d, bool table_b, u32 opmode)
++{
++	struct dpu_hw_blk_reg_map *hw = &ctx->hw;
++	u32 blk = DPU_SSPP_LUT_OPMODE;
++	int t, n, c, j;
++
++	for (t = 0; lut3d && t < LUT_GAMUT_TBL_NUM; t++) {
++		DPU_REG_WRITE(hw, blk + LUT_GAMUT_TABLE_SEL,
++			      LUT_GAMUT_TABLE(t) | (table_b ? LUT_GAMUT_SEL_B : 0));
++		for (n = t; n < LUT_GAMUT_TBL_NUM * LUT_GAMUT_TBL_LEN; n += LUT_GAMUT_TBL_NUM) {
++			const struct drm_color_lut32 *e = &lut3d[min(n, LUT_GAMUT_NODES - 1)];
++
++			DPU_REG_WRITE(hw, blk + LUT_GAMUT_LOWER,
++				      drm_color_lut32_extract(e->green, 10) << 16 |
++				      drm_color_lut32_extract(e->blue, 10));
++			DPU_REG_WRITE(hw, blk + LUT_GAMUT_UPPER,
++				      drm_color_lut32_extract(e->red, 10));
++		}
++	}
+ 
+-		ret = queue_gamut(ctx, lut3d->data, table_b);
+-		opmode |= LUT_GAMUT_EN | (table_b ? LUT_GAMUT_MODE_17B : 0);
++	for (c = 0; igc && c < 3; c++) {
++		DPU_REG_WRITE(hw, blk + LUT_IGC_INDEX, 0);
++		for (j = 0; j < LUT_IGC_WORDS; j++)
++			DPU_REG_WRITE(hw, blk + LUT_IGC_DATA(c), igc_word(igc, j, c));
++		DPU_REG_WRITE(hw, blk + LUT_IGC_LAST(c),
++			      igc_val(igc, DPU_SSPP_IGC_SIZE - 1, igc_chans[c]));
+ 	}
++	if (igc)
++		DPU_REG_WRITE(hw, blk + LUT_IGC_DITHER, 0);
++
++	DPU_REG_WRITE(hw, blk, opmode);
++}
++
++int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *igc,
++			   struct drm_property_blob *lut3d, int ctl_idx)
++{
++	bool table_b = (ctx->lut_opmode & LUT_GAMUT_MASK) == LUT_GAMUT_EN;
++	u32 opmode = 0;
++	int ret = 0;
+ 
+-	if (!ret && igc) {
+-		ret = queue_igc(ctx, blk, igc->data);
++	if (lut3d)
++		opmode |= LUT_GAMUT_EN | (table_b ? LUT_GAMUT_MODE_17B : 0);
++	if (igc) {
+ 		opmode |= LUT_IGC_EN;
+ 		if (ctx->lut_opmode & LUT_IGC_EN)
+ 			opmode |= ~ctx->lut_opmode & LUT_IGC_BANK;
+@@ -868,10 +925,12 @@ int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *ig
+ 			opmode |= ctx->lut_opmode & LUT_IGC_BANK;
+ 	}
+ 
+-	if (!ret)
+-		ret = dpu_reg_dma_single_write(buf, blk, opmode);
+-	if (!ret)
+-		ret = dpu_reg_dma_kick_off_db(ctx->reg_dma, ctl_idx, buf);
++	if (ctx->reg_dma)
++		ret = dma_load_luts(ctx, igc ? igc->data : NULL, lut3d ? lut3d->data : NULL,
++				    table_b, opmode, ctl_idx);
++	else
++		mmio_load_luts(ctx, igc ? igc->data : NULL, lut3d ? lut3d->data : NULL,
++			       table_b, opmode);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -881,6 +940,11 @@ int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *ig
+ 	return 0;
+ }
+ 
++bool dpu_hw_sspp_has_luts(struct dpu_hw_sspp *ctx)
++{
++	return ctx->reg_dma || ctx->cap->sblk->lut_regs;
++}
++
+ /* the LUT RAM and opmode are lost with the power domain */
+ void dpu_hw_sspp_lut_reset(struct dpu_hw_sspp *ctx)
+ {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h
+index 91b132762..ba2aa0853 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.h
+@@ -339,6 +339,7 @@ struct dpu_hw_sspp {
+ int dpu_hw_sspp_set_reg_dma(struct dpu_hw_sspp *ctx, struct dpu_reg_dma *reg_dma);
+ void dpu_hw_sspp_clear_reg_dma(struct dpu_hw_sspp *ctx);
+ void dpu_hw_sspp_lut_reset(struct dpu_hw_sspp *ctx);
++bool dpu_hw_sspp_has_luts(struct dpu_hw_sspp *ctx);
+ int dpu_hw_sspp_setup_luts(struct dpu_hw_sspp *ctx, struct drm_property_blob *igc,
+ 			   struct drm_property_blob *lut3d, int ctl_idx);
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index 22822f939..2bbbfe4b3 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -134,7 +134,7 @@ static int dpu_debugfs_lutdma_show(struct seq_file *s, void *v)
+ 	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.hw_sspp); i++) {
+ 		struct dpu_hw_sspp *sspp = dpu_kms->rm.hw_sspp[i];
+ 
+-		if (!sspp || !sspp->reg_dma)
++		if (!sspp || !dpu_hw_sspp_has_luts(sspp))
+ 			continue;
+ 		seq_printf(s, "%s lut opmode %#010x queued %#010x\n", sspp->cap->name,
+ 			   readl_relaxed(sspp->hw.blk_addr + DPU_SSPP_LUT_OPMODE),
+@@ -939,6 +939,10 @@ static void _dpu_kms_reg_dma_destroy(struct dpu_kms *dpu_kms)
+ {
+ 	int i;
+ 
++	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.hw_sspp); i++)
++		if (dpu_kms->rm.hw_sspp[i])
++			dpu_hw_sspp_lut_reset(dpu_kms->rm.hw_sspp[i]);
++
+ 	if (!dpu_kms->reg_dma)
+ 		return;
+ 
+@@ -1261,6 +1265,10 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
+ {
+ 	int i;
+ 
++	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.hw_sspp); i++)
++		if (dpu_kms->rm.hw_sspp[i])
++			dpu_hw_sspp_lut_reset(dpu_kms->rm.hw_sspp[i]);
++
+ 	if (!dpu_kms->reg_dma)
+ 		return;
+ 
+@@ -1268,9 +1276,6 @@ static void _dpu_kms_reg_dma_resume(struct dpu_kms *dpu_kms)
+ 	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.dspp_blks); i++)
+ 		if (dpu_kms->rm.dspp_blks[i])
+ 			dpu_hw_dspp_reg_dma_resume(to_dpu_hw_dspp(dpu_kms->rm.dspp_blks[i]));
+-	for (i = 0; i < ARRAY_SIZE(dpu_kms->rm.hw_sspp); i++)
+-		if (dpu_kms->rm.hw_sspp[i])
+-			dpu_hw_sspp_lut_reset(dpu_kms->rm.hw_sspp[i]);
+ }
+ 
+ static int dpu_kms_hw_init(struct msm_kms *kms)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index a268da614..4b79fff04 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -1662,11 +1662,12 @@ static void dpu_plane_sspp_atomic_update(struct drm_plane *plane,
+ 		struct dpu_hw_sspp *sspp = pstate->pipe[i].sspp;
+ 		int ret;
+ 
+-		if (!drm_rect_width(&pstate->pipe_cfg[i].src_rect) || !sspp->reg_dma ||
++		if (!drm_rect_width(&pstate->pipe_cfg[i].src_rect) ||
++		    !dpu_hw_sspp_has_luts(sspp) ||
+ 		    (sspp->igc == igc && sspp->lut3d == lut3d))
+ 			continue;
+ 
+-		ret = dpu_crtc_lut_ctl_idx(crtc);
++		ret = sspp->reg_dma ? dpu_crtc_lut_ctl_idx(crtc) : 0;
+ 		if (ret >= 0)
+ 			ret = dpu_hw_sspp_setup_luts(sspp, igc, lut3d, ret);
+ 		if (ret)
+@@ -2102,7 +2103,7 @@ struct drm_plane *dpu_plane_init_virtual(struct drm_device *dev,
+ 	drm_plane_helper_add(plane, &dpu_plane_virtual_helper_funcs);
+ 
+ 	for (i = 0; i < ARRAY_SIZE(kms->rm.hw_sspp); i++) {
+-		if (kms->rm.hw_sspp[i] && kms->rm.hw_sspp[i]->reg_dma) {
++		if (kms->rm.hw_sspp[i] && dpu_hw_sspp_has_luts(kms->rm.hw_sspp[i])) {
+ 			if (dpu_plane_init_color_pipeline(plane))
+ 				DPU_ERROR("%s: no color pipeline\n", plane->name);
+ 			break;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+index 56a32cccf..2994b7b5c 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+@@ -838,7 +838,7 @@ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
+ 		if (reqs->rot90 && !test_bit(DPU_SSPP_INLINE_ROTATION, &hw_sspp->cap->features))
+ 			continue;
+ 
+-		if (reqs->luts && !hw_sspp->reg_dma)
++		if (reqs->luts && !dpu_hw_sspp_has_luts(hw_sspp))
+ 			continue;
+ 
+ 		global_state->sspp_to_crtc_id[i] = crtc_id;

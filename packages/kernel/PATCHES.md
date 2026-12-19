@@ -131,6 +131,29 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/portare-ch/portareos/blob/be06100b6d127692ed99401d23980fc04888ae01/projects/PortareOS/devices/SM8550/patches/linux/1098-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch
   upstream: unknown
   notes: Companion flip-event ordering fix for AVR; refreshed offsets for Armada and added the source link to the patch header. Armada restricts the kickoff-count wait to encoders that receive the vblank irq: a bonded DSI slave never does, so on dual-DSI panels (AYANEO Pocket S 2K) every commit hit the 50 ms timeout.
+- `patches/0109-drm-msm-dpu-sm8250-fetch-qos-fixes.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0380-drm-msm-dpu-sm8250-fetch-qos-fixes.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0110-drm-msm-dpu-offline-sde-rotator.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0385-drm-msm-dpu-offline-sde-rotator.patch
+  upstream: unknown
+  notes: Ported to Linux 7.2.6 without the source tree's msm_framebuffer_cleanup() crtc and msm_gem_new() reservation arguments (its 0330 and 0230), and to Armada's SSPP requirements, including the plane's LUT requirement, with fixes to job locking, power, scratch slot reuse, release and unmapping, rotated plane checks and teardown.
+- `patches/0110a-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0389-drm-msm-dpu-fetch-the-shown-part-of-a-plane-on-the-offline-rotator.patch
+  upstream: unknown
+  notes: Refreshed for Armada; only context lines differ.
+- `patches/0110b-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0391-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0397-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
+  upstream: unknown
+  notes: Refreshed offsets for Armada.
+- `patches/0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch`
+  source: armada
+  upstream: local
 - `patches/0062-gpu-drm-panel-add-wt0630-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0062-gpu-drm-panel-add-wt0630-panel.patch
   upstream: https://lore.kernel.org/r/20260625-topic-sm8650-ayaneo-pocket-s2-r63419-v8-2-8570e692143e@linaro.org
@@ -924,6 +947,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/sm8250-mangmi-pocket-max.dts.patch`
   source: armada
   notes: Drops ROCKNIX's kernel thermal-zone fan include after copying the DTS; Armada powerd owns the PWM fan curve and must not race a second controller.
+- `dts/sm8250-sde-rotator.dtsi`
+  source: https://github.com/ROCKNIX/distribution/blob/0ecdf311d929cd4ec16941c97835e1a8ecf38583/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-sde-rotator.dtsi
+- `dts/sm8250-sde-rotator-boards.patch`
+  source: armada
 - `dts/sm8250-retroidpocket-flip2.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-flip2.dts
 - `dts/sm8250-retroidpocket-flip2-visionox.dts`
