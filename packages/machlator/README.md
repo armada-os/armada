@@ -11,11 +11,12 @@ On Armada's build, on an SM8750 device:
 - A Short Hike
 - Baldur's Gate 3
 - BALL x PIT
-- Cult of the Lamb (the controller isn't recognized)
+- Cult of the Lamb
 - Cyberpunk 2077
 - Dave the Diver
 - Dorfromantik
 - DREDGE
+- Hades II
 - Inscryption
 - Loddlenaut
 - Neva

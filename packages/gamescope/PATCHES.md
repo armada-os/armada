@@ -86,3 +86,28 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
   source: armada
+
+- `patches/0040-wayland-add-an-opt-in-video-surface-socket.patch`
+  source: armada
+
+- `patches/0041-drm-composite-only-the-overlays-when-the-plane-rotates-the-game.patch`
+  source: armada
+
+- `patches/0042-drm-scan-out-without-the-blank-overlay-placeholder-when-it-does-not-fit.patch`
+  source: armada
+
+- `patches/0043-drm-carry-a-composited-SDR-frame-s-color-on-its-plane-s-LUTs.patch`
+  source: armada
+
+- `patches/0044-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/a91bb0f70eeb19683dfa51f9212fc1f9beda72cd/packages/gamescope/patches/0058-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch
+  notes: Ported to Armada's placement, which turns every layer that is not already in panel orientation.
+
+- `patches/0045-rendervulkan-composite-only-the-overlays-area-into-a-partial-image.patch`
+  source: armada
+
+- `patches/0046-steamcompmgr-keep-an-external-overlay-window-at-its-own-position.patch`
+  source: armada
+
+- `patches/0047-drm-present-a-rotated-partial-overlay-without-waiting-on-its-composite.patch`
+  source: armada

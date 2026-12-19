@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 14:38:42 -0800
+Subject: [PATCH] frameworks: -[GCController productCategory] answers the
+ framework's own constant
+
+The category a game reads from a controller is, on a Mac, the GameController framework's own
+constant object (GCProductCategoryXboxOne / DualSense / DualShock4), and a game may compare it
+by pointer, not only by string.
+
+Machlator bound _GCProductCategoryXboxOne (register_host_library_symbol) to one string object
+while -productCategory returned a second, different NSString, so that comparison failed for
+every pad. No Man's Sky's controller UI drew its "missing glyph" placeholder - an exclamation
+point - in place of every button label (A, B, X, ...) for exactly that reason.
+
+The constants and the getters are now one object: register_framework_shims records the object
+each _GCProductCategory* symbol resolves to, and -productCategory hands it back (the mouse and
+keyboard categories answer the same way, and their constants are bound too - they were missing,
+so a game importing them read an unresolved stub address). A fresh string is answered only if
+the getter is asked before those shims have run, and the first answer is logged with whether it
+matched the constant.
+
+Evidence: the controller UI's placeholder glyphs, the run log's "GameController: virtual
+controller ... registered" with live GCControllerButtonInput objects (so the game does read the
+pad through GameController), and the comparison the runtime's own GameController note names:
+"-productCategory is compared against _GCProductCategoryDualSense/DualShock4/XboxOne for glyphs"
+(frameworks_core.cpp:2346).
+---
+ runtime/frameworks/frameworks_core.cpp | 58 ++++++++++++++++++++++----
+ 1 file changed, 51 insertions(+), 7 deletions(-)
+
+diff --git a/runtime/frameworks/frameworks_core.cpp b/runtime/frameworks/frameworks_core.cpp
+index d46b87a..c43a59d 100644
+--- a/runtime/frameworks/frameworks_core.cpp
++++ b/runtime/frameworks/frameworks_core.cpp
+@@ -2399,6 +2399,34 @@ void darwin_nslog(void* fmt, ...) {
+ 
+ void* foundation_temp_dir() { return make_nsstring(g_docs_dir + "/tmp/"); }
+ 
++// --- The GameController category constants -------------------------------------------------------------------------
++// On a Mac -[GCController productCategory] answers the GameController framework's own constant object, and a game may
++// compare it by pointer (`cat == GCProductCategoryXboxOne`), not only by string. register_framework_shims binds
++// _GCProductCategory* to a slot holding one object; these keep that same object so every -productCategory can hand it
++// back. No Man's Sky's controller UI drew its "missing glyph" placeholder for every button label because the category
++// it compared against the framework's constant did not match.
++struct GcCategoryConstant {
++    const char* text;
++    void* obj;
++};
++GcCategoryConstant g_gc_category_constants[8];
++std::atomic<int> g_gc_category_count{0};
++// The object the constant for `text` resolves to (nullptr until register_framework_shims has run).
++void* gc_category_constant(const char* text) {
++    const int n = g_gc_category_count.load(std::memory_order_acquire);
++    for (int i = 0; i < n; ++i) {
++        if (std::strcmp(g_gc_category_constants[i].text, text) == 0) return g_gc_category_constants[i].obj;
++    }
++    return nullptr;
++}
++void note_gc_category_constant(const char* text, void* obj) {
++    const int i = g_gc_category_count.load(std::memory_order_relaxed);
++    if (i >= 8 || !obj) return;
++    g_gc_category_constants[i].text = text;
++    g_gc_category_constants[i].obj = obj;
++    g_gc_category_count.store(i + 1, std::memory_order_release);
++}
++
+ // --- GameController.framework: one virtual controller fed by the Android on-screen pad ---
+ // CP2077 never polls -value. -[GameApplicationDelegate setupController:] (0x100030c5c) installs
+ // -setValueChangedHandler: blocks on every extendedGamepad element (buttons/dpad/triggers/sticks) and
+@@ -3142,8 +3170,9 @@ void register_virtual_game_controller() {
+             return s_name;
+         }));
+         objc::register_method(cls_mouse, "productCategory", reinterpret_cast<IMP>(+[](GCMouseObj*, objc::SEL) -> void* {
+-            static void* s_cat = make_nsstring("Mouse");  // == GCProductCategoryMouse
+-            return s_cat;
++            static void* const s_fallback = make_nsstring("Mouse");
++            void* cat = gc_category_constant("Mouse");
++            return cat ? cat : s_fallback;  // the framework constant (== GCProductCategoryMouse)
+         }));
+         objc::register_method(cls_mouse, "handlerQueue", reinterpret_cast<IMP>(+[](GCMouseObj* m, objc::SEL) -> void* { return m ? m->handler_queue : nullptr; }));
+         objc::register_method(cls_mouse, "setHandlerQueue:", reinterpret_cast<IMP>(+[](GCMouseObj* m, objc::SEL, void* q) {
+@@ -3200,8 +3229,9 @@ void register_virtual_game_controller() {
+             return s_name;
+         }));
+         objc::register_method(cls_kb, "productCategory", reinterpret_cast<IMP>(+[](GCKeyboardObj*, objc::SEL) -> void* {
+-            static void* s_cat = make_nsstring("Keyboard");  // == GCProductCategoryKeyboard
+-            return s_cat;
++            static void* const s_fallback = make_nsstring("Keyboard");
++            void* cat = gc_category_constant("Keyboard");
++            return cat ? cat : s_fallback;  // the framework constant (== GCProductCategoryKeyboard)
+         }));
+         objc::register_method(cls_kb, "handlerQueue", reinterpret_cast<IMP>(+[](GCKeyboardObj* k, objc::SEL) -> void* { return k ? k->handler_queue : nullptr; }));
+         objc::register_method(cls_kb, "setHandlerQueue:", reinterpret_cast<IMP>(+[](GCKeyboardObj* k, objc::SEL, void* q) {
+@@ -3283,8 +3313,16 @@ void register_virtual_game_controller() {
+     }));
+     objc::register_method(cls_ctrl, "microGamepad", reinterpret_cast<IMP>(+[](GCControllerObj*, objc::SEL) -> void* { return nullptr; }));
+     objc::register_method(cls_ctrl, "productCategory", reinterpret_cast<IMP>(+[](GCControllerObj*, objc::SEL) -> void* {
+-        static void* s_cat = make_nsstring("Xbox One");  // == GCProductCategoryXboxOne
+-        return s_cat;
++        // The framework's own constant object, not a fresh string: a game may compare the category by pointer
++        // (gc_category_constant; register_framework_shims binds _GCProductCategoryXboxOne to it). A string is answered
++        // only if this is asked before those shims have run.
++        static void* const s_fallback = make_nsstring("Xbox One");
++        void* cat = gc_category_constant("Xbox One");
++        if (log_first_time("mlr-gc-controller-category")) {
++            MLR_LOGI(kTag, "GCController -productCategory: \"Xbox One\" (%s the framework constant %p)",
++                     cat ? "is" : "is NOT", cat);
++        }
++        return cat ? cat : s_fallback;
+     }));
+     objc::register_method(cls_ctrl, "vendorName", reinterpret_cast<IMP>(+[](GCControllerObj*, objc::SEL) -> void* {
+         static void* s_name = make_nsstring("Machlator Virtual Controller");
+@@ -6779,7 +6817,11 @@ void register_framework_shims(loader::SymbolResolver& resolver) {
+         resolver.register_host_library_symbol(lib, sym, slot);
+     };
+     auto reg_cf_new_str = [&](const char* lib, const char* sym, const char* text) {
+-        auto** slot = new void*(make_nsstring(text));
++        void* obj = make_nsstring(text);
++        auto** slot = new void*(obj);
++        // A GameController category constant: -productCategory answers this same object (gc_category_constant), so a
++        // game that compares the category by pointer matches, as it does on a Mac.
++        if (std::strncmp(sym, "_GCProductCategory", 18) == 0) note_gc_category_constant(text, obj);
+         resolver.register_host_library_symbol(lib, sym, slot);
+     };
+     auto reg_cf = [&](const char* name, auto ptr) {
+@@ -6895,6 +6937,8 @@ void register_framework_shims(loader::SymbolResolver& resolver) {
+     reg_cf_new_str("GameController", "_GCProductCategoryDualSense", "DualSense");
+     reg_cf_new_str("GameController", "_GCProductCategoryDualShock4", "DualShock 4");
+     reg_cf_new_str("GameController", "_GCProductCategoryXboxOne", "Xbox One");
++    reg_cf_new_str("GameController", "_GCProductCategoryMouse", "Mouse");
++    reg_cf_new_str("GameController", "_GCProductCategoryKeyboard", "Keyboard");
+     reg_cf_new_str("GameController", "_GCMouseDidConnectNotification", "GCMouseDidConnectNotification");
+     reg_cf_new_str("GameController", "_GCMouseDidDisconnectNotification", "GCMouseDidDisconnectNotification");
+     // NSString constants of GameController and CoreHaptics, one string per name (Control's input.dylib, 0.1.67 log
+-- 
+2.56.0
+

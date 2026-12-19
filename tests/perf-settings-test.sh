@@ -1281,12 +1281,10 @@ control.armada_auto_hdr.AutoHdrController(
     AUTO_HDR_ENV, failing_auto_hdr_command).apply(True)
 check("auto hdr command failures stay best effort", failed_commands == [("help",)])
 
-for soc, supported in (("SM8550", True), ("SM8650", True), ("SM8750", True),
-                       ("SM8250", False), (None, False)):
+for soc in ("SM8550", "SM8650", "SM8750", "SM8250", None):
     env = {**AUTO_HDR_ENV, "ARMADA_SOC_CLASS": soc}
     check(f"hdr is offered on {soc}", control.armada_auto_hdr.hdr_supported(env))
-    check(f"auto hdr support on {soc}",
-          control.armada_auto_hdr.auto_hdr_supported(env) is supported)
+    check(f"auto hdr support on {soc}", control.armada_auto_hdr.auto_hdr_supported(env))
 
 restart_calls = []
 real_control_run = control.run
@@ -1493,13 +1491,13 @@ with auto_hdr_session(auto_hdr_command(live_commands)) as (child, restart):
     check("restart follows the saved hdr mode over old state",
           live_commands == [("help",), AUTO_HDR_DISABLE])
 
-    with patch.object(ap, "device_env", lambda: {**ENV, **AUTO_HDR_ENV, "ARMADA_SOC_CLASS": "SM8250"}):
+    with patch.object(ap, "device_env", lambda: {**ENV, **AUTO_HDR_ENV, "ARMADA_HDR_NITS": "0"}):
         gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"hdr": "auto"}}))
         live_commands.clear()
         unsupported = restart({"global": {}})
         unsupported.game_launched("620", child.pid)
         unsupported.retry_auto_hdr()
-        check("auto runs as game without plane LUTs",
+        check("auto runs as game without hdr nits",
               not live_commands and "autoHdr" not in ap.read_state()["override"])
 gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"gamescopeNice": -5, "hdr": "auto"}}))
 
