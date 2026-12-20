@@ -10,7 +10,10 @@ source /work/BASE.env
 STEAM_BOOTSTRAP_HOME=/work/work/home
 STEAM="${STEAM_BOOTSTRAP_HOME}/.local/share/Steam"
 DOT_STEAM="${STEAM_BOOTSTRAP_HOME}/.steam"
-STEAM_ARM_CHANNEL="steamdeck_stable"
+# Deck mode keeps package/beta on steamdeck_*; launch-steam selects the
+# maintained client with -clientbeta, so the seed installs that client.
+STEAM_ARM_BETA="steamdeck_stable"
+STEAM_ARM_CHANNEL="linux_arm64_stable"
 STEAM_ARM_MANIFEST_NAME="steam_client_${STEAM_ARM_CHANNEL}_linuxarm64"
 STEAM_BOOTSTRAP_TIMEOUT="${STEAM_BOOTSTRAP_TIMEOUT:-900}"
 
@@ -28,7 +31,7 @@ STEAM_ARM_MANIFEST_URL="${STEAM_ARM_CDN}/${STEAM_ARM_MANIFEST_NAME}"
 rm -rf "${STEAM_BOOTSTRAP_HOME}"
 mkdir -p "${STEAM}/package" "${DOT_STEAM}"
 
-echo "${STEAM_ARM_CHANNEL}" > "${STEAM}/package/beta"
+echo "${STEAM_ARM_BETA}" > "${STEAM}/package/beta"
 ln -sfn ../.local/share/Steam "${DOT_STEAM}/steam"
 ln -sfn ../.local/share/Steam "${DOT_STEAM}/root"
 ln -sfn ../.local/share/Steam/linux32 "${DOT_STEAM}/sdk32"
@@ -145,6 +148,7 @@ for attempt in {1..3}; do
         "${STEAM}/steamrtarm64/steam" \
         -overridepackageurl "${STEAM_ARM_CDN}" \
         -steamdeck \
+        -clientbeta "${STEAM_ARM_CHANNEL}" \
         -exitsteam \
         >/tmp/armada-steam-bootstrap.stdout \
         2>/tmp/armada-steam-bootstrap.stderr
