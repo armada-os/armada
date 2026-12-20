@@ -35,6 +35,9 @@ export STEAM_GAMESCOPE_VRR_SUPPORTED=1
 export STEAM_MANGOAPP_PRESETS_SUPPORTED=1
 export STEAM_USE_MANGOAPP=1
 
+# Do not let the hidden Steam overlay hold a blank full-screen plane.
+export GAMESCOPE_NO_BLANK_OVERLAY_LAYER=1
+
 export STEAM_USE_DYNAMIC_VRS=1
 
 # Exit Game kills a game's processes about 2 s after asking them to quit; this runs Machlator's Steam Cloud sync outside them.
