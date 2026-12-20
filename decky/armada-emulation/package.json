@@ -7,7 +7,7 @@
     "build": "npm run sync-shared && shx rm -rf dist && rollup -c",
     "watch": "npm run sync-shared && rollup -c -w",
     "test": "npm run sync-shared && npx tsc --noEmit",
-    "defs:validate": "node scripts/validate-defs.mjs",
+    "defs:validate": "python3 scripts/validate-emulators.py",
     "package": "node scripts/package-plugin.mjs",
     "deploy:handheld": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-handheld.ps1"
   },

@@ -1,6 +1,5 @@
 """What the Optimize switches (resolution, quality, latency) write: each
-emulator's data/layers/<id>/optimize.json names its values per screen class and
-SoC.
+emulator's layers/optimize.json names its values per screen class and SoC.
 
 The screen class is the largest built-in screen by its landscape resolution;
 the SoC is the device profile's. A value is plain, per screen, per SoC, or per
@@ -9,7 +8,6 @@ table. The other layers' values may be keyed the same way (keyed, resolve)."""
 
 from __future__ import annotations
 
-import json
 import math
 import shlex
 import subprocess
@@ -95,7 +93,7 @@ def resolve(value: Any, display: str | None, chip: str | None) -> Any:
     if display not in value:
         return SKIP
     found = value[display]
-    return _by_soc(found, chip) if isinstance(found, dict) else found
+    return _by_soc(found, chip) if isinstance(found, dict) and per_soc(found) else found
 
 
 def chosen(app_id: str, settings: dict[str, Any]) -> list[str]:
@@ -130,8 +128,7 @@ def keys(app_id: str) -> dict[str, dict[str, dict[str, Any]]]:
 
 
 def table(app_id: str) -> dict[str, Any]:
-    path = defs.data_dir() / "layers" / app_id / FILE
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return defs.layer_json(app_id, defs.folder(app_id) / "layers" / FILE)
 
 
 def patches(app_id: str, switches: list[str] | tuple[str, ...], display: str | None = None, chip: str | None = None

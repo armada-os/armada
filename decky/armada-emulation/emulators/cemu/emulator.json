@@ -1,0 +1,133 @@
+{
+  "id": "cemu",
+  "name": "Cemu",
+  "system": "Nintendo Wii U",
+  "summary": "Nintendo Wii U",
+  "icon": "https://github.com/cemu-project.png",
+  "apps": [
+    {
+      "summary": "Wii U",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/pkgforge-dev/Cemu-AppImage-Enhanced/releases?per_page=20",
+        "asset": "^Cemu_Nightly-.*-anylinux-aarch64\\.AppImage$",
+        "filename": "Cemu.AppImage"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "CEMU",
+    "commands": {
+      "wiiu": {
+        "Cemu (Standalone)": "%EMULATOR_CEMU% -f -g %ROM%"
+      }
+    }
+  },
+  "backup": [
+    ".config/Cemu/controllerProfiles/*.xml"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "nightly 2026-10-13"
+  },
+  "configType": "xml",
+  "home": {
+    "roms": ["wiiu"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/Cemu",
+      "primary": true,
+      "config": ".config/Cemu/settings.xml",
+      "controls": ".config/Cemu/controllerProfiles/*.xml",
+      "saves": ".local/share/Cemu/mlc01"
+    }
+  },
+  "settings": [
+    {
+      "label": "Stretch Mode",
+      "category": "Graphics",
+      "common": "aspectRatio",
+      "file": "settings.xml",
+      "property": "Graphic.FullscreenScaling",
+      "options": [
+        { "label": "Keep Aspect Ratio", "value": "0", "common": "auto" },
+        { "label": "Stretch", "value": "1", "common": "stretch" }
+      ]
+    },
+    {
+      "label": "Upscale Filter",
+      "category": "Graphics",
+      "file": "settings.xml",
+      "property": "Graphic.UpscaleFilter",
+      "options": [
+        { "label": "Bilinear", "value": "0" },
+        { "label": "Bicubic", "value": "1" },
+        { "label": "Hermite", "value": "2" },
+        { "label": "Nearest", "value": "3" }
+      ]
+    },
+    {
+      "label": "Downscale Filter",
+      "category": "Graphics",
+      "file": "settings.xml",
+      "property": "Graphic.DownscaleFilter",
+      "options": [
+        { "label": "Bilinear", "value": "0" },
+        { "label": "Bicubic", "value": "1" },
+        { "label": "Hermite", "value": "2" },
+        { "label": "Nearest", "value": "3" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "settings.xml",
+      "property": "Graphic.VSync",
+      "options": [
+        { "label": "Off", "value": "0", "common": "off" },
+        { "label": "Double Buffering", "value": "1", "common": "on" },
+        { "label": "Triple Buffering", "value": "2" }
+      ]
+    },
+    {
+      "label": "Async Shader Compilation",
+      "category": "Graphics",
+      "file": "settings.xml",
+      "property": "Graphic.AsyncCompile",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Accurate Barriers",
+      "category": "Graphics",
+      "file": "settings.xml",
+      "property": "Graphic.vkAccurateBarriers",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Audio Latency",
+      "category": "Audio",
+      "file": "settings.xml",
+      "property": "Audio.delay",
+      "options": [
+        { "label": "0 ms", "value": "0" },
+        { "label": "12 ms", "value": "1" },
+        { "label": "24 ms", "value": "2" },
+        { "label": "36 ms", "value": "3" },
+        { "label": "48 ms", "value": "4" },
+        { "label": "60 ms", "value": "5" },
+        { "label": "72 ms", "value": "6" },
+        { "label": "84 ms", "value": "7" },
+        { "label": "96 ms", "value": "8" }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes data/layers/<id>/README.md from the layers, stock configs and defs, and
-the table in data/layers/README.md. Text under "## Notes" is kept. --check only
+"""Writes emulators/<id>/README.md from the layers, stock configs and defs, and
+the table in emulators/README.md. Text under "## Notes" is kept. --check only
 reports what is out of date. Needs Linux and Python 3.11."""
 
 import json
@@ -16,7 +16,7 @@ sys.path[:0] = [str(PLUGIN.parent / "shared/armada-apps/py_modules"), str(PLUGIN
 
 from armada_emulation import cores, defs, formats, layers, optimize  # noqa: E402
 
-ROOT = PLUGIN / "data/layers"
+ROOT = PLUGIN / "emulators"
 TITLES = {"base": "Base", "home": "Emulation home","optimize": "Optimize", "controls": "Controls"}
 SWITCH_TITLES = {"resolution": "Optimize Resolution", "quality": "Optimize Quality", "latency": "Optimize Latency"}
 NOTES = "## Notes"
@@ -180,7 +180,7 @@ def update(path, text, stale):
 
 def main():
     stale, rows = [], []
-    for emulator in sorted((item for item in defs.emulators() if layers.covers(item["id"])), key=lambda item: item["id"]):
+    for emulator in sorted((item for item in defs.emulators() if defs.shipped(item["id"]) and layers.covers(item["id"])), key=lambda item: item["id"]):
         path = ROOT / emulator["id"] / "README.md"
         old = path.read_text(encoding="utf-8") if path.is_file() else ""
         notes = old[old.index("\n" + NOTES + "\n"):] if "\n" + NOTES + "\n" in old else ""

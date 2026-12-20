@@ -3,10 +3,10 @@
 ES-DE reads its own es_systems.xml and es_find_rules.xml from inside its
 AppImage, and an entry of the same name in ~/ES-DE/custom_systems replaces the
 bundled one whole. So the custom files get only the entries that the installed
-version lacks or that Armada changes, each built from that version's own entry
-and data/es-de. An entry is Armada's while it is as Armada last wrote it, or as
-an earlier Armada version wrote it (data/es-de/earlier); any other is the user's
-and is kept."""
+version lacks or that Armada changes, each built from that version's own entry,
+data/es-de and the emulators' esde blocks. An entry is Armada's while it is as
+Armada last wrote it, or as an earlier Armada version wrote it
+(data/es-de/earlier); any other is the user's and is kept."""
 
 from __future__ import annotations
 
@@ -47,12 +47,37 @@ def _data_dir() -> Path:
 
 
 def data() -> dict[str, Any]:
-    return json.loads((_data_dir() / "custom_systems.json").read_text(encoding="utf-8"))
+    """What Armada adds to ES-DE: the shared systems data with each emulator's
+    commands merged in, ahead of the shared ones, and the find rules."""
+    spec = json.loads((_data_dir() / "custom_systems.json").read_text(encoding="utf-8"))
+    shared = spec["es_systems.xml"]
+    added: dict[str, dict[str, str]] = {}
+    for emulator in defs.emulators():
+        for system, commands in ((emulator.get("esde") or {}).get("commands") or {}).items():
+            added.setdefault(system, {}).update(commands)
+    # Systems by name, then the ones copied from another, as the shared data lists them.
+    copies = [name for name, system in shared.items() if "from" in system]
+    systems = {}
+    for name in [*sorted(({*shared, *added} - set(copies))), *copies]:
+        system = dict(shared.get(name) or {})
+        commands = {**added.get(name, {}), **(system.get("commands") or {})}
+        if commands:
+            system["commands"] = commands
+        systems[name] = system
+    return {**spec, "es_systems.xml": systems, "es_find_rules.xml": find_rules()}
 
 
 def emulator_apps() -> dict[str, str]:
-    """ES-DE's emulator variables (%EMULATOR_X%) and the apps that provide them."""
-    return json.loads((_data_dir() / "emulator_apps.json").read_text(encoding="utf-8"))
+    """ES-DE's emulator variables (%EMULATOR_X%) and the emulators that provide them."""
+    return {emulator["esde"]["emulator"]: emulator["id"] for emulator in defs.emulators() if "esde" in emulator}
+
+
+def find_rules() -> dict[str, Any]:
+    """What each emulator adds to ES-DE's find rule of its name, by name so the
+    file does not change with where an emulator's folder is."""
+    found = {emulator["esde"]["emulator"]: emulator["esde"]["findRules"]
+             for emulator in defs.emulators() if "findRules" in emulator.get("esde", {})}
+    return dict(sorted(found.items()))
 
 
 def settings_keys() -> dict[str, Any]:
@@ -169,7 +194,8 @@ def _system(name: str, spec: dict[str, Any], bundled: dict[str, ET.Element],
         command.text = text
     # Armada's own commands stand in for bundled ones of the same label.
     offered = {command.get("label"): command for command in [*commands, *added]}
-    choices = [offered[label] for label in _defaults(spec) if label in offered]
+    # Without a default, the commands added are the order of preference.
+    choices = [offered[label] for label in _defaults(spec) or list(ours) if label in offered]
     chosen = next((command for command in choices if _available(command, installed, apps or {})), choices[0] if choices else None)
     first = [chosen] if chosen is not None and chosen in commands else []
     if chosen in added:
@@ -381,13 +407,15 @@ def merge_settings(text: str, keys: dict[str, Any], recorded: dict[str, str],
     return text, record, kept
 
 
-def _stamp(appimage: Path, settings: bool, installed: list[str]) -> str:
+def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str, Any]) -> str:
     """Changes with the AppImage, the data, the plugin and the emulators installed."""
     info = appimage.stat()
     digest = hashlib.sha256(f"{info.st_size}:{info.st_mtime_ns}:{settings}:{','.join(installed)}".encode("utf-8"))
     for path in [plugin_dir() / "package.json", *sorted(_data_dir().rglob("*"))]:
         if path.is_file():
             digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
+    # In order: the order of commands is what ES-DE shows.
+    digest.update(json.dumps([emulator_apps(), spec]).encode("utf-8"))
     return digest.hexdigest()[:16]
 
 
@@ -404,10 +432,10 @@ def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: b
     apps = emulator_apps()
     # Only the apps a default can depend on: others coming and going change nothing.
     relevant = None if installed is None else sorted(set(installed) & set(apps.values()))
-    stamp = _stamp(path, settings, relevant or [])
+    spec = data()
+    stamp = _stamp(path, settings, relevant or [], spec)
     if not (force or reset) and record.get("stamp") == stamp:
         return {"record": None}
-    spec = data()
     texts = _bundled(path, spec["bundled"])
     built = {name: wanted(name, texts[name], spec.get(name) or {}, None if relevant is None else set(relevant), apps)
              for name in FILES}

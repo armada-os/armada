@@ -1,5 +1,5 @@
 """The Emulation home's data folder: ~/Emulation/data/<folder>, one per emulator,
-laid out like the emulator's own data folder (data/layers/<id>/layout.json). The
+laid out like the emulator's own data folder (layers/layout.json in its folder). The
 home layer's settings, or links from the own folder, point the emulator there.
 
 An entry whose own folder still holds data that is not in the Emulation home

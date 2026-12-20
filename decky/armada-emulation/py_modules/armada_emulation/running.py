@@ -7,9 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from armada_apps import catalog
-
-from . import detected
+from . import defs, detected
 
 PROC = Path("/proc")
 
@@ -57,10 +55,9 @@ def _programs() -> tuple[set[str], set[str]]:
 
 def among(emulators: list[dict[str, Any]]) -> set[str]:
     refs, appimages = _programs()
-    # Some Flatpaks keep their config outside .var/app, so the def names no ref.
-    offered = {app["id"]: (app.get("install") or {}).get("ref") for app in catalog.bundled_apps()}
+    # Some Flatpaks keep their config outside .var/app, so only their app names the ref.
     return {emulator["id"] for emulator in emulators
-            if refs & {detected.flatpak_ref(emulator), offered.get(emulator["id"])}
+            if refs & {detected.flatpak_ref(emulator), *((app.get("install") or {}).get("ref") for app in defs.apps(emulator))}
             or any(detected.is_appimage_of(emulator, Path(path)) for path in appimages)}
 
 

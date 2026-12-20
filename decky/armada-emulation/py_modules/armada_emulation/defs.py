@@ -1,19 +1,57 @@
-"""Emulator definitions and shared settings shipped in data/defs, and where
-each emulator keeps its files under the user's home. An emulator's Emulation
-home folders come from data/layers/<id>/layout.json, as its home block's folders."""
+"""Emulator definitions, one folder each: emulators/<id>/ in the plugin and,
+laid out the same, ~/.local/share/armada/emulation/<id>/ for one a user adds.
+A folder holds emulator.json, layers/ (layout.json among them) and stock/. A
+user's folder with a shipped emulator's id replaces it. One that fails its
+check, or claims an id, name, data folder, ES-DE name or ES-DE command another
+emulator has, is skipped and logged."""
 
 from __future__ import annotations
 
-import json
-from functools import lru_cache
+import os
+import stat
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from armada_apps import user_catalogs
 from armada_apps.paths import plugin_dir, user_home
+
+from . import validate
+
+EMULATOR_FILE = "emulator.json"
+USER_FOLDER = "emulation"
+# A user's folders are read as root: bounded so one cannot stall the plugin.
+MAX_FOLDERS = 256
+MAX_ENTRIES = 4096
+MAX_DEPTH = 32
+MAX_BYTES = 64 << 20
+# How long what was loaded is trusted before the user's folders are walked again.
+CACHE_SECONDS = 2.0
+# emulator.json fields only the plugin uses: kept out of the panel's emulator list.
+INTERNAL = ("apps", "esde", "backup", "stock")
+# Catalog fields an app takes from its emulator unless it gives its own.
+INHERITED = ("name", "summary", "icon", "note")
+CATEGORY = "emulators"
+# Emulators a user's folder cannot replace: the plugin itself is built on them.
+# Code that tunes other emulators by id still runs on a replacement.
+PROTECTED = ("retroarch",)
+
+_lock = threading.Lock()
+_cache: dict[str, Any] = {"at": None, "key": None, "value": None}
 
 
 def data_dir() -> Path:
+    """Data shared by every emulator: common settings, ES-DE, RetroArch cores."""
     return plugin_dir() / "data"
+
+
+def shipped_dir() -> Path:
+    return plugin_dir() / "emulators"
+
+
+def user_dir() -> Path:
+    return user_home().joinpath(*user_catalogs.PARTS, USER_FOLDER)
 
 
 def user_path(path_value: str) -> Path:
@@ -28,57 +66,265 @@ def user_path(path_value: str) -> Path:
     return candidate if candidate.is_absolute() else user_home() / candidate
 
 
-def setting_parts(setting: dict[str, Any]) -> list[dict[str, Any]]:
-    """The config keys a setting covers: its own, or one per entry in "properties"."""
-    properties = setting.get("properties")
-    if not isinstance(properties, list):
-        return [setting]
-    shared = {field: setting[field] for field in ("file", "section") if field in setting}
-    return [{**shared, **part} for part in properties]
+setting_parts = validate.setting_parts
+setting_key = validate.setting_key
 
 
-def setting_key(setting: dict[str, Any], index: int) -> str:
-    first = setting_parts(setting)[0]
-    parts = [value for value in (first.get(field) for field in ("file", "section", "property"))
-             if isinstance(value, str) and value.strip()]
-    return "::".join(parts) if parts else f"setting::{index}"
+def common_values() -> dict[str, set[str]]:
+    return validate.common_values(validate.read_json(data_dir() / "common.json"))
 
 
-def _read_json(path: Path, default: Any) -> Any:
+def _folders(root: Path, limit: int | None = None) -> list[Path]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+        children = [] if root.is_symlink() else sorted(root.iterdir())
+    except OSError:
+        return []
+    found = [child for child in children if child.is_dir() and not child.is_symlink()]
+    for child in found[limit:] if limit else ():
+        user_catalogs.log_skip(str(child), f"more than {limit} emulator folders")
+    return found[:limit]
 
 
-def _read_list(defs_root: Path, folder: str, names: Any) -> list[dict[str, Any]]:
-    items = [_read_json(defs_root / folder / name, None) for name in names or [] if isinstance(name, str)]
-    return [item for item in items if isinstance(item, dict)]
+def _snapshot(folder: Path) -> tuple[Any, ...]:
+    """Every entry under a user's folder with its time and size; Problem for a
+    link, a special file, or more than the limits allow."""
+    found: list[Any] = []
+    total = 0
+    start = len(str(folder)) + 1
+    try:
+        for top, dirs, files in os.walk(folder):
+            base = top[start:]
+            if base.count(os.sep) >= MAX_DEPTH:
+                raise validate.Problem(f"{base} is more than {MAX_DEPTH} folders deep")
+            for name in sorted(dirs) + sorted(files):
+                relative = os.path.join(base, name)
+                info = os.lstat(os.path.join(top, name))
+                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    raise validate.Problem(f"{relative} is not a regular file or folder")
+                total += info.st_size if stat.S_ISREG(info.st_mode) else 0
+                found.append((relative, info.st_mtime_ns, info.st_size))
+                if len(found) > MAX_ENTRIES or total > MAX_BYTES or info.st_size > validate.MAX_FILE_BYTES:
+                    raise validate.Problem("larger than an emulator folder may be")
+            dirs.sort()
+    except OSError as error:
+        raise validate.Problem(str(error)) from None
+    return tuple(found)
 
 
-@lru_cache(maxsize=1)
+def _load(folder: Path, common: dict[str, set[str]], user: bool) -> dict[str, Any]:
+    """The folder's emulator, home folders from its layout.json; Problem if unusable."""
+    if user:
+        _snapshot(folder)
+        if (folder / "layers" / "cores.json").exists():
+            raise validate.Problem("layers/cores.json is for RetroArch alone")
+    emulator = validate.read_json(folder / EMULATOR_FILE)
+    if not isinstance(emulator, dict):
+        raise validate.Problem(f"{EMULATOR_FILE} must be an object")
+    if emulator.get("id") != folder.name:
+        raise validate.Problem(f"id {emulator.get('id')!r} is not the folder name {folder.name!r}")
+    home = emulator.get("home")
+    if not isinstance(home, (dict, type(None))):
+        raise validate.Problem("home must be an object")
+    if home and "folders" in home:
+        raise validate.Problem("home folders belong in layers/layout.json")
+    emulator["home"] = {**(home or {}), "folders": validate.read_json(folder / "layers" / "layout.json")}
+    validate.emulator_problem(emulator, common)
+    validate.layers_problem(folder / "layers")
+    for index, setting in enumerate(emulator.get("settings") or []):
+        setting["key"] = setting_key(setting, index)
+    if user:
+        # An app this device would not offer would leave the emulator unlisted.
+        from armada_apps import catalog, user_catalogs
+        sections = {section.get("id") for section in validate.read_json(plugin_dir() / "catalog.json")["categories"]}
+        for app in apps(emulator):
+            problem = user_catalogs.allowed(app) or catalog.offer_problem(app, sections)
+            if problem:
+                raise validate.Problem(f"app {app['id']!r}: {problem}")
+    return emulator
+
+
+def _claims(emulator: dict[str, Any]) -> dict[str, set[Any]]:
+    """What an emulator takes for itself. Emulator and app ids share one
+    namespace, as an app id names the emulator it sets up."""
+    esde = emulator.get("esde") or {}
+    return {"id": {emulator["id"], *(app["id"] for app in apps(emulator))}, "name": {emulator["name"]},
+            "folder": {emulator["home"].get("folder") or emulator["id"]},
+            "ES-DE name": {esde.get("emulator")} - {None},
+            "ES-DE command": {(system, label) for system, commands in (esde.get("commands") or {}).items() for label in commands}}
+
+
+def _reserved() -> dict[str, set[Any]]:
+    """What no emulator folder may claim: catalog.json's apps, PICO-8, which
+    has no folder, and the commands of the shared ES-DE data."""
+    from .layout import PICO8
+    found = {kind: set(values) for kind, values in _claims(PICO8).items()}
+    found["id"] |= {app["id"] for app in validate.read_json(plugin_dir() / "catalog.json")["apps"]}
+    systems = validate.read_json(data_dir() / "es-de" / "custom_systems.json")["es_systems.xml"]
+    found["ES-DE command"] |= {(system, label) for system, spec in systems.items() for label in spec.get("commands") or {}}
+    return found
+
+
+def _collect(groups: list[tuple[list[Path], bool]], common: dict[str, set[str]],
+             problem: Callable[[Path, bool, Exception], None]) -> dict[str, Any]:
+    """The emulators of (folders, from a user) groups in order, each claiming what
+    it uses so a later one cannot take it. A user's folder with a shipped
+    emulator's id replaces it in place, unless that one is PROTECTED or of
+    another version; problem hears of each folder that cannot load, which
+    leaves the shipped one in use."""
+    reserved = _reserved()
+    claims: dict[str, dict[str, set[Any]]] = {}
+    emulators: list[dict[str, Any]] = []
+    roots: dict[str, Path] = {}
+    users: set[str] = set()
+    for folders, user in groups:
+        for folder in folders:
+            if not (folder / EMULATOR_FILE).is_file():
+                continue
+            try:
+                emulator = _load(folder, common, user)
+                app_id = emulator["id"]
+                replaced = next((other for other in emulators if other["id"] == app_id), None) if user and app_id not in users else None
+                if replaced is not None and app_id in PROTECTED:
+                    raise validate.Problem(f"Armada's own {app_id} cannot be replaced")
+                if replaced is not None and emulator.get("version", 1) != replaced.get("version", 1):
+                    raise validate.Problem(f"version {emulator.get('version', 1)} is not Armada's {replaced.get('version', 1)}")
+                mine = _claims(emulator)
+                for kind, values in mine.items():
+                    taken = reserved[kind].union(*(other[kind] for other_id, other in claims.items()
+                                                   if other_id != (app_id if replaced is not None else None)))
+                    if values & taken:
+                        raise validate.Problem(f"its {kind} {sorted(values & taken)[0]!r} is already in use")
+            except Exception as error:  # noqa: BLE001 - one folder must not take the rest down
+                problem(folder, user, error)
+                continue
+            if replaced is not None:
+                emulators[emulators.index(replaced)] = emulator
+                user_catalogs.log_once(f"{folder} replaces Armada's {app_id}")
+            else:
+                emulators.append(emulator)
+            claims[app_id] = mine
+            roots[app_id] = folder
+            if user:
+                users.add(app_id)
+    return {"emulators": emulators, "roots": roots, "users": users}
+
+
+def _signature() -> tuple[Any, ...]:
+    found: list[Any] = []
+    for folder in _folders(user_dir(), MAX_FOLDERS):
+        try:
+            found.append((folder.name, _snapshot(folder)))
+        except Exception as error:  # noqa: BLE001 - _read reports it
+            found.append((folder.name, repr(error)))
+    return tuple(found)
+
+
+def _read() -> dict[str, Any]:
+    """Shipped folders, then the user's. Shipped data that fails is a bug and
+    raises; a user's folder is skipped and logged."""
+    common_list = validate.read_json(data_dir() / "common.json")
+    common = validate.common_values(common_list)
+
+    def problem(folder: Path, user: bool, error: Exception) -> None:
+        if not user:
+            raise error
+        user_catalogs.log_skip(str(folder), str(error) or type(error).__name__)
+    found = _collect([(_folders(shipped_dir()), False), (_folders(user_dir(), MAX_FOLDERS), True)], common, problem)
+    return {**found, "common": common_list}
+
+
+def check(folders: list[Path]) -> list[tuple[Path, str]]:
+    """Every problem of the shipped emulator folders, and of these loaded after
+    them the way a user's are."""
+    shipped_folders = _folders(shipped_dir())
+    known = {folder.resolve() for folder in shipped_folders}
+    found: list[tuple[Path, str]] = []
+    _collect([(shipped_folders, False), ([folder for folder in folders if folder.resolve() not in known], True)],
+             common_values(), lambda folder, user, error: found.append((folder, str(error) or type(error).__name__)))
+    return found
+
+
+def _loaded() -> dict[str, Any]:
+    with _lock:
+        now = time.monotonic()
+        if _cache["value"] is None or _cache["at"] is None or now - _cache["at"] >= CACHE_SECONDS:
+            key = _signature()
+            if _cache["key"] != key or _cache["value"] is None:
+                _cache.update(key=key, value=_read())
+            _cache["at"] = now
+        return _cache["value"]
+
+
+def reload() -> None:
+    """Walk the user's folders on the next call rather than within CACHE_SECONDS."""
+    with _lock:
+        _cache["at"] = None
+
+
+def layer_json(app_id: str, path: Path) -> dict[str, Any]:
+    """One of the emulator's layer files, {} without it. It is read as it is now,
+    which can be newer than what was checked: a user's that no longer parses
+    reads as empty until the next walk skips its folder."""
+    if not path.is_file():
+        return {}
+    try:
+        value = validate.read_json(path)
+    except validate.Problem:
+        if shipped(app_id):
+            raise
+        return {}
+    return value if isinstance(value, dict) or shipped(app_id) else {}
+
+
 def load_defs() -> dict[str, Any]:
-    defs_root = data_dir() / "defs"
-    manifest = _read_json(defs_root / "manifest.json", None)
-    if not isinstance(manifest, dict):
-        return {"emulators": [], "common": []}
+    loaded = _loaded()
+    return {"emulators": loaded["emulators"], "common": loaded["common"]}
 
-    emulators = _read_list(defs_root, "emulators", manifest.get("emulators"))
-    for emulator in emulators:
-        for index, setting in enumerate(emulator.get("settings") or []):
-            if isinstance(setting, dict):
-                setting["key"] = setting_key(setting, index)
-        folders = _read_json(data_dir() / "layers" / str(emulator.get("id")) / "layout.json", None)
-        if isinstance(folders, list):
-            emulator["home"] = {**(emulator.get("home") or {}), "folders": folders}
 
-    name = manifest.get("common")
-    common = _read_json(defs_root / name, []) if isinstance(name, str) and name else []
-    return {"emulators": emulators, "common": common if isinstance(common, list) else []}
+def payload() -> dict[str, Any]:
+    """The emulator list for the panel."""
+    loaded = _loaded()
+    return {"emulators": [{key: value for key, value in emulator.items() if key not in INTERNAL}
+                          for emulator in loaded["emulators"]], "common": loaded["common"]}
 
 
 def emulators() -> list[dict[str, Any]]:
-    return load_defs()["emulators"]
+    return _loaded()["emulators"]
+
+
+def get(app_id: str) -> dict[str, Any] | None:
+    return next((emulator for emulator in emulators() if emulator.get("id") == app_id), None)
+
+
+def folder(app_id: str) -> Path:
+    """The emulator's folder; for one without a def, a path that does not exist."""
+    return _loaded()["roots"].get(app_id) or shipped_dir() / app_id
+
+
+def shipped(app_id: str) -> bool:
+    return app_id not in _loaded()["users"]
+
+
+def apps(emulator: dict[str, Any]) -> list[dict[str, Any]]:
+    """The emulator's catalog entries, with what they take from it filled in.
+    A null field drops the one it would inherit."""
+    found = []
+    for entry in emulator.get("apps") or []:
+        app = {"id": emulator["id"], "category": CATEGORY,
+               **({"desktopCategory": "Game"} if (entry.get("install") or {}).get("type") == "appimage" else {}),
+               **{key: emulator[key] for key in INHERITED if key in emulator}, **entry}
+        found.append({key: value for key, value in app.items() if value is not None})
+    return found
+
+
+def app_ids(emulator: dict[str, Any]) -> list[str]:
+    """Every app id that installs the emulator, its own first."""
+    return list(dict.fromkeys([emulator["id"], *(app["id"] for app in apps(emulator))]))
+
+
+def emulator_of(app_id: str) -> str | None:
+    """The emulator an app installs, by the app's id."""
+    return next((emulator["id"] for emulator in emulators() if app_id in app_ids(emulator)), None)
 
 
 def find_emulator(name: str) -> dict[str, Any] | None:

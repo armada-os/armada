@@ -30,10 +30,9 @@ rmSync(buildDir, { recursive: true, force: true });
 mkdirSync(stagingDir, { recursive: true });
 
 const skipPycache = (source) => !source.includes("__pycache__");
-const layerDocs = join(rootDir, "data", "layers");
-const stockVersions = join(rootDir, "data", "stock", "versions.json");
-const skip = (source) => skipPycache(source) && source !== stockVersions
-  && !(source.startsWith(layerDocs) && source.endsWith("README.md"));
+const emulatorDocs = join(rootDir, "emulators");
+const skip = (source) => skipPycache(source)
+  && !(source.startsWith(emulatorDocs) && source.endsWith("README.md"));
 const copy = (entry, required = true) => {
   const source = join(rootDir, entry);
   if (!existsSync(source)) {
@@ -44,7 +43,7 @@ const copy = (entry, required = true) => {
 };
 
 for (const entry of ["plugin.json", "package.json", "main.py", "py_modules", "dist"]) copy(entry);
-for (const entry of ["catalog.json", "icons", "templates", "data"]) copy(entry, false);
+for (const entry of ["catalog.json", "icons", "templates", "data", "emulators"]) copy(entry, false);
 cpSync(sharedEngine, join(stagingDir, "py_modules", "armada_apps"), { recursive: true, filter: skipPycache });
 for (const name of readdirSync(join(stagingDir, "dist"))) {
   if (name.endsWith(".map")) rmSync(join(stagingDir, "dist", name));

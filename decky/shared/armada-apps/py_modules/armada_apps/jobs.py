@@ -261,6 +261,9 @@ def _execute(job):
 
             job.message = profile.tasks[job.action](app, job.cancel, on_progress) or ""
         elif job.action in ("install", "replace"):
+            # Taken first: the install records the new packaging, which hides
+            # a change from the recorded one.
+            conflicts = catalog.present_conflicts(app, catalog.flatpak_refs()) if job.action == "replace" else []
             _execute_install(job, app, install, kind)
             # After the install, never before: a download that fails partway
             # would otherwise leave the user with neither packaging.
@@ -269,7 +272,7 @@ def _execute(job):
                 # shortcut on a packaging that is gone.
                 if catalog.launch_spec(app):
                     records.add_pending_shortcut(job.app_id, force=True)
-                _remove_conflicts(job, app)
+                _remove_conflicts(job, conflicts)
             if profile.after_install:
                 try:
                     profile.after_install(app)
@@ -299,10 +302,10 @@ def _execute(job):
         job.error = str(error) or error.__class__.__name__
 
 
-def _remove_conflicts(job, app):
+def _remove_conflicts(job, conflicts):
     job.phase = "removing"
     job.percent = None
-    for entry in catalog.present_conflicts(app, catalog.flatpak_refs()):
+    for entry in conflicts:
         if entry.get("type") == "flatpak":
             installers.uninstall_flatpak(entry["ref"], job.cancel)
             catalog.invalidate_flatpak_cache()
@@ -444,7 +447,7 @@ def status_payload():
     """What the panel polls every second. Shortcut records of hidden apps are
     another plugin's; listing them here would make the panel chase apps it
     can never find."""
-    current = profile.source.active()
+    current = catalog.active()
     hidden = profile.hidden_ids
     active = status()
     busy = any(job["phase"] in ACTIVE_PHASES for job in active)

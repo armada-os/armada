@@ -11,7 +11,6 @@ from typing import Any
 
 from armada_apps import catalog
 from armada_apps.paths import apps_dir, user_home
-from armada_apps.profile import profile
 
 from . import defs
 
@@ -58,11 +57,9 @@ def _appimage(emulator: dict[str, Any]) -> Path | None:
 
 
 def _offered() -> set[str]:
-    try:
-        doc, _ = profile.source.bundled()
-    except (OSError, ValueError):
-        return set()
-    return {app.get("id") for app in doc.get("apps") or [] if isinstance(app, dict)}
+    """Emulators with an app in the catalog, the user's included."""
+    listed = {app["id"] for app in catalog.catalog_apps()}
+    return {emulator["id"] for emulator in defs.emulators() if listed & set(defs.app_ids(emulator))}
 
 
 def _scan() -> list[dict[str, Any]]:

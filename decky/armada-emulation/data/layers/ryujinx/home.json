@@ -1,9 +1,0 @@
-{
-  "Config.json": {
-    "": {
-      "game_dirs": [
-        "{emulation}/roms/switch/"
-      ]
-    }
-  }
-}

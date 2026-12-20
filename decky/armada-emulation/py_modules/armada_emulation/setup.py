@@ -82,8 +82,14 @@ def retroarch():
 STEPS = {"retroarch": retroarch}
 
 
+def _emulator(app_id):
+    """The emulator an app id sets up: its own id unless it is one of an
+    emulator's other apps."""
+    return defs.emulator_of(app_id) or app_id
+
+
 def after_install(app):
-    app_id = app.get("id")
+    app_id = _emulator(app.get("id"))
     if app_id != esde.APP_ID:
         esde.refresh()
     if home.is_set_up() and any(layout.roms(emulator) for emulator in defs.emulators() if emulator["id"] == app_id):
@@ -257,7 +263,9 @@ def installed():
 
 
 def _installed():
-    return {app_id for app_id, info in catalog.installed_map().items() if info.get("installed")}
+    """Installed apps, by app id and by the emulator each sets up."""
+    found = {app_id for app_id, info in catalog.installed_map().items() if info.get("installed")}
+    return found | {_emulator(app_id) for app_id in found}
 
 
 def _reset(app_ids):
@@ -266,6 +274,7 @@ def _reset(app_ids):
 
 
 def reset_config(app_id):
+    app_id = _emulator(app_id)
     if layers.covers(app_id):
         failed = layers.failures(_reset([app_id]))
         if failed:
@@ -321,7 +330,7 @@ def use_downloads():
 def next_task(app, action):
     """RetroArch is no use without cores: its first install downloads them and
     the assets. An update leaves that to the user."""
-    if app.get("id") != downloads.RETROARCH or action not in ("install", "replace"):
+    if _emulator(app.get("id")) != downloads.RETROARCH or action not in ("install", "replace"):
         return None
     cores = user_home().joinpath(*RETROARCH_CONFIG_PARTS) / "cores"
     return None if any(cores.glob("*_libretro.so")) else "downloadRetroArch"
@@ -374,5 +383,5 @@ def reset_retroarch(options, progress: ProgressCallback | None = None):
 
 
 def payload_extra(app):
-    app_id = app.get("id")
+    app_id = _emulator(app.get("id"))
     return {"hasConfig": (app_id == esde.APP_ID or layers.covers(app_id)) and not app.get("retired")}

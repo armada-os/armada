@@ -17,7 +17,11 @@ class Profile:
     # task(app, cancel, on_progress(percent)) and returns a short message or None.
     tasks = {}
     extra_apps = staticmethod(lambda: [])  # apps from outside the catalog
+    # The folder under ~/.local/share/armada whose *.json catalogs a user adds;
+    # None reads none.
+    user_folder = None
     hidden_ids = frozenset()  # never offered, retired or acted on
+    protected_ids = frozenset()  # offered apps a user's catalog may not replace: the plugin's code depends on them
     reserved_categories = ()  # filled by the plugin itself, shown when the catalog lists them
     after_install = None  # setup run after every install or update
     after_uninstall = None  # run after every uninstall; a failure is only logged

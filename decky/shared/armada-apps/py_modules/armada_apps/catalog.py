@@ -307,14 +307,22 @@ _logged = set()
 def _log_skip(revision, what, item_id, problem):
     key = (revision, what, item_id, problem)
     if key not in _logged:
+        if len(_logged) >= 4096:
+            _logged.clear()
         _logged.add(key)
         print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
+
+
+def active():
+    """The catalog in use, with what the user added."""
+    from . import user_catalogs
+    return user_catalogs.merge(profile.source.active())
 
 
 def catalog_categories(current=None):
     """The active catalog's categories this plugin can show, before empty ones
     are dropped."""
-    current = current or profile.source.active()
+    current = current or active()
     shown = []
     for category in current["categories"]:
         problem = category_problem(category)
@@ -328,22 +336,29 @@ def catalog_categories(current=None):
 
 def catalog_apps(current=None):
     """The active catalog's entries this plugin can show."""
-    current = current or profile.source.active()
+    current = current or active()
     categories = {category["id"] for category in catalog_categories(current)}
     apps = []
     for app in current["apps"]:
-        problem = "hidden here" if (
-            isinstance(app, dict) and isinstance(app.get("id"), str)
-            and app["id"] in profile.hidden_ids) else entry_problem(app, categories)
-        if problem is None and "devices" in app:
-            reason = target.mismatch(app["devices"])
-            problem = reason and "not for this device: " + reason
+        problem = offer_problem(app, categories)
         if problem is None:
             apps.append(app)
         else:
             item_id = app.get("id") if isinstance(app, dict) else app
             _log_skip(current["revision"], "entry", str(item_id), problem)
     return apps
+
+
+def offer_problem(app, categories):
+    """Why an entry is not offered here, or None. categories is the set of
+    shown category ids."""
+    if isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"] in profile.hidden_ids:
+        return "hidden here"
+    problem = entry_problem(app, categories)
+    if problem is None and "devices" in app:
+        reason = target.mismatch(app["devices"])
+        problem = reason and "not for this device: " + reason
+    return problem
 
 
 def bundled_apps():
@@ -516,9 +531,28 @@ def _conflict_present(entry, refs):
     return False
 
 
-def present_conflicts(app, refs):
-    """Rival packagings of the same app that are actually on the system."""
-    return [entry for entry in (app.get("conflicts") or []) if _conflict_present(entry, refs)]
+def _recorded_packaging(app, state):
+    """How the app was installed, as a conflict entry, when the catalog now
+    offers it packaged another way."""
+    recorded = (((state.get("entries") or {}).get(app.get("id")) or {}).get("install") or {})
+    offered = app.get("install") or {}
+    kind = recorded.get("type")
+    if kind == "flatpak" and recorded.get("ref") and (offered.get("type"), offered.get("ref")) != ("flatpak", recorded["ref"]):
+        return {"type": "flatpak", "ref": recorded["ref"]}
+    if kind == "appimage" and recorded.get("filename") and offered.get("type") != "appimage":
+        return {"type": "appimage", "filename": recorded["filename"]}
+    return None
+
+
+def present_conflicts(app, refs, state=None):
+    """Rival packagings of the same app that are actually on the system: those
+    the entry names, and the one it was installed as if that has changed."""
+    state = records.load_state() if state is None else state
+    found = []
+    for entry in [*(app.get("conflicts") or []), _recorded_packaging(app, state)]:
+        if entry and entry not in found and _conflict_present(entry, refs):
+            found.append(entry)
+    return found
 
 
 def version_label(app, tag):
@@ -549,7 +583,7 @@ def installed_map(current=None):
         if (info.get("installed") and app_id not in entries
                 and (app.get("install") or {}).get("type") in INSTALL_TYPES):
             records.adopt_entry(app_id, app)
-        conflicts = present_conflicts(app, refs)
+        conflicts = present_conflicts(app, refs, state)
         if conflicts:
             info["conflicts"] = conflicts
         if info.get("version"):
@@ -630,7 +664,7 @@ def _still_owned(app, state, refs):
 def catalog_payload():
     if hasattr(profile.source, "opened"):
         profile.source.opened()
-    current = profile.source.active()
+    current = active()
     state = records.load_state()
     categories = catalog_categories(current)
     known = {category["id"] for category in categories}

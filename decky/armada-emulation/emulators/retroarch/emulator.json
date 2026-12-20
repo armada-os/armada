@@ -1,0 +1,647 @@
+{
+  "id": "retroarch",
+  "name": "RetroArch",
+  "system": "Multi-platform",
+  "summary": "Multiple systems through libretro cores",
+  "note": "Use the in-game menu to configure core options.",
+  "icon": "https://dl.flathub.org/media/org/libretro/RetroArch/608ad8984f80cbcf61daf07ab00ee716/icons/128x128/org.libretro.RetroArch.png",
+  "apps": [
+    {
+      "install": {
+        "type": "flatpak",
+        "ref": "org.libretro.RetroArch"
+      },
+      "note": null
+    }
+  ],
+  "esde": {
+    "emulator": "RETROARCH",
+    "commands": {
+      "n64": {
+        "Mupen64Plus-Next": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/mupen64plus_next_libretro.so %ROM%"
+      },
+      "wiiu": {
+        "Cemu": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/cemu_libretro.so %ROM%"
+      },
+      "xbox": {
+        "hakuX-lr": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/hakux-lr_libretro.so %ROM%"
+      }
+    }
+  },
+  "backup": [
+    ".var/app/org.libretro.RetroArch/config/retroarch/config/**/*"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "1.22.2",
+    "cores": {
+      "captured": "2026-12-04",
+      "versions": {
+        "Beetle Lynx": "v1.24.0",
+        "Beetle NeoPop": "v0.9.36.1",
+        "Beetle PCE": "v0.9.38.7",
+        "Beetle PCE Fast": "v0.9.38.7",
+        "Beetle PSX": "v0.9.44.1",
+        "Beetle Saturn": "v0.9.45.1",
+        "Beetle SuperGrafx": "v1.23.0",
+        "Beetle WonderSwan": "v0.9.35.1",
+        "BlastEm": "v0.6.3-pre",
+        "blueMSX": "SVN",
+        "bsnes": "115",
+        "Cemu": "2.6",
+        "FinalBurn Neo": "v1.0.0.03",
+        "Flycast": "Git",
+        "Gambatte": "v0.5.0",
+        "Gearboy": "unversioned",
+        "Geargrafx": "unversioned",
+        "Gearlynx": "unversioned",
+        "Gearsystem": "unversioned",
+        "Genesis Plus GX": "v1.7.4",
+        "Geolith": "0.5.1",
+        "hakuX-lr": "0.39.1",
+        "Handy": "0.95",
+        "MAME": "Git",
+        "melonDS DS": "1.4.0",
+        "Mesen": "0.9.9",
+        "mGBA": "0.10-dev",
+        "Mupen64Plus-Next": "1.0",
+        "NeoCD": "2019",
+        "PicoDrive": "1.99",
+        "PPSSPP": "Git",
+        "SMS Plus GX": "1.8",
+        "Snes9x": "1.61",
+        "Stella": "6.6",
+        "SwanStation": "v0.1",
+        "YabaSanshiro": "v2.6.8",
+        "Yabause": "v0.9.15"
+      }
+    }
+  },
+  "configType": "cfg",
+  "postInstall": "retroarch-cores-url",
+  "paths": {
+    "appimage": {
+      "data": ".config/retroarch",
+      "config": ".config/retroarch/retroarch.cfg",
+      "controls": ".config/retroarch/config",
+      "saves": ".config/retroarch/saves",
+      "states": ".config/retroarch/states",
+      "bios": ".config/retroarch/system"
+    },
+    "flatpak": {
+      "data": ".var/app/org.libretro.RetroArch/config/retroarch",
+      "primary": true,
+      "config": ".var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg",
+      "controls": ".var/app/org.libretro.RetroArch/config/retroarch/config",
+      "saves": ".var/app/org.libretro.RetroArch/config/retroarch/saves",
+      "states": ".var/app/org.libretro.RetroArch/config/retroarch/states",
+      "bios": ".var/app/org.libretro.RetroArch/config/retroarch/system"
+    }
+  },
+  "cores": [
+    {
+      "core": "blastem",
+      "name": "BlastEm",
+      "system": "Sega Mega Drive / Genesis",
+      "roms": [
+        "genesis",
+        "megadrive",
+        "megadrivejp"
+      ],
+      "primary": false
+    },
+    {
+      "core": "bluemsx",
+      "name": "blueMSX",
+      "system": "Microsoft MSX",
+      "roms": [
+        "msx",
+        "msx2"
+      ],
+      "primary": true
+    },
+    {
+      "core": "bsnes",
+      "name": "bsnes",
+      "system": "Nintendo SNES / Super Famicom",
+      "roms": [
+        "snes",
+        "snesna",
+        "sfc"
+      ],
+      "primary": true
+    },
+    {
+      "core": "cemu",
+      "name": "Cemu",
+      "system": "Nintendo Wii U",
+      "roms": [
+        "wiiu"
+      ],
+      "primary": false
+    },
+    {
+      "core": "fbneo",
+      "name": "FinalBurn Neo",
+      "system": "Arcade",
+      "roms": [
+        "fbneo"
+      ],
+      "primary": true
+    },
+    {
+      "core": "flycast",
+      "name": "Flycast",
+      "system": "Sega Dreamcast",
+      "roms": [
+        "atomiswave",
+        "dreamcast",
+        "naomi"
+      ],
+      "primary": true
+    },
+    {
+      "core": "gambatte",
+      "name": "Gambatte",
+      "system": "Nintendo Game Boy / Color",
+      "roms": [
+        "gb",
+        "gbc",
+        "gbh",
+        "gbch"
+      ],
+      "primary": true
+    },
+    {
+      "core": "gearboy",
+      "name": "Gearboy",
+      "system": "Nintendo Game Boy / Color",
+      "roms": [
+        "gb",
+        "gbc",
+        "gbh",
+        "gbch"
+      ],
+      "primary": false
+    },
+    {
+      "core": "geargrafx",
+      "name": "Geargrafx",
+      "system": "NEC PC Engine / SuperGrafx / CD",
+      "roms": [
+        "pcengine",
+        "pcenginecd",
+        "supergrafx",
+        "tg16",
+        "tg-cd"
+      ],
+      "primary": true
+    },
+    {
+      "core": "gearlynx",
+      "name": "Gearlynx",
+      "system": "Atari Lynx",
+      "roms": [
+        "atarilynx"
+      ],
+      "primary": true
+    },
+    {
+      "core": "gearsystem",
+      "name": "Gearsystem",
+      "system": "Sega MS/GG/SG-1000",
+      "roms": [
+        "gamegear",
+        "mastersystem",
+        "sg-1000"
+      ],
+      "primary": true
+    },
+    {
+      "core": "genesis_plus_gx",
+      "name": "Genesis Plus GX",
+      "system": "Sega MS/GG/MD/CD",
+      "roms": [
+        "gamegear",
+        "genesis",
+        "megacd",
+        "megadrive",
+        "megadrivejp",
+        "mastersystem",
+        "segacd"
+      ],
+      "primary": true
+    },
+    {
+      "core": "geolith",
+      "name": "Geolith",
+      "system": "SNK Neo Geo",
+      "roms": [
+        "neogeo"
+      ],
+      "primary": true
+    },
+    {
+      "core": "hakux-lr",
+      "name": "hakuX-lr",
+      "system": "Microsoft Xbox",
+      "roms": [
+        "xbox"
+      ],
+      "primary": true
+    },
+    {
+      "core": "handy",
+      "name": "Handy",
+      "system": "Atari Lynx",
+      "roms": [
+        "atarilynx"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mame",
+      "name": "MAME",
+      "system": "Arcade",
+      "roms": [
+        "mame"
+      ],
+      "primary": true
+    },
+    {
+      "core": "mednafen_lynx",
+      "name": "Beetle Lynx",
+      "system": "Atari Lynx",
+      "roms": [
+        "atarilynx"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_ngp",
+      "name": "Beetle NeoPop",
+      "system": "SNK Neo Geo Pocket / Neo Geo Pocket Color",
+      "roms": [
+        "ngp",
+        "ngpc"
+      ],
+      "primary": true
+    },
+    {
+      "core": "mednafen_pce",
+      "name": "Beetle PCE",
+      "system": "NEC PC Engine / SuperGrafx / CD",
+      "roms": [
+        "pcengine",
+        "pcenginecd",
+        "supergrafx",
+        "tg16",
+        "tg-cd"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_pce_fast",
+      "name": "Beetle PCE Fast",
+      "system": "NEC PC Engine / CD",
+      "roms": [
+        "pcengine",
+        "pcenginecd",
+        "tg16",
+        "tg-cd"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_psx",
+      "name": "Beetle PSX",
+      "system": "Sony PlayStation",
+      "roms": [
+        "psx",
+        "psxh"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_saturn",
+      "name": "Beetle Saturn",
+      "system": "Sega Saturn",
+      "roms": [
+        "saturn"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_supergrafx",
+      "name": "Beetle SuperGrafx",
+      "system": "NEC SuperGrafx",
+      "roms": [
+        "supergrafx"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mednafen_wswan",
+      "name": "Beetle WonderSwan",
+      "system": "Bandai WonderSwan / WonderSwan Color",
+      "roms": [
+        "wonderswan",
+        "wonderswancolor"
+      ],
+      "primary": true
+    },
+    {
+      "core": "melondsds",
+      "name": "melonDS DS",
+      "system": "Nintendo DS",
+      "roms": [
+        "nds"
+      ],
+      "primary": false
+    },
+    {
+      "core": "mesen",
+      "name": "Mesen",
+      "system": "Nintendo NES / Famicom",
+      "roms": [
+        "nes",
+        "famicom",
+        "fds"
+      ],
+      "primary": true
+    },
+    {
+      "core": "mgba",
+      "name": "mGBA",
+      "system": "Nintendo Game Boy Advance",
+      "roms": [
+        "gba",
+        "gbah"
+      ],
+      "primary": true
+    },
+    {
+      "core": "mupen64plus_next",
+      "name": "Mupen64Plus-Next",
+      "system": "Nintendo 64",
+      "roms": [
+        "n64"
+      ],
+      "primary": true,
+      "url": "https://github.com/FeralAI/mupen64plus-libretro-nx/releases/download/nightly/mupen64plus_next_libretro.so"
+    },
+    {
+      "core": "neocd",
+      "name": "NeoCD",
+      "system": "SNK Neo Geo CD",
+      "roms": [
+        "neogeocd"
+      ],
+      "primary": true
+    },
+    {
+      "core": "picodrive",
+      "name": "PicoDrive",
+      "system": "Sega MS/GG/MD/CD/32X",
+      "roms": [
+        "gamegear",
+        "genesis",
+        "megacd",
+        "megadrive",
+        "megadrivejp",
+        "mastersystem",
+        "sega32x",
+        "segacd"
+      ],
+      "primary": true
+    },
+    {
+      "core": "ppsspp",
+      "name": "PPSSPP",
+      "system": "Sony PlayStation Portable",
+      "roms": [
+        "psp",
+        "pspminis"
+      ],
+      "primary": false
+    },
+    {
+      "core": "smsplus",
+      "name": "SMS Plus GX",
+      "system": "Sega Master System",
+      "roms": [
+        "mastersystem"
+      ],
+      "primary": false
+    },
+    {
+      "core": "snes9x",
+      "name": "Snes9x",
+      "system": "Super Nintendo Entertainment System / Super Famicom",
+      "roms": [
+        "snes",
+        "snesna",
+        "sfc"
+      ],
+      "primary": false
+    },
+    {
+      "core": "stella",
+      "name": "Stella",
+      "system": "Atari 2600",
+      "roms": [
+        "atari2600"
+      ],
+      "primary": true
+    },
+    {
+      "core": "swanstation",
+      "name": "SwanStation",
+      "system": "Sony PlayStation",
+      "roms": [
+        "psx",
+        "psxh"
+      ],
+      "primary": true
+    },
+    {
+      "core": "yabasanshiro",
+      "name": "YabaSanshiro",
+      "system": "Sega Saturn",
+      "roms": [
+        "saturn"
+      ],
+      "primary": false
+    },
+    {
+      "core": "yabause",
+      "name": "Yabause",
+      "system": "Sega Saturn",
+      "roms": [
+        "saturn"
+      ],
+      "primary": false
+    }
+  ],
+  "settings": [
+    {
+      "label": "Aspect Ratio",
+      "category": "Graphics",
+      "common": "aspectRatio",
+      "file": "retroarch.cfg",
+      "property": "aspect_ratio_index",
+      "options": [
+        { "label": "Core Provided", "value": "22", "common": "auto" },
+        { "label": "4:3", "value": "0", "common": "4:3" },
+        { "label": "16:9", "value": "1", "common": "16:9" },
+        { "label": "16:10", "value": "2" },
+        { "label": "1:1", "value": "5" }
+      ]
+    },
+    {
+      "label": "Force Aspect Ratio",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_force_aspect",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Integer Scaling",
+      "category": "Graphics",
+      "common": "integerScaling",
+      "file": "retroarch.cfg",
+      "property": "video_scale_integer",
+      "options": [
+        { "label": "Off", "value": "false", "common": "off" },
+        { "label": "On", "value": "true", "common": "on" }
+      ]
+    },
+    {
+      "label": "Screen Filter",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_smooth",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "retroarch.cfg",
+      "property": "video_vsync",
+      "options": [
+        { "label": "Off", "value": "false", "common": "off" },
+        { "label": "On", "value": "true", "common": "on" }
+      ]
+    },
+    {
+      "label": "Run-Ahead",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "properties": [
+        { "property": "run_ahead_enabled" },
+        { "property": "run_ahead_secondary_instance" },
+        { "property": "preemptive_frames_enable" }
+      ],
+      "options": [
+        { "label": "Off", "value": "off", "values": ["false", null, "false"] },
+        { "label": "Single Instance", "value": "single", "values": ["true", "false", "false"] },
+        { "label": "Second Instance", "value": "second", "values": ["true", "true", "false"] },
+        { "label": "Preemptive Frames", "value": "preemptive", "values": ["false", null, "true"] }
+      ]
+    },
+    {
+      "label": "Run-Ahead Frames",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "run_ahead_frames",
+      "options": [
+        { "label": "1 Frame", "value": "1" },
+        { "label": "2 Frames", "value": "2" },
+        { "label": "3 Frames", "value": "3" },
+        { "label": "4 Frames", "value": "4" },
+        { "label": "5 Frames", "value": "5" },
+        { "label": "6 Frames", "value": "6" },
+        { "label": "7 Frames", "value": "7" },
+        { "label": "8 Frames", "value": "8" },
+        { "label": "9 Frames", "value": "9" },
+        { "label": "10 Frames", "value": "10" },
+        { "label": "11 Frames", "value": "11" },
+        { "label": "12 Frames", "value": "12" }
+      ]
+    },
+    {
+      "label": "Frame Delay",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_frame_delay",
+      "options": [
+        { "label": "Off", "value": "0" },
+        { "label": "1 ms", "value": "1" },
+        { "label": "2 ms", "value": "2" },
+        { "label": "3 ms", "value": "3" },
+        { "label": "4 ms", "value": "4" },
+        { "label": "5 ms", "value": "5" },
+        { "label": "6 ms", "value": "6" },
+        { "label": "7 ms", "value": "7" },
+        { "label": "8 ms", "value": "8" },
+        { "label": "9 ms", "value": "9" },
+        { "label": "10 ms", "value": "10" },
+        { "label": "11 ms", "value": "11" },
+        { "label": "12 ms", "value": "12" },
+        { "label": "13 ms", "value": "13" },
+        { "label": "14 ms", "value": "14" },
+        { "label": "15 ms", "value": "15" }
+      ]
+    },
+    {
+      "label": "Auto Frame Delay",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_frame_delay_auto",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Max Queued Frames",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_max_swapchain_images",
+      "options": [
+        { "label": "2", "value": "2" },
+        { "label": "3", "value": "3" },
+        { "label": "4", "value": "4" }
+      ]
+    },
+    {
+      "label": "Threaded Rendering",
+      "category": "Graphics",
+      "file": "retroarch.cfg",
+      "property": "video_threaded",
+      "options": [
+        { "label": "Off", "value": "false" },
+        { "label": "On", "value": "true" }
+      ]
+    },
+    {
+      "label": "Input Polling",
+      "category": "System",
+      "file": "retroarch.cfg",
+      "property": "input_poll_type_behavior",
+      "options": [
+        { "label": "Early", "value": "0" },
+        { "label": "Normal", "value": "1" },
+        { "label": "Late", "value": "2" }
+      ]
+    }
+  ]
+}

@@ -18,8 +18,8 @@ done
 [[ ! -d "${src}/icons" ]] || cp -a "${src}/icons" "${dest}/"
 [[ ! -d "${src}/templates" ]] || cp -a "${src}/templates" "${dest}/"
 [[ ! -d "${src}/data" ]] || cp -a "${src}/data" "${dest}/"
-[[ ! -d "${dest}/data/layers" ]] || find "${dest}/data/layers" -name README.md -delete
-rm -f "${dest}/data/stock/versions.json"
+[[ ! -d "${src}/emulators" ]] || cp -a "${src}/emulators" "${dest}/"
+[[ ! -d "${dest}/emulators" ]] || find "${dest}/emulators" -name README.md -delete
 cp -a "${dist}" "${dest}/dist"
 rm -f "${dest}/dist/"*.map
 find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +

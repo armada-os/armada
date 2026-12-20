@@ -1,4 +1,4 @@
-"""Each emulator's captured default configs, data/stock."""
+"""Each emulator's captured default configs, in its folder's stock/."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def _place(emulator: dict[str, Any], name: str) -> Path | None:
     variants = emulator.get("paths") or {}
     primary = next((key for key, value in variants.items() if isinstance(value, dict) and value.get("primary")), next(iter(variants), None))
     place = relative(emulator, primary, name)
-    return defs.data_dir() / "stock" / place if place else None
+    return defs.folder(emulator["id"]) / "stock" / place if place else None
 
 
 def text(emulator: dict[str, Any], name: str) -> str | None:

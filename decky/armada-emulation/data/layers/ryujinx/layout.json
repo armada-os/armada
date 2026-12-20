@@ -1,3 +1,0 @@
-[
-  { "path": "bis", "by": "link", "holds": "data", "sync": ["user/save", "user/saveMeta", "system/save/8000000000000000"] }
-]

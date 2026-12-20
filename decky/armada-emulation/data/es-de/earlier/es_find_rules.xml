@@ -98,14 +98,4 @@
             <entry>~/.local/share/flatpak/exports/bin/com.richwhitehouse.BigPEmu</entry>
         </rule>
     </emulator>
-    <emulator name="RYUJINX">
-        <rule type="staticpath">
-            <entry>~/Applications/ryujinx*.AppImage</entry>
-            <entry>~/.local/share/applications/ryujinx*.AppImage</entry>
-            <entry>~/.local/bin/ryujinx*.AppImage</entry>
-            <entry>~/bin/ryujinx*.AppImage</entry>
-            <entry>/var/lib/flatpak/exports/bin/io.github.ryubing.Ryujinx</entry>
-            <entry>~/.local/share/flatpak/exports/bin/io.github.ryubing.Ryujinx</entry>
-        </rule>
-    </emulator>
 </ruleList>

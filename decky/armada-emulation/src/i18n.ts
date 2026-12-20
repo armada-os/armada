@@ -458,7 +458,7 @@ export function t(key: Key, variables?: Record<string, string | number>): string
   return Object.entries(variables ?? {}).reduce((result, [name, value]) => result.split(`{${name}}`).join(String(value)), text);
 }
 
-// The General page's settings come from data/defs/common.json; known ones are translated.
+// The General page's settings come from data/common.json; known ones are translated.
 export function commonLabel(id: string, fallback: string): string {
   const key = `common.${id}` as Key;
   return key in en ? t(key) : fallback;

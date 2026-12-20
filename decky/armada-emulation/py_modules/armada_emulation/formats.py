@@ -475,7 +475,7 @@ def _set_xml(text: str | None, section: str, prop: str, value: Value) -> str:
     return "<?xml version='1.0' encoding='UTF-8'?>\n" + output if declaration else output
 
 
-# JSON: Ryujinx and BigPEmu --------------------------------------------------
+# JSON: BigPEmu -------------------------------------------------------------
 
 def _get_json(text: str, section: str, prop: str) -> Value:
     data = json.loads(text.lstrip("\ufeff"))
@@ -490,8 +490,8 @@ def _get_json(text: str, section: str, prop: str) -> Value:
 
 
 def _as_json(value: Value, current: Any) -> Any:
-    """Text in the type of the value it replaces: BigPEmu and Ryujinx reject a
-    number or true written as text."""
+    """Text in the type of the value it replaces: JSON configs such as BigPEmu's
+    reject a number or true written as text."""
     if isinstance(value, str) and isinstance(current, (bool, int, float)):
         try:
             parsed = json.loads(value.lower())
@@ -618,8 +618,8 @@ def remove(config_type: str, text: str, setting: dict[str, Any], clear_qt_defaul
 
 
 def set(config_type: str, text: str | None, setting: dict[str, Any], value: Value, clear_qt_default: bool = False) -> str:
-    """The text with the setting changed. clear_qt_default is for yuzu and
-    Citra style Qt configs, which ignore a key while its key\\default is true."""
+    """The text with the setting changed. clear_qt_default is for Citra
+    style Qt configs, which ignore a key while its key\\default is true."""
     prop = setting.get("property")
     if config_type not in FORMATS:
         raise ValueError(f"Unknown config type: {config_type!r}")

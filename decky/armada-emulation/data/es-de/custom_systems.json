@@ -1,28 +1,5 @@
 {
   "bundled": "usr/bin/resources/systems/linuxarm",
-  "es_find_rules.xml": {
-    "RYUJINX": {
-      "staticpath": [
-        "~/Applications/ryujinx*.AppImage",
-        "~/Applications/Ryujinx*.AppImage"
-      ]
-    },
-    "XENIAEDGE": {
-      "systempath": [
-        "xenia_edge"
-      ],
-      "staticpath": [
-        "~/Applications/xenia*edge*.AppImage",
-        "~/.local/share/applications/xenia*edge*.AppImage",
-        "~/.local/bin/xenia*edge*.AppImage",
-        "~/bin/xenia*edge*.AppImage",
-        "~/Applications/Xenia*Edge*.AppImage",
-        "~/.local/share/applications/Xenia*Edge*.AppImage",
-        "~/.local/bin/Xenia*Edge*.AppImage",
-        "~/bin/Xenia*Edge*.AppImage"
-      ]
-    }
-  },
   "es_systems.xml": {
     "atarijaguar": {
       "default": "BigPEmu"
@@ -38,11 +15,6 @@
     },
     "mastersystem": {
       "default": "Gearsystem"
-    },
-    "n64": {
-      "commands": {
-        "Mupen64Plus-Next": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/mupen64plus_next_libretro.so %ROM%"
-      }
     },
     "nds": {
       "default": [
@@ -80,11 +52,6 @@
         "Beetle Saturn"
       ]
     },
-    "scummvm": {
-      "commands": {
-        "ScummVM (Standalone)": "%STARTDIR%=%GAMEDIR% %EMULATOR_SCUMMVM% -p %ROM% --auto-detect"
-      }
-    },
     "sfc": {
       "default": "bsnes"
     },
@@ -107,26 +74,19 @@
       "default": "Dolphin (Standalone)"
     },
     "wiiu": {
-      "commands": {
-        "Cemu (Standalone)": "%EMULATOR_CEMU% -f -g %ROM%",
-        "Cemu": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/cemu_libretro.so %ROM%"
-      },
       "default": [
         "Cemu (Standalone)",
         "Cemu"
       ]
     },
     "xbox": {
-      "extension": ".chd .CHD .iso .ISO .xiso .XISO",
-      "commands": {
-        "hakuX-lr": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/hakux-lr_libretro.so %ROM%"
-      }
+      "extension": ".chd .CHD .iso .ISO .xiso .XISO"
     },
     "xbox360": {
       "fullname": "Microsoft Xbox 360",
       "extension": ". .desktop .iso .ISO .sh .xex .XEX .zar .ZAR",
+      "default": "Xenia Edge (Standalone)",
       "commands": {
-        "Xenia Edge (Standalone)": "%EMULATOR_XENIAEDGE% %INJECT%=%BASENAME%.commands %ROM%",
         "Shortcut or script": "%ENABLESHORTCUTS% %EMULATOR_OS-SHELL% %ROM%"
       }
     },

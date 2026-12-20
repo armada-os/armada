@@ -9,7 +9,7 @@ from . import android, remote_catalog
 # older image still uses them) but never offers, retires or acts on them.
 MOVED_TO_EMULATION = frozenset((
     "retroarch", "dolphin", "cemu", "ppsspp", "duckstation", "armsx2", "rpcs3",
-    "vita3k", "melonds", "azahar", "xemu", "flycast", "scummvm", "bigpemu",
+    "vita3k", "melonds", "azahar", "azahar-rf", "xemu", "flycast", "scummvm", "bigpemu",
     "mame", "primehack", "ymir", "mgba", "xenia-edge", "es-de", "steam-rom-manager",
 ))
 
@@ -20,6 +20,7 @@ configure(
     name="armada-store",
     env="ARMADA_STORE",
     source=remote_catalog,
+    user_folder="store",
     kinds={"android": android},
     extra_apps=lambda: android.apps(),
     hidden_ids=MOVED_TO_EMULATION | REPLACED,

@@ -1,0 +1,233 @@
+{
+  "id": "flycast",
+  "name": "Flycast",
+  "system": "Sega Dreamcast",
+  "summary": "Sega Dreamcast",
+  "icon": "https://dl.flathub.org/media/org/flycast/Flycast/bee247a9effec8fe563f3abb8a888af4/icons/128x128/org.flycast.Flycast.png",
+  "apps": [
+    {
+      "summary": "Dreamcast",
+      "install": {
+        "type": "flatpak",
+        "ref": "org.flycast.Flycast"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "FLYCAST"
+  },
+  "backup": [
+    ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "v2.7"
+  },
+  "configType": "cfg",
+  "home": {
+    "roms": ["atomiswave", "dreamcast", "naomi"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".var/app/org.flycast.Flycast/data/flycast",
+      "primary": true,
+      "config": ".var/app/org.flycast.Flycast/config/flycast/emu.cfg",
+      "controls": ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg",
+      "saves": ".var/app/org.flycast.Flycast/data/flycast",
+      "states": ".var/app/org.flycast.Flycast/data/flycast"
+    }
+  },
+  "settings": [
+    {
+      "label": "Graphics API",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "pvr.rend",
+      "defaultValue": "0",
+      "options": [
+        { "label": "OpenGL", "value": "0" },
+        { "label": "OpenGL (Per Pixel)", "value": "3" },
+        { "label": "Vulkan", "value": "4" },
+        { "label": "Vulkan (Per Pixel)", "value": "5" }
+      ]
+    },
+    {
+      "label": "Internal Resolution",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.Resolution",
+      "defaultValue": "480",
+      "options": [
+        { "label": "640x480 (Native)", "value": "480" },
+        { "label": "960x720 (x1.5)", "value": "720" },
+        { "label": "1280x960 (x2)", "value": "960" },
+        { "label": "1440x1080 (x2.25)", "value": "1080" },
+        { "label": "1600x1200 (x2.5)", "value": "1200" },
+        { "label": "1920x1440 (x3)", "value": "1440" },
+        { "label": "2560x1920 (x4)", "value": "1920" },
+        { "label": "2880x2160 (x4.5)", "value": "2160" }
+      ]
+    },
+    {
+      "label": "Aspect Ratio",
+      "category": "Graphics",
+      "common": "aspectRatio",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.WideScreen",
+      "defaultValue": "no",
+      "options": [
+        { "label": "4:3", "value": "no", "common": ["auto", "4:3"] },
+        { "label": "16:9", "value": "yes", "common": "16:9" }
+      ]
+    },
+    {
+      "label": "Integer Scaling",
+      "category": "Graphics",
+      "common": "integerScaling",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.IntegerScale",
+      "defaultValue": "no",
+      "options": [
+        { "label": "Off", "value": "no", "common": "off" },
+        { "label": "On", "value": "yes", "common": "on" }
+      ]
+    },
+    {
+      "label": "Screen Filter",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.LinearInterpolation",
+      "defaultValue": "yes",
+      "options": [
+        { "label": "Off", "value": "no" },
+        { "label": "On", "value": "yes" }
+      ]
+    },
+    {
+      "label": "Texture Filtering",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.TextureFiltering",
+      "defaultValue": "0",
+      "options": [
+        { "label": "Default", "value": "0" },
+        { "label": "Nearest", "value": "1" },
+        { "label": "Linear", "value": "2" }
+      ]
+    },
+    {
+      "label": "Anisotropic Filtering",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.AnisotropicFiltering",
+      "defaultValue": "1",
+      "options": [
+        { "label": "Off", "value": "1" },
+        { "label": "2x", "value": "2" },
+        { "label": "4x", "value": "4" },
+        { "label": "8x", "value": "8" },
+        { "label": "16x", "value": "16" }
+      ]
+    },
+    {
+      "label": "VSync",
+      "category": "Graphics",
+      "common": "vsync",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.vsync",
+      "defaultValue": "yes",
+      "options": [
+        { "label": "Off", "value": "no", "common": "off" },
+        { "label": "On", "value": "yes", "common": "on" }
+      ]
+    },
+    {
+      "label": "Frame Skip",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "ta.skip",
+      "defaultValue": "0",
+      "options": [
+        { "label": "Off", "value": "0" },
+        { "label": "1 Frame", "value": "1" },
+        { "label": "2 Frames", "value": "2" },
+        { "label": "3 Frames", "value": "3" },
+        { "label": "4 Frames", "value": "4" },
+        { "label": "5 Frames", "value": "5" },
+        { "label": "6 Frames", "value": "6" }
+      ]
+    },
+    {
+      "label": "Auto Frame Skip",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "pvr.AutoSkipFrame",
+      "defaultValue": "0",
+      "options": [
+        { "label": "Off", "value": "0" },
+        { "label": "Normal", "value": "1" },
+        { "label": "Maximum", "value": "2" }
+      ]
+    },
+    {
+      "label": "Delay Frame Swapping",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.DelayFrameSwapping",
+      "defaultValue": "yes",
+      "options": [
+        { "label": "Off", "value": "no" },
+        { "label": "On", "value": "yes" }
+      ]
+    },
+    {
+      "label": "Duplicate Frames",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.DupeFrames",
+      "defaultValue": "no",
+      "options": [
+        { "label": "Off", "value": "no" },
+        { "label": "On", "value": "yes" }
+      ]
+    },
+    {
+      "label": "Per-Strip Sorting",
+      "category": "Graphics",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.PerStripSorting",
+      "defaultValue": "no",
+      "options": [
+        { "label": "Off", "value": "no" },
+        { "label": "On", "value": "yes" }
+      ]
+    },
+    {
+      "label": "Widescreen Hack",
+      "category": "Graphics",
+      "common": "widescreenHacks",
+      "file": "emu.cfg",
+      "section": "[config]",
+      "property": "rend.WidescreenGameHacks",
+      "defaultValue": "no",
+      "options": [
+        { "label": "Off", "value": "no", "common": "off" },
+        { "label": "On", "value": "yes", "common": "on" }
+      ]
+    }
+  ]
+}

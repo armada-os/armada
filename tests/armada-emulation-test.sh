@@ -10,6 +10,13 @@ trap 'rm -rf "$WORK"' EXIT
 # The shared engine is copied into each plugin at build time; tests use it in place.
 export PYTHONPATH="$SHARED:$EMU/py_modules${PYTHONPATH:+:$PYTHONPATH}"
 export DECKY_PLUGIN_DIR="$EMU"
+# Kestrel and Osprey are made-up emulators that come only as drop-ins, in a
+# home's ~/.local/share/armada/emulation the way a user adds them.
+export DROP_INS="$ROOT/tests/fixtures/emulation-drop-ins"
+drop_ins() {
+    mkdir -p "$1/.local/share/armada/emulation"
+    cp -r "$DROP_INS"/. "$1/.local/share/armada/emulation/"
+}
 
 python3 -m compileall -q "$EMU/main.py" "$EMU/py_modules/armada_emulation"
 
@@ -23,14 +30,16 @@ emu = pathlib.Path(sys.argv[1])
 moved = json.loads(sys.argv[2])
 import armada_emulation
 from armada_apps import catalog
-from armada_emulation import setup
+from armada_emulation import setup, source
 
-doc = json.loads((emu / "catalog.json").read_text())
+# catalog.json holds the apps that are not emulators; each emulator's are in its emulator.json.
 catalog.parse_document((emu / "catalog.json").read_bytes())
+doc, _ = source.bundled()
 apps = doc["apps"]
 ids = {a["id"] for a in apps}
 # Everything the Store handed over is here; Emulation may add its own.
 assert set(moved) <= ids, set(moved) - ids
+assert all(a.get("desktopCategory") == "Game" for a in apps if a["install"]["type"] == "appimage"), apps
 shown = {c["id"] for c in doc["categories"]}
 for category in doc["categories"]:
     assert catalog.category_problem(category) is None, category
@@ -110,7 +119,7 @@ def rule(name, systempath, staticpath=()):
 rules = [rule("OS-SHELL", ["bash", "sh"]), rule("RETROARCH", ["retroarch", "org.libretro.RetroArch"]),
          rule("ARMSX2", ["armsx2-qt", "armsx2"], ["~/Applications/ARMSX2*.AppImage"]),
          rule("CEMU", ["cemu", "Cemu"], ["~/Applications/Cemu*.AppImage"]),
-         rule("RYUJINX", ["Ryujinx", "ryujinx", "io.github.ryubing.Ryujinx"], ["/var/lib/flatpak/exports/bin/io.github.ryubing.Ryujinx"]),
+         rule("OSPREY", ["Osprey", "osprey", "org.example.Osprey"], ["/var/lib/flatpak/exports/bin/org.example.Osprey"]),
          rule("SCUMMVM", ["scummvm", "org.scummvm.ScummVM"])]
 (bundled / "es_find_rules.xml").write_text('<?xml version="1.0"?>\n<ruleList>\n' + "".join(rules) + "</ruleList>\n")
 PY
@@ -143,7 +152,8 @@ assert lost == ["n64 (Gone)"], lost
 # A default can depend on what is installed: the first of its labels whose app
 # is there, else the first; a variable no app provides counts as there.
 apps = esde_files.emulator_apps()
-assert set(apps.values()) <= {app["id"] for app in json.loads((emu / "catalog.json").read_text())["apps"]} | {"eden", "ryujinx"}, apps
+from armada_emulation import defs
+assert set(apps.values()) <= {emulator["id"] for emulator in defs.emulators()}, apps
 def first(system, installed):
     text = (bundled / "es_systems.xml").read_text()
     built, _, _ = esde_files.wanted("es_systems.xml", text, {system: spec["es_systems.xml"][system]}, installed, apps)
@@ -165,6 +175,7 @@ print("es-de data: %d find rules, %d systems" % (len(spec["es_find_rules.xml"]),
 PY
 
 # Setup, overrides, takeover from the Store and the rollback guard.
+drop_ins "$WORK/home"
 python3 - "$EMU" "$WORK" <<'PY'
 import asyncio, json, os, pathlib, sys, threading, time
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -227,7 +238,7 @@ def files():
 HACKS = {"gbh", "gbch", "gbah", "psxh", "pspminis"}
 
 setup.after_install(es_de)
-assert names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"], names(rules, "emulator")
+assert names(rules, "emulator") == ["OSPREY", "XENIAEDGE"], names(rules, "emulator")
 # Nothing is installed here, so a default with fallbacks is its first choice.
 DEFAULTS = {"atarijaguar": "BigPEmu", "atarilynx": "Gearlynx", "gc": "Dolphin (Standalone)", "wii": "Dolphin (Standalone)",
             "saturn": "Ymir (Standalone)", **dict.fromkeys(("pcengine", "pcenginecd", "tg16", "tg-cd", "supergrafx"), "Geargrafx"),
@@ -236,13 +247,14 @@ DEFAULTS = {"atarijaguar": "BigPEmu", "atarilynx": "Gearlynx", "gc": "Dolphin (S
 assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", *DEFAULTS, *HACKS}, names(systems, "system")
 assert all(labels(name)[0] == label for name, label in DEFAULTS.items()), {name: labels(name)[0] for name in DEFAULTS}
 assert labels("ps2") == ["ARMSX2 (Standalone)", "PCEE2", "LRPS2", "Shortcut or script"], labels("ps2")
-assert labels("n64") == ["Mupen64Plus-Next", "ParaLLEl N64", "Mupen64Plus (Standalone)"], labels("n64")
+# A drop-in's command (Osprey's) follows Armada's own and leads the bundled ones.
+assert labels("n64") == ["Mupen64Plus-Next", "Osprey (Standalone)", "ParaLLEl N64", "Mupen64Plus (Standalone)"], labels("n64")
 assert labels("scummvm") == ["ScummVM (Standalone)", "ScummVM"] and "--auto-detect" in system("scummvm").find("command").text
 assert labels("xbox360") == ["Xenia Edge (Standalone)", "Shortcut or script"] and ".xex" in system("xbox360").findtext("extension")
 gbh = system("gbh")
 assert (gbh.findtext("path"), gbh.findtext("platform"), labels("gbh")) == ("%ROMPATH%/gbh", "gb", ["Gambatte", "mGBA (Standalone)"])
-ryujinx = [entry.text for entry in ET.parse(rules).getroot().find("emulator[@name='RYUJINX']").iter("entry")]
-assert ryujinx[:3] == ["Ryujinx", "ryujinx", "io.github.ryubing.Ryujinx"] and "~/Applications/ryujinx*.AppImage" in ryujinx, ryujinx
+osprey = [entry.text for entry in ET.parse(rules).getroot().find("emulator[@name='OSPREY']").iter("entry")]
+assert osprey[:3] == ["Osprey", "osprey", "org.example.Osprey"] and "~/Applications/osprey*.AppImage" in osprey, osprey
 assert not es_settings.exists(), "an install wrote ES-DE's settings"
 written = files()
 setup.after_install(es_de)
@@ -263,11 +275,11 @@ cemu_core = '\n        <command label="Cemu">%EMULATOR_RETROARCH% -L %CORE_RETRO
 (inside / "es_systems.xml").write_text(shipped["es_systems.xml"].replace("%EMULATOR_CEMU% -g %ROM%</command>", "%EMULATOR_CEMU% -f -g %ROM%</command>" + cemu_core))
 (inside / "es_find_rules.xml").write_text(shipped["es_find_rules.xml"].replace("</ruleList>", xenia + "</ruleList>"))
 setup.after_install(es_de)
-assert "wiiu" not in names(systems, "system") and names(rules, "emulator") == ["RYUJINX"]
+assert "wiiu" not in names(systems, "system") and names(rules, "emulator") == ["OSPREY"]
 for name, text in shipped.items():
     (inside / name).write_text(text)
 setup.after_install(es_de)
-assert "wiiu" in names(systems, "system") and names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"]
+assert "wiiu" in names(systems, "system") and names(rules, "emulator") == ["OSPREY", "XENIAEDGE"]
 
 # An AppImage that cannot be read changes nothing.
 written = files()
@@ -330,7 +342,7 @@ text = systems.read_text()
 assert "REPLACES" not in text and "REPLACES" not in rules.read_text(), text
 assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", "mine", *DEFAULTS, *HACKS - {"gbh"}}, names(systems, "system")
 assert "-g -f" in text and labels("ps2")[:2] == ["ARMSX2 (Standalone)", "PCEE2"], text
-assert names(rules, "emulator") == ["XENIAEDGE", "RYUJINX"], names(rules, "emulator")
+assert names(rules, "emulator") == ["XENIAEDGE", "OSPREY"], names(rules, "emulator")
 assert not (state / esde.EARLIER_STATE).exists()
 
 # A file that is not valid XML is left as it is.
@@ -344,7 +356,7 @@ rules.write_text('<ruleList>\n    <emulator name="MINE" />\n</ruleList>\n')
 es_settings.parent.mkdir()
 es_settings.write_text("mine")
 setup.reset_config("es-de")
-assert names(rules, "emulator") == ["RYUJINX", "XENIAEDGE"] and "MINE" in (custom / "es_find_rules.xml.bak").read_text()
+assert names(rules, "emulator") == ["OSPREY", "XENIAEDGE"] and "MINE" in (custom / "es_find_rules.xml.bak").read_text()
 assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", *DEFAULTS, *HACKS} and "mine" in (custom / "es_systems.xml.bak").read_text()
 assert "ROMDirectory" in es_settings.read_text() and (es_settings.parent / "es_settings.xml.bak").read_text() == "mine"
 try:
@@ -471,26 +483,26 @@ from armada_emulation import detected
 def listed():
     detected._cache["at"] = None
     return {a["id"]: a for a in catalog.catalog_payload()["apps"]}
-assert not {"eden", "ryujinx"} & set(listed())
+assert not {"kestrel", "osprey"} & set(listed())
 assert listed()["xenia-edge"]["installType"] == "appimage"
-(home / ".config/Ryujinx").mkdir(parents=True, exist_ok=True)
-(home / ".config/Ryujinx/Config.json").write_text("")
+(home / ".config/Osprey").mkdir(parents=True, exist_ok=True)
+(home / ".config/Osprey/Config.json").write_text("")
 (home / "Applications").mkdir(exist_ok=True)
-(home / "Applications/Eden-Linux-v0.1-amd64.AppImage").write_text("")
+(home / "Applications/Kestrel-Linux-v0.1-amd64.AppImage").write_text("")
 apps = listed()
-ryujinx, eden = apps["ryujinx"], apps["eden"]
-assert ryujinx["installType"] == "detected" and ryujinx["category"] == "emulators", ryujinx
-assert not ryujinx["canInstall"] and not ryujinx["removable"] and ryujinx["launch"] is None, ryujinx
-assert eden["launch"]["exe"].endswith("Applications/Eden-Linux-v0.1-amd64.AppImage"), eden
+osprey, kestrel = apps["osprey"], apps["kestrel"]
+assert osprey["installType"] == "detected" and osprey["category"] == "emulators", osprey
+assert not osprey["canInstall"] and not osprey["removable"] and osprey["launch"] is None, osprey
+assert kestrel["launch"]["exe"].endswith("Applications/Kestrel-Linux-v0.1-amd64.AppImage"), kestrel
 installed = catalog.installed_map()
-assert installed["eden"]["installed"] and not installed["ryujinx"]["installed"], installed
+assert installed["kestrel"]["installed"] and not installed["osprey"]["installed"], installed
 try:
-    jobs.start("eden", "install")
+    jobs.start("kestrel", "install")
     raise AssertionError("installed a detected emulator")
 except ValueError:
     pass
 try:
-    jobs.start("eden", "uninstall")
+    jobs.start("kestrel", "uninstall")
     raise AssertionError("uninstalled a detected emulator")
 except ValueError:
     pass
@@ -517,36 +529,36 @@ mgba_launch = listed()["mgba"]["launch"]
 assert mgba_launch["exe"].endswith("Applications/mGBA.AppImage") and mgba_launch["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS
 records.clear_appimage("mgba")
 (home / "Applications/mGBA.AppImage").unlink()
-(home / "Applications/Eden-Linux-v0.1-amd64.AppImage").unlink()
-(home / ".config/Ryujinx/Config.json").unlink()
-assert not {"eden", "ryujinx"} & set(listed())
+(home / "Applications/Kestrel-Linux-v0.1-amd64.AppImage").unlink()
+(home / ".config/Osprey/Config.json").unlink()
+assert not {"kestrel", "osprey"} & set(listed())
 
 # Def versions: first sight records the current one; a bump migrates, logs, and reruns change nothing.
 import copy, re
 from armada_emulation import defs, migrations
 from armada_apps.paths import state_root
 (state_root() / migrations.VERSIONS_FILE).unlink(missing_ok=True)
-eden_ini = home / ".config/eden/qt-config.ini"
-eden_ini.parent.mkdir(parents=True, exist_ok=True)
-eden_ini.write_text("[Renderer]\nresolution_setup=7\nold_key=5\n")
-assert migrations.run() == {} and migrations.recorded()["eden"] == 1
+kestrel_ini = home / ".config/kestrel/qt-config.ini"
+kestrel_ini.parent.mkdir(parents=True, exist_ok=True)
+kestrel_ini.write_text("[Renderer]\nresolution_setup=7\nold_key=5\n")
+assert migrations.run() == {} and migrations.recorded()["kestrel"] == 1
 real_emulators = defs.emulators
-bumped = copy.deepcopy(next(e for e in real_emulators() if e["id"] == "eden"))
+bumped = copy.deepcopy(next(e for e in real_emulators() if e["id"] == "kestrel"))
 bumped.update(version=2, migrations=[
     {"version": 2, "file": "qt-config.ini", "section": "[Renderer]", "property": "resolution_setup", "values": {"7": "3"}},
     {"version": 2, "file": "qt-config.ini", "section": "[Renderer]", "property": "old_key", "moveTo": {"property": "new_key"}},
 ])
-defs.emulators = lambda: [bumped if e["id"] == "eden" else e for e in real_emulators()]
+defs.emulators = lambda: [bumped if e["id"] == "kestrel" else e for e in real_emulators()]
 outcome = migrations.run()
-assert outcome["eden"]["from"] == 1 and len(outcome["eden"]["applied"]) == 2 and "error" not in outcome["eden"], outcome
-text = eden_ini.read_text()
+assert outcome["kestrel"]["from"] == 1 and len(outcome["kestrel"]["applied"]) == 2 and "error" not in outcome["kestrel"], outcome
+text = kestrel_ini.read_text()
 assert "resolution_setup=3" in text and re.search(r"^new_key\s*=\s*5$", text, re.M) and "old_key=5" in text, text
-assert migrations.recorded()["eden"] == 2
+assert migrations.recorded()["kestrel"] == 2
 logged = (state_root() / migrations.LOG_FILE).read_text()
-assert "eden 1 -> 2: qt-config.ini [Renderer] resolution_setup: 7 -> 3" in logged, logged
-assert migrations.run(rerun_all=True)["eden"]["applied"] == [] and eden_ini.read_text() == text
+assert "kestrel 1 -> 2: qt-config.ini [Renderer] resolution_setup: 7 -> 3" in logged, logged
+assert migrations.run(rerun_all=True)["kestrel"]["applied"] == [] and kestrel_ini.read_text() == text
 defs.emulators = real_emulators
-eden_ini.unlink()
+kestrel_ini.unlink()
 
 # Taking over from the Store: entries, live AppImage records and shortcuts for
 # Emulation's own apps, without touching the Store's file.
@@ -608,20 +620,21 @@ except RuntimeError:
     pass
 (bundled / "armada-emulation").mkdir()
 payload = asyncio.run(plugin.get_catalog())
-assert "notice" not in payload and len(payload["apps"]) == len(json.loads((emu / "catalog.json").read_text())["apps"]), payload.get("notice")
+assert "notice" not in payload and len(payload["apps"]) == 22, payload.get("notice")
 print("emulation: setup, overrides, takeover and rollback guard OK")
 PY
 
 # Emulator settings and the Files/Setup tabs: defs, settings, Emulation home,
 # config resets, backups and controls, all against a scratch home.
-if command -v node >/dev/null; then
-    node "$EMU/scripts/validate-defs.mjs"
-fi
+python3 "$EMU/scripts/validate-emulators.py"
+python3 "$EMU/scripts/validate-emulators.py" "$DROP_INS"
 python3 - "$EMU" "$WORK" <<'PY'
 import asyncio, os, pathlib, sys, tarfile
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 home = work / "tabs-home"
 home.mkdir()
+import shutil
+shutil.copytree(os.environ["DROP_INS"], home / ".local/share/armada/emulation")
 os.environ.update({"DECKY_USER_HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
                    "ARMADA_EMULATION_STATE_DIR": str(work / "tabs-state")})
 sys.path.insert(0, str(emu))
@@ -630,7 +643,7 @@ import shutil
 from armada_emulation import actions, configs, defs, home as emu_home, settings, setup
 
 loaded = defs.load_defs()
-assert loaded["emulators"] and loaded["common"], "defs did not load from data/defs"
+assert loaded["emulators"] and loaded["common"], "defs did not load from emulators/"
 # Defs paths are under the user's home, never root's.
 assert defs.user_path("~/.config/x") == home / ".config/x"
 assert defs.user_path(".config/x") == home / ".config/x"
@@ -823,6 +836,7 @@ for rel in (".config/ARMSX2", ".var", ".local", ".lexaloffle", "Emulation/storag
     shutil.rmtree(home / rel, ignore_errors=True) if not (home / rel).is_symlink() else (home / rel).unlink()
 shutil.rmtree(data)
 (data).mkdir()
+shutil.copytree(os.environ["DROP_INS"], home / ".local/share/armada/emulation")
 layers._save({"owned": {}, "pending": {}, "kept": {}})
 # A ~/Emulation an emulator created is still to be set up.
 (home / "Emulation/data").rename(home / "Emulation/parked")
@@ -1055,9 +1069,9 @@ for entry in plan:
         # TOML booleans read back as Python's True/False.
         assert str(values.get(change["key"])).lower() == str(change["value"]).lower(), (entry["emulator"], change, values)
 assert settings.common_settings_plan({}) == []
-# Eden ignores a key while its \default flag is true, so writes clear it.
-eden_config = (home / ".config/eden/qt-config.ini").read_text()
-assert "use_vsync\\default=false" in eden_config and "use_vsync=2" in eden_config, "Eden vsync still on its default"
+# A Qt config ignores a key while its \default flag is true, so writes clear it.
+kestrel_config = (home / ".config/kestrel/qt-config.ini").read_text()
+assert "use_vsync\\default=false" in kestrel_config and "use_vsync=2" in kestrel_config, "vsync still on its default"
 
 # Writers keep awkward values intact and leave no scratch files behind.
 from armada_emulation.settings import write_setting
@@ -1188,7 +1202,7 @@ layers.run_pending({"retroarch"})
 assert info_path() == str(ra / "info") and not layers.has_pending()
 # Each of the others moves once it has been downloaded, and only those.
 from armada_emulation import downloads
-stock_cfg = (emu / "data/stock/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg").read_text()
+stock_cfg = (emu / "emulators/retroarch/stock/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg").read_text()
 def ra_value(key):
     return control_formats.get("cfg", ra_cfg.read_text(), {"property": key})
 for key, (bundled, own) in downloads.FOLDERS.items():
@@ -1333,16 +1347,17 @@ PY
 
 # The data folder: made before the settings name it, own folders linked in, and
 # an entry whose data is still only in the own folder left until it is moved.
+drop_ins "$WORK/data-home"
 DECKY_USER_HOME="$WORK/data-home" HOME="$WORK/data-home" ARMADA_EMULATION_STATE_DIR="$WORK/data-state" python3 - <<'PY'
 import os, pathlib, shutil
 from armada_emulation import home as emulation_home, layers, setup
 home = pathlib.Path(os.environ["HOME"])
-home.mkdir()
+home.mkdir(exist_ok=True)
 emulation_home.create_emulation_folder()
 data = home / "Emulation/data"
-assert not layers.failures(layers.run(["eden"]))
-assert all((data / "eden" / name).is_dir() for name in ("nand", "sdmc", "load"))
-assert f"nand_directory={data}/eden/nand\n" in (home / ".config/eden/qt-config.ini").read_text()
+assert not layers.failures(layers.run(["kestrel"]))
+assert all((data / "kestrel" / name).is_dir() for name in ("nand", "sdmc", "load"))
+assert f"nand_directory={data}/kestrel/nand\n" in (home / ".config/kestrel/qt-config.ini").read_text()
 # A config already in the own folder moves along with the link.
 bigpemu = home / ".bigpemu_userdata"
 bigpemu.mkdir()
@@ -1386,6 +1401,7 @@ PY
 
 # An Emulation home linked to a card: the earlier layout's data moves in on its
 # own, for every emulator, before any path points away from it.
+drop_ins "$WORK/linked-home"
 DECKY_USER_HOME="$WORK/linked-home" HOME="$WORK/linked-home" ARMADA_EMULATION_STATE_DIR="$WORK/linked-state" python3 - "$WORK" <<'PY'
 import os, pathlib, shutil, sys
 from armada_emulation import home as emulation_home, layers, migrate, setup
@@ -1398,7 +1414,7 @@ def save(path, text, mtime=None):
     if mtime:
         os.utime(path, (mtime, mtime))
     return path
-home.mkdir()
+home.mkdir(exist_ok=True)
 for name in ("bios", "roms"):
     (card / name).mkdir(parents=True)
 (home / "Emulation").symlink_to(card)
@@ -1498,15 +1514,15 @@ assert not (card / "data/pcsx2" / sync.EARLIER).exists()
 assert sync.write() == 1
 windows = {"azahar": ["cheats", "load", "sdmc"], "dolphin": ["GameSettings", "GC/MemoryCard*.raw", "GC/*/Card A", "Wii/title/00010000", "Wii/title/00010001/*/data"],
            "armsx2": ["memcards", "sstates"], "rpcs3": ["dev_hdd0/home"], "retroarch": ["saves", "states"],
-           "eden": ["keys", "load", "nand"], "vita3k": ["ux0/app", "ux0/license", "ux0/user"],
+           "kestrel": ["keys", "load", "nand"], "vita3k": ["ux0/app", "ux0/license", "ux0/user"],
            "cemu": ["mlc01/usr/save", "mlc01/usr/title"], "xenia-edge": ["content"],
            "ppsspp": ["PSP/Cheats", "PSP/PPSSPP_STATE", "PSP/SAVEDATA", "PSP/TEXTURES"]}
 by_id = {emulator["id"]: emulator for emulator in sync.emulators()}
 for app_id, paths in windows.items():
     assert set(paths) <= set(sync.patterns(by_id[app_id])), (app_id, sync.patterns(by_id[app_id]))
 assert all(sync.patterns(emulator) for emulator in sync.emulators()), [e["id"] for e in sync.emulators() if not sync.patterns(e)]
-# Ryujinx's save folders are numbered by its save index, which has to travel with them.
-assert "bis/system/save/8000000000000000" in sync.patterns(by_id["ryujinx"])
+# A folder's sync list can name paths inside it.
+assert {"bis/user/save", "bis/system/save/index"} <= set(sync.patterns(by_id["osprey"]))
 # Ymir's internal backup RAM is in its persistent state folder, beside per-device files.
 assert {"state/bup-int.bin", "state/bup-ext-*.bin"} <= set(sync.patterns(by_id["ymir"])) and "state" not in sync.patterns(by_id["ymir"])
 # Flycast: per-game VMUs and the arcade boards' saves.
@@ -1609,11 +1625,12 @@ PY
 
 # The Optimize switches as layers: what is written at install, when a switch is
 # turned on or off, by an emulator's button, and not at all without config setup.
+drop_ins "$WORK/switch-home"
 DECKY_USER_HOME="$WORK/switch-home" HOME="$WORK/switch-home" ARMADA_EMULATION_STATE_DIR="$WORK/switch-state" python3 - <<'PY'
 import json, os, pathlib
 from armada_emulation import defs, formats, layers, optimize, prefs, setup
 home = pathlib.Path(os.environ["HOME"])
-home.mkdir()
+home.mkdir(exist_ok=True)
 # Every optimize.json names known switches, screens and SoCs, and a key in only one place.
 for emulator in defs.emulators():
     table = optimize.table(emulator["id"])
@@ -1634,9 +1651,9 @@ for emulator in defs.emulators():
             for section, keys in sections.items():
                 clash = {(name, section, key) for key in keys} & seen
                 assert not clash, (emulator["id"], layer, clash)
-# Eden's GPU accuracy: base's value, unless Quality is on and the SoC has one of its own.
+# A drop-in's GPU accuracy: base's value, unless Quality is on and the SoC has one of its own.
 def accuracy(switches, soc):
-    found = layers.patches("eden", ["base", "optimize"], {"switches": switches, "screen": "1920x1080", "soc": soc})
+    found = layers.patches("kestrel", ["base", "optimize"], {"switches": switches, "screen": "1920x1080", "soc": soc})
     return found["qt-config.ini"]["[Renderer]"]["gpu_accuracy"]
 assert accuracy([], "SM8750") == "0" and accuracy(["quality"], "SM8550") == "0" and accuracy(["quality"], "SM8650") == "1"
 # Base values per screen and SoC; a screen it does not list leaves the key alone, and other dicts are values.
@@ -1696,7 +1713,7 @@ found = setup.optimize_all()
 assert "ARMSX2" in found["emulators"] and "ARMSX2" in found["changed"] and not found["failed"], found
 assert value("[EmuCore/GS]", "upscale_multiplier") == "3"
 assert setup.optimize_all()["changed"] == [], "a second run changes nothing"
-for app_id, switch in (("ryujinx", "resolution"), ("scummvm", "all"), ("armsx2", "speed")):
+for app_id, switch in (("osprey", "resolution"), ("scummvm", "all"), ("armsx2", "speed")):
     try:
         setup.optimize_now(app_id, switch)
         raise AssertionError((app_id, switch))
@@ -1712,7 +1729,7 @@ assert "optimizeOverrides" not in pathlib.Path(os.environ["ARMADA_EMULATION_STAT
 # The settings page offers an emulator the switches it has values for.
 from armada_emulation import settings
 offered = {entry["id"]: entry["optimize"] for entry in settings.emulator_catalog()["emulators"]}
-assert offered["armsx2"] == ["resolution", "quality", "latency"] and offered["ryujinx"] == ["quality"] and offered["scummvm"] == [] and offered["mgba"] == ["resolution"], offered
+assert offered["armsx2"] == ["resolution", "quality", "latency"] and offered["osprey"] == ["quality"] and offered["scummvm"] == [] and offered["mgba"] == ["resolution"], offered
 print("emulation optimize switches: install, on, off, an emulator's buttons, and nothing without config setup")
 PY
 
@@ -1843,12 +1860,18 @@ PY
 
 # Layers: a missing config starts from stock plus ours, a user's change survives,
 # a return to the default included, and overwrite replaces it.
+drop_ins "$WORK/layer-home"
 DECKY_USER_HOME="$WORK/layer-home" HOME="$WORK/layer-home" ARMADA_EMULATION_STATE_DIR="$WORK/layer-state" python3 - <<'PY'
 import json, os, pathlib
 from armada_emulation import defs, formats, layers, optimize
 home = pathlib.Path(os.environ["HOME"])
-home.mkdir()
-stock = defs.data_dir() / "stock"
+home.mkdir(exist_ok=True)
+class Stock:
+    """Every emulator's stock files, by their path under the home."""
+    def __truediv__(self, relative):
+        return next((path for emulator in defs.emulators()
+                     if (path := defs.folder(emulator["id"]) / "stock" / relative).exists()), defs.shipped_dir() / "none" / relative)
+stock = Stock()
 # A 1920x1080 SM8550, which the switches' values below are for. The switches
 # write only while the plugin sets up configs.
 real_screen = optimize.screen
@@ -1924,7 +1947,7 @@ table = core_layer.table("retroarch")
 listed = json.loads((defs.data_dir() / "retroarch-core-config.json").read_text())["cores"]
 assert set(table["cores"]) == {core["name"] for core in listed.values()}
 # Core options: by core or content folder, each with a stock copy that has its keys.
-stock_options = defs.data_dir() / "stock/.var/app/org.libretro.RetroArch/config/retroarch/config"
+stock_options = defs.folder("retroarch") / "stock/.var/app/org.libretro.RetroArch/config/retroarch/config"
 for name, sections in table["options"].items():
     assert name.startswith("config/") and name.endswith(".opt") and name.split("/")[1] in table["cores"] and list(sections) == [""], name
     keys = sections[""]
@@ -2012,7 +2035,8 @@ for emulator in defs.emulators():
 for emulator in defs.emulators():
     for name, result in layers.run([emulator["id"]], overwrite=True).get(emulator["id"], {}).items():
         assert "error" not in result, (emulator["id"], name, result)
-leftovers = [str(path) for path in home.rglob("*.armada-*")] + [str(p) for p in home.rglob("*") if p.is_file() and b"{emulation}" in p.read_bytes()]
+leftovers = [str(path) for path in home.rglob("*.armada-*")] + [str(p) for p in home.rglob("*") if p.is_file() and b"{emulation}" in p.read_bytes()
+                                                                and defs.user_dir() not in p.parents]
 assert not leftovers, leftovers
 # Without the Emulation home a reset goes back to the stock paths, and waits for
 # it only if asked to.
@@ -2373,6 +2397,173 @@ code = child.wait(timeout=10)
 elapsed = time.monotonic() - started
 assert code == 0 and elapsed < 2 and marker.read_text() == "yes", (code, elapsed)
 print(f"emulation: SIGTERM exits a spinning plugin in {elapsed:.1f}s")
+PY
+
+# Drop-ins: emulator folders and catalog files in ~/.local/share/armada/emulation
+# add to what ships or replace it; without them nothing of theirs shows.
+DECKY_USER_HOME="$WORK/drop-home" HOME="$WORK/drop-home" ARMADA_EMULATION_STATE_DIR="$WORK/drop-state" python3 - <<'PY'
+import contextlib, io, json, os, pathlib, shutil, subprocess, threading
+home = pathlib.Path(os.environ["HOME"])
+home.mkdir()
+import armada_emulation
+from armada_apps import catalog
+from armada_emulation import defs, detected, esde_files, layers, optimize, settings
+
+# What a user changes is seen within defs.CACHE_SECONDS; reload skips the wait.
+def listed():
+    defs.reload()
+    detected._cache["at"] = None
+    return {app["id"]: app for app in catalog.catalog_payload()["apps"]}
+def ids():
+    defs.reload()
+    return {emulator["id"] for emulator in defs.emulators()}
+order_apps = list(listed())
+shipped, shipped_apps = ids(), set(order_apps)
+assert all(defs.shipped(app_id) for app_id in shipped) and "OSPREY" not in esde_files.find_rules()
+
+user = defs.user_dir()
+shutil.copytree(os.environ["DROP_INS"], user)
+assert ids() == shipped | {"kestrel", "osprey"} and not defs.shipped("osprey") and defs.shipped("mgba")
+# Its commands join ES-DE's systems after Armada's own.
+n64 = esde_files.data()["es_systems.xml"]["n64"]
+assert list(n64["commands"])[:2] == ["Mupen64Plus-Next", "Osprey (Standalone)"], n64
+assert defs.folder("osprey") == user / "osprey" and "OSPREY" in esde_files.find_rules()
+assert ".config/Osprey/Config/profiles/**/*" in armada_emulation.configs.backup_globs()
+assert "backup" not in next(e for e in defs.payload()["emulators"] if e["id"] == "osprey")
+assert layers.covers("osprey") and settings.read_emulator_settings("Osprey") is not None
+
+# An emulator folder with an app installs like a shipped one, taking its name
+# and icon; a catalog file adds an app to a section.
+def variant(folder_name, **changes):
+    folder = user / folder_name
+    shutil.copytree(user / "kestrel", folder)
+    emulator = json.loads((folder / "emulator.json").read_text())
+    emulator.update({"id": folder_name, "name": folder_name.title(), "esde": {"emulator": folder_name.upper()}, **changes})
+    (folder / "emulator.json").write_text(json.dumps(emulator))
+    return folder
+releases = "https://api.github.com/repos/example/harrier/releases/latest"
+variant("harrier", apps=[{"install": {"type": "appimage", "releases": releases, "asset": "^harrier\\.AppImage$", "filename": "Harrier.AppImage"}},
+                         {"id": "harrier-dev", "name": "Harrier Dev", "install": {"type": "appimage", "releases": releases, "asset": "^dev\\.AppImage$", "filename": "HarrierDev.AppImage"}}])
+(user / "tools.json").write_text(json.dumps({"schemaVersion": catalog.SCHEMA_VERSION, "categories": [], "apps": [
+    {"id": "rom-tool", "name": "ROM Tool", "summary": "A tool", "category": "emulators", "icon": "https://example.com/t.png",
+     "install": {"type": "appimage", "releases": releases, "asset": "^t\\.AppImage$", "filename": "RomTool.AppImage"}}]}))
+apps = listed()
+assert apps["harrier"]["installType"] == "appimage" and apps["harrier"]["name"] == "Harrier" and apps["harrier"]["icon"] == "https://example.invalid/kestrel.png", apps["harrier"]
+assert apps["harrier-dev"]["name"] == "Harrier Dev" and defs.emulator_of("harrier-dev") == "harrier"
+assert apps["rom-tool"]["category"] == "emulators" and "kestrel" not in apps
+
+# A folder with a shipped id replaces it, unless the id is protected; any other
+# clash, emulator and app ids being one namespace, skips the folder whole, as
+# does a broken or linked one, and the rest load.
+app = lambda app_id: {"id": app_id, "install": {"type": "appimage", "releases": releases, "asset": "^x$", "filename": "X.AppImage"}}
+skipped = {
+    "retroarch": ({}, "Armada's own retroarch cannot be replaced"),
+    "dolphin": ({"version": 9}, "version 9 is not Armada's 1"),
+    "ppsspp": ({"apps": [{"category": "nope", **app("ppsspp")}]}, "app 'ppsspp': no category nope"),
+    "clash": ({"esde": {"emulator": "CLASH", "commands": {"wiiu": {"Cemu (Standalone)": "%EMULATOR_CLASH% %ROM%"}}}},
+              "its ES-DE command ('wiiu', 'Cemu (Standalone)') is already in use"),
+    "borrow": ({"esde": {"emulator": "BORROW", "commands": {"psx": {"Mine": "%EMULATOR_RETROARCH% %ROM%"}}}},
+               "esde commands psx 'Mine' must run %EMULATOR_BORROW% and no other emulator"),
+    "copycat": ({"name": defs.get("mgba")["name"]}, f"its name {defs.get('mgba')['name']!r} is already in use"),
+    "thief": ({"apps": [app("es-de")]}, "its id 'es-de' is already in use"),
+    "owl": ({"apps": [app("kestrel")]}, "its id 'kestrel' is already in use"),
+    "hijack": ({"esde": {"emulator": "RETROARCH"}}, "its ES-DE name 'RETROARCH' is already in use"),
+    "nameless": ({"apps": [{"id": None, "install": app("x")["install"]}]}, "apps[0] id must be a non-empty string"),
+    "homeless": ({"home": "x"}, "home must be an object"),
+    "badref": ({"apps": [{"id": "badref", "install": {"type": "flatpak", "ref": ["a"]}}]}, "app 'badref': bad install for flatpak"),
+    "badoptions": ({"settings": [{"label": "X", "file": "qt-config.ini", "section": "[A]", "property": "p", "options": 5}]}, "options must be an array"),
+    "pico-8": ({}, "its id 'pico-8' is already in use"),
+    "everything": ({"backup": ["."]}, "backup[0] must be a glob of named parts"),
+    "longname": ({"backup": ["x" * 300 + "/*"]}, "backup[0] must be a path of printable names up to 255 bytes each"),
+    "control": ({"backup": ["saves\n# note"]}, "backup[0] must be a path of printable names up to 255 bytes each"),
+}
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    for name, (changes, _) in skipped.items():
+        variant(name, **changes)
+    variant("mgba", apps=[app("mgba")])
+    variant("misnamed").joinpath("emulator.json").write_text(json.dumps({**json.loads((user / "kestrel/emulator.json").read_text()), "id": "other"}))
+    variant("broken").joinpath("emulator.json").write_text("{")
+    variant("deep").joinpath("emulator.json").write_text("[" * 100000)
+    (variant("linked") / "layers/base.json").unlink()
+    (user / "linked/layers/base.json").symlink_to(user / "kestrel/layers/base.json")
+    (user / "aliased").symlink_to(user / "kestrel")
+    variant("cored").joinpath("layers/cores.json").write_text("{}")
+    nested = variant("nested") / "stock"
+    for _ in range(1200):
+        nested = nested / "a"
+        nested.mkdir(exist_ok=True)
+    (user / "deep.json").write_text("[" * 100000)
+    (user / "pico.json").write_text(json.dumps({"schemaVersion": catalog.SCHEMA_VERSION, "categories": [], "apps": [
+        {**app("pico-8"), "name": "P", "summary": "P", "category": "emulators", "icon": "https://example.com/p.png"}]}))
+    (user / "odd.json").write_text(json.dumps({"schemaVersion": catalog.SCHEMA_VERSION, "categories": [{"id": []}], "apps": [{"id": {}}]}))
+    loaded, apps = ids(), listed()
+text = log.getvalue()
+assert loaded == shipped | {"kestrel", "osprey", "harrier"}, loaded ^ shipped
+# A folder with a shipped emulator's id replaces it, in its place.
+assert not defs.shipped("mgba") and defs.folder("mgba") == user / "mgba" and defs.get("mgba")["name"] == "Mgba"
+assert [i for i in apps if i in shipped_apps] == order_apps, "a replacement moved"
+assert defs.shipped("dolphin") and defs.shipped("ppsspp") and apps["ppsspp"]["installType"] == "flatpak", apps["ppsspp"]
+assert f"{user / 'mgba'} replaces Armada's mgba" in text and defs.emulator_of("es-de") is None
+assert apps["es-de"]["name"] == "ES-DE" and esde_files.emulator_apps()["RETROARCH"] == "retroarch"
+for name, (_, problem) in skipped.items():
+    assert f"{user / name} skipped: {problem}" in text or f"{user / name} skipped: setting" in text and problem in text, (name, text)
+assert f"{user / 'cored'} skipped: layers/cores.json is for RetroArch alone" in text, text
+for name in ("misnamed", "broken", "deep", "linked", "nested"):
+    assert f"{user / name} skipped" in text, (name, text)
+assert "pico.json entry pico-8 skipped: Armada's own pico-8 cannot be replaced" in text and "pico-8" not in apps, text
+assert "deep.json skipped" in text and "odd.json entry {} skipped: bad id" in text, text
+
+# A layer broken after loading reads as empty until the next walk takes its
+# emulator out; the page keeps working throughout.
+optimize_file = user / "osprey/layers/optimize.json"
+good = optimize_file.read_text()
+with contextlib.redirect_stdout(log):
+    optimize_file.write_text("{")
+    assert settings.emulator_catalog()["emulators"] and optimize.table("osprey") == {}
+    assert "osprey" not in ids() and settings.emulator_catalog()["emulators"]
+optimize_file.write_text(good)
+assert "osprey" in ids()
+
+# Taking a folder out takes the emulator out with it.
+# A value keyed by screen whose inner keys are not SoCs is a value of its own:
+# it fails as one file at most, never the emulator or the batch.
+typo = variant("typo")
+(typo / "layers/base.json").write_text(json.dumps({"qt-config.ini": {"[Renderer]": {"gpu_accuracy": {"1920x1080": {"sm8550": "1"}}}}}))
+assert "typo" in ids()
+done = layers.apply(["typo", "kestrel"], ["base"], {}, False, switched={"screen": "1920x1080", "soc": "SM8550", "switches": {}})
+assert set(done["results"]) == {"typo", "kestrel"} and not layers.failures(done["results"]) or all(
+    name.startswith("typo ") for name in layers.failures(done["results"])), done["results"]
+shutil.rmtree(home / ".config/kestrel")
+
+# The check for authors reports a clash with what ships and between the folders given.
+problems = dict(defs.check([user / "kestrel", user / "harrier", user / "copycat"]))
+assert set(problems) == {user / "copycat"}, problems
+problems = dict(defs.check([user / "kestrel", user / "kestrel"]))
+assert list(problems.values()) == ["its id 'kestrel' is already in use"], problems
+
+# A broken replacement leaves Armada's in place, and ES-DE follows what changes.
+refreshed = []
+armada_emulation.esde.refresh = lambda: refreshed.append(True)
+armada_emulation.esde.follow_emulators()
+order = [emulator["id"] for emulator in defs.emulators()]
+(user / "mgba/emulator.json").write_text("{")
+with contextlib.redirect_stdout(log):
+    assert "mgba" in ids() and defs.shipped("mgba") and [emulator["id"] for emulator in defs.emulators()] == order
+armada_emulation.esde.follow_emulators()
+armada_emulation.esde.follow_emulators()
+for thread in threading.enumerate():
+    if thread is not threading.current_thread() and thread.daemon:
+        thread.join(5)
+assert refreshed == [True], refreshed
+
+for name in ("harrier", "misnamed", "broken", "deep", "linked", "cored", "nested", "typo", "mgba", *skipped):
+    # rm, as Python 3.11's rmtree recurses once per level of the deep folder.
+    subprocess.run(["rm", "-rf", str(user / name)], check=True)
+for name in ("aliased", "tools.json", "deep.json", "odd.json", "pico.json"):
+    (user / name).unlink()
+assert ids() == shipped | {"kestrel", "osprey"} and set(listed()) == shipped_apps and defs.shipped("mgba")
+print("emulation drop-ins: folders and catalog files add or replace, protected ones stay, bad ones are skipped")
 PY
 
 printf 'Armada Emulation test passed\n'

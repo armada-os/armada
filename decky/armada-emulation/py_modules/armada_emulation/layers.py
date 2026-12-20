@@ -1,7 +1,7 @@
-"""Armada's changes over each emulator's stock config. data/layers holds them per
-emulator: base, home (paths into the Emulation home, once it is set
+"""Armada's changes over each emulator's stock config. Its folder's layers/ holds
+them: base, home (paths into the Emulation home, once it is set
 up), controls per profile, whole files the emulator does not create itself, and
-cores (RetroArch's per-core overrides). A missing config starts from data/stock.
+cores (RetroArch's per-core overrides). A missing config starts from its stock/.
 
 The values written are remembered, so a value the user changed since is left
 alone. The plugin keeps that record; the files are handled in the user worker."""
@@ -34,6 +34,8 @@ DUAL = "-dual"
 CORES = "cores"
 # Only what follows a layer: _follow_up.
 FOLLOW_UP = "follow-up"
+# The result of an emulator whose layers could not be worked out at all.
+EVERY_FILE = "layers"
 
 _lock = threading.Lock()
 
@@ -196,7 +198,7 @@ def failures(results: dict[str, Any]) -> list[str]:
 
 
 def _root(app_id: str) -> Path:
-    return defs.data_dir() / "layers" / app_id
+    return defs.folder(app_id) / "layers"
 
 
 def covers(app_id: str) -> bool:
@@ -210,8 +212,7 @@ def has(app_id: str, layer: str) -> bool:
 
 
 def _read(app_id: str, name: str) -> dict[str, dict[str, dict[str, Any]]]:
-    path = _root(app_id) / (name + ".json")
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return defs.layer_json(app_id, _root(app_id) / (name + ".json"))
 
 
 def _name(layer: str) -> str:
@@ -429,6 +430,40 @@ def _restore_file(emulator: dict[str, Any], name: str, sections: dict[str, dict[
     return text != before
 
 
+def _restore_one(emulator: dict[str, Any], record: dict[str, Any], dry_run: bool, failed: list[str]) -> bool:
+    """Whether anything of the emulator's was, or would be, put back."""
+    app_id = emulator["id"]
+    done = False
+    for name, sections in patches(app_id, ["home"]).items():
+        try:
+            done = _restore_file(emulator, name, sections, record, dry_run) or done
+        except Exception as error:  # noqa: BLE001 - reported per file
+            failed.append(f"{app_id} {name}: {error}")
+    for relative, source in whole_files(app_id, ["home"]).items():
+        target = defs.user_path(relative)
+        try:
+            if target.is_file() and _ours(target.read_text(encoding="utf-8"), source.read_text(encoding="utf-8")):
+                done = True
+                if not dry_run:
+                    target.unlink()
+                    record["files"].pop(relative, None)
+        except Exception as error:  # noqa: BLE001 - reported per file
+            failed.append(f"{app_id} {relative}: {error}")
+    if layout.linked(emulator):
+        done = True
+        if not dry_run:
+            try:
+                layout.unlink(emulator)
+            except OSError as error:
+                failed.append(f"{app_id}: {error}")
+    if done and not dry_run:
+        try:
+            _follow_up(emulator)
+        except OSError as error:
+            failed.append(f"{app_id}: {error}")
+    return done
+
+
 def restore(emulators: list[str], owned: dict[str, Any], dry_run: bool) -> dict[str, Any]:
     """In the user's process. Only paths still as the home layer sets them."""
     changed, failed, records = [], [], {}
@@ -438,36 +473,11 @@ def restore(emulators: list[str], owned: dict[str, Any], dry_run: bool) -> dict[
             continue
         record = owned.get(app_id) or {}
         records[app_id] = record = {part: record.get(part) or {} for part in ("keys", "files")}
-        done = False
-        for name, sections in patches(app_id, ["home"]).items():
-            try:
-                done = _restore_file(emulator, name, sections, record, dry_run) or done
-            except Exception as error:  # noqa: BLE001 - reported per file
-                failed.append(f"{app_id} {name}: {error}")
-        for relative, source in whole_files(app_id, ["home"]).items():
-            target = defs.user_path(relative)
-            try:
-                if target.is_file() and _ours(target.read_text(encoding="utf-8"), source.read_text(encoding="utf-8")):
-                    done = True
-                    if not dry_run:
-                        target.unlink()
-                        record["files"].pop(relative, None)
-            except Exception as error:  # noqa: BLE001 - reported per file
-                failed.append(f"{app_id} {relative}: {error}")
-        if layout.linked(emulator):
-            done = True
-            if not dry_run:
-                try:
-                    layout.unlink(emulator)
-                except OSError as error:
-                    failed.append(f"{app_id}: {error}")
-        if done:
-            changed.append(app_id)
-            if not dry_run:
-                try:
-                    _follow_up(emulator)
-                except OSError as error:
-                    failed.append(f"{app_id}: {error}")
+        try:
+            if _restore_one(emulator, record, dry_run, failed):
+                changed.append(app_id)
+        except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
+            failed.append(f"{app_id}: {error}")
     return {"changed": changed, "failed": failed, "owned": records}
 
 
@@ -479,6 +489,67 @@ def _park(relative: str, owned: dict[str, Any]) -> dict[str, Any]:
     if present:
         target.replace(target.with_name(target.name + ".bak"))
     return {"created": False, "changed": present, "kept": 0}
+
+
+def _apply_one(emulator: dict[str, Any], layers: list[str], record: dict[str, Any], files: dict[str, Any],
+               overwrite: bool, reset: bool, kept: bool, switched: dict[str, Any] | None, dual: bool) -> None:
+    app_id = emulator["id"]
+    if "home" in layers and not kept:
+        # The earlier layout's data first, or the new paths would hide it.
+        try:
+            found = migrate.reorganize(emulator)
+            if found["moved"] or found["failed"]:
+                files["earlier layout"] = {"created": False, "changed": bool(found["moved"]), "kept": len(found["failed"]),
+                                           **({"left": found["failed"]} if found["failed"] else {})}
+        except OSError as error:
+            files["earlier layout"] = {"error": str(error)}
+    kept_folders = layout.waiting(emulator, kept) if "home" in layers else set()
+    if "home" in layers and migrate.has_old(emulator):
+        kept_folders.add(f"{layout.DATA}/{layout.folder(emulator)}")
+    if "home" in layers:
+        try:
+            layout.prepare(emulator, kept_folders)
+            made, left = layout.link(emulator, kept_folders)
+            files[layout.DATA] = {"created": False, "changed": bool(made), "kept": len(left), **({"left": left} if left else {})}
+        except OSError as error:
+            files[layout.DATA] = {"error": str(error)}
+    given = switched or {}
+    mine = {"screen": given.get("screen"), "soc": given.get("soc"), "switches": (given.get("switches") or {}).get(app_id, [])}
+    wanted = {**(dict.fromkeys(patches(app_id, list(LAYERS)), {}) if reset else {}), **patches(app_id, layers, mine, dual)}
+    if CORES in layers and overwrite:
+        # Starting the cores layer over takes every core's options back to stock.
+        wanted = {**dict.fromkeys((name for name in stock_names(emulator, "config") if cores.owns(app_id, name)), {}), **wanted}
+    for name, sections in wanted.items():
+        try:
+            # A switch turned on replaces its keys, never a whole file. A reset
+            # leaves the cores layer's files to Reset RetroArch Core Settings.
+            core_file = cores.owns(app_id, name)
+            fresh = (reset and not core_file) or (overwrite and layers != [OPTIMIZE] and (
+                _only_in(app_id, name, layers) or (CORES in layers and core_file)))
+            files[name] = _patch(emulator, name, sections, record, overwrite, fresh, kept_folders)
+        except Exception as error:  # noqa: BLE001 - reported per file
+            files[name] = {"error": str(error) or error.__class__.__name__}
+    for relative, source in whole_files(app_id, layers).items():
+        try:
+            files[relative] = _place(relative, source.read_text(encoding="utf-8"), record, overwrite, kept_folders)
+        except Exception as error:  # noqa: BLE001 - reported per file
+            files[relative] = {"error": str(error) or error.__class__.__name__}
+    for name, text in (cores.presets(app_id) if CORES in layers else {}).items():
+        try:
+            relative = _relative(emulator, defs.emulator_variant(emulator)[0], name)
+            files[name] = _place(relative, text, record, overwrite, kept_folders)
+        except Exception as error:  # noqa: BLE001 - reported per file
+            files[name] = {"error": str(error) or error.__class__.__name__}
+    for relative in whole_files(app_id, list(LAYERS)) if reset else ():
+        if relative not in whole_files(app_id, layers):
+            try:
+                files[relative] = _park(relative, record)
+            except OSError as error:
+                files[relative] = {"error": str(error)}
+    try:
+        _follow_up(emulator)
+    except Exception as error:  # noqa: BLE001 - reported like a file
+        files[FOLLOW_UP] = {"error": str(error) or error.__class__.__name__}
 
 
 def apply(emulators: list[str], layers: list[str], owned: dict[str, Any], overwrite: bool, reset: bool = False,
@@ -494,66 +565,14 @@ def apply(emulators: list[str], layers: list[str], owned: dict[str, Any], overwr
         record = owned.get(app_id) or {}
         records[app_id] = record = {part: record.get(part) or {} for part in ("keys", "files")}
         files = results.setdefault(app_id, {})
-        if "home" in layers and app_id not in kept:
-            # The earlier layout's data first, or the new paths would hide it.
-            try:
-                found = migrate.reorganize(emulator)
-                if found["moved"] or found["failed"]:
-                    files["earlier layout"] = {"created": False, "changed": bool(found["moved"]), "kept": len(found["failed"]),
-                                               **({"left": found["failed"]} if found["failed"] else {})}
-            except OSError as error:
-                files["earlier layout"] = {"error": str(error)}
-        kept_folders = layout.waiting(emulator, app_id in kept) if "home" in layers else set()
-        if "home" in layers and migrate.has_old(emulator):
-            kept_folders.add(f"{layout.DATA}/{layout.folder(emulator)}")
-        if "home" in layers:
-            try:
-                layout.prepare(emulator, kept_folders)
-                made, left = layout.link(emulator, kept_folders)
-                files[layout.DATA] = {"created": False, "changed": bool(made), "kept": len(left), **({"left": left} if left else {})}
-            except OSError as error:
-                files[layout.DATA] = {"error": str(error)}
-        given = switched or {}
-        mine = {"screen": given.get("screen"), "soc": given.get("soc"), "switches": (given.get("switches") or {}).get(app_id, [])}
-        wanted = {**(dict.fromkeys(patches(app_id, list(LAYERS)), {}) if reset else {}), **patches(app_id, layers, mine, dual)}
-        if CORES in layers and overwrite:
-            # Starting the cores layer over takes every core's options back to stock.
-            wanted = {**dict.fromkeys((name for name in stock_names(emulator, "config") if cores.owns(app_id, name)), {}), **wanted}
-        for name, sections in wanted.items():
-            try:
-                # A switch turned on replaces its keys, never a whole file. A reset
-                # leaves the cores layer's files to Reset RetroArch Core Settings.
-                core_file = cores.owns(app_id, name)
-                fresh = (reset and not core_file) or (overwrite and layers != [OPTIMIZE] and (
-                    _only_in(app_id, name, layers) or (CORES in layers and core_file)))
-                files[name] = _patch(emulator, name, sections, record, overwrite, fresh, kept_folders)
-            except Exception as error:  # noqa: BLE001 - reported per file
-                files[name] = {"error": str(error) or error.__class__.__name__}
-        for relative, source in whole_files(app_id, layers).items():
-            try:
-                files[relative] = _place(relative, source.read_text(encoding="utf-8"), record, overwrite, kept_folders)
-            except Exception as error:  # noqa: BLE001 - reported per file
-                files[relative] = {"error": str(error) or error.__class__.__name__}
-        for name, text in (cores.presets(app_id) if CORES in layers else {}).items():
-            try:
-                relative = _relative(emulator, defs.emulator_variant(emulator)[0], name)
-                files[name] = _place(relative, text, record, overwrite, kept_folders)
-            except Exception as error:  # noqa: BLE001 - reported per file
-                files[name] = {"error": str(error) or error.__class__.__name__}
-        for relative in whole_files(app_id, list(LAYERS)) if reset else ():
-            if relative not in whole_files(app_id, layers):
-                try:
-                    files[relative] = _park(relative, record)
-                except OSError as error:
-                    files[relative] = {"error": str(error)}
         try:
-            _follow_up(emulator)
-        except Exception as error:  # noqa: BLE001 - reported like a file
-            files[FOLLOW_UP] = {"error": str(error) or error.__class__.__name__}
+            _apply_one(emulator, layers, record, files, overwrite, reset, app_id in kept, switched, dual)
+        except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
+            files[EVERY_FILE] = {"error": str(error) or error.__class__.__name__}
     if "home" in layers:
         from . import sync
         try:
             sync.write()
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001 - the files are written; only the patterns are not
             print(f"armada-emulation: sync patterns: {error}", flush=True)
     return {"results": results, "owned": records}

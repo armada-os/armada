@@ -18,20 +18,17 @@ from .report import ProgressCallback, SetupReport, display_path, timestamp
 BACKUP_GLOB = "emu-configs_*.tar.gz"
 
 # Backed up beside every file the layers provide: profiles and folders the user
-# may have made, and emulators without layers.
+# may have made (an emulator's own in its backup list), and apps without a def.
 EXTRA_BACKUP_GLOBS = [
-    ".config/ARMSX2/inputprofiles/*.ini",
-    ".config/Cemu/controllerProfiles/*.xml",
     ".lexaloffle/pico-8/*.txt",
     ".local/share/shadPS4/*.json",
     "ES-DE/custom_systems/*.xml",
     "ES-DE/settings/es_settings.xml",
-    ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg",
-    ".var/app/io.github.shiiion.primehack/config/dolphin-emu/*.ini",
-    ".var/app/org.libretro.RetroArch/config/retroarch/config/**/*",
-    ".config/rpcs3/input_configs/**/*",
-    ".config/Ryujinx/Config/profiles/**/*",
 ]
+
+
+def backup_globs() -> list[str]:
+    return [*EXTRA_BACKUP_GLOBS, *(pattern for emulator in defs.emulators() for pattern in emulator.get("backup") or [])]
 
 
 def _iter_files(path: Path):
@@ -58,7 +55,7 @@ def backup_emulator_configs(*, backup_dir: str | None = None, dry_run: bool = Fa
         raise RuntimeError(f"Backup folder not found: {display_path(archive.parent)}")
     # Everything a reset would overwrite, so a reset can always be undone.
     files = set().union(*(layers.files(emulator) for emulator in defs.emulators()))
-    patterns = sorted(map(glob.escape, files)) + EXTRA_BACKUP_GLOBS
+    patterns = sorted(map(glob.escape, files)) + backup_globs()
 
     captured: list[str] = []
     missing: list[str] = []

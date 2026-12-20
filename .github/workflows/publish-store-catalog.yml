@@ -9,6 +9,7 @@ on:
       - decky/armada-store/catalog-v*.json
       # Checked with it, so a problem fails the commit that made it.
       - decky/armada-emulation/catalog.json
+      - decky/armada-emulation/emulators/*/emulator.json
   workflow_dispatch:
 
 permissions:

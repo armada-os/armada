@@ -3,7 +3,6 @@ cores.json layer, and the core options it lists over each core's stock ones."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -30,8 +29,7 @@ def _screen() -> tuple[int, int]:
 
 
 def table(app_id: str) -> dict[str, Any]:
-    path = defs.data_dir() / "layers" / app_id / "cores.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return defs.layer_json(app_id, defs.folder(app_id) / "layers" / "cores.json")
 
 
 def _choices(app_id: str) -> Iterator[tuple[str, dict[str, str], dict[str, str] | None]]:

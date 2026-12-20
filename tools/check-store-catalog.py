@@ -3,8 +3,9 @@
 them: every category and entry must pass, and every category icon must be a
 usable SVG. Merging publishes, so a rejected entry would vanish from every
 Store. The Emulation catalog gets the same checks, and no app, package or
-folder may belong to two entries across them.
+folder may belong to two entries across them and the emulators' own apps.
 Usage: tools/check-store-catalog.py [catalog ...]"""
+import json
 import os
 import re
 import shlex
@@ -151,6 +152,13 @@ def format_problems(doc):
     return found
 
 
+def emulator_apps():
+    """The apps of each emulator.json, which validate-emulators.py checks in full."""
+    return [{"id": emulator["id"], **app}
+            for emulator in (json.loads(path.read_text("utf-8")) for path in sorted(EMULATION.glob("emulators/*/emulator.json")))
+            for app in emulator.get("apps") or []]
+
+
 def owned_problems(docs):
     """Entries sharing an id, package, file or folder would remove each other's app."""
     catalogs, owners, found = {}, {}, []
@@ -207,6 +215,7 @@ def main(paths):
     found = [(path, problem) for path in paths + [emulation] for problem in problems(path, devices, vocabulary)]
     # The newest Store catalog only: older schema versions list the same apps.
     docs = [catalog.parse_document(Path(path).read_bytes()) for path in paths[-1:] + [emulation]]
+    docs[-1]["apps"] += emulator_apps()
     found += [("catalogs", problem) for problem in owned_problems(docs)]
     for path, problem in found:
         print("::error::{}: {}".format(path, problem))

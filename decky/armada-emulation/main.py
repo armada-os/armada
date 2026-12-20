@@ -25,6 +25,7 @@ def _catalog():
 def _status():
     if not takeover.supported():
         return {"catalogRevision": "unsupported", "jobs": [], "installed": {}, "shortcuts": {}, "pending": []}
+    esde.follow_emulators()
     return jobs.status_payload()
 
 
@@ -141,7 +142,7 @@ class Plugin:
     # Emulator settings page: settings the defs describe.
 
     async def get_emulation_defs(self):
-        return await asyncio.to_thread(defs.load_defs)
+        return await asyncio.to_thread(defs.payload)
 
     async def get_emulator_catalog(self):
         return await asyncio.to_thread(settings.emulator_catalog)

@@ -20,6 +20,8 @@ STATE_FILE = "es-de.json"
 EARLIER_STATE = "es-systems-added.json"
 
 _lock = threading.Lock()
+# The emulator list ES-DE was last refreshed for.
+_seen: dict[str, Any] = {"emulators": None}
 
 
 def _load(name: str) -> Any:
@@ -99,9 +101,22 @@ def refresh() -> None:
         print(f"armada-emulation: ES-DE systems: {error}", flush=True)
 
 
+def follow_emulators() -> None:
+    """Refreshes, in the background, once the emulators change: a folder a user
+    added, edited or removed. defs keeps the same list until they do."""
+    current = defs.emulators()
+    if current is _seen["emulators"]:
+        return
+    first = _seen["emulators"] is None
+    _seen["emulators"] = current
+    if not first:
+        threading.Thread(target=refresh, daemon=True).start()
+
+
 def at_start() -> None:
     """Picks up a plugin or data update, and ES-DE files from earlier versions;
     a failure waits for the next start."""
+    _seen["emulators"] = defs.emulators()
     try:
         report(run(force=False))
     except (OSError, RuntimeError, ValueError) as error:

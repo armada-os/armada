@@ -152,12 +152,19 @@ def _versions(emulators: list[dict[str, Any]]) -> list[str | None]:
         embedded = useros.call("appimage_versions", {"paths": files}) if files else {}
     except Exception:  # noqa: BLE001 - versions are a nicety; the page works without them
         return [None] * len(emulators)
-    return [embedded.get(emulator.get("id")) or (installed.get(emulator.get("id")) or {}).get("version") for emulator in emulators]
+    found = []
+    for emulator in emulators:
+        ids = [app_id for app_id in defs.app_ids(emulator) if (installed.get(app_id) or {}).get("installed")]
+        found.append(next((embedded[app_id] for app_id in ids if embedded.get(app_id)), None)
+                     or next((installed[app_id]["version"] for app_id in ids if installed[app_id].get("version")), None))
+    return found
 
 
 def _installed() -> set[str]:
+    """Installed apps, by app id and by the emulator each sets up."""
     try:
-        return {app_id for app_id, info in catalog.installed_map().items() if info.get("installed")}
+        found = {app_id for app_id, info in catalog.installed_map().items() if info.get("installed")}
+        return found | {emulator for app_id in found if (emulator := defs.emulator_of(app_id))}
     except Exception:  # noqa: BLE001 - the page works without it
         return set()
 
@@ -168,7 +175,7 @@ def emulator_catalog() -> dict[str, Any]:
     emulators = defs.emulators()
     installed = _installed()
     from . import optimize
-    emulators = [{**emulator, "configFound": defs.config_exists(emulator), "installed": emulator.get("id") in installed, "installType": defs.emulator_variant(emulator)[0],
+    emulators = [{**{key: value for key, value in emulator.items() if key not in defs.INTERNAL}, "configFound": defs.config_exists(emulator), "installed": emulator.get("id") in installed, "installType": defs.emulator_variant(emulator)[0],
                   "optimize": [switch for switch in optimize.SWITCHES if switch in optimize.table(emulator["id"])],
                   "version": version} for emulator, version in zip(emulators, _versions(emulators))]
     return {"emulators": emulators, "common": defs.load_defs()["common"]}
@@ -176,8 +183,7 @@ def emulator_catalog() -> dict[str, Any]:
 
 def emulator_shortcuts() -> dict[str, str]:
     """Steam appid of each shortcut the Store added for an emulator -> its def id."""
-    ids = {emulator.get("id") for emulator in defs.emulators()}
-    return {str(appid): app_id for app_id, appid in records.shortcuts().items() if app_id in ids}
+    return {str(appid): emulator for app_id, appid in records.shortcuts().items() if (emulator := defs.emulator_of(app_id))}
 
 
 def _common_values(option: dict[str, Any]) -> list[Any]:
