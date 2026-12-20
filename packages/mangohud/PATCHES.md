@@ -30,3 +30,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   counter.
 - `patches/0011-mangoapp-fit-the-overlay-window-around-the-HUD.patch`
   source: armada
+- `patches/0012-mangoapp-keep-preset-4-out-of-the-msm-DPU-scale-step.patch`
+  source: armada
