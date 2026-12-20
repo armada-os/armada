@@ -203,6 +203,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert ["modprobe", "rsinput"] in calls and ct.rsinput_runs_with(ct.DIRECT_OFF), calls
     assert not sim["masked"]
 
+    # A failed switch between InputPlumber targets keeps the previous choice.
+    assert ct.main(["controller-type", "set", "xb360"]) == 0
+    composite_paths, sleep = ct.composite_paths, ct.time.sleep
+    ct.composite_paths, ct.time.sleep = (lambda: []), (lambda seconds: None)
+    assert ct.main(["controller-type", "set", "ds5"]) == 1
+    ct.composite_paths, ct.time.sleep = composite_paths, sleep
+    assert ct.load_type(ct.available_types()) == "xb360"
+
     # Direct saved but not in place (its rsinput reload failed): boot puts it in place.
     sim["fail"].add("modprobe rsinput")
     try:
