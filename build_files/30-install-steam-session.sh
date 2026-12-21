@@ -33,9 +33,4 @@ python3 /ctx/build_files/verify-steam-bootstrap.py \
     "${STEAM_HOME}/package/steam_client_steamdeck_stable_linuxarm64.installed" "${STEAM_HOME}"
 rm -f /etc/steamos-oobe-image
 
-# Proton CachyOS, included for SM8250 
-# TODO: consider replacing with Proton 11 (ARM64) from Valve or fetching after install
-mkdir -p /usr/share/steam/compatibilitytools.d
-cp -a /packages/proton-cachyos/proton-cachyos-11.0-arm64 /usr/share/steam/compatibilitytools.d/
-
-echo "Pre-staged: ARM64 Steam bootstrap and Proton CachyOS"
+echo "Pre-staged: ARM64 Steam bootstrap"
