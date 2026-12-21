@@ -608,6 +608,57 @@ with patch.dict(os.environ, {"DXVK_HDR": "1"}):
     check("hdr off replaces Steam's DXVK_HDR", os.environ["DXVK_HDR"] == "0")
     check("hdr off disables HDR in the WSI layer", os.environ["GAMESCOPE_WSI_DISABLE_HDR"] == "1")
 
+# --- armada-game-launch: prefix links into other compat tools ---------------
+links_root = pathlib.Path(WORK) / "foreign-links"
+current = links_root / "current"
+other = links_root / "other"
+for tool in (current, other):
+    (tool / "files/lib/wine/aarch64-windows").mkdir(parents=True)
+    (tool / "files/share/default_pfx_arm64/drive_c/windows/system32").mkdir(parents=True)
+    (tool / "proton").write_text("")
+(current / "files/share/default_pfx_arm64/drive_c/windows/system32/kernel32.dll").write_text("")
+compatdata = links_root / "compatdata"
+sys32 = compatdata / "pfx/drive_c/windows/system32"
+(sys32 / "drivers").mkdir(parents=True)
+os.symlink(current, links_root / "current-link")
+links = {
+    # only the other tool ships it: dropped, even when the other tool is gone
+    "wpcap.dll": f"{other}/files/lib/wine/aarch64-windows/wpcap.dll",
+    "drivers/wdfldr.sys": f"{links_root}/removed/files/lib/wine/aarch64-windows/wdfldr.sys",
+    "umu.exe": f"{links_root}/old/files/lib64/wine/umu.exe",
+    # the current tool's own link, through a symlinked path
+    "winepulse.drv": f"{links_root}/current-link/files/lib/wine/aarch64-windows/winepulse.drv",
+    # in the current template: Proton relinks it
+    "kernel32.dll": f"{other}/files/lib/wine/aarch64-windows/kernel32.dll",
+    # the current tool's own link
+    "icuuc68.dll": f"{current}/files/lib/wine/icu/aarch64-windows/icuuc68.dll",
+    # not a Wine builtin
+    "game.dll": "/opt/somewhere/game.dll",
+}
+for rel, target in links.items():
+    os.symlink(target, sys32 / rel)
+(sys32 / "native.dll").write_text("")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": f"{current}:{links_root}/runtime",
+})
+check("foreign builtin links dropped",
+      not any(os.path.lexists(sys32 / rel) for rel in ("wpcap.dll", "drivers/wdfldr.sys", "umu.exe")))
+check("other prefix files kept",
+      all(os.path.lexists(sys32 / rel) for rel in ("kernel32.dll", "icuuc68.dll", "winepulse.drv", "game.dll", "native.dll")))
+os.symlink(links["wpcap.dll"], sys32 / "wpcap.dll")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": f"{links_root}/runtime",
+})
+check("no Proton in the tool paths leaves the prefix alone", os.path.lexists(sys32 / "wpcap.dll"))
+shutil.rmtree(current / "files/share/default_pfx_arm64")
+launch.drop_foreign_builtin_links({
+    "STEAM_COMPAT_DATA_PATH": str(compatdata),
+    "STEAM_COMPAT_TOOL_PATHS": str(current),
+})
+check("a Proton without a prefix template leaves the prefix alone", os.path.lexists(sys32 / "wpcap.dll"))
+
 # --- armada-game-launch: Decky plugin wrappers -------------------------------
 import armada_launch_plugins
 
@@ -753,9 +804,9 @@ odin3 = run_device_env("AYN Odin 3")
 check("device-env SM8750 big", odin3.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env SM8750 prime", odin3.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env SM8750 irq unrestricted", odin3.get("ARMADA_IRQ_CORES") == "''")
-check("device-env non-SM8250 Proton defaults",
+check("device-env Proton defaults",
       odin3.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton_11-arm64:proton-experimental-arm64:proton-cachyos-11.0-arm64")
+      "proton_11-arm64:proton-experimental-arm64")
 thor = run_device_env("AYN Thor")
 check("device-env SM8550 irq littles", thor.get("ARMADA_IRQ_CORES") == "0-2")
 duo = run_device_env("Retroid Pocket Duo")
@@ -789,7 +840,7 @@ check("device-env Pocket DS enables sync suspend",
 pocket5 = run_device_env("Retroid Pocket 5")
 check("device-env SM8250 Proton defaults",
       pocket5.get("ARMADA_PROTON_DEFAULTS") ==
-      "proton-cachyos-11.0-arm64")
+      "proton_11-arm64:proton-experimental-arm64")
 mangmi = run_device_env("MANGMI Air Y Pro")
 check("device-env MANGMI profile",
       mangmi.get("ARMADA_DEVICE_ID") == "mangmi-air-y-pro" and
@@ -1287,12 +1338,10 @@ control.armada_auto_hdr.AutoHdrController(
     AUTO_HDR_ENV, failing_auto_hdr_command).apply(True)
 check("auto hdr command failures stay best effort", failed_commands == [("help",)])
 
-for soc, supported in (("SM8550", True), ("SM8650", True), ("SM8750", True),
-                       ("SM8250", False), (None, False)):
+for soc in ("SM8550", "SM8650", "SM8750", "SM8250", None):
     env = {**AUTO_HDR_ENV, "ARMADA_SOC_CLASS": soc}
     check(f"hdr is offered on {soc}", control.armada_auto_hdr.hdr_supported(env))
-    check(f"auto hdr support on {soc}",
-          control.armada_auto_hdr.auto_hdr_supported(env) is supported)
+    check(f"auto hdr support on {soc}", control.armada_auto_hdr.auto_hdr_supported(env))
 
 restart_calls = []
 real_control_run = control.run
@@ -1499,13 +1548,13 @@ with auto_hdr_session(auto_hdr_command(live_commands)) as (child, restart):
     check("restart follows the saved hdr mode over old state",
           live_commands == [("help",), AUTO_HDR_DISABLE])
 
-    with patch.object(ap, "device_env", lambda: {**ENV, **AUTO_HDR_ENV, "ARMADA_SOC_CLASS": "SM8250"}):
+    with patch.object(ap, "device_env", lambda: {**ENV, **AUTO_HDR_ENV, "ARMADA_HDR_NITS": "0"}):
         gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"hdr": "auto"}}))
         live_commands.clear()
         unsupported = restart({"global": {}})
         unsupported.game_launched("620", child.pid)
         unsupported.retry_auto_hdr()
-        check("auto runs as game without plane LUTs",
+        check("auto runs as game without hdr nits",
               not live_commands and "autoHdr" not in ap.read_state()["override"])
 gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"gamescopeNice": -5, "hdr": "auto"}}))
 
@@ -1745,36 +1794,35 @@ except ValueError:
     pass
 
 plugin_tweaks.COMPAT_APPLIED_STATE = pathlib.Path(WORK) / "compat-applied.json"
-no_stand_ins = {"for": "", "appids": []}
-compat_state = lambda appids, default="", applied="", stand_ins=no_stand_ins: {
-    "appids": appids, "protonDefault": default, "appliedTool": applied, "standIns": stand_ins}
 legacy_state = plugin_tweaks.load_compat_applied()
-check("missing compat state is normalized", legacy_state == compat_state([]))
+check("missing compat state is normalized",
+      legacy_state == {"appids": [], "protonDefault": "", "standIns": {}})
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(
     json.dumps({"appids": ["620"]}), encoding="utf-8")
 legacy_state = plugin_tweaks.load_compat_applied()
-check("legacy compat state has no recorded factory default", legacy_state == compat_state(["620"]))
+check("legacy compat state has no recorded factory default",
+      legacy_state == {"appids": ["620"], "protonDefault": "", "standIns": {}})
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
     "appids": ["620", 620, "bad"],
     "protonDefault": "proton-cachyos-11.0-arm64",
-    "standIns": {"for": "armada-proton", "appids": ["620", "bad"]},
+    "standIns": {"620": "armada-proton", "bad": "x", "7": "", "8": 5},
 }), encoding="utf-8")
 loaded_state = plugin_tweaks.load_compat_applied()
-check("compat state loads appids, factory default and stand-ins",
-      loaded_state == compat_state(["620"], "proton-cachyos-11.0-arm64",
-                                   stand_ins={"for": "armada-proton", "appids": ["620"]}))
+check("compat state loads appids, factory default and valid stand-ins",
+      loaded_state == {"appids": ["620"],
+                       "protonDefault": "proton-cachyos-11.0-arm64",
+                       "standIns": {"620": "armada-proton"}})
+for damaged in ("{", "[]"):
+    plugin_tweaks.COMPAT_APPLIED_STATE.write_text(damaged, encoding="utf-8")
+    try:
+        plugin_tweaks.load_compat_applied()
+        check(f"damaged compat state {damaged!r} is an error, not a fresh install", False)
+    except ValueError:
+        pass
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
-    "appids": ["620"], "protonDefault": "proton-cachyos-11.0-arm64", "standIns": {"for": "", "appids": ["620"]},
-}), encoding="utf-8")
-check("stand-ins without their tool are dropped",
-      plugin_tweaks.load_compat_applied()["standIns"] == no_stand_ins)
-plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
-    "appids": ["620"], "standIns": {"for": "armada-proton", "appids": []},
-}), encoding="utf-8")
-check("a stand-in tool is kept without games",
-      plugin_tweaks.load_compat_applied()["standIns"] == {"for": "armada-proton", "appids": []})
-plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
-    "appids": ["620"], "protonDefault": "proton-cachyos-11.0-arm64",
+    "appids": ["620", 620, "bad"],
+    "protonDefault": "proton-cachyos-11.0-arm64",
+    "standIns": {"620": "armada-proton"},
 }), encoding="utf-8")
 compat_writes = []
 real_plugin_call = plugin_tweaks.call
@@ -1783,15 +1831,26 @@ try:
     saved_state = plugin_tweaks.save_compat_applied(["9", "2", "bad"])
     saved_payload = json.loads(compat_writes[-1][1]["text"])
     check("appid-only save preserves factory default",
-          saved_state == saved_payload == compat_state(["2", "9"], "proton-cachyos-11.0-arm64"))
+          saved_state == saved_payload == {
+              "appids": ["2", "9"],
+              "protonDefault": "proton-cachyos-11.0-arm64",
+              "standIns": {"620": "armada-proton"},
+          })
     saved_state = plugin_tweaks.save_compat_applied(["9"], "proton-experimental-arm64")
     saved_payload = json.loads(compat_writes[-1][1]["text"])
     check("startup save advances factory default",
-          saved_state == saved_payload == compat_state(["9"], "proton-experimental-arm64"))
-    saved_state = plugin_tweaks.save_compat_applied(["9"], None, "proton-11", {"for": "armada-proton", "appids": ["9"]})
-    check("a save records the applied tool and stand-ins and keeps the factory default",
-          saved_state == json.loads(compat_writes[-1][1]["text"]) == compat_state(
-              ["9"], "proton-cachyos-11.0-arm64", "proton-11", {"for": "armada-proton", "appids": ["9"]}))
+          saved_state == saved_payload == {
+              "appids": ["9"],
+              "protonDefault": "proton-experimental-arm64",
+              "standIns": {"620": "armada-proton"},
+          })
+    saved_state = plugin_tweaks.save_compat_applied(["9"], None, {"9": "armada-proton", "x": "y"})
+    check("a save records stand-ins and keeps the factory default",
+          saved_state == json.loads(compat_writes[-1][1]["text"]) == {
+              "appids": ["9"],
+              "protonDefault": "proton-cachyos-11.0-arm64",
+              "standIns": {"9": "armada-proton"},
+          })
 finally:
     plugin_tweaks.call = real_plugin_call
 

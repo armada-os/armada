@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Thu, 17 Dec 2026 13:06:40 -0800
+Subject: [PATCH] darwin: zero-fill darwin_aligned_alloc allocations
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On macOS, libmalloc's fresh small/nano allocations are zero-initialized, whereas
+glibc hands back recycled tcache chunks containing a safe-linked mangled
+`tcache->next` pointer at offset `+0`.
+
+No Man's Sky's `addTemporalUpscalingEffect` allocates a 16-byte struct via
+`aligned_alloc(16, 16)` without zeroing it and immediately assigns an ARC strong
+ObjC pointer into offset `+0`. ARC's `objc_storeStrong` calls `objc_release` on
+the stale safe-linked pointer, causing a sporadic SIGSEGV (`addr=0x0000aaaa…`
+unmapped) during startup or planet transition.
+
+Zero the returned block in `darwin_aligned_alloc()` unconditionally (matching
+the large-allocation path already right above it).
+---
+ runtime/darwin/darwin_crt.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/runtime/darwin/darwin_crt.cpp b/runtime/darwin/darwin_crt.cpp
+index 55ffa0e..ecbad1b 100644
+--- a/runtime/darwin/darwin_crt.cpp
++++ b/runtime/darwin/darwin_crt.cpp
+@@ -380,8 +380,13 @@ void* darwin_aligned_alloc(size_t alignment, size_t size) {
+     if (n >= kDarwinLargeMallocBytes) {
+         g_large_malloc_count.fetch_add(1, std::memory_order_relaxed);
+         g_large_malloc_bytes.fetch_add(n, std::memory_order_relaxed);
+-        std::memset(p, 0, n);
+     }
++    // Zero aligned_alloc blocks: on macOS libmalloc's fresh small/nano blocks are zeroed, whereas glibc hands back
++    // recycled tcache chunks containing safe-linked mangled next pointers at +0. No Man's Sky's
++    // addTemporalUpscalingEffect allocates a 16-byte struct with aligned_alloc(16, 16) without zeroing it and then
++    // assigns an ARC strong pointer at +0 (which calls objc_release on the stale word -> SIGSEGV on the unmapped
++    // safe-linked pointer).
++    std::memset(p, 0, n);
+     return p;
+ }
+ 
+-- 
+2.56.0
+

@@ -39,6 +39,13 @@ case "${pkg}" in
         ccache_dir="${CCACHE_DIR:-${PKGROOT}/${pkg}/.ccache}"
         mkdir -p "${ccache_dir}"
         run_args+=(--volume "${ccache_dir}:/ccache:Z" --env CCACHE_DIR=/ccache) ;;
+    # Upstream's own cross image, on the base BASE.env pins.
+    machlator)
+        platform=linux/amd64
+        source "${pkg}/BASE.env"
+        image=localhost/armada-machlator-builder
+        podman build --platform "${platform}" --from "${MACHLATOR_BUILDER_BASE}" \
+            -t "${image}" "${pkg}/docker/" ;;
     # generate.sh gets no network, so its dependencies are baked into the image.
     steam-bootstrap)
         image=localhost/armada-steam-bootstrap-builder

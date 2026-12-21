@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  appliedDefaultTransition,
   defaultWindowsCompatTool,
+  factoryDefaultTransition,
 } from "../src/lib/protonPolicy.ts";
 
 const tool = (id: string) => ({ id, label: id });
@@ -27,11 +27,11 @@ test("missing candidates are skipped", () => {
   ], defaults), stable);
 });
 
-test("a device-specific list can require CachyOS", () => {
+test("a shorter candidate list is honored", () => {
   assert.equal(defaultWindowsCompatTool([
     tool(experimental),
-    tool(cachyos),
-  ], [cachyos]), cachyos);
+    tool(stable),
+  ], [stable]), stable);
 });
 
 test("no unavailable candidate is selected", () => {
@@ -41,34 +41,38 @@ test("no unavailable candidate is selected", () => {
   ], defaults), "");
 });
 
+const all = [tool(experimental), tool(stable), tool(cachyos)];
+
 test("legacy factory default transitions from CachyOS", () => {
   assert.deepEqual(
-    appliedDefaultTransition(undefined, { protonDefault: "" }, experimental),
+    factoryDefaultTransition(undefined, true, "", defaults, all),
     { oldTool: cachyos, newTool: experimental },
   );
-  assert.equal(appliedDefaultTransition(undefined, { protonDefault: "" }, cachyos), null);
+  assert.deepEqual(
+    factoryDefaultTransition(undefined, true, "", [cachyos], all),
+    { oldTool: cachyos, newTool: cachyos },
+  );
 });
 
-test("stored factory default is used for later transitions", () => {
+test("a changed first choice moves games from the stored default", () => {
   assert.deepEqual(
-    appliedDefaultTransition(undefined, { protonDefault: stable }, experimental),
+    factoryDefaultTransition(undefined, true, stable, defaults, all),
     { oldTool: stable, newTool: experimental },
   );
 });
 
-test("the applied default wins over the saved choice and the factory record", () => {
-  assert.equal(appliedDefaultTransition(cachyos, { protonDefault: stable }, cachyos), null);
-  assert.deepEqual(
-    appliedDefaultTransition(cachyos, { protonDefault: stable, appliedTool: experimental }, cachyos),
-    { oldTool: experimental, newTool: cachyos },
-  );
-  assert.deepEqual(
-    appliedDefaultTransition("removed-proton", { protonDefault: stable }, stable),
-    { oldTool: "removed-proton", newTool: stable },
-  );
+test("an unlisted first choice waits instead of moving games to the next one", () => {
+  assert.equal(factoryDefaultTransition(undefined, true, cachyos, defaults, [tool(stable), tool(cachyos)]), "wait");
+  assert.equal(factoryDefaultTransition(undefined, true, cachyos, defaults, []), "wait");
 });
 
-test("transitions require trusted state and a resolved default", () => {
-  assert.equal(appliedDefaultTransition(undefined, { protonDefault: stable }, ""), null);
-  assert.equal(appliedDefaultTransition(undefined, { protonDefault: experimental }, experimental), null);
+test("tools coming and going never move games", () => {
+  assert.equal(factoryDefaultTransition(undefined, true, experimental, defaults, [tool(stable)]), null);
+  assert.equal(factoryDefaultTransition(undefined, true, experimental, defaults, all), null);
+});
+
+test("factory transition requires trusted state and a configured default", () => {
+  assert.equal(factoryDefaultTransition(cachyos, true, stable, defaults, all), null);
+  assert.equal(factoryDefaultTransition(undefined, false, stable, defaults, all), null);
+  assert.equal(factoryDefaultTransition(undefined, true, stable, [], all), null);
 });

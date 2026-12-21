@@ -5,85 +5,46 @@ import * as protonPolicy from "../src/lib/protonPolicy.ts";
 import * as settingsQueue from "../src/lib/gameSettingsQueue.ts";
 import { createSteamFixture as setup, experimental, stable } from "./helpers/steam.ts";
 
-function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, previousTool = experimental,
-  record: { appliedTool?: string; pins?: Record<string, string>; standIns?: { for: string; appids: string[] };
-    decky?: any; reread?: () => Promise<any> } = {}) {
+function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, previousTool = experimental, decky?: any, reread?: () => Promise<any>, pins: Record<string, string> = {}) {
   const ready = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
   const saved: Array<string | undefined> = [];
-  const applied: Array<string | null | undefined> = [];
-  const standIns: unknown[] = [];
-  let current: any = { appids: [], protonDefault: previousTool, appliedTool: record.appliedTool, standIns: record.standIns };
   // Run the delayed startup task without waiting on a real timer.
   let start!: () => void;
+  let componentsChanged!: () => void;
   const plugin = loadModule("index.tsx", (id: string) => {
     if (id === "@decky/api") return { definePlugin: (create: () => any) => create() };
     if (id === "./Content") return { Content: "Content" };
     if (id === "./backend") return {
       getStartupConfig: async () => config,
-      getInitialConfig: record.reread ?? (async () => config),
-      getCompatApplied: async () => ({ ...current }),
-      // Steam saves each write to its config, so the mapping follows the writes made so far.
-      getCompatMappings: async () => {
-        const pins: Record<string, string> = { ...record.pins };
-        for (const [id, tool] of app.writes) {
-          if (app.failedWrites.has(id)) continue;
-          if (tool) pins[id] = tool;
-          else delete pins[id];
-        }
-        return pins;
-      },
-      saveCompatApplied: async (_appids: string[], defaultTool?: string, appliedTool?: string | null, saved_standIns?: any) => {
-        // Like the backend, null keeps the saved value.
-        current = { ...current, ...defaultTool != null && { protonDefault: defaultTool },
-          ...appliedTool != null && { appliedTool }, ...saved_standIns != null && { standIns: saved_standIns } };
+      getInitialConfig: reread,
+      getCompatApplied: async () => ({ appids: [], protonDefault: previousTool }),
+      getCompatMappings: async () => pins,
+      saveCompatApplied: async (_appids: string[], defaultTool?: string) => {
         saved.push(defaultTool);
-        applied.push(appliedTool);
-        standIns.push(saved_standIns);
-        if (appliedTool !== null) finished.resolve();
+        finished.resolve();
       },
     };
-    // A real sweep outlasts the cached pins, so the reconcile reads Steam's config after the sweep's writes.
-    if (id === "./lib/steamCompat") return { ...app.api, appidsPinnedTo: (tool: string) => {
-      app.api.invalidateProtonTools();
-      return app.api.appidsPinnedTo(tool);
-    } };
-    if (id === "./lib/steamLibrary") return app.library;
+    if (id === "./lib/steamCompat") return app.api;
+    if (id === "./lib/removedComponents") return { onComponentsChanged: (listener: () => void) => { componentsChanged = listener; return () => {}; } };
     if (id === "./lib/steamProfileLocalization") return { registerSteamProfileLocalization: () => () => {} };
     if (id === "./lib/lockWatcher") return { registerLockWatcher: () => () => {} };
     if (id === "./lib/lowPowerDownloads") return { registerLowPowerDownloadEntry: () => () => {} };
     if (id === "./lib/gameSettingsShortcut") return { registerGameSettingsShortcut: () => () => {} };
     if (id === "./lib/protonPolicy") return protonPolicy;
-    if (id === "./lib/removedComponents") return { onComponentsChanged: () => () => {} };
     if (id === "./lib/gameSettingsQueue") return settingsQueue;
   }, { window: {
-    DeckyBackend: record.decky,
+    DeckyBackend: decky,
     App: { WaitForServicesInitialized: async () => {} },
-    // The first timer is the delayed startup task; later ones run at once.
-    setTimeout: (callback: () => void) => {
-      if (start) return setImmediate(callback);
-      start = callback;
-      ready.resolve();
-    },
-    clearTimeout: (handle: any) => clearImmediate(handle),
+    setTimeout: (callback: () => void) => { start = callback; ready.resolve(); },
   } });
   return {
     plugin: plugin.default,
-    ready: ready.promise, finished: finished.promise, saved, applied, standIns,
+    ready: ready.promise, finished: finished.promise, saved, componentsChanged: () => componentsChanged(),
     start: async () => {
       await ready.promise;
       start();
-      // Lets the startup task wait out an empty tool list before the watcher starts.
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await new Promise(resolve => setImmediate(resolve));
       t.mock.timers.tick(2000);
-    },
-    // Keeps the library poll going while a first pass waits on Steam's real callbacks.
-    settled: async () => {
-      let done = false;
-      void finished.promise.then(() => { done = true; });
-      while (!done) {
-        t.mock.timers.tick(2000);
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
     },
   };
 }
@@ -128,6 +89,27 @@ test("bootstrap factory migration still runs when the global policy is unchanged
   assert.deepEqual(startup.saved, [experimental]);
 });
 
+test("a factory default replacing a removed tool moves the games still pinned to it", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const app = setup();
+  const { game, writes } = app;
+  game(1, "", 0);
+  game(2, experimental, 250);
+  game(3, "", 0);
+  const startup = bootstrap(t, app, {
+    tweaks: { global: {}, games: {} }, protonDefaults: [stable],
+  }, "removed-proton", undefined, undefined, { "1": "removed-proton", "2": experimental, "3": "steamlinuxruntime_sniper" });
+  await startup.start();
+  // Steam settles an unset pin after a short real delay, so the library needs more polls to look stable.
+  for (let i = 0; i < 400 && !writes.length; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    t.mock.timers.tick(2000);
+  }
+  assert.deepEqual(writes, [[1, stable]]);
+  // The moved game is recorded before it moves, then the pass is saved.
+  assert.deepEqual(startup.saved, [stable, undefined, undefined]);
+});
+
 test("bootstrap checks the revision inside its queue even when a choice changes away and back", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const app = setup();
@@ -148,48 +130,7 @@ test("bootstrap checks the revision inside its queue even when a choice changes 
   assert.deepEqual(startup.saved, [undefined]);
 });
 
-test("startup moves games off a removed saved default and back once it returns, leaving the user's own picks", async (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
-  const app = setup();
-  const { game, writes } = app;
-  game(1, "", 0);
-  game(2, stable, 250);
-  const config = { tweaks: { global: { windowsCompatTool: "armada-proton" }, games: {} }, protonDefaults: [stable] };
-  const fallback = bootstrap(t, app, config, stable, { appliedTool: "armada-proton", pins: { "1": "armada-proton", "2": stable } });
-  await fallback.start();
-  await fallback.settled();
-  assert.deepEqual(writes, [[1, ""], [1, stable]]);
-  const recorded = { for: "armada-proton", appids: ["1"] };
-  assert.equal(JSON.stringify(fallback.standIns), JSON.stringify([recorded, recorded, recorded]));
-  assert.deepEqual(fallback.applied, [null, null, stable]);
-
-  const restored = setup([experimental, stable, "armada-proton"]);
-  restored.game(1, stable, 250);
-  restored.game(2, stable, 250);
-  const back = bootstrap(t, restored, config, stable, { appliedTool: stable, standIns: recorded });
-  await back.start();
-  await back.settled();
-  assert.deepEqual(restored.writes, [[1, "armada-proton"]]);
-  assert.deepEqual(back.applied, ["armada-proton"]);
-  assert.equal(JSON.stringify(back.standIns), JSON.stringify([{ for: "", appids: [] }]));
-});
-
-test("startup retries a default change whose migration did not finish", async (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
-  const app = setup();
-  const { game, writes } = app;
-  game(1, stable, 250);
-  const startup = bootstrap(t, app, {
-    tweaks: { global: { windowsCompatTool: experimental }, games: {} }, protonDefaults: [stable],
-  }, stable, { appliedTool: stable });
-  await startup.start();
-  await startup.settled();
-  assert.deepEqual(writes, [[1, experimental]]);
-  assert.deepEqual(startup.applied, [experimental]);
-  assert.deepEqual(startup.saved, [null]);
-});
-
-test("a failed startup migration is retried a few times and keeps the old factory marker", async (t) => {
+test("a failed startup migration tries three writes and keeps the old factory marker", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const app = setup();
   app.game(1, stable, 250);
@@ -199,7 +140,7 @@ test("a failed startup migration is retried a few times and keeps the old factor
   }, stable);
   await startup.start();
   await startup.finished;
-  assert.ok(app.writes.length > 3 && app.writes.every(([id, tool]) => id === 1 && tool === experimental));
+  assert.deepEqual(app.writes, Array(3).fill([1, experimental]));
   assert.deepEqual(startup.saved, [undefined]);
 });
 
@@ -276,9 +217,7 @@ test("a plugin Decky loads later has its declared wrapper removed, until dismoun
   };
   let declared: any[] = [];
   const config = { tweaks: { global: {}, games: {} }, protonDefaults: [], launchPlugins: [] };
-  const startup = bootstrap(t, app, config, experimental, {
-    decky, reread: async () => ({ ...config, launchPlugins: declared }),
-  });
+  const startup = bootstrap(t, app, config, experimental, decky, async () => ({ ...config, launchPlugins: declared }));
   await startup.start();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(app.details.get(1).strLaunchOptions, /^~\/lsfg .* %command%$/);
@@ -292,64 +231,19 @@ test("a plugin Decky loads later has its declared wrapper removed, until dismoun
   assert.equal(listeners.size, 0);
 });
 
-test("random removals, returns, user picks and failed writes leave every game where the model says", async (t) => {
+test("a tool Armada Store removes after startup moves its games without a restart", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const configured = "armada-proton";
-  const config = { tweaks: { global: { windowsCompatTool: configured }, games: {} }, protonDefaults: [stable] };
-  let seed = 7;
-  const random = (n: number) => (seed = seed * 48271 % 2147483647) % n;
-  for (let run = 0; run < 3; run++) {
-    // Steam's saved pins, and the model's expected pins with the games Armada moved to the fallback.
-    let steam = new Map(["1", "2", "3", "4"].map((id) => [id, configured]));
-    const expected = new Map(steam);
-    const standIns = new Set<string>();
-    let installed = true;
-    let applied = configured;
-    let record: { appliedTool: string; standIns?: { for: string; appids: string[] } } = { appliedTool: configured };
-    const pass = async (failing?: string) => {
-      const tools = installed ? [experimental, stable, configured] : [experimental, stable];
-      const app = setup(tools);
-      for (const [id, tool] of steam) {
-        const known = tools.includes(tool);
-        app.game(Number(id), known ? tool : "", known ? 250 : 0);
-      }
-      // Steam's first report after a move can still name the configured tool.
-      const stale = String(1 + random(4));
-      if (installed && steam.get(stale) === stable && random(2)) app.game(Number(stale), configured, 250);
-      if (failing) app.failedWrites.add(Number(failing));
-      const startup = bootstrap(t, app, config, stable, { ...record, pins: Object.fromEntries(steam) });
-      await startup.start();
-      await startup.settled();
-      steam = new Map(steam);
-      for (const [id, tool] of app.writes) if (!app.failedWrites.has(id)) steam.set(String(id), tool);
-      const appliedTool = startup.applied.filter((value) => typeof value === "string").pop();
-      const saved = startup.standIns.filter(Boolean).pop() as typeof record.standIns;
-      record = { appliedTool: appliedTool ?? record.appliedTool, standIns: saved ?? record.standIns };
-    };
-    for (let step = 0; step < 14; step++) {
-      const event = random(3);
-      if (event !== 1) {
-        installed = !installed;
-      } else if (event === 1) {
-        const choices = installed ? [experimental, stable, configured] : [experimental, stable];
-        const id = String(1 + random(4));
-        const tool = choices[random(choices.length)];
-        steam.set(id, tool);
-        expected.set(id, tool);
-      }
-      const effective = installed ? configured : stable;
-      if (effective !== applied) {
-        for (const [id, tool] of expected) {
-          if (!installed && tool === configured) { standIns.add(id); expected.set(id, stable); }
-          if (installed && standIns.has(id) && tool === stable) expected.set(id, configured);
-        }
-        if (installed) standIns.clear();
-        applied = effective;
-      }
-      // A failed write leaves the pass unfinished; the next start completes it.
-      if (event === 2) await pass(String(1 + random(4)));
-      await pass();
-      assert.equal(JSON.stringify([...steam]), JSON.stringify([...expected]), `run ${run} step ${step}`);
-    }
-  }
+  const gone = "gone-proton";
+  const app = setup([experimental, stable, gone]);
+  app.game(1, gone, 250);
+  const pins: Record<string, string> = { "1": gone };
+  const startup = bootstrap(t, app, { tweaks: { global: { windowsCompatTool: experimental }, games: {} }, protonDefaults: [experimental] },
+    experimental, undefined, undefined, pins);
+  await startup.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.writes, []);
+  app.removed.proton.add(gone);
+  startup.componentsChanged();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(app.writes, [[1, experimental]]);
 });

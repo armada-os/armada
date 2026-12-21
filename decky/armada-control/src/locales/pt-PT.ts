@@ -185,7 +185,7 @@ export const ptPT = {
   "compatibility.defaultProton": "Proton predefinido",
   "compatibility.chooseProton": "Selecione um Proton",
   "compatibility.missingTool": "{tool} já não está instalado. Selecione uma nova predefinição para os seus jogos.",
-  "compatibility.toolNotInstalled": "{tool} (não instalado)",
+  "compatibility.toolNotInstalled": "{tool} is not installed. Using {fallback}.",
   "compatibility.applyToNewGames": "Aplicar a novos jogos",
   "compatibility.gameResolution": "Resolução do jogo",
   "compatibility.autoHdr": "HDR automático",

@@ -37,6 +37,9 @@ export STEAM_USE_MANGOAPP=1
 
 export STEAM_USE_DYNAMIC_VRS=1
 
+# Exit Game kills a game's processes about 2 s after asking them to quit; this runs Machlator's Steam Cloud sync outside them.
+export MACHLATOR_CLOUD_HELPER=/usr/libexec/armada/machlator-cloud-helper
+
 # Lepton only gives its dev context a window. Steam-launched Android titles run headless without this.
 export APP_WANTS_FLATSCREEN=true
 

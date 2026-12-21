@@ -973,6 +973,12 @@
 	status = "okay";
 };
 
+&remoteproc_cdsp {
+	firmware-name = "qcom/sm7750/retroidpocket/duo/cdsp.mbn",
+			"qcom/sm7750/retroidpocket/duo/cdsp_dtb.mbn";
+	status = "okay";
+};
+
 &remoteproc_wpss {
 	firmware-name = "qcom/sm7750/retroidpocket/duo/wpss.mdt";
 	status = "okay";

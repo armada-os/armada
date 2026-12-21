@@ -44,9 +44,6 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   const toasts: any[] = [];
   const resolutionWrites: Array<[number, string]> = [];
   const resetPolicyCalls: string[] = [];
-  const compatRepairs: string[] = [];
-  // Games whose saved Steam pin names a missing tool.
-  const danglingPins = new Map<string, string | null | Promise<string | null>>();
   const launchOptions = new Map<string, string>();
   const resolutions = new Map<number, string | Promise<string>>();
   const compatStates = new Map<string, any>();
@@ -125,7 +122,6 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     SetAppResolutionOverride: async (appid: number, value: string) => { resolutionWrites.push([appid, value]); resolutions.set(appid, value); },
     RegisterForAppOverviewChanges: () => ({ unregister: () => {} }),
   };
-  const removedTools = new Set<string>();
   const compat = {
     FOLLOW_STEAM_COMPAT, USE_DEFAULT_COMPAT,
     defaultWindowsCompatTool: () => "stable",
@@ -144,12 +140,10 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
       compatStates.set(appid, { tool: tool === FOLLOW_STEAM_COMPAT ? "" : tool, priority: tool && tool !== FOLLOW_STEAM_COMPAT ? 250 : 0 });
     },
     persistHandledGames: (save: (appids: string[]) => Promise<unknown>) => save([]), markCompatHandled: () => {},
-    danglingCompatPin: async (appid: string) => danglingPins.has(appid) ? await danglingPins.get(appid) : "",
     setAutoApplyCompat: () => {}, setWindowsCompatTool: () => {},
     setGameCompatProfiles: () => {},
     updateGameCompatProfile: () => {},
     migrateWindowsCompatTool: async () => {},
-    repairGameCompat: async (appid: string) => { compatRepairs.push(appid); },
     resetCompatToolToDefault: async (appid: string) => {
       if (!config.installedGames.some((game: any) => game.appid === appid && game.nonSteam)) compatStates.set(appid, { tool: "", priority: 0 });
       return "";
@@ -225,7 +219,6 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     if (id === "../lib/steamLibrary") return library;
     if (id === "../lib/games") return steamGames;
     if (id === "../lib/steamCompat") return compat;
-    if (id === "../lib/removedComponents") return { isRemovedComponent: (_kind: string, tool: string) => removedTools.has(tool) };
     if (id === "../lib/gameSettings") return gamePolicy;
     if (id === "../lib/gameSettingsQueue") return queue;
     if (id === "../lib/configMutation") return { markConfigFieldChange };
@@ -313,7 +306,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
   }
   render();
   return {
-    library, render, editor, control, modalControl, modals, removedTools, resolutions, compatStates, resolutionWrites, resetPolicyCalls, compatRepairs, danglingPins, launchOptions, apps, compat, setConfig, advancedWrites,
+    library, render, editor, control, modalControl, modals, resolutions, compatStates, resolutionWrites, resetPolicyCalls, launchOptions, apps, compat, setConfig, advancedWrites,
     setGlobalResolution: (value: string) => { globalResolution = value; },
     notifyCompat: (appid: string, state: any) => { for (const listener of compatListeners.get(appid) || []) listener(state); },
     refreshInitial: () => initialState.refresh(),
@@ -1036,7 +1029,7 @@ test("retry after a library read failure migrates from the original Proton defau
   app.openDefault();
   const read = app.library.installedGames;
   app.library.installedGames = () => { throw new Error("library loading"); };
-  const migrations: Array<[string | string[], string]> = [];
+  const migrations: string[][] = [];
   app.compat.migrateWindowsCompatTool = async (_ids, old, next) => { migrations.push([old, next]); };
   await app.control(null, "SelectEdit", "compatibility.defaultProton").props.onChange("preview");
   await app.settle();
@@ -1046,7 +1039,7 @@ test("retry after a library read failure migrates from the original Proton defau
   app.library.installedGames = read;
   app.control(null, "ButtonRow", "common.retry").props.onClick();
   await app.settle();
-  assert.equal(JSON.stringify(migrations), JSON.stringify([[["stable"], "preview"]]));
+  assert.deepEqual(migrations, [["stable", "preview"]]);
   assert.equal(app.config.tweaks.global.windowsCompatTool, "preview");
 });
 
@@ -1115,29 +1108,6 @@ test("external Steam Proton and resolution changes update the active profile", a
   await app.settle();
   assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
   assert.equal(app.control("1", "SelectEdit", "compatibility.gameResolution").props.value, "1920x1080");
-});
-
-test("a saved Proton that is gone stays listed as not installed and cannot be picked", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: "stable" },
-    games: { "1": { enabled: true, steamCompatTool: "gone" } },
-  } }, true);
-  app.compatStates.set("1", { tool: "", priority: 0 });
-  // Steam still saves the pin to the removed tool.
-  app.danglingPins.set("1", "gone");
-  await app.loadInitial();
-  await app.settle();
-  const picker = () => app.control("1", "SelectEdit", "compatibility.tool").props;
-  assert.equal(picker().value, "gone");
-  assert.ok(picker().options.some((option: any) => option.data === "gone" && option.label === "compatibility.toolNotInstalled:gone"));
-  app.removedTools.add("preview");
-  app.render();
-  assert.equal(picker().options.some((option: any) => option.data === "preview"), false);
-  await picker().onChange("gone");
-  await picker().onChange("preview");
-  await app.settle();
-  assert.equal(JSON.stringify(app.compatStates.get("1")), JSON.stringify({ tool: "", priority: 0 }));
-  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "gone");
 });
 
 test("Steam updates preserve inactive profile drafts and inherited selections", async () => {
@@ -1423,68 +1393,6 @@ test("picking Default for a shortcut clears its tool instead of pinning the glob
   assert.deepEqual(app.compatStates.get("1"), { tool: "", priority: 0 });
 });
 
-test("a pin Steam lost keeps the profile's Proton choice and asks for a repair", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: "stable" },
-    games: {
-      "1": { enabled: true, steamCompatTool: USE_DEFAULT_COMPAT, steamResolution: "Native" },
-      "2": { enabled: true, steamCompatTool: "preview", steamResolution: "Native" },
-    },
-  } }, true);
-  app.compatStates.set("1", { tool: "stable", priority: 85 });
-  app.compatStates.set("2", { tool: "", priority: 0 });
-  app.danglingPins.set("1", "removed-proton");
-  app.danglingPins.set("2", "removed-proton");
-  app.resolutions.set(1, "Native");
-  app.resolutions.set(2, "Native");
-  await app.loadInitial();
-  await app.settle();
-  app.notifyCompat("1", { tool: "stable", priority: 85 });
-  await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, USE_DEFAULT_COMPAT);
-  assert.equal(app.config.tweaks.games["1"].steamCompatTool, USE_DEFAULT_COMPAT);
-  app.select("2");
-  await app.settle();
-  app.notifyCompat("2", { tool: "", priority: 0 });
-  await app.settle();
-  assert.equal(app.control("2", "SelectEdit", "compatibility.tool").props.value, "preview");
-  assert.equal(app.config.tweaks.games["2"].steamCompatTool, "preview");
-  assert.deepEqual([...new Set(app.compatRepairs)].sort(), ["1", "2"]);
-});
-
-test("a pin the user cleared in Steam reads as Follow Steam and is not put back", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: "stable" },
-    games: { "1": { enabled: true, steamCompatTool: "preview", steamResolution: "Native" } },
-  } }, true);
-  app.compatStates.set("1", { tool: "stable", priority: 85 });
-  app.resolutions.set(1, "Native");
-  await app.loadInitial();
-  await app.settle();
-  app.notifyCompat("1", { tool: "stable", priority: 85 });
-  await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, FOLLOW_STEAM_COMPAT);
-  assert.equal(app.config.tweaks.games["1"].steamCompatTool, FOLLOW_STEAM_COMPAT);
-  assert.deepEqual(app.compatRepairs, []);
-});
-
-test("an unpinned game keeps its profile choice while Steam's saved pins cannot be read", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: "stable" },
-    games: { "1": { enabled: true, steamCompatTool: "preview", steamResolution: "Native" } },
-  } }, true);
-  app.compatStates.set("1", { tool: "stable", priority: 85 });
-  app.danglingPins.set("1", null);
-  app.resolutions.set(1, "Native");
-  await app.loadInitial();
-  await app.settle();
-  app.notifyCompat("1", { tool: "stable", priority: 85 });
-  await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
-  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
-  assert.deepEqual(app.compatRepairs, []);
-});
-
 test("a failed Reset to Default save restores launch options, compatibility and resolution", async () => {
   const app = setup();
   app.launchOptions.set("1", "--custom");
@@ -1497,25 +1405,4 @@ test("a failed Reset to Default save restores launch options, compatibility and 
   assert.equal(app.launchOptions.get("1"), "--custom");
   assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 });
   assert.equal(app.resolutions.get(1), "960x540");
-});
-
-test("a lost-pin check that answers after a newer Steam report is ignored", async () => {
-  const app = setup({ tweaks: {
-    global: { windowsCompatTool: "stable" },
-    games: { "1": { enabled: true, steamCompatTool: "preview", steamResolution: "Native" } },
-  } }, true);
-  app.compatStates.set("1", { tool: "preview", priority: 250 });
-  app.resolutions.set(1, "Native");
-  await app.loadInitial();
-  await app.settle();
-  const check = Promise.withResolvers<string | null>();
-  app.danglingPins.set("1", check.promise);
-  app.notifyCompat("1", { tool: "stable", priority: 85 });
-  await app.settle();
-  app.notifyCompat("1", { tool: "preview", priority: 250 });
-  await app.settle();
-  check.resolve("");
-  await app.settle();
-  assert.equal(app.control("1", "SelectEdit", "compatibility.tool").props.value, "preview");
-  assert.equal(app.config.tweaks.games["1"].steamCompatTool, "preview");
 });

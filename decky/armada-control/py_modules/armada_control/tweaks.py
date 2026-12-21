@@ -143,45 +143,47 @@ def patch_tweaks(changes):
         return load_tweaks()
 
 
-def _clean_appids(appids):
-    if not isinstance(appids, list):
-        return []
-    return sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
-
-
 def _clean_stand_ins(value):
-    value = value if isinstance(value, dict) else {}
-    tool = value.get("for")
-    appids = _clean_appids(value.get("appids"))
-    # The tool is kept without games, so its return still restores only what Armada moved.
-    return {"for": tool, "appids": appids} if isinstance(tool, str) and tool else {"for": "", "appids": []}
-
-
-def _clean_compat_applied(loaded):
-    loaded = loaded if isinstance(loaded, dict) else {}
-    text = lambda key: loaded.get(key) if isinstance(loaded.get(key), str) else ""
-    return {
-        "appids": _clean_appids(loaded.get("appids")),
-        "protonDefault": text("protonDefault"),
-        "appliedTool": text("appliedTool"),
-        "standIns": _clean_stand_ins(loaded.get("standIns")),
-    }
+    if not isinstance(value, dict):
+        return {}
+    return {appid: tool for appid, tool in value.items()
+            if str(appid).isdigit() and isinstance(tool, str) and tool}
 
 
 def load_compat_applied():
+    # Only a missing file is a fresh install; reading a damaged one as empty would repin every game.
     try:
         with COMPAT_APPLIED_STATE.open(encoding="utf-8") as f:
-            return _clean_compat_applied(json.load(f))
-    except (OSError, ValueError):
-        return _clean_compat_applied({})
+            loaded = json.load(f)
+    except FileNotFoundError:
+        loaded = {}
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{COMPAT_APPLIED_STATE} is not a JSON object")
+    appids = loaded.get("appids")
+    if not isinstance(appids, list):
+        appids = []
+    proton_default = loaded.get("protonDefault")
+    stand_ins = loaded.get("standIns")
+    return {
+        "appids": sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int),
+        "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "standIns": _clean_stand_ins(stand_ins),
+    }
 
 
-# None keeps the saved value.
-def save_compat_applied(appids, proton_default=None, applied_tool=None, stand_ins=None):
-    changes = {"protonDefault": proton_default, "appliedTool": applied_tool, "standIns": stand_ins}
-    state = load_compat_applied() if None in changes.values() else {}
-    state.update({key: value for key, value in changes.items() if value is not None}, appids=appids)
-    state = _clean_compat_applied(state)
+# None keeps the saved value. stand_ins maps a game to the tool it was moved off while that tool was missing.
+def save_compat_applied(appids, proton_default=None, stand_ins=None):
+    clean = sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
+    saved = load_compat_applied() if None in (proton_default, stand_ins) else {}
+    if proton_default is None:
+        proton_default = saved["protonDefault"]
+    if stand_ins is None:
+        stand_ins = saved["standIns"]
+    state = {
+        "appids": clean,
+        "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "standIns": _clean_stand_ins(stand_ins),
+    }
     text = json.dumps(state, indent=2, sort_keys=True) + "\n"
     call("write_config", name="compat-applied", text=text)
     return state

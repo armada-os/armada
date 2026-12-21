@@ -5,15 +5,22 @@ export interface CompatTool {
 
 const LEGACY_WINDOWS_COMPAT_TOOL = "proton-cachyos-11.0-arm64";
 
-// Moves games from the default Armada last pinned to the one now in effect, e.g. after a tool is removed or returns.
-export function appliedDefaultTransition(
+// Games move only when the image changes its first choice, never because a tool came or went.
+export function factoryDefaultTransition(
   explicitTool: string | undefined,
-  record: { protonDefault: string; appliedTool?: string },
-  effectiveTool: string,
-): { oldTool: string; newTool: string } | null {
-  if (!effectiveTool) return null;
-  const previous = record.appliedTool || explicitTool || record.protonDefault || LEGACY_WINDOWS_COMPAT_TOOL;
-  return previous === effectiveTool ? null : { oldTool: previous, newTool: effectiveTool };
+  stateLoaded: boolean,
+  previousTool: string,
+  defaults: string[],
+  tools: CompatTool[],
+): { oldTool: string; newTool: string } | "wait" | null {
+  const nextTool = defaults[0];
+  if (explicitTool || !stateLoaded || !nextTool) return null;
+  if (previousTool === nextTool) return null;
+  if (!tools.some((tool) => tool.id === nextTool)) return "wait";
+  return {
+    oldTool: previousTool || LEGACY_WINDOWS_COMPAT_TOOL,
+    newTool: nextTool,
+  };
 }
 
 export function defaultWindowsCompatTool(

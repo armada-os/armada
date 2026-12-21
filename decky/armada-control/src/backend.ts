@@ -2,7 +2,7 @@ import { call } from "@decky/api";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, CompatStandIns, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
 
 function shareStartupRead<T>(read: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | undefined;
@@ -27,10 +27,8 @@ export const savePowerProfile = (id: string, profile: PowerProfile) => call<[str
 export const saveTweaks = (data: Tweaks, baseline: Tweaks) =>
   call<[ConfigPatch[]], { tweaks: Tweaks }>("patch_tweaks", configChanges(baseline, data));
 export const getCompatApplied = () => call<[], CompatAppliedState>("get_compat_applied");
-export const saveCompatApplied = (
-  appids: string[], protonDefault: string | null = null, appliedTool: string | null = null, standIns: CompatStandIns | null = null,
-) => call<[string[], string | null, string | null, CompatStandIns | null], CompatAppliedState>(
-  "save_compat_applied", [...appids], protonDefault, appliedTool, standIns);
+export const saveCompatApplied = (appids: string[], protonDefault: string | null = null, standIns: Record<string, string> | null = null) =>
+  call<[string[], string | null, Record<string, string> | null], CompatAppliedState>("save_compat_applied", [...appids], protonDefault, standIns);
 export const setSwipeGesturesEnabled = (enabled: boolean) => call<[boolean], boolean>("set_swipe_gestures_enabled", enabled);
 export const setSshEnabled = (enabled: boolean) => call<[boolean], boolean>("set_ssh_enabled", enabled);
 export const setGyroEnabled = (enabled: boolean) => call<[boolean], boolean>("set_gyro_enabled", enabled);

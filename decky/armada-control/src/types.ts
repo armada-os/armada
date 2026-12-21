@@ -70,15 +70,8 @@ export interface Tweaks {
 export interface CompatAppliedState {
   appids: string[];
   protonDefault: string;
-  // The default Armada last pinned games to; empty until one is recorded.
-  appliedTool?: string;
-  // Games moved to a fallback while the tool named in `for` was missing; they move back when it returns.
-  standIns?: CompatStandIns;
-}
-
-export interface CompatStandIns {
-  for: string;
-  appids: string[];
+  // Games moved to a fallback while their tool was missing, with that tool; they move back when it returns.
+  standIns?: Record<string, string>;
 }
 
 export interface GameMaintenanceState {

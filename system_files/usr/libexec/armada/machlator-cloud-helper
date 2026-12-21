@@ -1,0 +1,5 @@
+#!/bin/sh
+# MACHLATOR_CLOUD_HELPER: runs Machlator's Steam Cloud sync as a transient user service, outside the game's processes,
+# which Exit Game kills about 2 s after asking them to quit.
+exec systemd-run --user --collect --quiet --service-type=exec --expand-environment=no \
+    --description="Machlator Steam Cloud sync after the game" -- "$@"
