@@ -10,6 +10,7 @@ License:        MIT
 URL:            https://github.com/radxa-pkg/qcom-va-driver
 Source0:        %{url}/archive/%{commit}/%{name}-%{commit}.tar.gz
 Patch1:         0001-encoder-stamp-input-buffers-at-the-configured-frame-rate.patch
+Patch2:         0002-encoder-set-the-peak-bitrate-only-when-iris-has-the-control.patch
 
 BuildRequires:  binutils
 BuildRequires:  gcc-c++

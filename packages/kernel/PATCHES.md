@@ -568,6 +568,18 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch`
   source: armada
   upstream: local
+- `patches/1045-media-iris-disable-time-delta-based-rate-control-for-VBR.patch`
+  source: https://git.kernel.org/next/linux-next/c/6eec0f9b5c31f92f2ad659af5984e89b722dfcfb
+  upstream: https://git.kernel.org/next/linux-next/c/6eec0f9b5c31f92f2ad659af5984e89b722dfcfb
+- `patches/1046-media-iris-stop-gen1-rate-control-reading-buffer-timestamps.patch`
+  source: https://github.com/Nova-Deck/os-build/blob/fa988acd7b045473031ae447f412d162ec4fc802/kernel/patches/1098-media-iris-stop-gen1-rate-control-reading-buffer-timestamps.patch
+  upstream: unknown
+- `patches/1047-media-iris-accept-PREPEND-SPSPPS-TO-IDR-on-gen1.patch`
+  source: https://github.com/Nova-Deck/os-build/blob/964e83d9c1f6fb61ee5597396c42991fc591fb23/kernel/patches/1104-media-iris-accept-prepend-spspps-to-idr-on-gen1.patch
+  upstream: unknown
+- `patches/1048-media-iris-give-the-gen1-encoder-the-visible-frame-size.patch`
+  source: https://lore.kernel.org/r/20261206-b4-iris-gen1-10bit-v1-1-a01a8b901ce1@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261206-b4-iris-gen1-10bit-v1-1-a01a8b901ce1@oss.qualcomm.com
 - `patches/1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch`
   source: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
   upstream: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
