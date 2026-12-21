@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Covers armada_appimage: finding a command's AppImage, the PATH it runs with,
-# and mounting it in a helper that ignores Steam's exit signals and unmounts
-# once nothing uses the mount.
+# Covers armada-image-launch and armada_appimage: finding a command's AppImage,
+# the PATH it runs with, and mounting it in a helper that ignores Steam's exit
+# signals and unmounts once nothing uses the mount.
 
 set -euo pipefail
 
@@ -60,6 +60,10 @@ finally:
         os.environ.pop("PATH", None)
     else:
         os.environ["PATH"] = saved_path
+
+# --- armada-image-launch -------------------------------------------------------
+with open(os.path.join(LIBEXEC, "armada-image-launch"), "rb") as f:
+    check("armada-image-launch interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
 
 # --- AppImages run from a helper's mount --------------------------------------
 check("missing path is not an AppImage", not ai.is_appimage(str(pathlib.Path(WORK) / "missing")))
@@ -121,6 +125,28 @@ try:
     ai.mount_appimage = lambda path: None
     check("failed mount runs the AppImage directly",
           ai.run_appimage_mounted([str(appimage)]) == [str(appimage)])
+    # ES-DE or Armcade starting an AppImage through armada-image-launch
+    ai.mount_appimage = lambda path: "/tmp/.mount_test"
+    ran, saved_execv = [], os.execv
+    saved_path = os.environ.get("PATH")
+
+    def recording_execv(path, argv):
+        ran.append(argv)
+        raise SystemExit(0)
+
+    os.execv = recording_execv
+    try:
+        ai.run([str(appimage), "-f"])
+    except SystemExit:
+        pass
+    finally:
+        os.execv = saved_execv
+        if saved_path is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = saved_path
+    check("armada-image-launch runs an AppImage from its mount",
+          ran == [["/tmp/.mount_test/AppRun", "-f"]])
 finally:
     ai.mount_appimage = saved_mount
     for key, value in saved_env.items():

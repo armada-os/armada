@@ -24,7 +24,7 @@ APPIMAGE_PORTABLE_DIRS = ((".home", "HOME"), (".config", "XDG_CONFIG_HOME"),
 
 def name():
     # the command that runs this, for messages
-    return os.path.basename(sys.argv[0]) or "armada-game-launch"
+    return os.path.basename(sys.argv[0]) or "armada-image-launch"
 
 
 def read_line(file, timeout):
@@ -245,3 +245,17 @@ def unmount_appimage(mount, point):
     except subprocess.TimeoutExpired:
         pass
 
+
+
+def run(args):
+    # runs the command with its AppImage mounted; only this part of the launch, the
+    # rest applied when Steam started the game
+    prepare_appimage_path(args)
+    try:
+        args = run_appimage_mounted(args)
+    except Exception as exc:
+        print(f"{name()}: AppImage mount skipped: {exc}", file=sys.stderr)
+    try:
+        os.execv(args[0], args)
+    except OSError as exc:
+        raise SystemExit(f"{name()}: failed to exec {args[0]}: {exc}")
