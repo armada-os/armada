@@ -37,6 +37,9 @@ python3 /usr/lib/armada/armada_fex_thunks.py /usr/share/fex-emu/ThunksDB.json
 # would not otherwise list them.
 update-desktop-database -q /usr/share/applications
 
+# Likewise, the icon cache would not list steam.png.
+gtk-update-icon-cache -q --force /usr/share/icons/hicolor
+
 # Status text font for armada-splash (falls back to its embedded bitmap font
 # if this link dangles). Static face: stb_truetype renders a VF's default
 # instance only. Exact name: condensed faces sort first.
