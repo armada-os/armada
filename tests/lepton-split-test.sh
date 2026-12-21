@@ -10,6 +10,7 @@ elif [[ ! -f "$lib" ]]; then
     echo "lepton split test skipped: no Lepton install; pass <lepton-armada tool>/liblepton/liblepton.sh"
     exit 0
 fi
+LEPTON_CONTEXT=test
 source "$lib"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -26,46 +27,45 @@ hash=$(extract_app_hash)
 printf changed >> "$APP_DIR/config.arm64_v8a.apk"
 [[ "$(extract_app_hash)" != "$hash" ]]
 
-export ADB_CALLS="$work/calls"
-cat > "$work/adb" <<'EOF'
-#!/usr/bin/env bash
-printf '%q ' "$@" >> "$ADB_CALLS"
-printf '\n' >> "$ADB_CALLS"
-EOF
-chmod +x "$work/adb"
-ADB="$work/adb"
+export CALLS="$work/calls"
+valve_podman_attach() { printf '%q ' "$@" >> "$CALLS"; printf '\n' >> "$CALLS"; }
+kill_container() { :; }
 uninherit_lepton_lock() { :; }
-podman_attach() { :; }
-extract_app_id() { echo org.example.test; }
-adb_port() { echo 5555; }
+valve_extract_app_id() { echo org.example.test; }
 is_steamlaunch() { return 0; }
 install_app "$APP_DIR/base.apk"
-calls=$(<"$ADB_CALLS")
-[[ "$calls" == *" install-multiple -g "* && "$calls" == *"config.arm64_v8a.apk"* ]]
+calls=$(<"$CALLS")
+[[ "$calls" == *" pm install -g /data/steam_app/base.apk /data/steam_app/config.arm64_v8a.apk "* ]]
 
 mkdir "$work/overlay" "$work/installed"
 cp "$APP_DIR/"*.apk "$work/overlay/"
 printf installed > "$work/installed/base.apk"
-cp "$APP_DIR/config.arm64_v8a.apk" "$work/installed/split_config.arm64_v8a.apk"
+ln -s "$work/overlay/config.arm64_v8a.apk" "$work/installed/split_config.arm64_v8a.apk"
+printf named > "$work/overlay/split_named.apk"
+ln -s "$work/overlay/split_named.apk" "$work/installed/split_named.apk"
+mkdir "$work/installed/lib"
 printf keep > "$work/overlay/steam_appid.txt"
 APP_PATH="$work/installed"
+APP_ID=org.example.test LEPTON_APP_ID=org.example.test
 post_install=$(sed -n '/# Move everything to our overlay\./,/# Now that we know/p' \
     "$LEPTON_DIR/../images/rootfs_overlay/system/bin/cmd")
 [[ "$post_install" == *'mv '* ]]
-eval "${post_install//\/data\/steam_app/$work/overlay}"
+move_to_overlay() { eval "${post_install//\/data\/steam_app/$work/overlay}"; }
+move_to_overlay
 [[ ! -e "$work/overlay/config.arm64_v8a.apk" ]]
-[[ -f "$work/overlay/split_config.arm64_v8a.apk" ]]
-[[ "$(<"$work/overlay/base.apk")" == installed ]]
+[[ -f "$work/overlay/split_config.arm64_v8a.apk" && ! -L "$work/overlay/split_config.arm64_v8a.apk" ]]
+[[ "$(<"$work/overlay/split_named.apk")" == named && ! -L "$work/overlay/split_named.apk" ]]
+[[ "$(<"$work/overlay/base.apk")" == base ]]
+[[ -d "$work/overlay/lib" ]]
 [[ "$(<"$work/overlay/steam_appid.txt")" == keep ]]
 [[ -f "$APP_DIR/config.arm64_v8a.apk" ]]
 
 printf standalone > "$work/standalone.apk"
 APP_PATH="$work/standalone.apk"
-[[ "$(extract_app_hash)" == "$(sha256sum "$APP_PATH" | cut -d' ' -f1)" ]]
-: > "$ADB_CALLS"
+: > "$CALLS"
 install_app "$APP_PATH"
-calls=$(<"$ADB_CALLS")
-[[ "$calls" == *" install -g "* && "$calls" != *"install-multiple"* ]]
+calls=$(<"$CALLS")
+[[ "$calls" == *" pm install -g "*.apk* && "$calls" != *"config.arm64_v8a.apk"* ]]
 
 APP_PATH="$APP_DIR/base.apk"
 rm "$APP_DIR/config.arm64_v8a.apk"
@@ -73,11 +73,11 @@ if extract_app_hash >/dev/null; then
     echo 'accepted an incomplete APK set' >&2
     exit 1
 fi
-: > "$ADB_CALLS"
+: > "$CALLS"
 if install_app "$APP_PATH"; then
     echo 'installed an incomplete APK set' >&2
     exit 1
 fi
-calls=$(<"$ADB_CALLS")
-[[ "$calls" != *" install "* && "$calls" != *" install-multiple "* ]]
+calls=$(<"$CALLS")
+[[ "$calls" != *" install "* ]]
 echo 'Lepton split APK tests passed'
