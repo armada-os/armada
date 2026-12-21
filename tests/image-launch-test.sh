@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Covers armada-image-launch and armada_appimage: finding a command's AppImage,
-# the PATH it runs with, and mounting it in a helper that ignores Steam's exit
-# signals and unmounts once nothing uses the mount.
+# the PATH and library path it runs with, and mounting it in a helper that
+# ignores Steam's exit signals and unmounts once nothing uses the mount.
 
 set -euo pipefail
 
@@ -43,6 +43,7 @@ fifo = pathlib.Path(WORK) / "argv-fifo"
 os.mkfifo(fifo)
 check("non-regular argv rejected", not ai.is_appimage(str(fifo)))
 saved_path = os.environ.get("PATH")
+saved_library_path = os.environ.get("LD_LIBRARY_PATH")
 try:
     os.environ["PATH"] = "/steam/runtime/bin"
     ai.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
@@ -55,15 +56,49 @@ try:
     ai.prepare_appimage_path([str(appimage)])
     check("existing PATH preserved as suffix",
           os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
+    steam_root = pathlib.Path(os.path.expanduser("~/.local/share/Steam"))
+    steam_libs = f"{steam_root}/steamrtarm64:{steam_root}/lib/aarch64-linux-gnu"
+    os.environ["LD_LIBRARY_PATH"] = steam_libs
+    ai.prepare_appimage_path([str(appimage)])
+    check("Steam's library path dropped for an AppImage", "LD_LIBRARY_PATH" not in os.environ)
+    os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{steam_libs}"
+    ai.prepare_appimage_path([str(appimage)])
+    check("other library paths kept for an AppImage", os.environ.get("LD_LIBRARY_PATH") == "/opt/mylibs")
+    os.environ["LD_LIBRARY_PATH"] = steam_libs
+    ai.prepare_appimage_path([str(not_appimage)])
+    check("library path unchanged without an AppImage", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    os.environ["LD_LIBRARY_PATH"] = f":/opt/mylibs:{steam_libs}"
+    ai.drop_steam_library_path()
+    check("empty library path entries kept", os.environ.get("LD_LIBRARY_PATH") == ":/opt/mylibs")
+    os.environ["LD_LIBRARY_PATH"] = ""
+    ai.drop_steam_library_path()
+    check("an empty library path stays set", os.environ.get("LD_LIBRARY_PATH") == "")
+    os.environ.pop("LD_LIBRARY_PATH")
+    ai.drop_steam_library_path()
+    check("an unset library path stays unset", "LD_LIBRARY_PATH" not in os.environ)
 finally:
     if saved_path is None:
         os.environ.pop("PATH", None)
     else:
         os.environ["PATH"] = saved_path
+    if saved_library_path is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = saved_library_path
 
-# --- armada-image-launch -------------------------------------------------------
+# --- armada-image-launch before AppRun: Steam's library path dropped ---------
 with open(os.path.join(LIBEXEC, "armada-image-launch"), "rb") as f:
     check("armada-image-launch interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
+steam_root = pathlib.Path(os.path.expanduser("~/.local/share/Steam"))
+shown = subprocess.run(
+    [os.path.join(LIBEXEC, "armada-image-launch"), "/bin/sh", "-c",
+     'printf "%s %s" "${LD_LIBRARY_PATH-unset}" "${ARMADA_APPRUN-unset}"'],
+    # a portable HOME hides the user's Steam folder: the first run passes it on
+    env={**os.environ, "PYTHONPATH": LIB, "HOME": WORK,
+         ai.APPRUN_ENV: os.path.realpath(steam_root),
+         "LD_LIBRARY_PATH": f"/opt/mylibs:{steam_root}/linuxarm64"},
+    capture_output=True, text=True, timeout=30).stdout
+check("before AppRun, Steam's library path and the marker are dropped", shown == "/opt/mylibs unset")
 
 # --- AppImages run from a helper's mount --------------------------------------
 check("missing path is not an AppImage", not ai.is_appimage(str(pathlib.Path(WORK) / "missing")))
@@ -81,13 +116,21 @@ saved_env = {key: os.environ.get(key) for key in
              ("APPIMAGE", "APPDIR", "ARGV0", "OWD", ai.APPIMAGE_DIRECT_ENV,
               *(var for _, var in ai.APPIMAGE_PORTABLE_DIRS))}
 mount_calls = []
+ai.IMAGE_LAUNCH = apprun = os.path.join(LIBEXEC, "armada-image-launch")
 try:
     ai.mount_appimage = lambda path: mount_calls.append(path) or "/tmp/.mount_test"
     os.environ.pop(ai.APPIMAGE_DIRECT_ENV, None)
     command = ["/steam-launch-wrapper", "--", str(appimage), "-f"]
     check("AppImage replaced by AppRun in its mount",
           ai.run_appimage_mounted(command)
-          == ["/steam-launch-wrapper", "--", "/tmp/.mount_test/AppRun", "-f"])
+          == ["/steam-launch-wrapper", "--", apprun, "/tmp/.mount_test/AppRun", "-f"])
+    check("armada-image-launch runs right before AppRun, with the user's Steam folder",
+          os.environ.pop(ai.APPRUN_ENV, None) == ai.steam_dir())
+    ai.IMAGE_LAUNCH = str(pathlib.Path(WORK) / "missing-image-launch")
+    check("without armada-image-launch, AppRun runs straight from Steam's command",
+          ai.run_appimage_mounted([str(appimage)]) == ["/tmp/.mount_test/AppRun"]
+          and ai.APPRUN_ENV not in os.environ)
+    ai.IMAGE_LAUNCH = apprun
     check("AppRun gets the runtime's environment",
           os.environ.get("APPIMAGE") == str(appimage)
           and os.environ.get("APPDIR") == "/tmp/.mount_test"
@@ -128,7 +171,7 @@ try:
     # ES-DE or Armcade starting an AppImage through armada-image-launch
     ai.mount_appimage = lambda path: "/tmp/.mount_test"
     ran, saved_execv = [], os.execv
-    saved_path = os.environ.get("PATH")
+    saved_paths = {key: os.environ.get(key) for key in ("PATH", "LD_LIBRARY_PATH")}
 
     def recording_execv(path, argv):
         ran.append(argv)
@@ -141,14 +184,16 @@ try:
         pass
     finally:
         os.execv = saved_execv
-        if saved_path is None:
-            os.environ.pop("PATH", None)
-        else:
-            os.environ["PATH"] = saved_path
-    check("armada-image-launch runs an AppImage from its mount",
-          ran == [["/tmp/.mount_test/AppRun", "-f"]])
+        for key, value in saved_paths.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    check("armada-image-launch runs an AppImage from its mount, straight to AppRun",
+          ran == [["/tmp/.mount_test/AppRun", "-f"]] and ai.APPRUN_ENV not in os.environ)
 finally:
     ai.mount_appimage = saved_mount
+    os.environ.pop(ai.APPRUN_ENV, None)
     for key, value in saved_env.items():
         if value is None:
             os.environ.pop(key, None)

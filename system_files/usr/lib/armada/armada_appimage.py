@@ -13,6 +13,11 @@ SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
 # server too, which can unmount while the app is still exiting (SIGBUS). So an
 # AppImage is mounted by a helper that ignores those signals, and runs from there.
 APPIMAGE_DIRECT_ENV = "ARMADA_APPIMAGE_DIRECT"
+# runs a command's AppImage this way: for programs that start one themselves
+# (ES-DE, Armcade), and between Steam's wrappers and AppRun
+IMAGE_LAUNCH = "/usr/libexec/armada/armada-image-launch"
+# for that run before AppRun: the user's Steam folder, which a portable HOME hides
+APPRUN_ENV = "ARMADA_APPRUN"
 APPIMAGE_EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 APPIMAGE_MOUNT_TIMEOUT = 10
 APPIMAGE_UNMOUNT_TIMEOUT = 5
@@ -82,6 +87,28 @@ def prepare_appimage_path(args):
         paths.append(existing)
 
     os.environ["PATH"] = os.pathsep.join(paths)
+    drop_steam_library_path()
+
+
+def steam_dir():
+    return os.path.realpath(os.path.expanduser("~/.local/share/Steam"))
+
+
+def drop_steam_library_path(steam=None):
+    # Steam's runtime libraries aren't for native apps and can shadow the system's;
+    # every other entry stays, empty ones (the working directory) too
+    value = os.environ.get("LD_LIBRARY_PATH")
+    if value is None:
+        return
+    prefix = (steam or steam_dir()) + "/"
+    entries = value.split(os.pathsep)
+    kept = [path for path in entries if not (path and os.path.realpath(path).startswith(prefix))]
+    if kept == entries:
+        return
+    if kept:
+        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
 
 
 def appimage_arg(args):
@@ -90,7 +117,7 @@ def appimage_arg(args):
     return next((index for index, arg in enumerate(args) if appimage_type(arg) == 2), None)
 
 
-def run_appimage_mounted(args):
+def run_appimage_mounted(args, before_apprun=True):
     # the command with its AppImage swapped for AppRun in a mount the helper keeps
     # until nothing uses it; unchanged when there's none or the mount fails
     index = appimage_arg(args)
@@ -102,13 +129,20 @@ def run_appimage_mounted(args):
     if point is None:
         print(f"{name()}: AppImage mount failed, running it directly", file=sys.stderr)
         return args
+    steam = steam_dir()  # before a portable HOME replaces the user's
     # what the AppImage runtime sets for AppRun
     os.environ.update(APPIMAGE=appimage, APPDIR=point, ARGV0=args[index], OWD=cwd)
     for suffix, var in APPIMAGE_PORTABLE_DIRS:
         portable = appimage + suffix
         if os.path.isdir(portable) and os.access(portable, os.W_OK):
             os.environ[var] = portable
-    return [*args[:index], os.path.join(point, "AppRun"), *args[index + 1:]]
+    run = []
+    if before_apprun and os.access(IMAGE_LAUNCH, os.X_OK):
+        # Steam's wrappers set their library path again after armada-game-launch,
+        # so armada-image-launch drops it once more right before AppRun
+        os.environ[APPRUN_ENV] = steam
+        run = [IMAGE_LAUNCH]
+    return [*args[:index], *run, os.path.join(point, "AppRun"), *args[index + 1:]]
 
 
 def mount_appimage(appimage):
@@ -246,13 +280,16 @@ def unmount_appimage(mount, point):
         pass
 
 
-
 def run(args):
     # runs the command with its AppImage mounted; only this part of the launch, the
     # rest applied when Steam started the game
-    prepare_appimage_path(args)
+    steam = os.environ.pop(APPRUN_ENV, None)
+    if steam is not None:  # right before AppRun
+        drop_steam_library_path(steam or None)
+    else:
+        prepare_appimage_path(args)
     try:
-        args = run_appimage_mounted(args)
+        args = run_appimage_mounted(args, before_apprun=False)
     except Exception as exc:
         print(f"{name()}: AppImage mount skipped: {exc}", file=sys.stderr)
     try:
