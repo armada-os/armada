@@ -272,6 +272,15 @@ try:
     os.environ["LD_LIBRARY_PATH"] = steam_libs
     launch.prepare_appimage_path([str(not_appimage)])
     check("library path unchanged without an AppImage", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    os.environ["LD_LIBRARY_PATH"] = f":/opt/mylibs:{steam_libs}"
+    launch.drop_steam_library_path()
+    check("empty library path entries kept", os.environ.get("LD_LIBRARY_PATH") == ":/opt/mylibs")
+    os.environ["LD_LIBRARY_PATH"] = ""
+    launch.drop_steam_library_path()
+    check("an empty library path stays set", os.environ.get("LD_LIBRARY_PATH") == "")
+    os.environ.pop("LD_LIBRARY_PATH")
+    launch.drop_steam_library_path()
+    check("an unset library path stays unset", "LD_LIBRARY_PATH" not in os.environ)
 finally:
     if saved_path is None:
         os.environ.pop("PATH", None)
@@ -287,7 +296,9 @@ steam_root = pathlib.Path(os.path.expanduser("~/.local/share/Steam"))
 shown = subprocess.run(
     [os.path.join(LIBEXEC, "armada-game-launch"), "/bin/sh", "-c",
      'printf "%s %s" "${LD_LIBRARY_PATH-unset}" "${ARMADA_APPRUN-unset}"'],
-    env={**os.environ, "PYTHONPATH": LIB, launch.APPRUN_ENV: "1",
+    # a portable HOME hides the user's Steam folder: the launcher passes it on
+    env={**os.environ, "PYTHONPATH": LIB, "HOME": WORK,
+         launch.APPRUN_ENV: os.path.realpath(steam_root),
          "LD_LIBRARY_PATH": f"/opt/mylibs:{steam_root}/linuxarm64"},
     capture_output=True, text=True, timeout=30).stdout
 check("before AppRun, Steam's library path and the marker are dropped", shown == "/opt/mylibs unset")
@@ -316,7 +327,8 @@ try:
     check("AppImage replaced by AppRun in its mount",
           launch.run_appimage_mounted(command)
           == ["/steam-launch-wrapper", "--", launcher, "/tmp/.mount_test/AppRun", "-f"])
-    check("the launcher runs again right before AppRun", os.environ.pop(launch.APPRUN_ENV, None) == "1")
+    check("the launcher runs again right before AppRun, with the user's Steam folder",
+          os.environ.pop(launch.APPRUN_ENV, None) == launch.steam_dir())
     check("AppRun gets the runtime's environment",
           os.environ.get("APPIMAGE") == str(appimage)
           and os.environ.get("APPDIR") == "/tmp/.mount_test"
