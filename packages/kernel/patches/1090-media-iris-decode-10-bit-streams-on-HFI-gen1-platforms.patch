@@ -17,28 +17,16 @@ the plane constraints instead of the NV12 one.
 
 Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
 ---
- .../qcom/iris/iris_hfi_gen1_command.c         | 51 +++++++++++--------
+ .../qcom/iris/iris_hfi_gen1_command.c         | 46 ++++++++++---------
  .../qcom/iris/iris_hfi_gen1_defines.h         |  7 +++
- .../qcom/iris/iris_hfi_gen1_response.c        | 36 +++++++++++--
- 3 files changed, 69 insertions(+), 25 deletions(-)
+ .../qcom/iris/iris_hfi_gen1_response.c        | 36 +++++++++++++--
+ 3 files changed, 64 insertions(+), 25 deletions(-)
 
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
-index d8da463..5334fde 100644
+index d8da463..3f9bbbc 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
-@@ -324,6 +324,11 @@ static int iris_hfi_gen1_queue_output_buffer(struct iris_inst *inst, struct iris
- {
- 	struct hfi_session_fill_buffer_pkt op_pkt;
- 
-+	/* Capture buffers can predate the first sequence header. */
-+	if (inst->domain == DECODER && buf->type == BUF_OUTPUT &&
-+	    buf->buffer_size < inst->buffers[BUF_OUTPUT].size)
-+		return -EINVAL;
-+
- 	op_pkt.shdr.hdr.size = sizeof(struct hfi_session_fill_buffer_pkt);
- 	op_pkt.shdr.hdr.pkt_type = HFI_CMD_SESSION_FILL_BUFFER;
- 	op_pkt.shdr.session_id = inst->session_id;
-@@ -527,19 +532,7 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
+@@ -527,19 +527,7 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
  	case HFI_PROPERTY_PARAM_UNCOMPRESSED_PLANE_ACTUAL_CONSTRAINTS_INFO: {
  		struct hfi_uncompressed_plane_actual_constraints_info *info = prop_data;
  
@@ -59,7 +47,7 @@ index d8da463..5334fde 100644
  		packet->shdr.hdr.size += sizeof(*info);
  		break;
  	}
-@@ -829,6 +822,20 @@ static int iris_hfi_gen1_decide_core(struct iris_inst *inst, u32 plane)
+@@ -829,6 +817,20 @@ static int iris_hfi_gen1_decide_core(struct iris_inst *inst, u32 plane)
  	return hfi_gen1_set_property(inst, ptype, &cu, sizeof(cu));
  }
  
@@ -80,7 +68,7 @@ index d8da463..5334fde 100644
  static int iris_hfi_gen1_set_raw_format(struct iris_inst *inst, u32 plane)
  {
  	const u32 ptype = HFI_PROPERTY_PARAM_UNCOMPRESSED_FORMAT_SELECT;
-@@ -840,21 +847,21 @@ static int iris_hfi_gen1_set_raw_format(struct iris_inst *inst, u32 plane)
+@@ -840,21 +842,21 @@ static int iris_hfi_gen1_set_raw_format(struct iris_inst *inst, u32 plane)
  		pixelformat = inst->fmt_dst->fmt.pix_mp.pixelformat;
  		if (iris_split_mode_enabled(inst)) {
  			fmt.buffer_type = HFI_BUFFER_OUTPUT;
@@ -107,7 +95,7 @@ index d8da463..5334fde 100644
  
  			ret = hfi_gen1_set_property(inst, ptype, &fmt, sizeof(fmt));
  		}
-@@ -873,18 +880,20 @@ static int iris_hfi_gen1_set_format_constraints(struct iris_inst *inst, u32 plan
+@@ -873,18 +875,20 @@ static int iris_hfi_gen1_set_format_constraints(struct iris_inst *inst, u32 plan
  {
  	const u32 ptype = HFI_PROPERTY_PARAM_UNCOMPRESSED_PLANE_ACTUAL_CONSTRAINTS_INFO;
  	struct hfi_uncompressed_plane_actual_constraints_info pconstraint;

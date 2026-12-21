@@ -1,5 +1,5 @@
 From 9958eacf8fc28598e2c192156706fd6534f12bf0 Mon Sep 17 00:00:00 2001
-From: Javier Furus <javierfurus@Terra.tailf82d0.ts.net>
+From: Javier Furus <javierfurus@gmail.com>
 Date: Mon, 14 Dec 2026 14:06:39 +0100
 Subject: [PATCH] media: iris: support decode order on HFI gen1
 
@@ -45,10 +45,10 @@ index 4f2ab19..2d4f3ef 100644
  
  static const struct platform_inst_fw_cap inst_fw_cap_sm8250_enc[] = {
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
-index 5334fde..d436935 100644
+index 3f9bbbc..9be4d4d 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
-@@ -546,6 +546,11 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
+@@ -541,6 +541,11 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
  		packet->shdr.hdr.size += sizeof(*count);
  		break;
  	}
