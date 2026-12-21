@@ -48,6 +48,8 @@ BOTTOM_SCREEN_SERVICE = "armada-bottom-screen.service"
 GAME_MODE_SERVICE = "gamescope-session-plus@steam.service"
 PLASMA_SESSION = "/usr/libexec/armada/armada-plasma-session"
 BOTTOM_SCREEN_BRIGHTNESS_PATH = Path("/etc/armada/bottom-screen-brightness")
+BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH = Path("/etc/armada/bottom-screen-brightness-sync")
+STEAM_BACKLIGHT_HELPER = "/usr/bin/steamos-polkit-helpers/steamos-priv-write"
 BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL = 2
 BACKLIGHT_ROOT = Path("/sys/class/backlight")
 DRM_ROOT = Path("/sys/class/drm")
@@ -350,7 +352,31 @@ def is_gamescope_running() -> bool:
         return False
 
 
+def bottom_screen_brightness_sync():
+    try:
+        return BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH.read_text().strip() != "0"
+    except OSError:
+        return True
+
+
+def replay_steam_backlight_request():
+    # The request outlives Game Mode; desktop mode sets each panel itself.
+    if not is_gamescope_running():
+        return
+    script = ('read -r name value <"$XDG_RUNTIME_DIR/armada-backlight-request" && '
+              f'exec {STEAM_BACKLIGHT_HELPER} "/sys/class/backlight/$name/brightness" "$value"')
+    try:
+        # logind only resolves the active session for callers under the user manager.
+        run(session_user_command("/usr/bin/systemd-run", "--user", "--scope", "--quiet",
+                                 "/usr/bin/bash", "-c", script), timeout=5)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        # Steam's next brightness change applies the setting instead.
+        pass
+
+
 def restore_bottom_screen_brightness(path=None):
+    if bottom_screen_brightness_sync():
+        return
     # Only restore brightness in gaming mode (when gamescope is running).
     # In desktop mode, the user's brightness changes should not be overridden.
     if not is_gamescope_running():
@@ -611,8 +637,14 @@ def action_get_bottom_screen_enabled(request):
 def action_get_bottom_screen_brightness(request):
     env = device_env()
     brightness = bottom_screen_brightness(env)
-    return {"supported": brightness is not None, "brightness": brightness or 0,
-            "active": bottom_screen_active(env)}
+    supported = brightness is not None
+    sync = bottom_screen_brightness_sync()
+    if supported and sync:
+        # The level that turning sync off restores.
+        saved = saved_bottom_screen_brightness()
+        brightness = brightness if saved is None else saved
+    return {"supported": supported, "brightness": brightness or 0,
+            "active": bottom_screen_active(env), "sync": sync}
 
 
 def action_set_bottom_screen_brightness(request):
@@ -623,6 +655,20 @@ def action_set_bottom_screen_brightness(request):
     applied = apply_bottom_screen_brightness(brightness)
     atomic_write(BOTTOM_SCREEN_BRIGHTNESS_PATH, f"{applied}\n")
     return {"brightness": applied}
+
+
+def action_set_bottom_screen_brightness_sync(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid bottom-screen brightness sync state")
+    if secondary_backlight() is None:
+        raise RuntimeError("bottom-screen brightness is not supported on this device")
+    atomic_write(BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH, f"{int(enabled)}\n")
+    if enabled:
+        replay_steam_backlight_request()
+    else:
+        restore_bottom_screen_brightness()
+    return {"enabled": enabled}
 
 
 def action_set_bottom_screen_enabled(request):
@@ -1041,6 +1087,7 @@ ACTIONS = {
     "set_mtp_enabled": action_set_mtp_enabled,
     "set_bottom_screen_enabled": action_set_bottom_screen_enabled,
     "set_bottom_screen_brightness": action_set_bottom_screen_brightness,
+    "set_bottom_screen_brightness_sync": action_set_bottom_screen_brightness_sync,
     "set_companion_locked": action_set_companion_locked,
     "get_desktop_mode": action_get_desktop_mode,
     "set_desktop_mode": action_set_desktop_mode,
