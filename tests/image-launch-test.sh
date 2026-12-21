@@ -76,6 +76,25 @@ try:
     os.environ.pop("LD_LIBRARY_PATH")
     ai.drop_steam_library_path()
     check("an unset library path stays unset", "LD_LIBRARY_PATH" not in os.environ)
+    os.environ["LD_LIBRARY_PATH"] = f":{steam_libs}"
+    ai.drop_steam_library_path()
+    check("a lone empty entry still means the working directory",
+          os.environ.get("LD_LIBRARY_PATH") == ".")
+    os.environ["LD_LIBRARY_PATH"] = steam_libs
+    os.environ[ai.APPIMAGE_DIRECT_ENV] = "1"
+    ai.prepare_appimage_path([str(appimage)])
+    check("opt-out leaves Steam's library path", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    os.environ.pop(ai.APPIMAGE_DIRECT_ENV)
+    ai.prepare_appimage_path(["/usr/bin/flatpak", "run", "org.example.App", str(appimage)])
+    check("library path unchanged for an AppImage given as an argument",
+          os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    other_root = pathlib.Path(WORK) / "other-steam"
+    os.environ["STEAM_ROOT"] = str(other_root)
+    os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{other_root}/linuxarm64"
+    ai.prepare_appimage_path([str(appimage)])
+    check("Steam's library path dropped from STEAM_ROOT",
+          os.environ.get("LD_LIBRARY_PATH") == "/opt/mylibs")
+    os.environ.pop("STEAM_ROOT")
 finally:
     if saved_path is None:
         os.environ.pop("PATH", None)
@@ -106,6 +125,14 @@ check("option is not an AppImage", not ai.is_appimage("-f"))
 check("AppImage found after a Steam wrapper",
       ai.appimage_arg(["/steam-launch-wrapper", "--", str(appimage), "-f"]) == 2)
 check("no AppImage in a plain command", ai.appimage_arg([str(not_appimage)]) is None)
+check("AppImage found after Steam's wrapper chain",
+      ai.appimage_arg(["steam-launch-wrapper", "--oom-score-adjust", "900", "--", "reaper",
+                       "SteamLaunch", "AppId=1", "--", str(appimage)]) == 8)
+check("AppImage given to another program is not mounted",
+      ai.appimage_arg(["/usr/bin/flatpak", "run", "org.example.App", str(appimage)]) is None
+      and ai.appimage_arg(["/usr/bin/env", str(appimage)]) is None)
+check("AppImage after a wrapper without its \"--\" is not mounted",
+      ai.appimage_arg(["reaper", str(appimage)]) is None)
 type1_appimage = pathlib.Path(WORK) / "type1.AppImage"
 type1_appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x01")
 check("type 1 AppImage is still an AppImage", ai.is_appimage(str(type1_appimage)))
@@ -170,6 +197,7 @@ try:
           ai.run_appimage_mounted([str(appimage)]) == [str(appimage)])
     # ES-DE or Armcade starting an AppImage through armada-image-launch
     ai.mount_appimage = lambda path: "/tmp/.mount_test"
+    os.environ.pop(ai.APPRUN_ENV, None)  # left by the mounts above
     ran, saved_execv = [], os.execv
     saved_paths = {key: os.environ.get(key) for key in ("PATH", "LD_LIBRARY_PATH")}
 
@@ -191,6 +219,25 @@ try:
                 os.environ[key] = value
     check("armada-image-launch runs an AppImage from its mount, straight to AppRun",
           ran == [["/tmp/.mount_test/AppRun", "-f"]] and ai.APPRUN_ENV not in os.environ)
+    # right before AppRun: nothing is mounted again, an AppImage argument included
+    ran.clear()
+    mount_calls.clear()
+    ai.mount_appimage = lambda path: mount_calls.append(path) or "/tmp/.mount_test"
+    os.environ[ai.APPRUN_ENV] = ai.steam_dir()
+    os.execv = recording_execv
+    try:
+        ai.run([str(appimage), str(appimage)])
+    except SystemExit:
+        pass
+    finally:
+        os.execv = saved_execv
+        for key, value in saved_paths.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    check("before AppRun, the command runs as given",
+          ran == [[str(appimage), str(appimage)]] and not mount_calls)
 finally:
     ai.mount_appimage = saved_mount
     os.environ.pop(ai.APPRUN_ENV, None)
@@ -243,15 +290,20 @@ def launch_as_game(mounter, while_running=None):
     # mount from a child that stands in for the game and exits soon after:
     # (mount point, what while_running(point) gave while the game ran)
     result = pathlib.Path(WORK) / "game-result.json"
+    result.unlink(missing_ok=True)  # only this launch's result counts
     pid = os.fork()
     if pid == 0:
+        status = 1
         try:
             point = ai.mount_appimage(mounter) or ""
             result.write_text(json.dumps([point, while_running(point) if while_running else None]))
             time.sleep(0.5)
+            status = 0
         finally:
-            os._exit(0)
-    os.waitpid(pid, 0)
+            os._exit(status)
+    _, status = os.waitpid(pid, 0)
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+        raise SystemExit(f"FAIL: the game stand-in failed (status {status})")
     return json.loads(result.read_text())
 
 

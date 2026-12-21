@@ -12,12 +12,16 @@ SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
 # Steam's "Exit game" signals every process of the game, an AppImage's FUSE
 # server too, which can unmount while the app is still exiting (SIGBUS). So an
 # AppImage is mounted by a helper that ignores those signals, and runs from there.
+# ARMADA_APPIMAGE_DIRECT=1 runs it directly, Steam's library path left as set
 APPIMAGE_DIRECT_ENV = "ARMADA_APPIMAGE_DIRECT"
 # runs a command's AppImage this way: for programs that start one themselves
 # (ES-DE, Armcade), and between Steam's wrappers and AppRun
 IMAGE_LAUNCH = "/usr/libexec/armada/armada-image-launch"
 # for that run before AppRun: the user's Steam folder, which a portable HOME hides
 APPRUN_ENV = "ARMADA_APPRUN"
+# Steam's wrappers in front of the game's command, each running what follows its "--"
+STEAM_WRAPPERS = frozenset(("steam-launch-wrapper", "reaper", "pw-audio-namespace",
+                            "_v2-entry-point"))
 APPIMAGE_EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 APPIMAGE_MOUNT_TIMEOUT = 10
 APPIMAGE_UNMOUNT_TIMEOUT = 5
@@ -87,11 +91,20 @@ def prepare_appimage_path(args):
         paths.append(existing)
 
     os.environ["PATH"] = os.pathsep.join(paths)
-    drop_steam_library_path()
+
+    index = command_arg(args)
+    if index is not None and is_appimage(args[index]) and not direct():
+        drop_steam_library_path()
+
+
+def direct():
+    return os.environ.get(APPIMAGE_DIRECT_ENV) == "1"
 
 
 def steam_dir():
-    return os.path.realpath(os.path.expanduser("~/.local/share/Steam"))
+    # where launch-steam starts Steam from
+    root = os.environ.get("STEAM_ROOT") or os.path.expanduser("~/.local/share/Steam")
+    return os.path.realpath(root)
 
 
 def drop_steam_library_path(steam=None):
@@ -106,22 +119,36 @@ def drop_steam_library_path(steam=None):
     if kept == entries:
         return
     if kept:
-        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
+        # a lone empty entry would read as no path at all
+        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept) or os.curdir
     else:
         os.environ.pop("LD_LIBRARY_PATH", None)
 
 
+def command_arg(args):
+    # index of the program the command runs: the first argument, or the first after
+    # Steam's wrappers; arguments it is given are left alone
+    index = 0
+    while index < len(args) and os.path.basename(args[index]) in STEAM_WRAPPERS:
+        try:
+            index = args.index("--", index) + 1
+        except ValueError:
+            return None
+    return index if index < len(args) else None
+
+
 def appimage_arg(args):
-    # index of the first type 2 AppImage in the command (Steam may put a wrapper
-    # before it); type 1 runtimes have no --appimage-mount
-    return next((index for index, arg in enumerate(args) if appimage_type(arg) == 2), None)
+    # index of the command's program when it's a type 2 AppImage; type 1 runtimes
+    # have no --appimage-mount
+    index = command_arg(args)
+    return index if index is not None and appimage_type(args[index]) == 2 else None
 
 
 def run_appimage_mounted(args, before_apprun=True):
     # the command with its AppImage swapped for AppRun in a mount the helper keeps
     # until nothing uses it; unchanged when there's none or the mount fails
     index = appimage_arg(args)
-    if index is None or os.environ.get(APPIMAGE_DIRECT_ENV) == "1":
+    if index is None or direct():
         return args
     appimage = os.path.realpath(args[index])
     cwd = os.getcwd()
@@ -284,14 +311,14 @@ def run(args):
     # runs the command with its AppImage mounted; only this part of the launch, the
     # rest applied when Steam started the game
     steam = os.environ.pop(APPRUN_ENV, None)
-    if steam is not None:  # right before AppRun
+    if steam is not None:  # right before AppRun, already mounted
         drop_steam_library_path(steam or None)
     else:
         prepare_appimage_path(args)
-    try:
-        args = run_appimage_mounted(args, before_apprun=False)
-    except Exception as exc:
-        print(f"{name()}: AppImage mount skipped: {exc}", file=sys.stderr)
+        try:
+            args = run_appimage_mounted(args, before_apprun=False)
+        except Exception as exc:
+            print(f"{name()}: AppImage mount skipped: {exc}", file=sys.stderr)
     try:
         os.execv(args[0], args)
     except OSError as exc:
