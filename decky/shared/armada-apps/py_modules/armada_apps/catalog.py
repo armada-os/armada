@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from . import icons, installers, records, target
+from . import art, icons, installers, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
@@ -304,13 +304,13 @@ def entry_problem(app, categories=None, removal=False):
 _logged = set()
 
 
-def _log_skip(revision, what, item_id, problem):
+def log_skip(revision, what, item_id, problem):
     key = (revision, what, item_id, problem)
     if key not in _logged:
         if len(_logged) >= 4096:
             _logged.clear()
         _logged.add(key)
-        print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
+        print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem), flush=True)
 
 
 def active():
@@ -330,7 +330,7 @@ def catalog_categories(current=None):
             shown.append(category)
         else:
             item_id = category.get("id") if isinstance(category, dict) else category
-            _log_skip(current["revision"], "category", str(item_id), problem)
+            log_skip(current["revision"], "category", str(item_id), problem)
     return shown
 
 
@@ -345,7 +345,7 @@ def catalog_apps(current=None):
             apps.append(app)
         else:
             item_id = app.get("id") if isinstance(app, dict) else app
-            _log_skip(current["revision"], "entry", str(item_id), problem)
+            log_skip(current["revision"], "entry", str(item_id), problem)
     return apps
 
 
@@ -409,6 +409,12 @@ def find_app(app_id):
         if app.get("id") == app_id:
             return app
     return None
+
+
+def offered_app(app_id):
+    """Unlike find_app, never a recorded copy of an entry since dropped or gated."""
+    return next((app for app in catalog_apps() + profile.extra_apps()
+                 if app["id"] == app_id), None)
 
 
 def flatpak_refs(max_age=3.0):
@@ -696,6 +702,7 @@ def catalog_payload():
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
             "switchVersion": switchable(app),
+            "art": [] if retired else art.slots(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

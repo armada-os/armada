@@ -12,6 +12,7 @@ os.environ.setdefault("DECKY_PLUGIN_DIR", str(PLUGIN))
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(PLUGIN.parent / "shared/armada-apps/py_modules"), str(PLUGIN / "py_modules")]
 
+from armada_apps import art  # noqa: E402
 from armada_emulation import defs, validate  # noqa: E402
 
 
@@ -30,6 +31,14 @@ def main(argv: list[str]) -> int:
         except validate.Problem as problem:
             problems.append((defs.data_dir() / "es-de", str(problem)))
             print(f"data/es-de: {problem}")
+    # Devices drop a bad art slot silently.
+    shipped = [(PLUGIN / "catalog.json", app) for app in validate.read_json(PLUGIN / "catalog.json")["apps"]]
+    shipped += [(defs.folder(emulator["id"]), app) for emulator in defs.emulators()
+                if defs.shipped(emulator["id"]) for app in defs.apps(emulator)]
+    for where, app in shipped:
+        for problem in art.problems(app):
+            problems.append((where, problem))
+            print(f"{where}: app {app.get('id')}: {problem}")
     print("Emulator folders: " + ("all valid" if not problems else f"{len(problems)} with problems"))
     return 1 if problems else 0
 

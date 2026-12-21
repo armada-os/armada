@@ -63,6 +63,32 @@ Every install type the shipped catalogs use works here, and updates come the sam
 | `compattool` | `releases`, `asset`, `from` (`windows` for Proton builds); optional `path`, `checksum`, `version` |
 | `turnip` | `releases`, `asset`; optional `path`, `checksum`, `version` |
 
+### Steam library art
+
+An app can give art for the Steam shortcut the plugin adds for it, as an `https://` link per slot:
+
+```json
+"art": {
+  "capsule": "https://example.com/my-tool-capsule.png",
+  "hero": "https://example.com/my-tool-hero.jpg",
+  "logo": "https://example.com/my-tool-logo.png",
+  "wide": "https://example.com/my-tool-wide.jpg",
+  "icon": "https://example.com/my-tool-icon.png"
+}
+```
+
+| Slot | What Steam shows | Suggested size |
+|---|---|---|
+| `capsule` | The portrait cover in the library grid | 600x900 |
+| `hero` | The banner across the top of the game's page | 1920x620 |
+| `logo` | The title drawn over the banner; use a PNG with transparency | about 640x360 |
+| `wide` | The landscape cover some library views use | 920x430 |
+| `icon` | The small square next to the name in lists and menus | 256x256 |
+
+- Every slot is optional, and takes a PNG or JPEG of at most 4 MiB. One that can't be used is skipped. Without an `icon`, the shortcut gets the app's own `icon`, unless that is an SVG.
+- The art is set when the shortcut is made. **Refresh Artwork** in the app's menu sets it again, replacing any art you changed in Steam.
+- Link to files that won't change or move, such as release assets.
+
 ## Emulator folders
 
 Armada Emulation also reads emulator folders, laid out like the shipped ones in `decky/armada-emulation/emulators/`:
@@ -82,7 +108,7 @@ Armada Emulation also reads emulator folders, laid out like the shipped ones in 
 ```
 
 - The folder's name is the emulator's id, and `emulator.json` gives the same `id`.
-- `emulator.json` has what the shipped ones have: the config paths per install variant, the settings on its page, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary and icon unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
+- `emulator.json` has what the shipped ones have: the config paths per install variant, the settings on its page, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary, icon and `art` unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
 - `layers/` holds the setup layers, described in `decky/armada-emulation/emulators/README.md`.
 - `stock/` holds each config file as the emulator first writes it, at its path under the home.
 - A folder may hold up to 4096 files and folders, 32 levels deep, and 64 MiB, with no file over 8 MiB. Up to 256 emulator folders are read.

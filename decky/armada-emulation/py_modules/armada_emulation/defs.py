@@ -29,9 +29,9 @@ MAX_BYTES = 64 << 20
 # How long what was loaded is trusted before the user's folders are walked again.
 CACHE_SECONDS = 2.0
 # emulator.json fields only the plugin uses: kept out of the panel's emulator list.
-INTERNAL = ("apps", "esde", "backup", "stock")
+INTERNAL = ("apps", "esde", "backup", "stock", "art")
 # Catalog fields an app takes from its emulator unless it gives its own.
-INHERITED = ("name", "summary", "icon", "note")
+INHERITED = ("name", "summary", "icon", "note", "art")
 CATEGORY = "emulators"
 # Emulators a user's folder cannot replace: the plugin itself is built on them.
 # Code that tunes other emulators by id still runs on a replacement.

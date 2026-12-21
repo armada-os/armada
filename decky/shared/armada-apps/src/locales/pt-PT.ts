@@ -36,6 +36,7 @@ export const ptPT = {
   "actions.install": "Instalar",
   "actions.switchToDesktop": "Mudar para o ambiente de trabalho",
   "actions.removeFromSteam": "Remover da Steam",
+  "actions.refreshArtwork": "Atualizar arte",
   "actions.removeFromStore": "Remover da Loja",
   "actions.resetConfiguration": "Repor definições",
   "actions.reset": "Repor",
@@ -52,6 +53,7 @@ export const ptPT = {
   "notifications.removedFromSteam": "Removido da Steam",
   "notifications.noOtherReleases": "Nenhuma outra versão disponível",
   "notifications.couldNotListReleases": "Não foi possível carregar as versões",
+  "notifications.artworkRefreshed": "Arte atualizada",
   "notifications.restartSteamToUse": "Instalado. Reinicie a Steam para utilizar",
   "restart.title": "Reiniciar a Steam",
   "restart.description": "A Steam precisa de ser reiniciada para utilizar a variante do Proton instalada. Reiniciar a Steam agora?",
@@ -94,6 +96,7 @@ export const ptPT = {
   "errors.shortcutNotCreated": "A Steam não criou o atalho",
   "errors.launchApiUnavailable": "API de arranque da Steam indisponível",
   "errors.compatibilitySettingsUnavailable": "As definições de compatibilidade da Steam estão indisponíveis",
+  "errors.artworkUnavailable": "Não foi possível carregar a arte",
   "notes.paidAppsUnsupported": "As aplicações pagas não são suportadas",
   "notes.deviceOrSessionUnavailable": "Indisponível para este dispositivo ou sessão anónima",
 } as const satisfies Record<TranslationKey, string>;

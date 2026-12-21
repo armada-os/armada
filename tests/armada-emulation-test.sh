@@ -171,6 +171,11 @@ for name, system in spec["es_systems.xml"].items():
     for command in (system.get("commands") or {}).values():
         for used in re.findall(r"%EMULATOR_([A-Z0-9_.!-]+)%", command):
             assert used in rules, (name, used)
+# Shortcut art: inherited by an emulator's apps, left out of the panel's list.
+arty = {"id": "arty", "art": {"capsule": "https://a/c.png"},
+        "apps": [{"install": {"type": "flatpak", "ref": "org.a.A"}}, {"id": "arty-b", "art": None}]}
+assert [app.get("art") for app in defs.apps(arty)] == [arty["art"], None]
+assert "art" in defs.INTERNAL
 print("es-de data: %d find rules, %d systems" % (len(spec["es_find_rules.xml"]), len(spec["es_systems.xml"])))
 PY
 

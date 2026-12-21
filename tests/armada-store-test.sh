@@ -1627,7 +1627,7 @@ sent = []
 def urlopen(request, timeout=None, context=None):
     sent.append(request)
     return replies.pop(0)() if callable(replies[0]) else replies.pop(0)
-rc.urllib.request.urlopen = urlopen
+rc.https._open = urlopen
 def raise_(error):
     def fn():
         raise error
@@ -1650,6 +1650,84 @@ try:
     raise AssertionError("oversized response accepted")
 except rc.Unavailable:
     pass
+# Redirects must stay on HTTPS at every hop, not only the last.
+from armada_apps import https as http_fetch
+redirect = http_fetch._HttpsRedirects(http_fetch.time.monotonic() + 60)
+try:
+    redirect.redirect_request(None, None, 302, "Found", {}, "http://example.org/x")
+    raise AssertionError("followed a redirect to HTTP")
+except http_fetch.Unavailable:
+    pass
+# A URL urllib can't parse and a server's garbled reply are only unavailable.
+import http.client
+saved_open = http_fetch._open
+try:
+    def garbled(request, timeout, deadline):
+        raise http.client.BadStatusLine("garbage")
+    http_fetch._open = garbled
+    # The first fails building the request, before anything is opened.
+    for url in ("https://[::1/x", "https://example.org/x"):
+        try:
+            http_fetch.get(url, 100)
+            raise AssertionError("no error")
+        except http_fetch.Unavailable:
+            pass
+finally:
+    http_fetch._open = saved_open
+
+# Shortcut art.
+import base64
+from armada_apps import art
+png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+assert art.slots({"art": {"capsule": "https://a/c.png", "hero": "http://a/h.jpg", "logo": 5}}) == ["capsule"]
+assert art.slots({"icon": "https://a/i.png"}) == ["icon"]
+assert art.slots({"icon": "https://a/i.png", "art": {"icon": "https://a/j.png"}}) == ["icon"]
+assert art.slots({"art": "https://a/c.png"}) == [] and art.slots({}) == []
+assert art.image_type(png) == "png" and art.image_type(b"\xff\xd8\xff\xe0") == "jpg"
+assert art.image_type(b"<svg/>") is None and art.image_type(b"") is None
+offered = {"id": "arty", "art": {"capsule": "https://a/c.png", "logo": "https://a/l.png"}}
+fetched = {"https://a/c.png": png, "https://a/l.png": b"<svg/>"}
+saved = art.catalog.offered_app, art.https.get
+art.catalog.offered_app = lambda app_id: offered if app_id == offered["id"] else None
+art.https.get = lambda url, limit, etag=None, accept=None: (fetched[url], None)
+try:
+    assert art.image("arty", "capsule") == {"data": base64.b64encode(fetched["https://a/c.png"]).decode(), "ext": "png"}
+    assert art.image("arty", "logo") is None  # not an image
+    assert art.image("arty", "hero") is None and art.image("arty", "icon") is None
+    assert art.image("gone", "capsule") is None
+    offered["icon"] = "https://a/i.png"
+    fetched["https://a/i.png"] = png
+    icon_file = home / ".local/state/armada/icons/arty.png"
+    records.record_shortcut("arty", 77)
+    saved_icon = art.image("arty", "icon")
+    assert saved_icon == {"path": str(icon_file)} and icon_file.read_bytes() == fetched["https://a/i.png"], saved_icon
+    offered["icon"] = "https://a/i.svg"
+    fetched["https://a/i.svg"] = b"<svg/>"
+    assert art.image("arty", "icon") is None and icon_file.exists()
+    art.drop_icon("arty")
+    assert icon_file.exists()
+    records.clear_shortcut("arty")
+    art.drop_icon("arty")
+    assert not icon_file.exists()
+    offered["id"], offered["icon"] = "android:org.example", "https://a/i.png"
+    assert art.image("android:org.example", "icon") == {"path": str(icon_file.with_name("android_org.example.png"))}
+    offered["id"] = "arty"
+    def offline(url, limit, etag=None, accept=None):
+        raise http_fetch.Unavailable("offline")
+    art.https.get = offline
+    assert art.image("arty", "capsule") is None
+finally:
+    art.catalog.offered_app, art.https.get = saved
+# The panel gets slot names only, never URLs.
+publish([entry("arty", art={"capsule": "https://a/c.png", "hero": "ftp://a/h.jpg"})])
+assert next(app for app in catalog.catalog_payload()["apps"] if app["id"] == "arty")["art"] == ["capsule"]
+publish([entry("demo")])
+assert art.problems({}) == [] and art.problems({"art": {"capsule": "https://a/c.png"}}) == []
+assert art.problems({"art": "https://a/c.png"}) == ["art is not an object"]
+assert art.problems({"art": {"icon": "https://a/i.png"}}) == []
+assert art.problems({"art": {"cover": "https://a/c.png", "hero": "http://a/h.jpg"}}) == [
+    "art cover: unknown slot", "art hero: not an https URL"]
+
 # A catalog change to a release feed is looked up within the update TTL.
 looked_up = []
 def resolve(releases, asset, checksum=None):
@@ -1891,6 +1969,7 @@ def listed():
 shipped = listed()
 assert user_catalogs.folder() == home / ".local/share/armada/store"
 mine = {"id": "my-tool", "name": "My Tool", "summary": "A tool", "category": "community", "icon": "https://example.com/tool.png",
+        "art": {"capsule": "https://example.com/tool-capsule.png"},
         "install": {"type": "appimage", "releases": "https://api.github.com/repos/example/tool/releases/latest",
                     "asset": "^tool-arm64\\.AppImage$", "filename": "MyTool.AppImage"}}
 raw = {app["id"]: app for app in catalog.catalog_apps(profile.source.active())}
@@ -1927,6 +2006,16 @@ text = log.getvalue()
 assert "broken.json skipped" in text and "linked.json skipped" in text, text
 assert "already in use" in text and "a fixed plugin folder" in text and f"Armada's own {plugin['id']} cannot be replaced" in text, text
 assert f"entry {taken['id']} replaces the one offered" in text, text
+# A drop-in's art reaches its shortcut, from any https host.
+import base64
+from armada_apps import art
+assert found["my-tool"]["art"] == ["capsule", "icon"]
+capsule = b"\x89PNG\r\n\x1a\n"
+saved_get, art.https.get = art.https.get, lambda url, limit, etag=None, accept=None: (capsule, None)
+try:
+    assert art.image("my-tool", "capsule") == {"data": base64.b64encode(capsule).decode(), "ext": "png"}
+finally:
+    art.https.get = saved_get
 
 # An install keeps its entry; once the file is gone the app can still be removed.
 (home / "Applications/MyTool.AppImage").write_text("")

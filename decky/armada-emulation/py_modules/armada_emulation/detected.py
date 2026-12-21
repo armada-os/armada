@@ -86,6 +86,7 @@ def _scan() -> list[dict[str, Any]]:
             "summary": emulator.get("summary") or "",
             "category": CATEGORY,
             "icon": emulator.get("icon") or "",
+            "art": emulator.get("art") or {},
             "canInstall": False,
             "install": install,
         })

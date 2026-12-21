@@ -36,6 +36,7 @@ export const zhCN = {
   "actions.install": "安装",
   "actions.switchToDesktop": "切换到桌面模式",
   "actions.removeFromSteam": "从 Steam 移除",
+  "actions.refreshArtwork": "刷新封面图",
   "actions.removeFromStore": "从商店移除",
   "actions.resetConfiguration": "重置设置",
   "actions.reset": "重置",
@@ -52,6 +53,7 @@ export const zhCN = {
   "notifications.removedFromSteam": "已从 Steam 移除",
   "notifications.noOtherReleases": "没有其他可用版本",
   "notifications.couldNotListReleases": "无法加载版本列表",
+  "notifications.artworkRefreshed": "封面图已更新",
   "notifications.restartSteamToUse": "已安装，重启 Steam 后可用",
   "restart.title": "重启 Steam",
   "restart.description": "需要重启 Steam 才能使用已安装的 Proton 版本。现在重启 Steam 吗？",
@@ -94,6 +96,7 @@ export const zhCN = {
   "errors.shortcutNotCreated": "Steam 未能创建快捷方式",
   "errors.launchApiUnavailable": "Steam 启动 API 不可用",
   "errors.compatibilitySettingsUnavailable": "Steam 兼容性设置不可用",
+  "errors.artworkUnavailable": "无法加载封面图",
   "notes.paidAppsUnsupported": "不支持付费应用",
   "notes.deviceOrSessionUnavailable": "无法在此设备或匿名会话中使用",
 } as const satisfies Record<TranslationKey, string>;

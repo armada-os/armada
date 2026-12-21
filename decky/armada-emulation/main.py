@@ -1,7 +1,7 @@
 import asyncio
 
 import armada_emulation  # configures the shared engine before anything uses it
-from armada_apps import catalog, installers, jobs, proc, session, records, shortcuts, updates, userfs
+from armada_apps import art, catalog, installers, jobs, proc, session, records, shortcuts, updates, userfs
 from armada_emulation import actions, configs, defs, esde, migrations, prefs, settings, setup, takeover, useros
 
 # Shown instead of the list on an image that doesn't ship Emulation: its Store
@@ -111,7 +111,14 @@ class Plugin:
         return await asyncio.to_thread(records.record_shortcut, app_id, steam_appid)
 
     async def clear_shortcut(self, app_id, keep_pending=False, expected=None):
-        return await asyncio.to_thread(records.clear_shortcut, app_id, bool(keep_pending), expected)
+        def clear():
+            records.clear_shortcut(app_id, bool(keep_pending), expected)
+            art.drop_icon(app_id)
+
+        return await asyncio.to_thread(clear)
+
+    async def shortcut_art(self, app_id, slot):
+        return await asyncio.to_thread(art.image, app_id, slot)
 
     async def reset_config(self, app_id):
         return await asyncio.to_thread(_guarded(setup.reset_config), app_id)

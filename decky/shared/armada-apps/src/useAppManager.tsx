@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { rememberMenuFocus } from "./components/AppRow";
 import { errorText } from "./lib/errors";
-import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
+import { addToSteam, applyArt, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, heldByGame, isActive, isCompatTool, isInstalledRelease, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { stateIcons } from "./icons";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -294,6 +294,8 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
       const appid = await addToSteam(app.launch, status?.shortcuts?.[app.id] ?? createdShortcuts.get(app.id),
         (id) => createdShortcuts.set(app.id, id));
       await backend.recordShortcut(app.id, appid);
+      // Not awaited: art can take a while to download.
+      void applyArt(appid, app.art || [], (slot) => backend.shortcutArt(app.id, slot));
       try {
         await options.onShortcutAdded?.(app, appid);
       } catch (error) {
@@ -353,6 +355,12 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     removeFromSteam(appid);
     createdShortcuts.delete(app.id);
     await backend.clearShortcutRecord(app.id);
+  };
+
+  const refreshArtFlow = async (app: CatalogApp, appid: number) => {
+    if (!await applyArt(appid, app.art || [], (slot) => backend.shortcutArt(app.id, slot))) {
+      throw new Error(t("errors.artworkUnavailable"));
+    }
   };
 
   // Best-effort shortcut removal: on failure the record survives, so the menu
@@ -520,6 +528,16 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
             )}
           >
             {menuText(t("actions.resetConfiguration"))}
+          </MenuItem>,
+        );
+      }
+      if (shortcut != null && launchable && app.art?.length) {
+        items.push(
+          <MenuItem
+            key="refresh-art"
+            onSelected={() => run(refreshArtFlow(app, shortcut), () => toast(app.name, t("notifications.artworkRefreshed")))}
+          >
+            {menuText(t("actions.refreshArtwork"))}
           </MenuItem>,
         );
       }

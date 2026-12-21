@@ -34,6 +34,7 @@ export const en = {
   "actions.install": "Install",
   "actions.switchToDesktop": "Switch to Desktop",
   "actions.removeFromSteam": "Remove from Steam",
+  "actions.refreshArtwork": "Refresh Artwork",
   "actions.removeFromStore": "Remove from Store",
   "actions.resetConfiguration": "Reset Settings",
   "actions.reset": "Reset",
@@ -50,6 +51,7 @@ export const en = {
   "notifications.removedFromSteam": "Removed from Steam",
   "notifications.noOtherReleases": "No other releases available",
   "notifications.couldNotListReleases": "Could not load releases",
+  "notifications.artworkRefreshed": "Artwork updated",
   "notifications.restartSteamToUse": "Installed. Restart Steam to use it",
   "restart.title": "Restart Steam",
   "restart.description": "Steam needs to restart before the installed Proton variant can be used. Restart Steam now?",
@@ -92,6 +94,7 @@ export const en = {
   "errors.shortcutNotCreated": "Steam did not create the shortcut",
   "errors.launchApiUnavailable": "Steam launch API unavailable",
   "errors.compatibilitySettingsUnavailable": "Steam compatibility settings are unavailable",
+  "errors.artworkUnavailable": "Artwork could not be loaded",
   "notes.paidAppsUnsupported": "Paid apps are not supported",
   "notes.deviceOrSessionUnavailable": "Unavailable for this device or anonymous session",
 } as const;
