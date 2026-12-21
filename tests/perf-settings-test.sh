@@ -78,6 +78,7 @@ import os
 import pathlib
 import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -264,6 +265,156 @@ finally:
         os.environ.pop("PATH", None)
     else:
         os.environ["PATH"] = saved_path
+
+# --- armada-game-launch: AppImages run from a helper's mount -----------------
+check("missing path is not an AppImage", not launch.is_appimage(str(pathlib.Path(WORK) / "missing")))
+check("option is not an AppImage", not launch.is_appimage("-f"))
+check("AppImage found after a Steam wrapper",
+      launch.appimage_arg(["/steam-launch-wrapper", "--", str(appimage), "-f"]) == 2)
+check("no AppImage in a plain command", launch.appimage_arg([str(not_appimage)]) is None)
+type1_appimage = pathlib.Path(WORK) / "type1.AppImage"
+type1_appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x01")
+check("type 1 AppImage is still an AppImage", launch.is_appimage(str(type1_appimage)))
+check("type 1 AppImage is not mounted", launch.appimage_arg([str(type1_appimage)]) is None)
+
+saved_mount = launch.mount_appimage
+saved_env = {key: os.environ.get(key) for key in
+             ("APPIMAGE", "APPDIR", "ARGV0", "OWD", launch.APPIMAGE_DIRECT_ENV,
+              *(var for _, var in launch.APPIMAGE_PORTABLE_DIRS))}
+mount_calls = []
+try:
+    launch.mount_appimage = lambda path: mount_calls.append(path) or "/tmp/.mount_test"
+    os.environ.pop(launch.APPIMAGE_DIRECT_ENV, None)
+    command = ["/steam-launch-wrapper", "--", str(appimage), "-f"]
+    check("AppImage replaced by AppRun in its mount",
+          launch.run_appimage_mounted(command)
+          == ["/steam-launch-wrapper", "--", "/tmp/.mount_test/AppRun", "-f"])
+    check("AppRun gets the runtime's environment",
+          os.environ.get("APPIMAGE") == str(appimage)
+          and os.environ.get("APPDIR") == "/tmp/.mount_test"
+          and os.environ.get("ARGV0") == str(appimage))
+    for suffix in (".home", ".config"):
+        pathlib.Path(str(appimage) + suffix).mkdir()
+    os.environ.pop("XDG_DATA_HOME", None)
+    launch.run_appimage_mounted([str(appimage)])
+    check("portable folders beside the AppImage are used",
+          os.environ.get("HOME") == str(appimage) + ".home"
+          and os.environ.get("XDG_CONFIG_HOME") == str(appimage) + ".config"
+          and "XDG_DATA_HOME" not in os.environ)
+    for suffix in (".home", ".config"):
+        pathlib.Path(str(appimage) + suffix).rmdir()
+    check("non-AppImage command left alone",
+          launch.run_appimage_mounted([str(not_appimage)]) == [str(not_appimage)])
+    mount_calls.clear()
+    os.environ[launch.APPIMAGE_DIRECT_ENV] = "1"
+    check("opt-out runs the AppImage directly",
+          launch.run_appimage_mounted([str(appimage)]) == [str(appimage)] and not mount_calls)
+    os.environ.pop(launch.APPIMAGE_DIRECT_ENV, None)
+    launch.mount_appimage = lambda path: None
+    check("failed mount runs the AppImage directly",
+          launch.run_appimage_mounted([str(appimage)]) == [str(appimage)])
+finally:
+    launch.mount_appimage = saved_mount
+    for key, value in saved_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
+def fake_mounter(name, mount_dir, contents=True):
+    # stands in for "<AppImage> --appimage-mount": prints its mount, fills it a
+    # moment later as some runtimes do, and keeps it until SIGHUP; contents adds
+    # AppRun and a copy of sleep to run from it
+    pid_file = pathlib.Path(WORK) / f"{name}.pid"
+    fill = f"&& touch '{mount_dir}/AppRun' && cp \"$(command -v sleep)\" '{mount_dir}/sleep'"
+    script = pathlib.Path(WORK) / name
+    script.write_text(f"""#!/bin/bash
+echo $$ > '{pid_file}'
+trap "rm -rf '{mount_dir}'; exit 0" HUP
+echo '{mount_dir}'
+sleep 0.2
+mkdir -p '{mount_dir}' {fill if contents else ""}
+while :; do sleep 0.1; done
+""")
+    script.chmod(0o755)
+    return str(script), pid_file
+
+
+def wait_for(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def ignored_signals(pid_file):
+    try:
+        with open(f"/proc/{pid_file.read_text().strip()}/status") as status:
+            return next((int(line.split()[1], 16) for line in status
+                         if line.startswith("SigIgn:")), 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def launch_as_game(mounter, while_running=None):
+    # mount from a child that stands in for the game and exits soon after:
+    # (mount point, what while_running(point) gave while the game ran)
+    result = pathlib.Path(WORK) / "game-result.json"
+    pid = os.fork()
+    if pid == 0:
+        try:
+            point = launch.mount_appimage(mounter) or ""
+            result.write_text(json.dumps([point, while_running(point) if while_running else None]))
+            time.sleep(0.5)
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+    return json.loads(result.read_text())
+
+
+mount_dir = pathlib.Path(WORK) / "fake-mount"
+mounter, mounter_pid = fake_mounter("fake-mounter", mount_dir)
+
+
+def steam_exit_signals(point):
+    ignored = ignored_signals(mounter_pid)
+    os.killpg(int(mounter_pid.read_text()), signal.SIGTERM)
+    time.sleep(0.3)
+    return [ignored, os.path.isdir(point)]
+
+
+point, (sig_ignored, survived) = launch_as_game(mounter, steam_exit_signals)
+check("helper reports the mount point", point == str(mount_dir))
+check("mount ignores Steam's exit signals",
+      all(sig_ignored >> (sig - 1) & 1 for sig in launch.APPIMAGE_EXIT_SIGNALS))
+check("mount survives SIGTERM while the game runs", survived)
+check("helper unmounts once the game exits", wait_for(lambda: not mount_dir.exists()))
+
+# Steam's wrappers close the fds they inherit: the mount stays while the game runs.
+point, kept = launch_as_game(mounter, lambda point: (os.closerange(3, 1024), time.sleep(1),
+                                                     os.path.isdir(point))[-1])
+check("mount kept while the game runs after closing inherited fds", kept)
+check("mount removed after that game exits", wait_for(lambda: not mount_dir.exists()))
+
+# A process the game started from the mount keeps it after the game exits.
+launch_as_game(mounter, lambda point: subprocess.Popen([os.path.join(point, "sleep"), "2"]).pid)
+time.sleep(1)
+check("mount kept while a process the game left runs from it", mount_dir.exists())
+check("mount removed once that process exits", wait_for(lambda: not mount_dir.exists()))
+
+bare_dir = pathlib.Path(WORK) / "bare-mount"
+bare, _ = fake_mounter("bare-mounter", bare_dir, contents=False)
+point, removed = launch_as_game(bare, lambda point: wait_for(lambda: not bare_dir.exists(), 5))
+check("mount without AppRun falls back and unmounts while the game runs",
+      point == "" and removed)
+
+silent = pathlib.Path(WORK) / "silent-mounter"
+silent.write_text("#!/bin/bash\nexit 0\n")
+silent.chmod(0o755)
+check("mount that prints nothing falls back", launch_as_game(str(silent))[0] == "")
 
 id_keys = ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")
 saved_ids = {key: os.environ.pop(key) for key in id_keys if key in os.environ}
