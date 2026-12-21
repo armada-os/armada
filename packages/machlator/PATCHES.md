@@ -11,3 +11,6 @@ submission.
 - `patches/0002-metal-read-the-shader-libraries-SDL2-ships.patch`
   source: https://github.com/K1rAQu/Machlator/pull/127/commits/2df1ce8fd6c44eb690db562e53edcefa45d5046b
   upstream: https://github.com/K1rAQu/Machlator/pull/127
+- `patches/0003-linux-ask-Steam-for-the-Steam-Cloud-rules.patch`
+  source: https://github.com/K1rAQu/Machlator/pull/129/commits/dc109f166449cc6e1033b7abce42c3f1147c489c
+  upstream: https://github.com/K1rAQu/Machlator/pull/129
