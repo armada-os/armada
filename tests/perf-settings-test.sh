@@ -317,8 +317,21 @@ try:
           os.environ.get("HOME") == str(appimage) + ".home"
           and os.environ.get("XDG_CONFIG_HOME") == str(appimage) + ".config"
           and "XDG_DATA_HOME" not in os.environ)
+    if os.geteuid() != 0:  # root can write anywhere
+        pathlib.Path(str(appimage) + ".config").chmod(0o555)
+        os.environ.pop("XDG_CONFIG_HOME", None)
+        launch.run_appimage_mounted([str(appimage)])
+        check("read-only portable folder not used", "XDG_CONFIG_HOME" not in os.environ)
+        pathlib.Path(str(appimage) + ".config").chmod(0o755)
     for suffix in (".home", ".config"):
         pathlib.Path(str(appimage) + suffix).rmdir()
+    linked = pathlib.Path(WORK) / "linked.AppImage"
+    linked.symlink_to(appimage)
+    launch.run_appimage_mounted([str(linked)])
+    check("linked AppImage: APPIMAGE is the real file, ARGV0 the link",
+          os.environ.get("APPIMAGE") == os.path.realpath(appimage)
+          and os.environ.get("ARGV0") == str(linked))
+    linked.unlink()
     check("non-AppImage command left alone",
           launch.run_appimage_mounted([str(not_appimage)]) == [str(not_appimage)])
     mount_calls.clear()
@@ -421,6 +434,12 @@ time.sleep(1)
 check("mount kept while a process the game left runs from it", mount_dir.exists())
 check("mount removed once that process exits", wait_for(lambda: not mount_dir.exists()))
 
+# A process the game left that only works in the mount keeps it too.
+launch_as_game(mounter, lambda point: subprocess.Popen(["sleep", "2"], cwd=point).pid)
+time.sleep(1)
+check("mount kept while a process the game left works in it", mount_dir.exists())
+check("mount removed once that one exits", wait_for(lambda: not mount_dir.exists()))
+
 bare_dir = pathlib.Path(WORK) / "bare-mount"
 bare, _ = fake_mounter("bare-mounter", bare_dir, contents=False)
 point, removed = launch_as_game(bare, lambda point: wait_for(lambda: not bare_dir.exists(), 5))
@@ -431,6 +450,14 @@ silent = pathlib.Path(WORK) / "silent-mounter"
 silent.write_text("#!/bin/bash\nexit 0\n")
 silent.chmod(0o755)
 check("mount that prints nothing falls back", launch_as_game(str(silent))[0] == "")
+
+stalled = pathlib.Path(WORK) / "stalled-mounter"
+stalled.write_text("#!/bin/bash\nprintf /tmp/partial\nexec sleep 30\n")
+stalled.chmod(0o755)
+started = time.monotonic()
+check("mount that stalls mid-line falls back in time",
+      launch_as_game(str(stalled))[0] == ""
+      and time.monotonic() - started < launch.APPIMAGE_MOUNT_TIMEOUT + 5)
 
 id_keys = ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")
 saved_ids = {key: os.environ.pop(key) for key in id_keys if key in os.environ}
