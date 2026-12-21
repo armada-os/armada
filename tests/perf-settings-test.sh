@@ -248,6 +248,7 @@ fifo = pathlib.Path(WORK) / "argv-fifo"
 os.mkfifo(fifo)
 check("non-regular argv rejected", not launch.is_appimage(str(fifo)))
 saved_path = os.environ.get("PATH")
+saved_library_path = os.environ.get("LD_LIBRARY_PATH")
 try:
     os.environ["PATH"] = "/steam/runtime/bin"
     launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
@@ -260,11 +261,26 @@ try:
     launch.prepare_appimage_path([str(appimage)])
     check("existing PATH preserved as suffix",
           os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
+    steam_root = pathlib.Path(os.path.expanduser("~/.local/share/Steam"))
+    steam_libs = f"{steam_root}/steamrtarm64:{steam_root}/lib/aarch64-linux-gnu"
+    os.environ["LD_LIBRARY_PATH"] = steam_libs
+    launch.prepare_appimage_path([str(appimage)])
+    check("Steam's library path dropped for an AppImage", "LD_LIBRARY_PATH" not in os.environ)
+    os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{steam_libs}"
+    launch.prepare_appimage_path([str(appimage)])
+    check("other library paths kept for an AppImage", os.environ.get("LD_LIBRARY_PATH") == "/opt/mylibs")
+    os.environ["LD_LIBRARY_PATH"] = steam_libs
+    launch.prepare_appimage_path([str(not_appimage)])
+    check("library path unchanged without an AppImage", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
 finally:
     if saved_path is None:
         os.environ.pop("PATH", None)
     else:
         os.environ["PATH"] = saved_path
+    if saved_library_path is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = saved_library_path
 
 # --- armada-game-launch: AppImages run from a helper's mount -----------------
 check("missing path is not an AppImage", not launch.is_appimage(str(pathlib.Path(WORK) / "missing")))

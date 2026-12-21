@@ -90,6 +90,15 @@ def prepare_appimage_path(args):
 
     os.environ["PATH"] = os.pathsep.join(paths)
 
+    # Steam's runtime libraries aren't for native apps and can shadow the system's
+    steam = os.path.realpath(os.path.expanduser("~/.local/share/Steam")) + "/"
+    kept = [path for path in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+            if path and not os.path.realpath(path).startswith(steam)]
+    if kept:
+        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
 
 def appimage_arg(args):
     # index of the first type 2 AppImage in the command (Steam may put a wrapper
