@@ -22,8 +22,29 @@ if [[ -z "$WRITE_PATH" ]]; then
   exit 2
 fi
 
+write_backlight() {
+  if [[ $EUID -eq 0 ]]; then
+    echo "$2" >"/sys/class/backlight/$1/brightness"
+    return
+  fi
+  # logind authorizes the active session and coalesces overlapping writes.
+  busctl --system call org.freedesktop.login1 \
+    /org/freedesktop/login1/session/auto org.freedesktop.login1.Session \
+    SetBrightness ssu backlight "$1" "$2"
+}
+
+# Steam raises the backlight for HDR content and dims SDR by this gain to compensate.
+secondary_gain() {
+  { timeout 1 xprop -display "${DISPLAY:-:0}" -root -notype GAMESCOPE_SDR_INPUT_GAIN 2>/dev/null || true; } | awk -v gain="${ARMADA_SECONDARY_BACKLIGHT_SYNC_RATIO:-1}" '
+    # The property holds the bits of a 32-bit float.
+    $NF ~ /^[0-9]+$/ && $NF >= 8388608 && $NF < 2139095040 {
+      gain *= (1 + $NF % 8388608 / 8388608) * 2 ^ (int($NF / 8388608) - 127)
+    }
+    END { printf "%.6f\n", gain }'
+}
+
 apply_backlight() {
-  local src_name=$1 value=$2 src_dir tgt_dir val
+  local src_name=$1 value=$2 src_dir tgt_dir val secondary_dir
   eval "$(/usr/libexec/armada/device-env)"
   src_dir="/sys/class/backlight/${src_name}"
   tgt_dir="$src_dir"
@@ -35,14 +56,17 @@ apply_backlight() {
     "$src_dir" "$tgt_dir" "${ARMADA_BACKLIGHT_GAMMA:-1}" \
     "${ARMADA_BACKLIGHT_INPUT_MIN:-0}" "${ARMADA_BACKLIGHT_MIN:-0}" \
     "${ARMADA_BACKLIGHT_MAX:-1}")"
-  if [[ $EUID -eq 0 ]]; then
-    echo "$val" >"$tgt_dir/brightness"
-    return
-  fi
-  # logind authorizes the active session and coalesces overlapping writes.
-  busctl --system call org.freedesktop.login1 \
-    /org/freedesktop/login1/session/auto org.freedesktop.login1.Session \
-    SetBrightness ssu backlight "${tgt_dir##*/}" "$val"
+  write_backlight "${tgt_dir##*/}" "$val"
+
+  # Desktop mode sets each panel's brightness itself.
+  [[ -n "${ARMADA_SECONDARY_BACKLIGHT:-}" && "$IS_GAMESCOPE" == "1" ]] || return 0
+  secondary_dir="/sys/class/backlight/${ARMADA_SECONDARY_BACKLIGHT}"
+  [[ -e "$secondary_dir/brightness" ]] || return 0
+  [[ "$(cat /etc/armada/bottom-screen-brightness-sync 2>/dev/null)" != 0 ]] || return 0
+  # The nonzero minimum keeps coarse panels from rounding down to black.
+  val="$(/usr/libexec/armada/steam-backlight-value "$value" \
+    "$src_dir" "$secondary_dir" 1 0 0.001 1 "$(secondary_gain)")"
+  write_backlight "$ARMADA_SECONDARY_BACKLIGHT" "$val"
 }
 
 if [[ "$WRITE_PATH" =~ ^/sys/class/backlight/([[:alnum:]_:-][[:alnum:]_.:-]*)/brightness$ ]]; then
