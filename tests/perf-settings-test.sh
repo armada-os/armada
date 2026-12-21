@@ -282,6 +282,16 @@ finally:
     else:
         os.environ["LD_LIBRARY_PATH"] = saved_library_path
 
+# --- armada-game-launch before AppRun: Steam's library path dropped ----------
+steam_root = pathlib.Path(os.path.expanduser("~/.local/share/Steam"))
+shown = subprocess.run(
+    [os.path.join(LIBEXEC, "armada-game-launch"), "/bin/sh", "-c",
+     'printf "%s %s" "${LD_LIBRARY_PATH-unset}" "${ARMADA_APPRUN-unset}"'],
+    env={**os.environ, "PYTHONPATH": LIB, launch.APPRUN_ENV: "1",
+         "LD_LIBRARY_PATH": f"/opt/mylibs:{steam_root}/linuxarm64"},
+    capture_output=True, text=True, timeout=30).stdout
+check("before AppRun, Steam's library path and the marker are dropped", shown == "/opt/mylibs unset")
+
 # --- armada-game-launch: AppImages run from a helper's mount -----------------
 check("missing path is not an AppImage", not launch.is_appimage(str(pathlib.Path(WORK) / "missing")))
 check("option is not an AppImage", not launch.is_appimage("-f"))
@@ -298,13 +308,15 @@ saved_env = {key: os.environ.get(key) for key in
              ("APPIMAGE", "APPDIR", "ARGV0", "OWD", launch.APPIMAGE_DIRECT_ENV,
               *(var for _, var in launch.APPIMAGE_PORTABLE_DIRS))}
 mount_calls = []
+launcher = os.path.realpath(launch.__file__)
 try:
     launch.mount_appimage = lambda path: mount_calls.append(path) or "/tmp/.mount_test"
     os.environ.pop(launch.APPIMAGE_DIRECT_ENV, None)
     command = ["/steam-launch-wrapper", "--", str(appimage), "-f"]
     check("AppImage replaced by AppRun in its mount",
           launch.run_appimage_mounted(command)
-          == ["/steam-launch-wrapper", "--", "/tmp/.mount_test/AppRun", "-f"])
+          == ["/steam-launch-wrapper", "--", launcher, "/tmp/.mount_test/AppRun", "-f"])
+    check("the launcher runs again right before AppRun", os.environ.pop(launch.APPRUN_ENV, None) == "1")
     check("AppRun gets the runtime's environment",
           os.environ.get("APPIMAGE") == str(appimage)
           and os.environ.get("APPDIR") == "/tmp/.mount_test"
@@ -344,6 +356,7 @@ try:
           launch.run_appimage_mounted([str(appimage)]) == [str(appimage)])
 finally:
     launch.mount_appimage = saved_mount
+    os.environ.pop(launch.APPRUN_ENV, None)
     for key, value in saved_env.items():
         if value is None:
             os.environ.pop(key, None)
@@ -353,8 +366,8 @@ finally:
 
 def fake_mounter(name, mount_dir, contents=True):
     # stands in for "<AppImage> --appimage-mount": prints its mount, fills it a
-    # moment later as some runtimes do, and keeps it until SIGHUP; contents adds
-    # AppRun and a copy of sleep to run from it
+    # moment later as some runtimes do, holds it open and keeps it until SIGHUP;
+    # contents adds AppRun and a copy of sleep to run from it
     pid_file = pathlib.Path(WORK) / f"{name}.pid"
     fill = f"&& touch '{mount_dir}/AppRun' && cp \"$(command -v sleep)\" '{mount_dir}/sleep'"
     script = pathlib.Path(WORK) / name
@@ -364,6 +377,7 @@ trap "rm -rf '{mount_dir}'; exit 0" HUP
 echo '{mount_dir}'
 sleep 0.2
 mkdir -p '{mount_dir}' {fill if contents else ""}
+exec 9< '{mount_dir}'  # runtimes hold their mount point open
 while :; do sleep 0.1; done
 """)
     script.chmod(0o755)
@@ -435,8 +449,8 @@ def kept_by_leftover(start, kept, removed):
     looked.write_text("")
     real = launch.appimage_mount_in_use
 
-    def recording(point):
-        in_use = real(point)
+    def recording(*args):
+        in_use = real(*args)
         with looked.open("a") as record:
             record.write(f"{in_use}\n")
         return in_use
