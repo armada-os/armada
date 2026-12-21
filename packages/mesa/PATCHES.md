@@ -102,6 +102,12 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
   source: armada
   affects: A650, FD621, A623 (a6xx gen3)
-- `patches/0034-freedreno-align-ubwc-images-to-32-kib-on-a650.patch`
+- `patches/0034-tu-emit-an-event-between-long-fragment-shaders-on-a650.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/d1c4440f41a1acf0686d492c12080e87323bd34b.patch
+  affects: A650
+  notes: `fs_switch_instrlen_sum` lowered from 64 to 1 so the event precedes every
+  draw after a pipeline bind or draw state reset; at 64, Ori and the Will of the Wisps
+  still faults
+- `patches/0035-tu-zero-ubwc-flags-when-an-image-leaves-undefined-on-a650.patch`
   source: armada
   affects: A650

@@ -183,6 +183,7 @@ export const en = {
   "compatibility.defaultProton": "Default Proton",
   "compatibility.chooseProton": "Choose a Proton",
   "compatibility.missingTool": "{tool} is no longer installed. Choose a new default for your games.",
+  "compatibility.toolNotInstalled": "{tool} is not installed. Using {fallback}.",
   "compatibility.applyToNewGames": "Apply to New Games",
   "compatibility.gameResolution": "Game Resolution",
   "compatibility.autoHdr": "Auto HDR",

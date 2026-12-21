@@ -1,0 +1,304 @@
+From 42d5a62798e2f76ccbbf4e20329738e4ab44843e Mon Sep 17 00:00:00 2001
+From: Radical <radical@radical.fun>
+Date: Sun, 20 Dec 2026 00:14:16 +0100
+Subject: [PATCH] remoteproc: qcom: add the Eliza CDSP
+
+Eliza's CDSP has no Linux description yet, so the NSP cannot run
+FastRPC sessions.
+
+The PAS parameters match SM8650 (PAS ID 18, DTB PAS ID 0x25,
+crash-reason SMEM 601, SSCTL 0x17) and, like SM8650, the global sync
+region is shared with the CDSP VM. Unlike SM8650, Eliza has no MXC
+rail: the Android devicetree votes CX, MX and NSP, so a new descriptor
+proxies those three.
+
+Node values come from the Retroid Pocket Duo's Android FDT (KeraP):
+watchdog SPI 578, SMP2P SMEM 94/432 with remote PID 5, IPCC client 6,
+FastRPC compute banks 1 through 8 on apps SMMU SIDs 0xc01-0xc08, and
+the cdsp, cdsp-dtb and global-sync reserved regions already in
+eliza.dtsi.
+---
+ .../bindings/remoteproc/qcom,milos-pas.yaml   |  37 +++++
+ arch/arm64/boot/dts/qcom/eliza.dtsi           | 140 ++++++++++++++++++
+ drivers/remoteproc/qcom_q6v5_pas.c            |  26 ++++
+ 3 files changed, 203 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml b/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
+index 4097587..85f7f46 100644
+--- a/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
++++ b/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
+@@ -17,6 +17,7 @@ properties:
+   compatible:
+     enum:
+       - qcom,eliza-adsp-pas
++      - qcom,eliza-cdsp-pas
+       - qcom,eliza-wpss-pas
+       - qcom,milos-adsp-pas
+       - qcom,milos-cdsp-pas
+@@ -59,6 +60,7 @@ properties:
+     items:
+       - description: Memory region for core Firmware authentication
+       - description: Memory region for Devicetree Firmware authentication
++      - description: Global sync memory region shared with the DSP
+ 
+ required:
+   - compatible
+@@ -67,11 +69,28 @@ required:
+ 
+ allOf:
+   - $ref: /schemas/remoteproc/qcom,pas-common.yaml#
++  - if:
++      properties:
++        compatible:
++          enum:
++            - qcom,eliza-cdsp-pas
++    then:
++      properties:
++        memory-region:
++          minItems: 3
++        firmware-name:
++          minItems: 2
++    else:
++      properties:
++        memory-region:
++          maxItems: 2
++
+   - if:
+       properties:
+         compatible:
+           enum:
+             - qcom,eliza-adsp-pas
++            - qcom,eliza-cdsp-pas
+             - qcom,milos-adsp-pas
+             - qcom,milos-cdsp-pas
+     then:
+@@ -139,6 +158,24 @@ allOf:
+             - const: cx
+             - const: mss
+ 
++  - if:
++      properties:
++        compatible:
++          enum:
++            - qcom,eliza-cdsp-pas
++    then:
++      properties:
++        power-domains:
++          items:
++            - description: CX power domain
++            - description: MX power domain
++            - description: NSP power domain
++        power-domain-names:
++          items:
++            - const: cx
++            - const: mx
++            - const: nsp
++
+ unevaluatedProperties: false
+ 
+ examples:
+diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
+index ac8944a..f39a469 100644
+--- a/arch/arm64/boot/dts/qcom/eliza.dtsi
++++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
+@@ -922,6 +922,30 @@
+ 		};
+ 	};
+ 
++	smp2p-cdsp {
++		compatible = "qcom,smp2p";
++		qcom,smem = <94>, <432>;
++		interrupts-extended = <&ipcc IPCC_CLIENT_CDSP
++					     IPCC_MPROC_SIGNAL_SMP2P
++					     IRQ_TYPE_EDGE_RISING>;
++		mboxes = <&ipcc IPCC_CLIENT_CDSP
++				IPCC_MPROC_SIGNAL_SMP2P>;
++
++		qcom,local-pid = <0>;
++		qcom,remote-pid = <5>;
++
++		smp2p_cdsp_out: master-kernel {
++			qcom,entry-name = "master-kernel";
++			#qcom,smem-state-cells = <1>;
++		};
++
++		smp2p_cdsp_in: slave-kernel {
++			qcom,entry-name = "slave-kernel";
++			interrupt-controller;
++			#interrupt-cells = <2>;
++		};
++	};
++
+ 	smp2p-wpss {
+ 		compatible = "qcom,smp2p";
+ 		qcom,smem = <617>, <616>;
+@@ -4493,6 +4517,122 @@
+ 			#interconnect-cells = <2>;
+ 		};
+ 
++		remoteproc_cdsp: remoteproc@32300000 {
++			compatible = "qcom,eliza-cdsp-pas";
++			reg = <0x0 0x32300000 0x0 0x10000>;
++
++			interrupts-extended = <&intc GIC_SPI 578 IRQ_TYPE_EDGE_RISING>,
++					      <&smp2p_cdsp_in 0 IRQ_TYPE_EDGE_RISING>,
++					      <&smp2p_cdsp_in 1 IRQ_TYPE_EDGE_RISING>,
++					      <&smp2p_cdsp_in 2 IRQ_TYPE_EDGE_RISING>,
++					      <&smp2p_cdsp_in 3 IRQ_TYPE_EDGE_RISING>,
++					      <&smp2p_cdsp_in 7 IRQ_TYPE_EDGE_RISING>;
++			interrupt-names = "wdog",
++					  "fatal",
++					  "ready",
++					  "handover",
++					  "stop-ack",
++					  "shutdown-ack";
++
++			clocks = <&rpmhcc RPMH_CXO_CLK>;
++			clock-names = "xo";
++
++			interconnects = <&nsp_noc MASTER_CDSP_PROC QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
++
++			power-domains = <&rpmhpd RPMHPD_CX>,
++					<&rpmhpd RPMHPD_MX>,
++					<&rpmhpd RPMHPD_NSP>;
++			power-domain-names = "cx",
++					     "mx",
++					     "nsp";
++
++			memory-region = <&cdsp_mem>, <&q6_cdsp_dtb_mem>, <&global_sync_mem>;
++
++			qcom,qmp = <&aoss_qmp>;
++
++			qcom,smem-states = <&smp2p_cdsp_out 0>;
++			qcom,smem-state-names = "stop";
++
++			status = "disabled";
++
++			glink-edge {
++				interrupts-extended = <&ipcc IPCC_CLIENT_CDSP
++							     IPCC_MPROC_SIGNAL_GLINK_QMP
++							     IRQ_TYPE_EDGE_RISING>;
++				mboxes = <&ipcc IPCC_CLIENT_CDSP
++						IPCC_MPROC_SIGNAL_GLINK_QMP>;
++
++				label = "cdsp";
++				qcom,remote-pid = <5>;
++
++				fastrpc {
++					compatible = "qcom,fastrpc";
++					qcom,glink-channels = "fastrpcglink-apps-dsp";
++					label = "cdsp";
++					qcom,non-secure-domain;
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					compute-cb@1 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <1>;
++						iommus = <&apps_smmu 0x0c01 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@2 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <2>;
++						iommus = <&apps_smmu 0x0c02 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@3 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <3>;
++						iommus = <&apps_smmu 0x0c03 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@4 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <4>;
++						iommus = <&apps_smmu 0x0c04 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@5 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <5>;
++						iommus = <&apps_smmu 0x0c05 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@6 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <6>;
++						iommus = <&apps_smmu 0x0c06 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@7 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <7>;
++						iommus = <&apps_smmu 0x0c07 0x0>;
++						dma-coherent;
++					};
++
++					compute-cb@8 {
++						compatible = "qcom,fastrpc-compute-cb";
++						reg = <8>;
++						iommus = <&apps_smmu 0x0c08 0x0>;
++						dma-coherent;
++					};
++				};
++			};
++		};
++
+ 		gpu: gpu@3d00000 {
+ 			compatible = "qcom,adreno-43020100", "qcom,adreno";
+ 			reg = <0x0 0x03d00000 0x0 0x40000>,
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 5a28820..94bf1b0 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -1499,6 +1499,31 @@ static const struct qcom_pas_data sdx55_mpss_resource = {
+ 	.ssctl_id = 0x22,
+ };
+ 
++static const struct qcom_pas_data eliza_cdsp_resource = {
++	.crash_reason_smem = 601,
++	.firmware_name = "cdsp.mdt",
++	.dtb_firmware_name = "cdsp_dtb.mdt",
++	.pas_id = 18,
++	.dtb_pas_id = 0x25,
++	.minidump_id = 7,
++	.auto_boot = true,
++	.proxy_pd_names = (char*[]){
++		"cx",
++		"mx",
++		"nsp",
++		NULL
++	},
++	.load_state = "cdsp",
++	.ssr_name = "cdsp",
++	.sysmon_name = "cdsp",
++	.ssctl_id = 0x17,
++	.smem_host_id = 5,
++	.region_assign_idx = 2,
++	.region_assign_count = 1,
++	.region_assign_shared = true,
++	.region_assign_vmid = QCOM_SCM_VMID_CDSP,
++};
++
+ static const struct qcom_pas_data milos_cdsp_resource = {
+ 	.crash_reason_smem = 601,
+ 	.firmware_name = "cdsp.mbn",
+@@ -1739,6 +1764,7 @@ static const struct qcom_pas_data sm8750_mpss_resource = {
+ 
+ static const struct of_device_id qcom_pas_of_match[] = {
+ 	{ .compatible = "qcom,eliza-adsp-pas", .data = &sm8550_adsp_resource },
++	{ .compatible = "qcom,eliza-cdsp-pas", .data = &eliza_cdsp_resource },
+ 	{ .compatible = "qcom,eliza-wpss-pas", .data = &sc7280_wpss_resource },
+ 	{ .compatible = "qcom,milos-adsp-pas", .data = &sm8550_adsp_resource },
+ 	{ .compatible = "qcom,milos-cdsp-pas", .data = &milos_cdsp_resource },
+-- 
+2.56.1
+
