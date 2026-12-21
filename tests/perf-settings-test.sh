@@ -430,14 +430,15 @@ check("mount removed after that game exits", wait_for(lambda: not mount_dir.exis
 
 def kept_by_leftover(start, kept, removed):
     # start(point) runs a process that outlives the game until it is killed. The
-    # helper is a fork of this process, so the wrapper records what it found.
+    # helper is a fork of this process, so the wrapper records each look.
     looked = pathlib.Path(WORK) / "in-use-looked"
-    looked.unlink(missing_ok=True)
+    looked.write_text("")
     real = launch.appimage_mount_in_use
 
     def recording(point):
         in_use = real(point)
-        looked.write_text(str(in_use))
+        with looked.open("a") as record:
+            record.write(f"{in_use}\n")
         return in_use
 
     launch.appimage_mount_in_use = recording
@@ -445,8 +446,10 @@ def kept_by_leftover(start, kept, removed):
         _, leftover = launch_as_game(mounter, start)
     finally:
         launch.appimage_mount_in_use = real
-    check(kept, wait_for(lambda: looked.exists() and looked.read_text() != "")
-          and looked.read_text() == "True" and mount_dir.exists())
+    # two looks: the helper kept the mount through one of its polls
+    check(kept, wait_for(lambda: len(looked.read_text().split()) >= 2)
+          and all(seen == "True" for seen in looked.read_text().split())
+          and mount_dir.exists())
     os.kill(leftover, signal.SIGKILL)
     check(removed, wait_for(lambda: not mount_dir.exists()))
 
