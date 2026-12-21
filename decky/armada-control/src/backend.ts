@@ -18,6 +18,7 @@ export const getExperimentalConfig = () => call<[], ExperimentalConfig>("get_exp
 export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
+export const getCompatMappings = () => call<[], Record<string, string>>("get_compat_mappings");
 export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);
 export const clearShaderCache = (appid: string) => call<[string], GameMaintenanceState>("clear_shader_cache", appid);
 export const clearFexCache = (appid: string) => call<[string], GameMaintenanceState>("clear_fex_cache", appid);

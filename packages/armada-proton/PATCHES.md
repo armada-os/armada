@@ -100,6 +100,8 @@ Patches apply in path order: directories by name, then files by name.
 - `patches/proton/0009-FEX_Config.json-Lock-split-atomics-by-default.patch`
   source: armada
   notes: the kernel's unaligned-atomic emulation takes the lock; kernel patch 0505 makes it cheap under contention
+- `patches/proton/0010-proton-Recopy-builtin-DLLs-that-a-crash-left-empty.patch`
+  source: armada
 - `patches/vkd3d-proton/0001-vkd3d-Grant-up-to-feature-level-12_2-on-Turnip.patch`
   source: armada
 - `patches/vkd3d-proton/0002-vkd3d-Enable-fair-scheduling-for-UE5-Nanite-culling.patch`

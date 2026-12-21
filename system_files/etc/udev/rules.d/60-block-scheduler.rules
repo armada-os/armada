@@ -1,0 +1,7 @@
+# Shadows Fedora's 60-block-scheduler.rules; writing bfq to shared-tag UFS LUNs races with EBUSY.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", \
+  KERNEL=="mmcblk*[0-9]|msblk*[0-9]|mspblk*[0-9]|sr*", \
+  ATTR{queue/scheduler}="bfq"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", \
+  KERNEL=="sd*[!0-9]", ATTR{queue/rotational}=="1", \
+  ATTR{queue/scheduler}="bfq"

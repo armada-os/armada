@@ -5,6 +5,14 @@ from armada_apps import catalog, installers, jobs, session, records, updates, us
 from armada_store import android, remote_catalog, shortcuts
 
 
+def _rename_compat_tools():
+    try:
+        installers.rename_compat_tools({app["id"]: app.get("name") for app in catalog.all_apps()
+                                        if (app.get("install") or {}).get("type") == "compattool"})
+    except Exception as error:
+        print("armada-store: compatibility tool names not updated: {}".format(error))
+
+
 class Plugin:
     async def search_android(self, query, page=None, category=None):
         return await asyncio.to_thread(android.search, query, page, category)
@@ -14,6 +22,7 @@ class Plugin:
 
     async def _main(self):
         await asyncio.to_thread(userfs.sweep_staging)
+        await asyncio.to_thread(_rename_compat_tools)
 
     async def _unload(self):
         # Inline: a to_thread call here can stall shutdown until Decky kills

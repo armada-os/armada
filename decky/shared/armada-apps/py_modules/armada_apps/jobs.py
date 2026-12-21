@@ -353,6 +353,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
+            app.get("name"),
             tag=job.tag,
         )
         records.record_component(job.app_id, tag, stamp)

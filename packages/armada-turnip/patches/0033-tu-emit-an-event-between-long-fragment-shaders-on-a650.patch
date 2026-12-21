@@ -1,0 +1,117 @@
+From d1c4440f41a1acf0686d492c12080e87323bd34b Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 09:34:53 -0800
+Subject: [PATCH] tu: emit an event between long fragment shaders on A650
+
+When two consecutive draws use fragment shaders that are together
+longer than 64 instrlen units, one of the A650's shader processors can
+keep the first shader's instruction cache and constants for the second
+draw. That ends in SMMU faults or a hang.
+
+Emit a DEBUG_LABEL event before the second draw, the same event
+tu_dispatch uses in its instrlen workaround.
+
+Assisted-by: LLM
+---
+ src/freedreno/common/freedreno_dev_info.h |  6 ++++++
+ src/freedreno/common/freedreno_devices.py |  2 +-
+ src/freedreno/vulkan/tu_cmd_buffer.cc     | 24 +++++++++++++++++++++++
+ src/freedreno/vulkan/tu_cmd_buffer.h      |  3 +++
+ 4 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 86ffea860b5f..015fcc531986 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -105,6 +105,12 @@ struct fd_dev_info {
+        */
+       uint32_t instr_cache_size;
+ 
++      /* Two consecutive draws whose fragment shaders add up to more than
++       * this many instrlen units need an event between them, see
++       * tu6_draw_common. Zero if not needed.
++       */
++      uint32_t fs_switch_instrlen_sum;
++
+       bool has_hw_multiview;
+ 
+       bool has_fs_tex_prefetch;
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 00f89452a0fc..e6b6a5bbdc95 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -531,7 +531,7 @@ add_gpus([
+         GPUId(650),
+     ], A6xxGPUInfo(
+         CHIP.A6XX,
+-        [a6xx_base, a6xx_gen3],
++        [a6xx_base, a6xx_gen3, GPUProps(fs_switch_instrlen_sum = 1)],
+         gmem_size = 1024 * 1024 + 128 * 1024,
+         num_ccu = 3,
+         tile_align_w = 96,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 9a5ce50d9487..7c94f638f7e8 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -6909,6 +6909,7 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+       cmd->state.index_size = secondary->state.index_size; /* for restart index update */
+    }
+    cmd->state.dirty = ~0u; /* TODO: set dirty only what needs to be */
++   cmd->state.last_fs_instrlen = 0;
+ 
+    if (!cmd->state.lrz.gpu_dir_tracking && cmd->state.pass) {
+       /* After a secondary command buffer is executed, LRZ is not valid
+@@ -8929,6 +8930,26 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       tu_set_render_mode<CHIP>(cs, { .shader_uses_rt = true });
+    }
+ 
++   /* When the previous fragment shader + this are greater than
++    * fs_switch_instrlen_sum, one shader processor can keep the previous
++    * shader's instruction cache and constants. An event before the draw
++    * avoids it.
++    */
++   bool fs_switch_event = false;
++   const uint32_t fs_instrlen_sum =
++      cmd->device->physical_device->info->props.fs_switch_instrlen_sum;
++   if (fs_instrlen_sum) {
++      const struct tu_shader *fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
++      const uint32_t instrlen = fs && fs->variant ? fs->variant->instrlen : 0;
++      const uint32_t last = cmd->state.last_fs_instrlen;
++
++      fs_switch_event =
++         (cmd->state.dirty &
++          (TU_CMD_DIRTY_PROGRAM | TU_CMD_DIRTY_DRAW_STATE)) &&
++         (!last || !instrlen || last + instrlen > fs_instrlen_sum);
++      cmd->state.last_fs_instrlen = instrlen;
++   }
++
+    /* Early exit if there is nothing to emit, saves CPU cycles */
+    uint32_t dirty = cmd->state.dirty;
+    if (!dynamic_draw_state_dirty && !(dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS))
+@@ -9128,6 +9149,9 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       }
+    }
+ 
++   if (fs_switch_event)
++      tu_emit_event_write<CHIP>(cmd, cs, FD_LABEL);
++
+    tu_cs_sanity_check(cs);
+ 
+    /* There are too many graphics dirty bits to list here, so just list the
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 521ef52cbeef..ecf4f27e805f 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -672,6 +672,9 @@ struct tu_cmd_state
+    struct tu_vs_params last_vs_params;
+    bool last_draw_indexed;
+ 
++   /* For fs_switch_instrlen_sum, zero when unknown. */
++   uint32_t last_fs_instrlen;
++
+    /* Set by tu_sw_multiview_draw() while it replays a draw for a single view
+     * on devices without HW multiview. Outside of it SW multiview is never
+     * active, so ordinary draws are unaffected.
+-- 
+GitLab
+
