@@ -1,0 +1,247 @@
+import os
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+
+SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
+# Steam's "Exit game" signals every process of the game, an AppImage's FUSE
+# server too, which can unmount while the app is still exiting (SIGBUS). So an
+# AppImage is mounted by a helper that ignores those signals, and runs from there.
+APPIMAGE_DIRECT_ENV = "ARMADA_APPIMAGE_DIRECT"
+APPIMAGE_EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+APPIMAGE_MOUNT_TIMEOUT = 10
+APPIMAGE_UNMOUNT_TIMEOUT = 5
+APPIMAGE_IN_USE_POLL = 1
+# folders beside an AppImage that its runtime uses in place of the user's
+APPIMAGE_PORTABLE_DIRS = ((".home", "HOME"), (".config", "XDG_CONFIG_HOME"),
+                          (".share", "XDG_DATA_HOME"), (".cache", "XDG_CACHE_HOME"))
+
+
+def name():
+    # the command that runs this, for messages
+    return os.path.basename(sys.argv[0]) or "armada-game-launch"
+
+
+def read_line(file, timeout):
+    # the first line written before the timeout, stripped, or ""; a writer that
+    # stalls mid-line can't hold this up past it
+    data = b""
+    deadline = time.monotonic() + timeout
+    while b"\n" not in data:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([file], [], [], left)[0]:
+            return ""
+        chunk = os.read(file.fileno(), 4096)
+        if not chunk:
+            break
+        data += chunk
+    return data.split(b"\n", 1)[0].decode(errors="replace").strip()
+
+
+def appimage_type(command):
+    # 1 or 2 for an AppImage, by the magic in its ELF header; None for anything else
+    try:
+        fd = os.open(command, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        header = os.read(fd, 11)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+    if (
+        len(header) == 11
+        and header[:4] == b"\x7fELF"
+        and header[8:10] == b"AI"
+        and header[10] in (1, 2)
+    ):
+        return header[10]
+    return None
+
+
+def is_appimage(command):
+    return appimage_type(command) is not None
+
+
+def prepare_appimage_path(args):
+    if not any(is_appimage(arg) for arg in args):
+        return
+
+    paths = [*SYSTEM_EXEC_PATHS]
+
+    if existing := os.environ.get("PATH"):
+        paths.append(existing)
+
+    os.environ["PATH"] = os.pathsep.join(paths)
+
+
+def appimage_arg(args):
+    # index of the first type 2 AppImage in the command (Steam may put a wrapper
+    # before it); type 1 runtimes have no --appimage-mount
+    return next((index for index, arg in enumerate(args) if appimage_type(arg) == 2), None)
+
+
+def run_appimage_mounted(args):
+    # the command with its AppImage swapped for AppRun in a mount the helper keeps
+    # until nothing uses it; unchanged when there's none or the mount fails
+    index = appimage_arg(args)
+    if index is None or os.environ.get(APPIMAGE_DIRECT_ENV) == "1":
+        return args
+    appimage = os.path.realpath(args[index])
+    cwd = os.getcwd()
+    point = mount_appimage(appimage)
+    if point is None:
+        print(f"{name()}: AppImage mount failed, running it directly", file=sys.stderr)
+        return args
+    # what the AppImage runtime sets for AppRun
+    os.environ.update(APPIMAGE=appimage, APPDIR=point, ARGV0=args[index], OWD=cwd)
+    for suffix, var in APPIMAGE_PORTABLE_DIRS:
+        portable = appimage + suffix
+        if os.path.isdir(portable) and os.access(portable, os.W_OK):
+            os.environ[var] = portable
+    return [*args[:index], os.path.join(point, "AppRun"), *args[index + 1:]]
+
+
+def mount_appimage(appimage):
+    # the mount point, from a helper that ignores Steam's exit signals, or None. The
+    # helper is a grandchild, so the game never sees it as a child; it watches this
+    # pid, which is the game's after exec. Steam's wrappers close inherited fds, so
+    # the cancel pipe only says whether to give up.
+    game = os.getpid()
+    report_r, report_w = os.pipe()
+    cancel_r, cancel_w = os.pipe()  # EOF at exec: the launch went ahead
+    child = os.fork()
+    if child == 0:
+        try:
+            os.close(report_r)
+            os.close(cancel_w)
+            if os.fork() == 0:
+                appimage_mount_helper(appimage, game, report_w, cancel_r)
+        finally:
+            os._exit(0)
+    os.close(report_w)
+    os.close(cancel_r)
+    try:
+        os.waitpid(child, 0)
+        with os.fdopen(report_r, "rb") as report:
+            point = read_line(report, APPIMAGE_MOUNT_TIMEOUT)
+        if point and os.path.isfile(os.path.join(point, "AppRun")):
+            return point
+        os.write(cancel_w, b"x")
+    except OSError:
+        pass
+    os.close(cancel_w)
+    return None
+
+
+def appimage_mount_helper(appimage, game, report, cancel):
+    mount = None
+    point = ""
+    try:
+        # ignored signals carry over into the runtime and its FUSE server, and
+        # libfuse only installs its own handlers over the defaults
+        for sig in APPIMAGE_EXIT_SIGNALS:
+            signal.signal(sig, signal.SIG_IGN)
+        game_fd = os.pidfd_open(game)  # stays valid across the game's exec
+        mount = subprocess.Popen([appimage, "--appimage-mount"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, start_new_session=True)
+        deadline = time.monotonic() + APPIMAGE_MOUNT_TIMEOUT - 1
+        point = read_line(mount.stdout, APPIMAGE_MOUNT_TIMEOUT - 1)
+        if not point:
+            return
+        # some runtimes print the mount point before the mount is up
+        while not os.path.isfile(os.path.join(point, "AppRun")):
+            if time.monotonic() > deadline:
+                return
+            time.sleep(0.05)
+        os.write(report, (point + "\n").encode())  # EPIPE: the launcher gave up
+        os.close(report)
+        watching = [game_fd, cancel]
+        while game_fd not in select.select(watching, [], [])[0]:
+            if os.read(cancel, 1):
+                return
+            watching = [game_fd]
+        # a process the game left may still use the mount; it stays in Steam's view
+        # of the game too, so waiting for it holds up nothing more
+        while appimage_mount_in_use(point, appimage, mount.pid):
+            time.sleep(APPIMAGE_IN_USE_POLL)
+    except Exception as exc:
+        print(f"{name()}: AppImage mount helper: {exc}", file=sys.stderr)
+    finally:
+        if mount is not None:
+            unmount_appimage(mount, point)
+        os._exit(0)
+
+
+def appimage_mount_in_use(point, appimage, group):
+    # whether a process still runs from the mount, works in it, has a file from it
+    # open or mapped (the game's own helpers may outlive it). The runtime serving
+    # the mount holds it open: its process group, and the AppImage run elsewhere.
+    point = point.rstrip("/")
+    prefix = point + "/"
+    me = os.getpid()
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit() or int(entry.name) == me:
+            continue
+        proc = f"/proc/{entry.name}"
+        try:
+            if (os.getpgid(int(entry.name)) == group
+                    or os.readlink(f"{proc}/exe") == appimage):
+                continue
+        except OSError:
+            pass
+        links = [f"{proc}/exe", f"{proc}/cwd"]
+        try:
+            links += [f"{proc}/fd/{fd}" for fd in os.listdir(f"{proc}/fd")]
+        except OSError:
+            pass
+        for link in links:
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if target == point or target.startswith(prefix):
+                return True
+        try:
+            with open(f"{proc}/maps", "rb") as maps:
+                if prefix.encode() in maps.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def unmount_appimage(mount, point):
+    # SIGHUP: the runtime and libfuse unmount on it; SIGKILL whatever is left.
+    try:
+        os.killpg(mount.pid, signal.SIGHUP)
+    except OSError:
+        pass
+    try:
+        mount.wait(timeout=APPIMAGE_UNMOUNT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pass
+    if point and os.path.ismount(point):
+        fusermount = (os.environ.get("FUSERMOUNT_PROG") or shutil.which("fusermount3")
+                      or shutil.which("fusermount"))
+        if fusermount:
+            subprocess.run([fusermount, "-uz", point], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    try:
+        os.killpg(mount.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        mount.wait(timeout=APPIMAGE_UNMOUNT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pass
+

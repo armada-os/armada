@@ -239,32 +239,6 @@ launch = load_script("armada-game-launch")
 with open(os.path.join(LIBEXEC, "armada-game-launch"), "rb") as f:
     check("wrapper interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
 
-appimage = pathlib.Path(WORK) / "test.AppImage"
-appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x02")
-not_appimage = pathlib.Path(WORK) / "not-an-appimage"
-not_appimage.write_bytes(b"#!/bin/sh\n")
-fifo = pathlib.Path(WORK) / "argv-fifo"
-os.mkfifo(fifo)
-check("non-regular argv rejected", not launch.is_appimage(str(fifo)))
-saved_path = os.environ.get("PATH")
-try:
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
-    check("AppImage command chain gets system PATH first",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(not_appimage)])
-    check("non-AppImage PATH unchanged", os.environ["PATH"] == "/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin:/bin"
-    launch.prepare_appimage_path([str(appimage)])
-    check("existing PATH preserved as suffix",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
-finally:
-    if saved_path is None:
-        os.environ.pop("PATH", None)
-    else:
-        os.environ["PATH"] = saved_path
-
 id_keys = ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")
 saved_ids = {key: os.environ.pop(key) for key in id_keys if key in os.environ}
 try:
