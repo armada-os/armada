@@ -27,6 +27,13 @@ function podman()
     local ARG PORT ARGS=() NETWORKS=0
     for ARG in "$@"; do
         case "${ARG}" in
+            # crun refuses to start a container with a nice limit the session does not have.
+            nice=*)
+                if [[ "${#ARGS[@]}" -gt 0 && "${ARGS[-1]}" == --ulimit ]]; then
+                    unset 'ARGS[-1]'
+                    continue
+                fi
+                ;;
             --network=none)
                 NETWORKS=$((NETWORKS + 1))
                 ;;
@@ -92,21 +99,16 @@ if armada_wrap setup_props "phone density and the second display"; then
         local PROPS_FILE="$(props_file)"
         # Without a density the display HAL falls back to 180 dpi and Android's own UI is half size.
         echo "ro.sf.lcd_density=320" >> "${PROPS_FILE}"
-        if armada_ext_display && grep -q '^waydroid.wayland_display=' "${PROPS_FILE}"; then
+        if armada_ext_display; then
             echo "waydroid.wayland_display_ext=wayland-1" >> "${PROPS_FILE}"
         fi
     }
 fi
 
-if armada_wrap setup_mounts "home folder, SD cards and split APKs"; then
+if armada_wrap setup_mounts "home folder and SD cards"; then
     function setup_mounts()
     {
         valve_setup_mounts "$@"
-
-        # Every split carries the app's id, so Valve's search can settle on one of them.
-        if is_app; then
-            BASE_APK="$(lepton_basename "$(get_apk_path)")"
-        fi
 
         if is_sysbake; then
             return 0
@@ -188,6 +190,17 @@ if armada_wrap get_apk_path "split APKs"; then
     }
 fi
 
+# Every split carries the app's id, so Valve's search for the app's APK could settle on one of them.
+if armada_wrap extract_app_id "split APKs"; then
+    function extract_app_id()
+    {
+        local APK_PATH="${1:-$(get_apk_path)}"
+        if [[ "$(basename "${APK_PATH}")" == base.apk || ! -f "$(dirname "${APK_PATH}")/.armada-apks" ]]; then
+            valve_extract_app_id "$@"
+        fi
+    }
+fi
+
 if armada_wrap extract_app_hash "split APK change tracking"; then
     function extract_app_hash()
     {
@@ -202,24 +215,21 @@ if armada_wrap extract_app_hash "split APK change tracking"; then
     }
 fi
 
-# Valve installs one APK with `adb install`; a split set needs install-multiple.
-ARMADA_ADB="${ADB:-adb}"
-function armada_adb()
-{
-    local I LAST=$(($# - 1)) ARGS=("$@") APKS=()
-    for ((I = 0; I < LAST; I++)); do
-        [[ "${ARGS[I]}" == install ]] || continue
-        mapfile -t APKS < <(get_app_apks "${ARGS[LAST]}")
+# Valve installs only base.apk; the package manager takes the splits after it.
+if armada_wrap podman_attach "split APK installation"; then
+    function podman_attach()
+    {
+        if [[ " $* " != *" pm install "*" /data/steam_app/base.apk " ]]; then
+            valve_podman_attach "$@"
+            return
+        fi
+        local APKS=()
+        mapfile -t APKS < <(get_app_apks)
         if [[ "${#APKS[@]}" == 0 ]]; then
-            armada_log "bad APK list beside ${ARGS[LAST]}"
+            armada_log "bad APK list beside $(get_apk_path)"
             return 1
         fi
-        if [[ "${#APKS[@]}" -gt 1 ]]; then
-            ARGS[I]=install-multiple
-            ARGS=("${ARGS[@]:0:LAST}" "${APKS[@]}")
-        fi
-        break
-    done
-    "${ARMADA_ADB}" "${ARGS[@]}"
-}
-ADB=armada_adb
+        APKS=("${APKS[@]:1}")
+        valve_podman_attach "$@" "${APKS[@]/#*\//\/data\/steam_app\/}"
+    }
+fi

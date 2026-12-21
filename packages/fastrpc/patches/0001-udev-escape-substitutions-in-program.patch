@@ -1,0 +1,39 @@
+From 73df8ccea27a9487f7b226b8f6482952158ee442 Mon Sep 17 00:00:00 2001
+From: zrprod9-cmyk <zrprod9-cmyk@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 10:48:39 +0100
+Subject: [PATCH] udev: escape udev substitutions in PROGRAM shell command
+
+systemd-udevd treats both $ and % inside PROGRAM as format specifiers,
+rejecting ${1#fastrpc-} and ${n%-secure} as invalid substitution types.
+Escape them as $$ and %% so /bin/sh receives the literal parameter
+expansions.
+---
+ files/60-fastrpc.rules | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/files/60-fastrpc.rules b/files/60-fastrpc.rules
+index 3a9b7b5..29528c9 100644
+--- a/files/60-fastrpc.rules
++++ b/files/60-fastrpc.rules
+@@ -22,8 +22,8 @@ ACTION=="add", SUBSYSTEM=="dma_heap", KERNEL=="system", RUN+="/bin/setfacl -m g:
+ # adsp: bare name is legacy, adsp1/adsp2/... (no legacy name) use the template.
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp",              OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", ENV{SYSTEMD_WANTS}+="adsprpcd.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd.service"
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp-secure",       TAG+="systemd", ENV{SYSTEMD_WANTS}+="adsprpcd.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd.service"
+-ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp[1-9]",         OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=${1#fastrpc-}; echo ${n%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="adsprpcd@%c.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd@%c.service"
+-ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp[1-9]-secure",  TAG+="systemd", PROGRAM=="/bin/sh -c 'n=${1#fastrpc-}; echo ${n%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="adsprpcd@%c.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd@%c.service"
++ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp[1-9]",         OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=$${1#fastrpc-}; echo $${n%%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="adsprpcd@%c.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd@%c.service"
++ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp[1-9]-secure",  TAG+="systemd", PROGRAM=="/bin/sh -c 'n=$${1#fastrpc-}; echo $${n%%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="adsprpcd@%c.service", ENV{SYSTEMD_WANTS}+="adsprpcd_audiopd@%c.service"
+ 
+ # cdsp/cdsp1: both legacy (bare name and instance "1"); cdsp2+ use the
+ # template -- the single-digit glob below excludes "1" ([02-9]).
+@@ -31,8 +31,8 @@ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp",              OWNER="ro
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp-secure",       TAG+="systemd", ENV{SYSTEMD_WANTS}+="cdsprpcd.service"
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp1",             OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", ENV{SYSTEMD_WANTS}+="cdsp1rpcd.service"
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp1-secure",      TAG+="systemd", ENV{SYSTEMD_WANTS}+="cdsp1rpcd.service"
+-ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp[2-9]",        OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=${1#fastrpc-}; echo ${n%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="cdsprpcd@%c.service"
+-ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp[2-9]-secure", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=${1#fastrpc-}; echo ${n%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="cdsprpcd@%c.service"
++ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp[2-9]",        OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=$${1#fastrpc-}; echo $${n%%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="cdsprpcd@%c.service"
++ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp[2-9]-secure", TAG+="systemd", PROGRAM=="/bin/sh -c 'n=$${1#fastrpc-}; echo $${n%%-secure}' -- %k", ENV{SYSTEMD_WANTS}+="cdsprpcd@%c.service"
+ 
+ # gdsp0/gdsp1 only -- no other gdsp instances exist, so no template unit.
+ ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-gdsp0",             OWNER="root", GROUP="fastrpc", MODE="0640", TAG+="systemd", ENV{SYSTEMD_WANTS}+="gdsp0rpcd.service"

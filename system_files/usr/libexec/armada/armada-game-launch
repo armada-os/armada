@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import stat
@@ -30,6 +31,8 @@ GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.i686.json",
 )
 VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+# Proton links prefix builtins to absolute paths in its own Wine lib dir.
+BUILTIN_LINK = re.compile(r"^/.*/lib(64)?/wine/")
 # set while the plugin wrappers run, so the pass they exec back into skips them
 WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
 
@@ -446,6 +449,46 @@ def repair_wedged_controller():
           f"({pad_sections} pad sections)", file=sys.stderr)
 
 
+def steam_proton_tool(env):
+    for tool in env.get("STEAM_COMPAT_TOOL_PATHS", "").split(":"):
+        if tool and (pathlib.Path(tool) / "proton").is_file() \
+                and (pathlib.Path(tool) / "files" / "lib" / "wine").is_dir():
+            return pathlib.Path(tool)
+    return None
+
+
+def drop_foreign_builtin_links(env):
+    # Proton relinks only builtins in its own template; others stay linked to another Wine.
+    data_path = env.get("STEAM_COMPAT_DATA_PATH")
+    tool = steam_proton_tool(env)
+    if not data_path or not pathlib.Path(data_path).is_absolute() or not tool:
+        return
+    prefix = pathlib.Path(data_path) / "pfx"
+    own = (os.path.normpath(tool) + os.sep, os.path.realpath(tool) + os.sep)
+    templates = [tool / "files" / "share" / name for name in ("default_pfx", "default_pfx_arm64")]
+    if not any(template.is_dir() for template in templates):
+        return  # built on first run; its builtins are unknown until then
+    dropped = 0
+    for top, dirs, files in os.walk(prefix / "drive_c" / "windows"):
+        for name in (*dirs, *files):
+            path = os.path.join(top, name)
+            try:
+                target = os.readlink(path)
+            except OSError:
+                continue
+            if not BUILTIN_LINK.search(target) or target.startswith(own[0]) \
+                    or os.path.realpath(target).startswith(own[1]):
+                continue
+            rel = os.path.relpath(path, prefix)
+            if any(os.path.lexists(template / rel) for template in templates):
+                continue  # Proton relinks it to its own build
+            os.unlink(path)
+            dropped += 1
+    if dropped:
+        print(f"armada-game-launch: removed {dropped} prefix links into another Wine build",
+              file=sys.stderr)
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -456,10 +499,6 @@ def main():
             exec_plugin_wrappers(args)
         except Exception as exc:
             print(f"armada-game-launch: plugin wrappers skipped: {exc}", file=sys.stderr)
-
-    # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
-    # set. Keep Armada's default clean while preserving an explicit user HUD.
-    os.environ.setdefault("DXVK_HUD", "none")
 
     game_id = appid()
     settings = {}
@@ -508,6 +547,11 @@ def main():
         repair_wedged_controller()
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
+
+    try:
+        drop_foreign_builtin_links(os.environ)
+    except Exception as exc:
+        print(f"armada-game-launch: prefix link cleanup skipped: {exc}", file=sys.stderr)
 
     try:
         os.execv(args[0], args)

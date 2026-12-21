@@ -559,6 +559,15 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/radxa-pkg/qcom-va-driver/blob/38b59e5ed90dc64520ac550f05f6230e48d9f441/patches/0005-media-iris-Recycle-decoder-buffers-for-non-display-p.patch
   upstream: unknown
   notes: Rebased onto 1370: the empty-buffer check tests V4L2_BUF_FLAG_LAST, which already covers PSC_LAST.
+- `patches/1042-media-iris-leave-the-SM8750-core-on-when-no-session-is-open.patch`
+  source: armada
+  upstream: local
+- `patches/1043-media-iris-do-not-power-up-on-open-once-initialized.patch`
+  source: armada
+  upstream: local
+- `patches/1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch`
+  source: armada
+  upstream: local
 - `patches/1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch`
   source: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
   upstream: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
@@ -1480,6 +1489,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
 
 - `patches/1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch`
+  source: armada
+  upstream: local
+
+- `patches/1186-remoteproc-qcom-add-the-eliza-cdsp.patch`
   source: armada
   upstream: local
 

@@ -163,6 +163,7 @@ desktop_pkgs=(
     dbus-broker
     dbus-x11
     desktop-file-utils
+    gtk-update-icon-cache
     xdg-terminal-exec
     xdg-user-dirs
 

@@ -207,6 +207,9 @@ v9_20260801_sachin_garg_media_iris_cache_work_mode_in_iris_set_stage.patch
 1039-media-iris-add-deblocking-filter-controls-for-HFI-gen2.patch
 1040-media-iris-preserve-timestamps-on-error-buffers.patch
 1041-media-iris-recycle-decoder-buffers-for-non-display-pictures.patch
+1042-media-iris-leave-the-SM8750-core-on-when-no-session-is-open.patch
+1043-media-iris-do-not-power-up-on-open-once-initialized.patch
+1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch
 1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch
 1091-media-iris-support-decode-order-on-HFI-gen1.patch
 1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch
@@ -395,6 +398,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 1185-arm64-dts-qcom-eliza-add-cpu-and-llcc-bwmon.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
 1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
+1186-remoteproc-qcom-add-the-eliza-cdsp.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch
