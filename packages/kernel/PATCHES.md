@@ -568,6 +568,16 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch`
   source: armada
   upstream: local
+- `patches/1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch`
+  source: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  upstream: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  notes: Adapted to Linux 7.2.6 to retain progressive-only decoding, update BIT_DEPTH and serialize the negotiated plane constraints.
+- `patches/1091-media-iris-support-decode-order-on-HFI-gen1.patch`
+  source: armada
+  upstream: local
+- `patches/1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch`
+  source: armada
+  upstream: local
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0500-ROCKNIX-set-boot-fanspeed.patch
   upstream: unknown

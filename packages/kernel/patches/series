@@ -210,6 +210,9 @@ v9_20260801_sachin_garg_media_iris_cache_work_mode_in_iris_set_stage.patch
 1042-media-iris-leave-the-SM8750-core-on-when-no-session-is-open.patch
 1043-media-iris-do-not-power-up-on-open-once-initialized.patch
 1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch
+1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch
+1091-media-iris-support-decode-order-on-HFI-gen1.patch
+1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
