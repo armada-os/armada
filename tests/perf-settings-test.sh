@@ -428,17 +428,35 @@ point, kept = launch_as_game(mounter, lambda point: (os.closerange(3, 1024), tim
 check("mount kept while the game runs after closing inherited fds", kept)
 check("mount removed after that game exits", wait_for(lambda: not mount_dir.exists()))
 
-# A process the game started from the mount keeps it after the game exits.
-launch_as_game(mounter, lambda point: subprocess.Popen([os.path.join(point, "sleep"), "2"]).pid)
-time.sleep(1)
-check("mount kept while a process the game left runs from it", mount_dir.exists())
-check("mount removed once that process exits", wait_for(lambda: not mount_dir.exists()))
+def kept_by_leftover(start, kept, removed):
+    # start(point) runs a process that outlives the game until it is killed. The
+    # helper is a fork of this process, so the wrapper records what it found.
+    looked = pathlib.Path(WORK) / "in-use-looked"
+    looked.unlink(missing_ok=True)
+    real = launch.appimage_mount_in_use
 
-# A process the game left that only works in the mount keeps it too.
-launch_as_game(mounter, lambda point: subprocess.Popen(["sleep", "2"], cwd=point).pid)
-time.sleep(1)
-check("mount kept while a process the game left works in it", mount_dir.exists())
-check("mount removed once that one exits", wait_for(lambda: not mount_dir.exists()))
+    def recording(point):
+        in_use = real(point)
+        looked.write_text(str(in_use))
+        return in_use
+
+    launch.appimage_mount_in_use = recording
+    try:
+        _, leftover = launch_as_game(mounter, start)
+    finally:
+        launch.appimage_mount_in_use = real
+    check(kept, wait_for(lambda: looked.exists() and looked.read_text() != "")
+          and looked.read_text() == "True" and mount_dir.exists())
+    os.kill(leftover, signal.SIGKILL)
+    check(removed, wait_for(lambda: not mount_dir.exists()))
+
+
+kept_by_leftover(lambda point: subprocess.Popen([os.path.join(point, "sleep"), "60"]).pid,
+                 "mount kept while a process the game left runs from it",
+                 "mount removed once that process exits")
+kept_by_leftover(lambda point: subprocess.Popen(["sleep", "60"], cwd=point).pid,
+                 "mount kept while a process the game left works in it",
+                 "mount removed once that one exits")
 
 bare_dir = pathlib.Path(WORK) / "bare-mount"
 bare, _ = fake_mounter("bare-mounter", bare_dir, contents=False)
