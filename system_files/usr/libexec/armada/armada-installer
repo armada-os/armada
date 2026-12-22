@@ -603,6 +603,28 @@ def operation(plan):
 
 
 @contextmanager
+def ufs_performance(directory=Path("/sys/class/devfreq")):
+    # UFS simple_ondemand can stay at the minimum clock during large writes.
+    governors = []
+    for path in sorted(directory.glob("*.ufs/governor")):
+        try:
+            previous = path.read_text().strip()
+            path.write_text("performance\n")
+        except OSError as error:
+            print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
+            continue
+        governors.append((path, previous))
+    try:
+        yield
+    finally:
+        for path, previous in governors:
+            try:
+                path.write_text(previous + "\n")
+            except OSError as error:
+                print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+
+
+@contextmanager
 def inhibit_sleep():
     # Starting systemd-inhibit does not mean logind has granted the lock.
     child = subprocess.Popen(["systemd-inhibit", "--what=sleep:idle:shutdown", "--who=Armada Installer",
@@ -669,7 +691,7 @@ def execute(args):
         if not args.assume_yes and input("Proceed? [y/N]: ").strip().lower() not in ("y", "yes"):
             raise Cancelled()
         require_idle(plan)
-        with inhibit_sleep():
+        with inhibit_sleep(), ufs_performance():
             kargs = base_kargs()
             with locked_source() as source:
                 with operation(plan) as job:

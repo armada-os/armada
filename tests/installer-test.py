@@ -354,10 +354,37 @@ class ExecutionTests(unittest.TestCase):
         def bad_source():
             raise i.Error("missing source layer")
             yield
-        with tempfile.TemporaryFile() as lock, patch.object(i.os, "geteuid", return_value=0), patch.object(i, "discover_device", return_value="/dev/sda"), patch.object(i, "read_table", return_value=table()), patch.object(i, "require_commands"), patch.object(i, "refuse_boot_disk"), patch.object(i, "require_idle"), patch.object(i, "open", return_value=lock, create=True), patch.object(i, "inhibit_sleep", return_value=nullcontext()), patch.object(i, "base_kargs", return_value=[]), patch.object(i, "locked_source", bad_source), patch.object(i.Installation, "partition") as partition:
+        with tempfile.TemporaryFile() as lock, patch.object(i.os, "geteuid", return_value=0), patch.object(i, "discover_device", return_value="/dev/sda"), patch.object(i, "read_table", return_value=table()), patch.object(i, "require_commands"), patch.object(i, "refuse_boot_disk"), patch.object(i, "require_idle"), patch.object(i, "open", return_value=lock, create=True), patch.object(i, "inhibit_sleep", return_value=nullcontext()), patch.object(i, "ufs_performance", return_value=nullcontext()), patch.object(i, "base_kargs", return_value=[]), patch.object(i, "locked_source", bad_source), patch.object(i.Installation, "partition") as partition:
             with self.assertRaisesRegex(i.Error, "missing source layer"):
                 i.execute(args)
         partition.assert_not_called()
+
+    def test_ufs_governor_is_boosted_and_restored(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            (devfreq / "1d84000.ufs").mkdir()
+            (devfreq / "1c00000.other").mkdir()
+            ufs = devfreq / "1d84000.ufs/governor"
+            other = devfreq / "1c00000.other/governor"
+            ufs.write_text("simple_ondemand\n")
+            other.write_text("simple_ondemand\n")
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                with i.ufs_performance(devfreq):
+                    self.assertEqual(ufs.read_text(), "performance\n")
+                    self.assertEqual(other.read_text(), "simple_ondemand\n")
+                    raise RuntimeError("failed")
+            self.assertEqual(ufs.read_text(), "simple_ondemand\n")
+            self.assertEqual(other.read_text(), "simple_ondemand\n")
+
+    def test_ufs_governor_errors_do_not_block_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            (devfreq / "1d84000.ufs").mkdir()
+            (devfreq / "1d84000.ufs/governor").mkdir()
+            with patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq):
+                    pass
+            self.assertIn("could not set UFS governor", err.getvalue())
 
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
