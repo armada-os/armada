@@ -1,8 +1,11 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { ConfirmModal, Menu, MenuItem, Router, showContextMenu, showModal } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
+import { registeredCompatTools } from "./lib/compatTools";
+import { watchJobs } from "./lib/jobWatcher";
+import { captureModalReturnFocus } from "./lib/menuReturn";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { flagComponent } from "./lib/removedComponents";
 import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
@@ -49,6 +52,11 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+let restartPromptOpen = false;
+let panelOpen = false;
+// Proton tools installed this session that Steam had not registered when last asked.
+const restartPending = new Set<string>();
+let restartCheck = false;
 // The last ended job reported; jobs that ended before the first status are not reported again.
 let reportedThrough: number | null = null;
 
@@ -66,8 +74,15 @@ function reportEnded(job: Job) {
   if (job.action === "uninstall") {
     notify(name, t("common.uninstalled"));
   } else if (job.installType === "compattool") {
-    // Steam lists compatibility tools only at startup.
-    notify(name, t("notifications.restartSteamToUse"));
+    restartPending.add(job.appId);
+    registeredCompatTools()
+      .then((tools) => tools.has(job.appId))
+      .catch(() => null)
+      .then((registered) => {
+        // A tool Steam could not be asked about stays pending for the next check.
+        if (registered) restartPending.delete(job.appId);
+        notify(name, t(registered === false ? "notifications.restartSteamToUse" : "common.installed"));
+      });
   } else {
     notify(name, t("common.installed"));
   }
@@ -89,6 +104,42 @@ function reportJobs(status: Status): boolean {
   if (first) return false;
   fresh.forEach(reportEnded);
   return fresh.some((job) => job.phase === "done");
+}
+
+// With the panel shown, asks once for the tools still waiting on a Steam restart.
+function showPendingRestart(status: Status) {
+  if (!restartPending.size || restartCheck) return;
+  restartCheck = true;
+  const tools = [...restartPending];
+  registeredCompatTools()
+    .then((registered) => {
+      if (!panelOpen) return;
+      const needed = tools.some((id) => !registered.has(id) && status.installed[id]?.installed !== false);
+      for (const id of tools) restartPending.delete(id);
+      if (needed) promptSteamRestart();
+    })
+    .catch(() => {})
+    .finally(() => { restartCheck = false; });
+}
+
+function restartSteam() {
+  const user = window.SteamClient?.User;
+  if (typeof user?.StartRestart === "function") user.StartRestart(false);
+  else notify(t("restart.title"), t("notifications.restartSteamToUse"));
+}
+
+function promptSteamRestart() {
+  if (restartPromptOpen) return;
+  restartPromptOpen = true;
+  const returnFocus = captureModalReturnFocus();
+  showModal(<ConfirmModal
+    strTitle={t("restart.title")}
+    strDescription={t("restart.description")}
+    strOKButtonText={t("restart.now")}
+    strCancelButtonText={t("restart.later")}
+    onOK={restartSteam}
+    onCancel={returnFocus}
+  />, undefined, { fnOnClose: () => { restartPromptOpen = false; } });
 }
 
 export function useAppManager(title: string) {
@@ -157,6 +208,7 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     unmounted.current = false;
+    panelOpen = true;
     refreshCatalog()
       .catch((error) => {
         if (!unmounted.current) setMessage(String(error));
@@ -166,6 +218,7 @@ export function useAppManager(title: string) {
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
+      panelOpen = false;
       window.clearInterval(timer);
     };
   }, [refreshStatus, refreshCatalog]);
@@ -198,6 +251,8 @@ export function useAppManager(title: string) {
   useEffect(() => {
     if (!status || !catalog || status === staleStatus.current) return;
     const finished = reportJobs(status);
+    showPendingRestart(status);
+    if (status.jobs.some(isActive)) watchJobs(reportJobs);
     // Joining a fetch in flight avoids queueing one per status tick.
     if (finished) refreshCatalog().catch(() => {});
   }, [status, catalog]);
@@ -238,6 +293,7 @@ export function useAppManager(title: string) {
       .then(() => {
         onDone?.();
         refreshStatus();
+        watchJobs(reportJobs);
       })
       .catch((error) => toast(title, String(error)));
   }, [refreshStatus, toast]);

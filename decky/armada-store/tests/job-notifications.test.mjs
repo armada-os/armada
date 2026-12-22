@@ -5,21 +5,28 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/armada-apps/useAppManager.tsx", import.meta.url), "utf8");
 const file = ts.createSourceFile("useAppManager.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = new Set(["reportEnded", "reportJobs"]);
+const names = new Set(["reportEnded", "reportJobs", "showPendingRestart"]);
 const code = ts.transpileModule(file.statements
   .filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text))
   .map((node) => node.getText(file)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
 
 function harness() {
-  const out = { toasts: [], flags: new Map() };
+  const steam = { registered: new Set(), fails: false, gate: null };
+  const out = { toasts: [], flags: new Map(), prompts: 0 };
   const context = vm.createContext({
-    reportedThrough: null,
+    reportedThrough: null, panelOpen: true, restartPending: new Set(), restartCheck: false,
     notify: (...args) => out.toasts.push(args),
     flagComponent: (kind, id, removed) => out.flags.set(id, removed),
+    promptSteamRestart: () => { out.prompts++; },
+    registeredCompatTools: async () => {
+      if (steam.gate) await steam.gate;
+      if (steam.fails) throw new Error("discovery unavailable");
+      return new Set(steam.registered);
+    },
     t: (key) => key,
   });
   vm.runInContext(code, context);
-  return { context, out };
+  return { context, steam, out };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 let nextId = 1;
@@ -49,11 +56,36 @@ const ended = (appId, installType, action, phase = "done") =>
   assert.deepEqual(out.toasts, [["F", "common.installed"]]);
 }
 
-// A Proton install tells the user Steam must restart; other installs do not.
+// A Proton install Steam has not registered asks for a restart once the panel is shown,
+// unless it was removed meanwhile; one Steam knows needs nothing.
 {
-  const { context, out } = harness();
+  const { context, steam, out } = harness();
+  const installed = (value) => ({ installed: { p: { installed: value } } });
+  const ask = async (value = true) => { context.showPendingRestart(installed(value)); await flush(); };
   context.reportJobs({ ended: [] });
-  context.reportJobs({ ended: [ended("p", "compattool", "install"), ended("f", "flatpak", "install")] });
-  assert.deepEqual(out.toasts, [["P", "notifications.restartSteamToUse"], ["F", "common.installed"]]);
+  context.panelOpen = false;
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
+  await flush();
+  assert.deepEqual(out.toasts.at(-1), ["P", "notifications.restartSteamToUse"]);
+  await ask();
+  assert.equal(out.prompts, 0, "a closed panel waits");
+  context.panelOpen = true;
+  steam.fails = true;
+  await ask();
+  assert.equal(out.prompts, 0, "an unreadable tool list waits for a later status");
+  steam.fails = false;
+  await ask();
+  await ask();
+  assert.equal(out.prompts, 1, "asked once");
+
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
+  await ask(false);
+  assert.equal(out.prompts, 1, "a removed tool is not asked about");
+
+  steam.registered.add("p");
+  context.reportJobs({ ended: [ended("p", "compattool", "install")] });
+  await flush();
+  assert.deepEqual(out.toasts.at(-1), ["P", "common.installed"]);
+  assert.equal(context.restartPending.size, 0);
 }
-console.log("job notification tests passed: each ended job once, removal flags, jobs before load, restart toast");
+console.log("job notification tests passed: each ended job once, removal flags, jobs before load, restart prompt");
