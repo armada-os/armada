@@ -29,6 +29,9 @@ grep -qx 'Exec=/usr/libexec/armada/armada-plasma-session standalone mobile' "$SE
 grep -qx 'exec /usr/libexec/armada/armada-plasma-session nested' "$ROOT/system_files/usr/bin/armada-nested-desktop"
 [[ -x "$ROOT/system_files/usr/bin/armada-nested-desktop" && -x "$SESSION" ]]
 [[ "$(<"$ROOT/system_files/usr/share/armada/plasma/nested/kwinrc")" == $'[Wayland]\nVirtualKeyboardMode=2' ]]
+keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
+[[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
+[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/wheekboard.desktop\nVirtualKeyboardEnabled=true' ]]
 
 mkdir "$tmp/bin" "$tmp/run"
 log="$tmp/log"
@@ -134,8 +137,9 @@ expect_args \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1"
 [[ ! -s "$log" ]] || fail "bottom touched other units: $(<"$log")"
 [[ "$(readlink "$home/plasmashellrc")" == plasmashellrc.mobile ]]
-[[ "$(<"$tmp/envmanager")" == "--apply-settings /test/home/.config/plasma-mobile:/etc/xdg offscreen" ]]
-[[ "$(envval XDG_CONFIG_DIRS)" == /test/home/.config/plasma-mobile:/etc/xdg ]]
+mobile_config_dirs=/usr/share/armada/plasma/keyboard:/test/home/.config/plasma-mobile:/etc/xdg
+[[ "$(<"$tmp/envmanager")" == "--apply-settings $mobile_config_dirs offscreen" ]]
+[[ "$(envval XDG_CONFIG_DIRS)" == "$mobile_config_dirs" ]]
 [[ "$(envval PATH)" == /test/home/.local/bin:/test/home/bin:/usr/local/bin:/usr/bin ]]
 [[ "$(envval XDG_CURRENT_DESKTOP)" == KDE && "$(envval XDG_SESSION_TYPE)" == wayland ]]
 [[ "$(envval PLASMA_PLATFORM)" == phone:handset && "$(envval DISABLE_GAMESCOPE_WSI)" == 1 ]]
@@ -195,7 +199,6 @@ kwin="$home/armada/plasma/nested"
 expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$kwin" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/nested" /test/kwin \
     --x11-display :7 --socket armada-plasma-nested --fullscreen --no-lockscreen --xwayland \
-    --inputmethod /usr/bin/plasma-keyboard \
     --exit-with-session "$child_env /usr/bin/plasmashell" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
     '/usr/bin/kscreen-doctor output.X11-0.scale.1.5'
@@ -218,11 +221,11 @@ expect_args \
     --exit-with-session "$child_env /usr/bin/plasmashell -p org.kde.plasma.mobileshell" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
     '/usr/bin/kscreen-doctor output.X11-0.scale.1.5'
-[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/test/home/.config/plasma-mobile:/etc/xdg ]]
+[[ "$(envval XDG_CONFIG_DIRS)" == "/usr/share/armada/plasma/nested:$mobile_config_dirs" ]]
 printf 'saved layout\n' >"$kwin/kwinoutputconfig.json"
 session "$home" nested desktop
 args
-[[ "${#actual[@]}" == 16 && "${actual[14]}" == "$child_env /usr/bin/plasmashell" ]]
+[[ "${#actual[@]}" == 14 && "${actual[12]}" == "$child_env /usr/bin/plasmashell" ]]
 
 home="$tmp/default-cache-config"
 cache=()

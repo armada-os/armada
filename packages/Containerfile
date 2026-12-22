@@ -243,6 +243,15 @@ FROM scratch AS out-umtp-responder
 COPY --from=pkg-umtp-responder /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-wheekboard
+COPY wheekboard/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-wheekboard
+COPY --from=pkg-wheekboard /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-fex-sysroot
 COPY fex/ /work/
 WORKDIR /work
