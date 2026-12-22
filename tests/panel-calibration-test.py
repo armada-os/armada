@@ -122,6 +122,21 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(self.status("calibrate"), {"value": 150, "hz": 120.05})
         self.assertFalse(Path(calibration.CONFIG).exists())
 
+    def test_rate_picks_only_attributes_the_panel_has(self):
+        calibration.current_rate = lambda: 50.51
+        self.assertEqual(self.status("rate"), {"hz": 50.51, "attr": None})
+        (self.ctrl / "frame_len_50").write_text("20\n")
+        self.assertEqual(self.status("rate"), {"hz": 50.51, "attr": "frame_len_50"})
+
+    def test_apply_skips_attributes_the_panel_lacks(self):
+        (self.ctrl / "frame_len_165").write_text("20\n")
+        Path(calibration.CONFIG).write_text("ARMADA_PANEL_CHIPONE_ICNA3512_FRAME_LEN_165=37\n"
+                                            "ARMADA_PANEL_CHIPONE_ICNA3512_FRAME_LEN_50=39\n")
+        self.assertEqual(calibration.main(["x"]), 0)
+        self.assertEqual((self.ctrl / "frame_len_165").read_text(), "37\n")
+        self.assertFalse((self.ctrl / "frame_len_50").exists())
+        self.assertIsNone(self.status()["live"]["frame_len_50"])
+
     def test_rate_does_not_apply_saved_values(self):
         key = "ARMADA_PANEL_CHIPONE_ICNA3512_FRAME_LEN_120"
         Path(calibration.CONFIG).write_text(f"{key}=165\n")

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Tune command-mode panels' DDIC frame length (frame_len_120/60 on the DSI
-device) so they refresh at their nominal rate; saved in /etc/armada/panel.conf.
+"""Tune command-mode panels' DDIC frame length (frame_len_<Hz> on the DSI
+device, one per calibratable mode) so they refresh at their nominal rate; saved
+in /etc/armada/panel.conf.
 
   panel-calibration apply                    apply saved values (at boot)
   panel-calibration calibrate                tune the active mode live, unsaved
@@ -23,7 +24,9 @@ import time
 
 CONFIG = "/etc/armada/panel.conf"
 DEFAULTS = "/run/armada/panel-defaults.json"
-ATTRS = ("frame_len_120", "frame_len_60")
+# Panels expose only the modes they have (ICNA3512: all six, ICNA3520: 120/60).
+ATTRS = ("frame_len_120", "frame_len_60", "frame_len_50", "frame_len_90",
+         "frame_len_144", "frame_len_165")
 DRM_IOCTL_WAIT_VBLANK = 0xC018643A
 DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
 DRM_IOCTL_MODE_GETENCODER = 0xC01464A6
@@ -254,7 +257,7 @@ def calibrate_pipe(fd, ctrl, connector_id):
     # Right after boot the compositor is still taking over the display.
     if abs(rate - first) > STABLE_HZ:
         return "The display is not steady."
-    attr, nominal = mode_of(rate)
+    attr, nominal = mode_of(rate, ctrl)
     if attr is None:
         return "The active refresh mode cannot be calibrated."
     found = probe_panel(fd, ctrl, attr, pipe, rate)
@@ -277,9 +280,11 @@ def calibrate_pipe(fd, ctrl, connector_id):
     return result, rate
 
 
-def mode_of(rate):
-    for attr, target in (("frame_len_120", 120.0), ("frame_len_60", 60.0)):
-        if abs(rate - target) < 5:
+def mode_of(rate, ctrl):
+    """The attribute tuning the active mode, if this panel has one for it."""
+    for attr in ATTRS:
+        target = float(attr.rsplit("_", 1)[1])
+        if abs(rate - target) < 5 and os.path.exists(os.path.join(ctrl, attr)):
             return attr, target
     return None, None
 
@@ -298,9 +303,9 @@ def current_rate():
         os.close(fd)
 
 
-def report_rate():
+def report_rate(ctrl):
     hz = current_rate()
-    print(json.dumps({"hz": round(hz, 2) if hz else None, "attr": mode_of(hz)[0] if hz else None}))
+    print(json.dumps({"hz": round(hz, 2) if hz else None, "attr": mode_of(hz, ctrl)[0] if hz else None}))
 
 
 def read_defaults():
@@ -376,7 +381,8 @@ def apply(ctrl, values):
     record_defaults(ctrl)
     for attr in ATTRS:
         value = values.get(config_key(ctrl, attr))
-        if value is None:
+        # A panel without this mode has no attribute for it.
+        if value is None or not os.path.exists(os.path.join(ctrl, attr)):
             continue
         try:
             write_attr(ctrl, attr, value)
@@ -406,7 +412,7 @@ def main(argv):
     if mode == "status":
         status(ctrl, values)
     elif mode == "rate":
-        report_rate()
+        report_rate(ctrl)
     elif mode == "apply":
         apply(ctrl, values)
     elif mode == "step":

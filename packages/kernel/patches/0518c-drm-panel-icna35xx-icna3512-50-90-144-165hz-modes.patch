@@ -1,0 +1,415 @@
+From b0886ce3651f6d6b9f5c62579e8604a0597f5709 Mon Sep 17 00:00:00 2001
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 10:06:34 -0600
+Subject: [PATCH] drm/panel: icna35xx: ICNA3512 50, 90, 144 and 165Hz
+ modes
+
+Register 0x48 selects the ICNA3512's HFR mode and with it the B3 timing
+entry the panel runs: 0x00 normal (60/90Hz), 0x10 50Hz, 0x20 165Hz and
+0x30 120/144Hz. Each B3 entry is six bytes: flags/line time high, line
+time, vfp high << 4, 0x10, vfp low, 0x00. Add 50 and 165Hz modes that
+select 0x10 and 0x20, and 90 and 144Hz modes from LineageOS's ICNA3512
+panel DT, which shorten the 60 and 120Hz frames (vfp 1192 and 20) with
+their own PWM timing. 120Hz stays the preferred mode.
+
+Page 07 holds one PWM set per HFR mode, reset on every power-up: normal
+B2/CB/D3, 0x10 B3/CC/D5, HF2 B4/CD/D7, HF3 B5/CE/D9. Read back, the 0x10
+and HF2 reset values already fit their entries' 1956-line frames, so
+165Hz writes no PWM timing and 50Hz only the 60Hz setup's normal set.
+
+The panel's oscillator varies per unit, so each new mode gets a
+calibration attribute next to 0518b's: frame_len_50, frame_len_90,
+frame_len_144 and frame_len_165, the low byte of the mode's B3 vfp.
+Measured on the test panel:
+
+  mode   range    rate across range  default        calibrated
+  50Hz     0-80    51.0-49.0Hz        20  50.5Hz      39  50.03Hz
+  90Hz   128-255   91.8-88.2Hz       168  90.7Hz     190  90.03Hz
+  144Hz    0-80   146.4-140.7Hz       20 145.0Hz      33 144.05Hz
+  165Hz    0-80   168.2-161.5Hz       20 166.5Hz      37 165.06Hz
+
+Also send the 120Hz D9 and 60Hz CB PWM commands as AYN's Android DT and
+LineageOS do.
+
+The six attributes now share one macro, and the store helper is
+icna35xx_frame_len_store().
+
+Co-authored-by: gennro <gennro2004@gmail.com>
+---
+ .../gpu/drm/panel/panel-chipone-icna35xx.c    | 265 +++++++++++++-----
+ 1 file changed, 193 insertions(+), 72 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-chipone-icna35xx.c b/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
+index dbb2c69..47b0195 100644
+--- a/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
++++ b/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
+@@ -41,6 +41,10 @@ struct panel_info {
+ 	int vrefresh;
+ 	u16 frame_len_120;
+ 	u16 frame_len_60;
++	u16 frame_len_50;
++	u16 frame_len_90;
++	u16 frame_len_144;
++	u16 frame_len_165;
+ 	/* Set while the panel is off; enable() writes the cached values. */
+ 	bool frame_len_pending;
+ };
+@@ -69,6 +73,10 @@ struct panel_desc {
+ 	const struct icna35xx_frame_len *frame_len;
+ 	u16 frame_len_120;
+ 	u16 frame_len_60;
++	u16 frame_len_50;
++	u16 frame_len_90;
++	u16 frame_len_144;
++	u16 frame_len_165;
+ };
+ 
+ /* How a panel model encodes its DDIC frame length, which sets its TE rate. */
+@@ -77,6 +85,11 @@ struct icna35xx_frame_len {
+ 		      struct panel_info *pinfo);
+ 	u16 min_120, max_120;
+ 	u16 min_60, max_60;
++	/* Zero when the panel has no calibratable mode at that rate. */
++	u16 min_50, max_50;
++	u16 min_90, max_90;
++	u16 min_144, max_144;
++	u16 min_165, max_165;
+ 	/* Command page the init sequence leaves selected. */
+ 	u8 page;
+ };
+@@ -146,13 +159,15 @@ static const u16 icna35xx_bl_levels[129] = {
+ static void icna3512_set_frame_len(struct mipi_dsi_multi_context *dsi_ctx,
+ 				   struct panel_info *pinfo)
+ {
++	/* B3: one 6-byte timing per 0x48 mode (0x00, 0x10, 0x20, 0x30); byte 5 is its vfp low byte. */
+ 	u8 payload_120[] = {
+ 		0xB3,
+-		0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x00, 0x02, 0x83,
+-		0x00, 0x10, 0x14, 0x00, 0x00, 0xC3, 0x00, 0x10,
+-		0x14, 0x00, 0x00, 0xE0, 0x10, 0x10, pinfo->frame_len_120,
+-		0x00, 0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x22, 0x18,
+-		0x18, 0x18, 0x18, 0x18,
++		0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x00,
++		0x02, 0x83, 0x00, 0x10, pinfo->frame_len_50, 0x00,
++		0x00, 0xC3, 0x00, 0x10, pinfo->frame_len_165, 0x00,
++		0x00, 0xE0, 0x10, 0x10, pinfo->frame_len_120, 0x00,
++		0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x22,
++		0x18, 0x18, 0x18, 0x18, 0x18,
+ 	};
+ 	u8 payload_60[] = {
+ 		0xB3,
+@@ -160,12 +175,19 @@ static void icna3512_set_frame_len(struct mipi_dsi_multi_context *dsi_ctx,
+ 	};
+ 
+ 	mipi_dsi_generic_write_seq_multi(dsi_ctx, 0x9F, 0x01);
+-	if (pinfo->vrefresh == 120)
+-		mipi_dsi_generic_write_multi(dsi_ctx, payload_120,
+-					     sizeof(payload_120));
+-	else
++	if (pinfo->vrefresh == 144) {
++		payload_120[21] = 0x00;
++		payload_120[23] = pinfo->frame_len_144;
++	} else if (pinfo->vrefresh == 90) {
++		payload_60[3] = 0x40;
++		payload_60[5] = pinfo->frame_len_90;
++	}
++	if (pinfo->vrefresh == 60 || pinfo->vrefresh == 90)
+ 		mipi_dsi_generic_write_multi(dsi_ctx, payload_60,
+ 					     sizeof(payload_60));
++	else
++		mipi_dsi_generic_write_multi(dsi_ctx, payload_120,
++					     sizeof(payload_120));
+ }
+ 
+ static int icna3512_init_sequence(struct panel_info *pinfo)
+@@ -194,30 +216,56 @@ static int icna3512_init_sequence(struct panel_info *pinfo)
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x0F);
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCE, 0x22);
+ 
++	/* 0x48 picks the HFR mode and its B3 entry; the HF2 PWM reset values already fit 165Hz. */
+ 	pinfo->vrefresh = cur_vrefresh;
+ 	scoped_guard(mutex, &pinfo->lock)
+ 		icna3512_set_frame_len(&dsi_ctx, pinfo);
+-	if (cur_vrefresh == 120) {
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
++	if (cur_vrefresh == 165) {
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x20);
++	} else if (cur_vrefresh == 144) {
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
+ 		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB5,
+-                0x04, 0x0C, 0x08, 0x0C, 0x04, 0x00, 0xC4);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD9,
+-                0x88, 0x40, 0x40, 0x88, 0x40, 0x40, 0x00, 0xEB,
+-                0x11, 0xFF);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCE,
+-                0x01, 0x01, 0x01, 0x01, 0x04, 0x09, 0x2C);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x30);
+-	}
+-	else {
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB2,
+-                0x04, 0x18, 0x08, 0x0C, 0x02, 0x00, 0xC4);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD3,
+-                0x88, 0x4A, 0x4A, 0x88, 0x4A, 0x4A, 0x00, 0xEB, 
+-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCB,
+-                0x01, 0x01, 0x01, 0x01, 0x04, 0x2C);
+-        mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x00);
++				0x04, 0x0A, 0x08, 0x0A, 0x04, 0x00, 0xC4);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD9,
++				0x66, 0xE4, 0xE4, 0x66, 0xE4, 0xE4, 0x00, 0xC4,
++				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCE,
++				0x01, 0x01, 0x01, 0x01, 0x04, 0x07, 0xA4);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x30);
++	} else if (cur_vrefresh == 120) {
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB5,
++				0x04, 0x0C, 0x08, 0x0C, 0x04, 0x00, 0xC4);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD9,
++				0x88, 0x40, 0x40, 0x88, 0x40, 0x40, 0x00, 0xEB,
++				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCE,
++				0x01, 0x01, 0x01, 0x01, 0x04, 0x09, 0x2C);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x30);
++	} else if (cur_vrefresh == 90) {
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB2,
++				0x04, 0x10, 0x08, 0x0C, 0x04, 0x00, 0xC4);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD3,
++				0x55, 0x80, 0x80, 0x55, 0x80, 0xB0, 0x00, 0x9C,
++				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCB,
++				0x01, 0x01, 0x01, 0x01, 0x04, 0x06, 0x1C);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x00);
++	} else {
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB2,
++				0x04, 0x18, 0x08, 0x0C, 0x02, 0x00, 0xC4);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xD3,
++				0x88, 0x4A, 0x4A, 0x88, 0x4A, 0x4A, 0x00, 0xEB,
++				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCB,
++				0x01, 0x01, 0x01, 0x01, 0x04, 0x09, 0x2C);
++		if (cur_vrefresh == 50)
++			mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x10);
++		else
++			mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x00);
+ 	}
+ 
+ 	drm_dsc_pps_payload_pack(&pps, &pinfo->desc->dsc);
+@@ -266,6 +314,14 @@ static const struct icna35xx_frame_len icna3512_frame_len = {
+ 	.min_120 = 0x80, .max_120 = 0xC8,
+ 	/* 128-255 measured as 61.2-59.6 Hz on an Odin 2 Portal. */
+ 	.min_60 = 0x80, .max_60 = 0xFF,
++	/* 0-80 measured as 51.0-49.0 Hz. */
++	.min_50 = 0x00, .max_50 = 0x50,
++	/* 128-255 measured as 91.8-88.2 Hz. */
++	.min_90 = 0x80, .max_90 = 0xFF,
++	/* 0-80 measured as 146.4-140.7 Hz. */
++	.min_144 = 0x00, .max_144 = 0x50,
++	/* 0-80 measured as 168.2-161.5 Hz. */
++	.min_165 = 0x00, .max_165 = 0x50,
+ 	.page = 0x07,
+ };
+ 
+@@ -459,6 +515,54 @@ static const struct drm_display_mode icna3512_modes[] = {
+ 		.vsync_start = 1920 + 2760,
+ 		.vsync_end = 1920 + 2760 + 1,
+ 		.vtotal = 1920 + 2760 + 1 + 15,
++	},
++	{
++		/* 50Hz */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 3699 + 1 + 15) * 50 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 3699,
++		.vsync_end = 1920 + 3699 + 1,
++		.vtotal = 1920 + 3699 + 1 + 15,
++	},
++	{
++		/* 90Hz: LineageOS's timings (ICNA3512 panel DT, timing@3) */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 1192 + 1 + 15) * 90 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 1192,
++		.vsync_end = 1920 + 1192 + 1,
++		.vtotal = 1920 + 1192 + 1 + 15,
++	},
++	{
++		/* 144Hz: LineageOS's timings (ICNA3512 panel DT, timing@1) */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 20 + 1 + 15) * 144 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 20,
++		.vsync_end = 1920 + 20 + 1,
++		.vtotal = 1920 + 20 + 1 + 15,
++	},
++	{
++		/* 165Hz: upstream's timings (panel-chipone-icna35xx) */
++		.clock = (1080 + 98 + 1 + 23) * (1920 + 20 + 1 + 15) * 165 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 98,
++		.hsync_end = 1080 + 98 + 1,
++		.htotal = 1080 + 98 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 20,
++		.vsync_end = 1920 + 20 + 1,
++		.vtotal = 1920 + 20 + 1 + 15,
+ 	}
+ };
+ 
+@@ -553,6 +657,10 @@ static struct panel_desc icna3512_desc = {
+ 	.frame_len = &icna3512_frame_len,
+ 	.frame_len_120 = 0x9C,
+ 	.frame_len_60 = 0xC8,
++	.frame_len_50 = 0x14,
++	.frame_len_90 = 0xA8,
++	.frame_len_144 = 0x14,
++	.frame_len_165 = 0x14,
+ 	.bl_levels = icna35xx_bl_levels,
+ 	.num_bl_levels = ARRAY_SIZE(icna35xx_bl_levels),
+ 	.bl_num_interp = 32,
+@@ -846,7 +954,7 @@ static struct backlight_device *icna35xx_create_backlight(struct mipi_dsi_device
+ 					      &icna35xx_bl_ops, &props);
+ }
+ 
+-static ssize_t icna3520_frame_len_store(struct device *dev, u16 *frame_len,
++static ssize_t icna35xx_frame_len_store(struct device *dev, u16 *frame_len,
+ 					int vrefresh, u16 min, u16 max,
+ 					const char *buf, size_t count)
+ {
+@@ -882,58 +990,67 @@ static ssize_t icna3520_frame_len_store(struct device *dev, u16 *frame_len,
+ 	return count;
+ }
+ 
+-static ssize_t frame_len_120_show(struct device *dev,
+-				  struct device_attribute *attr, char *buf)
+-{
+-	struct panel_info *pinfo = dev_get_drvdata(dev);
+-
+-	guard(mutex)(&pinfo->lock);
++/* frame_len_<hz>: the cached value, written live while that mode is on screen. */
++#define ICNA35XX_FRAME_LEN_ATTR(hz)						\
++static ssize_t frame_len_##hz##_show(struct device *dev,			\
++				     struct device_attribute *attr, char *buf)	\
++{										\
++	struct panel_info *pinfo = dev_get_drvdata(dev);			\
++										\
++	guard(mutex)(&pinfo->lock);						\
++										\
++	return sysfs_emit(buf, "%u\n", pinfo->frame_len_##hz);			\
++}										\
++										\
++static ssize_t frame_len_##hz##_store(struct device *dev,			\
++				      struct device_attribute *attr,		\
++				      const char *buf, size_t count)		\
++{										\
++	struct panel_info *pinfo = dev_get_drvdata(dev);			\
++	const struct icna35xx_frame_len *fl = pinfo->desc->frame_len;		\
++										\
++	return icna35xx_frame_len_store(dev, &pinfo->frame_len_##hz, hz,	\
++					fl->min_##hz, fl->max_##hz, buf, count);\
++}										\
++static DEVICE_ATTR_RW(frame_len_##hz)
++
++ICNA35XX_FRAME_LEN_ATTR(120);
++ICNA35XX_FRAME_LEN_ATTR(60);
++ICNA35XX_FRAME_LEN_ATTR(50);
++ICNA35XX_FRAME_LEN_ATTR(90);
++ICNA35XX_FRAME_LEN_ATTR(144);
++ICNA35XX_FRAME_LEN_ATTR(165);
+ 
+-	return sysfs_emit(buf, "%u\n", pinfo->frame_len_120);
+-}
++static struct attribute *icna3520_attrs[] = {
++	&dev_attr_frame_len_120.attr,
++	&dev_attr_frame_len_60.attr,
++	&dev_attr_frame_len_50.attr,
++	&dev_attr_frame_len_90.attr,
++	&dev_attr_frame_len_144.attr,
++	&dev_attr_frame_len_165.attr,
++	NULL
++};
+ 
+-static ssize_t frame_len_120_store(struct device *dev,
+-				   struct device_attribute *attr,
+-				   const char *buf, size_t count)
++static umode_t icna35xx_attr_visible(struct kobject *kobj, struct attribute *attr, int n)
+ {
+-	struct panel_info *pinfo = dev_get_drvdata(dev);
++	struct panel_info *pinfo = dev_get_drvdata(kobj_to_dev(kobj));
+ 	const struct icna35xx_frame_len *fl = pinfo->desc->frame_len;
+ 
+-	return icna3520_frame_len_store(dev, &pinfo->frame_len_120, 120,
+-					fl->min_120, fl->max_120, buf, count);
+-}
+-static DEVICE_ATTR_RW(frame_len_120);
+-
+-static ssize_t frame_len_60_show(struct device *dev,
+-				 struct device_attribute *attr, char *buf)
+-{
+-	struct panel_info *pinfo = dev_get_drvdata(dev);
+-
+-	guard(mutex)(&pinfo->lock);
+-
+-	return sysfs_emit(buf, "%u\n", pinfo->frame_len_60);
+-}
+-
+-static ssize_t frame_len_60_store(struct device *dev,
+-				  struct device_attribute *attr,
+-				  const char *buf, size_t count)
+-{
+-	struct panel_info *pinfo = dev_get_drvdata(dev);
+-	const struct icna35xx_frame_len *fl = pinfo->desc->frame_len;
++	if (attr == &dev_attr_frame_len_50.attr && !fl->max_50)
++		return 0;
++	if (attr == &dev_attr_frame_len_90.attr && !fl->max_90)
++		return 0;
++	if (attr == &dev_attr_frame_len_144.attr && !fl->max_144)
++		return 0;
++	if (attr == &dev_attr_frame_len_165.attr && !fl->max_165)
++		return 0;
+ 
+-	return icna3520_frame_len_store(dev, &pinfo->frame_len_60, 60,
+-					fl->min_60, fl->max_60, buf, count);
++	return attr->mode;
+ }
+-static DEVICE_ATTR_RW(frame_len_60);
+-
+-static struct attribute *icna3520_attrs[] = {
+-	&dev_attr_frame_len_120.attr,
+-	&dev_attr_frame_len_60.attr,
+-	NULL
+-};
+ 
+ static const struct attribute_group icna3520_group = {
+ 	.attrs = icna3520_attrs,
++	.is_visible = icna35xx_attr_visible,
+ };
+ 
+ static int icna35xx_probe(struct mipi_dsi_device *dsi)
+@@ -972,6 +1089,10 @@ static int icna35xx_probe(struct mipi_dsi_device *dsi)
+ 	if (pinfo->desc->frame_len) {
+ 		pinfo->frame_len_120 = pinfo->desc->frame_len_120;
+ 		pinfo->frame_len_60 = pinfo->desc->frame_len_60;
++		pinfo->frame_len_50 = pinfo->desc->frame_len_50;
++		pinfo->frame_len_90 = pinfo->desc->frame_len_90;
++		pinfo->frame_len_144 = pinfo->desc->frame_len_144;
++		pinfo->frame_len_165 = pinfo->desc->frame_len_165;
+ 
+ 		ret = devm_device_add_group(dev, &icna3520_group);
+ 		if (ret)
+-- 
+2.56.0.windows.1
+

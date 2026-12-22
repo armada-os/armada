@@ -1,0 +1,72 @@
+From 163559636aa1f2bd7c1706ff6f87f6b53695eae8 Mon Sep 17 00:00:00 2001
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 10:16:12 -0600
+Subject: [PATCH] add ICNA3512 50, 90, 144 and 165Hz refresh rates
+
+The kernel's ICNA3512 driver (kernel patch 0518c) offers 50, 60, 90,
+120, 144 and 165Hz on every device with that panel: the AYN Odin 2
+Portal and the AYANEO Pocket DS and Pocket EVO. List them all for
+gamescope and widen Steam's refresh slider to 50-165Hz.
+
+On the Pocket DS, stop forcing a rate list: it would also apply to the
+60Hz lower LCD, so let gamescope read each connector's own DRM modes. 
+(credit to pleiyl)
+
+The Odin 2 Portal V2 Display shares the Portal's quirks block but has a
+VTDR6130 panel, so it keeps 60 and 120Hz.
+
+Co-authored-by: pleiyl <pleiyl88@gmail.com>
+---
+ .../gamescope-session-plus/device-quirks      | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index ccf6500..a981875 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -265,19 +265,20 @@ fi
+ 
+ if [[ ":AYANEO Pocket DS:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
++  # The lower LCD is 60Hz only; let gamescope read each panel's own modes.
++  unset CUSTOM_REFRESH_RATES
+   # Prefer top screen
+   OUTPUT_CONNECTOR='*,DSI-1,DSI-2'
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  export STEAM_DISPLAY_REFRESH_LIMITS=50,165
+ fi
+ 
+ if [[ ":AYANEO Pocket EVO:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
++  CUSTOM_REFRESH_RATES=50,60,90,120,144,165
+   OUTPUT_CONNECTOR='*,DSI-1'
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  export STEAM_DISPLAY_REFRESH_LIMITS=50,165
+ fi
+ 
+ if [[ ":AYANEO Pocket S2:AYANEO Pocket S 2K:" =~ ":$SYS_ID:" ]]; then
+@@ -299,10 +300,15 @@ fi
+ 
+ if [[ ":AYN Odin 2 Portal:AYN Odin 2 Portal V2 Display:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
+   OUTPUT_CONNECTOR='*,DSI-1'
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  if [[ "$SYS_ID" == "AYN Odin 2 Portal V2 Display" ]]; then
++    CUSTOM_REFRESH_RATES=60,120
++    export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  else
++    CUSTOM_REFRESH_RATES=50,60,90,120,144,165
++    export STEAM_DISPLAY_REFRESH_LIMITS=50,165
++  fi
+ fi
+ 
+ if [[ ":AYN Odin 3:" =~ ":$SYS_ID:" ]]; then
+-- 
+2.56.0.windows.1
+

@@ -267,7 +267,7 @@ export interface CurvesState {
   activeProfile: string;
 }
 
-export type PanelAttr = "frame_len_120" | "frame_len_60";
+export type PanelAttr = "frame_len_120" | "frame_len_60" | "frame_len_50" | "frame_len_90" | "frame_len_144" | "frame_len_165";
 export type PanelValues = Record<PanelAttr, number | null>;
 
 export interface PanelCalibration {

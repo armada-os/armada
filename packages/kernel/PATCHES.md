@@ -117,6 +117,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0518b-drm-panel-icna35xx-calibrate-the-ICNA3512-frame-length.patch`
   source: armada
   upstream: local
+- `patches/0518c-drm-panel-icna35xx-icna3512-50-90-144-165hz-modes.patch`
+  source: armada
+  upstream: local
 - `patches/0105-dt-bindings-display-panel-retroid-il97680a.patch`
   source: https://github.com/RetroidPocket/linux/commit/9bfe85be2179d03338d09b8900f3b1916999ef15
   upstream: not submitted
