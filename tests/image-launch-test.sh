@@ -60,13 +60,19 @@ try:
     steam_libs = f"{steam_root}/steamrtarm64:{steam_root}/lib/aarch64-linux-gnu"
     os.environ["LD_LIBRARY_PATH"] = steam_libs
     ai.prepare_appimage_path([str(appimage)])
-    check("Steam's library path dropped for an AppImage", "LD_LIBRARY_PATH" not in os.environ)
+    check("PATH setup leaves the library path", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    check("Steam's library path dropped for an AppImage",
+          ai.drop_steam_library_path_for([str(appimage)]) and "LD_LIBRARY_PATH" not in os.environ)
     os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{steam_libs}"
-    ai.prepare_appimage_path([str(appimage)])
+    ai.drop_steam_library_path_for([str(appimage)])
     check("other library paths kept for an AppImage", os.environ.get("LD_LIBRARY_PATH") == "/opt/mylibs")
     os.environ["LD_LIBRARY_PATH"] = steam_libs
-    ai.prepare_appimage_path([str(not_appimage)])
-    check("library path unchanged without an AppImage", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    check("library path unchanged without an AppImage",
+          not ai.drop_steam_library_path_for([str(not_appimage)])
+          and os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    check("library path the game's settings chose is kept",
+          not ai.drop_steam_library_path_for([str(appimage)], chosen=True)
+          and os.environ.get("LD_LIBRARY_PATH") == steam_libs)
     os.environ["LD_LIBRARY_PATH"] = f":/opt/mylibs:{steam_libs}"
     ai.drop_steam_library_path()
     check("empty library path entries kept", os.environ.get("LD_LIBRARY_PATH") == ":/opt/mylibs")
@@ -82,16 +88,17 @@ try:
           os.environ.get("LD_LIBRARY_PATH") == ".")
     os.environ["LD_LIBRARY_PATH"] = steam_libs
     os.environ[ai.APPIMAGE_DIRECT_ENV] = "1"
-    ai.prepare_appimage_path([str(appimage)])
-    check("opt-out leaves Steam's library path", os.environ.get("LD_LIBRARY_PATH") == steam_libs)
+    check("opt-out leaves Steam's library path",
+          not ai.drop_steam_library_path_for([str(appimage)])
+          and os.environ.get("LD_LIBRARY_PATH") == steam_libs)
     os.environ.pop(ai.APPIMAGE_DIRECT_ENV)
-    ai.prepare_appimage_path(["/usr/bin/flatpak", "run", "org.example.App", str(appimage)])
+    ai.drop_steam_library_path_for(["/usr/bin/flatpak", "run", "org.example.App", str(appimage)])
     check("library path unchanged for an AppImage given as an argument",
           os.environ.get("LD_LIBRARY_PATH") == steam_libs)
     other_root = pathlib.Path(WORK) / "other-steam"
     os.environ["STEAM_ROOT"] = str(other_root)
     os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{other_root}/linuxarm64"
-    ai.prepare_appimage_path([str(appimage)])
+    ai.drop_steam_library_path_for([str(appimage)])
     check("Steam's library path dropped from STEAM_ROOT",
           os.environ.get("LD_LIBRARY_PATH") == "/opt/mylibs")
     os.environ.pop("STEAM_ROOT")
@@ -133,6 +140,9 @@ check("AppImage given to another program is not mounted",
       and ai.appimage_arg(["/usr/bin/env", str(appimage)]) is None)
 check("AppImage after a wrapper without its \"--\" is not mounted",
       ai.appimage_arg(["reaper", str(appimage)]) is None)
+check("AppImage in the Steam Linux Runtime's container is not mounted",
+      ai.appimage_arg(["reaper", "SteamLaunch", "AppId=1", "--", "/steamrt/_v2-entry-point",
+                       "--verb=waitforexitandrun", "--", str(appimage)]) is None)
 type1_appimage = pathlib.Path(WORK) / "type1.AppImage"
 type1_appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x01")
 check("type 1 AppImage is still an AppImage", ai.is_appimage(str(type1_appimage)))
@@ -306,6 +316,18 @@ def launch_as_game(mounter, while_running=None):
         raise SystemExit(f"FAIL: the game stand-in failed (status {status})")
     return json.loads(result.read_text())
 
+
+# The last SIGKILL goes to the runtime's group before the runtime is reaped, so its
+# number can't belong to another group by then.
+signalled, saved_killpg = [], os.killpg
+quick = subprocess.Popen(["true"], start_new_session=True)
+os.killpg = lambda group, sig: signalled.append((sig, quick.returncode)) or saved_killpg(group, sig)
+try:
+    ai.unmount_appimage(quick, "")
+finally:
+    os.killpg = saved_killpg
+check("final SIGKILL reaches the runtime's group before it is reaped",
+      (signal.SIGKILL, None) in signalled and quick.returncode is not None)
 
 mount_dir = pathlib.Path(WORK) / "fake-mount"
 mounter, mounter_pid = fake_mounter("fake-mounter", mount_dir)

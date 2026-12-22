@@ -515,9 +515,18 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
 
+    # after apply_perf, so the game's settings can opt out or choose the library path
+    try:
+        env = settings.get("env")
+        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+    except Exception as exc:
+        filtered = False
+        print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
+
     # last, right before exec: the game takes this pid, which the mount helper watches
     try:
-        args = armada_appimage.run_appimage_mounted(args)
+        args = armada_appimage.run_appimage_mounted(args, before_apprun=filtered)
     except Exception as exc:
         print(f"armada-game-launch: AppImage mount skipped: {exc}", file=sys.stderr)
 

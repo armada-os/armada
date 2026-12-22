@@ -19,9 +19,9 @@ APPIMAGE_DIRECT_ENV = "ARMADA_APPIMAGE_DIRECT"
 IMAGE_LAUNCH = "/usr/libexec/armada/armada-image-launch"
 # for that run before AppRun: the user's Steam folder, which a portable HOME hides
 APPRUN_ENV = "ARMADA_APPRUN"
-# Steam's wrappers in front of the game's command, each running what follows its "--"
-STEAM_WRAPPERS = frozenset(("steam-launch-wrapper", "reaper", "pw-audio-namespace",
-                            "_v2-entry-point"))
+# Steam's wrappers in front of the game's command, each running what follows its "--";
+# not the Steam Linux Runtime's container, which the AppImage should start inside
+STEAM_WRAPPERS = frozenset(("steam-launch-wrapper", "reaper", "pw-audio-namespace"))
 APPIMAGE_EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 APPIMAGE_MOUNT_TIMEOUT = 10
 APPIMAGE_UNMOUNT_TIMEOUT = 5
@@ -92,9 +92,16 @@ def prepare_appimage_path(args):
 
     os.environ["PATH"] = os.pathsep.join(paths)
 
+
+def drop_steam_library_path_for(args, chosen=False):
+    # drops Steam's folders from the library path when the command runs an AppImage,
+    # unless it runs directly or the game's settings chose the library path; whether
+    # it did, so AppRun gets the same after Steam's wrappers
     index = command_arg(args)
-    if index is not None and is_appimage(args[index]) and not direct():
-        drop_steam_library_path()
+    if index is None or not is_appimage(args[index]) or direct() or chosen:
+        return False
+    drop_steam_library_path()
+    return True
 
 
 def direct():
@@ -281,16 +288,29 @@ def appimage_mount_in_use(point, appimage, group):
     return False
 
 
+def wait_unreaped(pid, timeout):
+    # waits for a child to exit without reaping it, so its pid and process group
+    # can't go to another process yet; whether it exited
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                return True
+        except ChildProcessError:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+
+
 def unmount_appimage(mount, point):
-    # SIGHUP: the runtime and libfuse unmount on it; SIGKILL whatever is left.
+    # SIGHUP: the runtime and libfuse unmount on it; SIGKILL whatever is left, while
+    # the unreaped runtime still holds its group's number
     try:
         os.killpg(mount.pid, signal.SIGHUP)
     except OSError:
         pass
-    try:
-        mount.wait(timeout=APPIMAGE_UNMOUNT_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        pass
+    wait_unreaped(mount.pid, APPIMAGE_UNMOUNT_TIMEOUT)
     if point and os.path.ismount(point):
         fusermount = (os.environ.get("FUSERMOUNT_PROG") or shutil.which("fusermount3")
                       or shutil.which("fusermount"))
@@ -315,6 +335,7 @@ def run(args):
         drop_steam_library_path(steam or None)
     else:
         prepare_appimage_path(args)
+        drop_steam_library_path_for(args)
         try:
             args = run_appimage_mounted(args, before_apprun=False)
         except Exception as exc:
