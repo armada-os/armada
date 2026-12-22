@@ -14,6 +14,7 @@ python3 - "$ROOT" "$WORK" <<'PYEOF'
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -248,6 +249,25 @@ try:
                 os.environ[key] = value
     check("before AppRun, the command runs as given",
           ran == [[str(appimage), str(appimage)]] and not mount_calls)
+    # given Steam's wrappers, which set their library path again: the second pass
+    # runs right before AppRun
+    ran.clear()
+    os.environ["LD_LIBRARY_PATH"] = f"{ai.steam_dir()}/steamrtarm64"
+    os.execv = recording_execv
+    try:
+        ai.run(["/steam-launch-wrapper", "--", str(appimage), "-f"])
+    except SystemExit:
+        pass
+    finally:
+        os.execv = saved_execv
+        for key, value in saved_paths.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    check("armada-image-launch given Steam's wrappers runs again before AppRun",
+          ran == [["/steam-launch-wrapper", "--", apprun, "/tmp/.mount_test/AppRun", "-f"]]
+          and os.environ.pop(ai.APPRUN_ENV, None) == ai.steam_dir())
 finally:
     ai.mount_appimage = saved_mount
     os.environ.pop(ai.APPRUN_ENV, None)
@@ -319,15 +339,71 @@ def launch_as_game(mounter, while_running=None):
 
 # The last SIGKILL goes to the runtime's group before the runtime is reaped, so its
 # number can't belong to another group by then.
-signalled, saved_killpg = [], os.killpg
-quick = subprocess.Popen(["true"], start_new_session=True)
-os.killpg = lambda group, sig: signalled.append((sig, quick.returncode)) or saved_killpg(group, sig)
+unreaped_at_kill, saved_killpg = [], os.killpg
+true = shutil.which("true")
+quick = subprocess.Popen([true], start_new_session=True)
+
+
+def recording_killpg(group, sig):
+    if sig == signal.SIGKILL:
+        try:  # only looks: an exited child still waiting to be reaped
+            unreaped_at_kill.append(bool(os.waitid(
+                os.P_PID, quick.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)))
+        except ChildProcessError:
+            unreaped_at_kill.append(False)
+    return saved_killpg(group, sig)
+
+
+os.killpg = recording_killpg
 try:
     ai.unmount_appimage(quick, "")
 finally:
     os.killpg = saved_killpg
 check("final SIGKILL reaches the runtime's group before it is reaped",
-      (signal.SIGKILL, None) in signalled and quick.returncode is not None)
+      unreaped_at_kill == [True] and quick.returncode is not None)
+
+# A missing or stalled unmount program moves on to the next and can't stop the cleanup.
+tools = pathlib.Path(WORK) / "unmount-tools"
+tools.mkdir()
+unmounted = tools / "unmounted"
+(tools / "stalls").write_text(f"#!/bin/sh\nexec {shutil.which('sleep')} 60\n")
+(tools / "fusermount3").write_text(f"#!/bin/sh\necho \"$@\" >> '{unmounted}'\n")
+for tool in ("stalls", "fusermount3"):
+    (tools / tool).chmod(0o755)
+saved_env = {key: os.environ.get(key) for key in ("PATH", "FUSERMOUNT_PROG")}
+saved_timeout, saved_ismount = ai.APPIMAGE_UNMOUNT_TIMEOUT, os.path.ismount
+os.environ["PATH"] = str(tools)
+try:
+    os.environ["FUSERMOUNT_PROG"] = "/missing/fusermount"
+    ai.run_fusermount("/tmp/.mount_test")
+    check("missing unmount program falls back to fusermount3",
+          unmounted.read_text() == "-uz /tmp/.mount_test\n")
+    unmounted.unlink()
+    os.environ["FUSERMOUNT_PROG"] = str(tools / "stalls")
+    ai.APPIMAGE_UNMOUNT_TIMEOUT = 1
+    started = time.monotonic()
+    ai.run_fusermount("/tmp/.mount_test")
+    check("stalled unmount program gives up in time and falls back",
+          time.monotonic() - started < 5 and unmounted.read_text() == "-uz /tmp/.mount_test\n")
+    # the whole cleanup still reaches its SIGKILL and reaps the runtime
+    os.environ["FUSERMOUNT_PROG"] = "/missing/fusermount"
+    os.environ["PATH"] = str(pathlib.Path(WORK) / "no-tools")
+    os.path.ismount = lambda path: path == "/tmp/.mount_test"
+    unreaped_at_kill.clear()
+    quick = subprocess.Popen([true], start_new_session=True)
+    os.killpg = recording_killpg
+    ai.unmount_appimage(quick, "/tmp/.mount_test")
+    check("no unmount program still ends in SIGKILL and a reap",
+          unreaped_at_kill == [True] and quick.returncode is not None)
+finally:
+    os.killpg = saved_killpg
+    os.path.ismount = saved_ismount
+    ai.APPIMAGE_UNMOUNT_TIMEOUT = saved_timeout
+    for key, value in saved_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 mount_dir = pathlib.Path(WORK) / "fake-mount"
 mounter, mounter_pid = fake_mounter("fake-mounter", mount_dir)

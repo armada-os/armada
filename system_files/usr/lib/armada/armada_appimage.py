@@ -303,6 +303,22 @@ def wait_unreaped(pid, timeout):
         time.sleep(0.05)
 
 
+def run_fusermount(point):
+    # lazily unmounts with the first unmount program that runs; one that's missing or
+    # stalls moves on to the next, and can't hold up the rest of the cleanup
+    for program in (os.environ.get("FUSERMOUNT_PROG"), "fusermount3", "fusermount"):
+        path = program and shutil.which(program)
+        if not path:
+            continue
+        try:
+            subprocess.run([path, "-uz", point], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=False, timeout=APPIMAGE_UNMOUNT_TIMEOUT)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+
+
 def unmount_appimage(mount, point):
     # SIGHUP: the runtime and libfuse unmount on it; SIGKILL whatever is left, while
     # the unreaped runtime still holds its group's number
@@ -312,11 +328,7 @@ def unmount_appimage(mount, point):
         pass
     wait_unreaped(mount.pid, APPIMAGE_UNMOUNT_TIMEOUT)
     if point and os.path.ismount(point):
-        fusermount = (os.environ.get("FUSERMOUNT_PROG") or shutil.which("fusermount3")
-                      or shutil.which("fusermount"))
-        if fusermount:
-            subprocess.run([fusermount, "-uz", point], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        run_fusermount(point)
     try:
         os.killpg(mount.pid, signal.SIGKILL)
     except OSError:
@@ -335,9 +347,10 @@ def run(args):
         drop_steam_library_path(steam or None)
     else:
         prepare_appimage_path(args)
-        drop_steam_library_path_for(args)
+        filtered = drop_steam_library_path_for(args)
         try:
-            args = run_appimage_mounted(args, before_apprun=False)
+            # Steam's wrappers before the AppImage set their library path again
+            args = run_appimage_mounted(args, before_apprun=filtered and bool(command_arg(args)))
         except Exception as exc:
             print(f"{name()}: AppImage mount skipped: {exc}", file=sys.stderr)
     try:
