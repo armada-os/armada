@@ -559,6 +559,37 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/radxa-pkg/qcom-va-driver/blob/38b59e5ed90dc64520ac550f05f6230e48d9f441/patches/0005-media-iris-Recycle-decoder-buffers-for-non-display-p.patch
   upstream: unknown
   notes: Rebased onto 1370: the empty-buffer check tests V4L2_BUF_FLAG_LAST, which already covers PSC_LAST.
+- `patches/1042-media-iris-leave-the-SM8750-core-on-when-no-session-is-open.patch`
+  source: armada
+  upstream: local
+- `patches/1043-media-iris-do-not-power-up-on-open-once-initialized.patch`
+  source: armada
+  upstream: local
+- `patches/1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch`
+  source: armada
+  upstream: local
+- `patches/1045-media-iris-disable-time-delta-based-rate-control-for-VBR.patch`
+  source: https://git.kernel.org/next/linux-next/c/6eec0f9b5c31f92f2ad659af5984e89b722dfcfb
+  upstream: https://git.kernel.org/next/linux-next/c/6eec0f9b5c31f92f2ad659af5984e89b722dfcfb
+- `patches/1046-media-iris-stop-gen1-rate-control-reading-buffer-timestamps.patch`
+  source: https://github.com/Nova-Deck/os-build/blob/fa988acd7b045473031ae447f412d162ec4fc802/kernel/patches/1098-media-iris-stop-gen1-rate-control-reading-buffer-timestamps.patch
+  upstream: unknown
+- `patches/1047-media-iris-accept-PREPEND-SPSPPS-TO-IDR-on-gen1.patch`
+  source: https://github.com/Nova-Deck/os-build/blob/964e83d9c1f6fb61ee5597396c42991fc591fb23/kernel/patches/1104-media-iris-accept-prepend-spspps-to-idr-on-gen1.patch
+  upstream: unknown
+- `patches/1048-media-iris-give-the-gen1-encoder-the-visible-frame-size.patch`
+  source: https://lore.kernel.org/r/20261206-b4-iris-gen1-10bit-v1-1-a01a8b901ce1@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261206-b4-iris-gen1-10bit-v1-1-a01a8b901ce1@oss.qualcomm.com
+- `patches/1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch`
+  source: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  upstream: https://lore.kernel.org/lkml/20261206-b4-iris-gen1-10bit-v1-2-a01a8b901ce1@oss.qualcomm.com/
+  notes: Adapted to Linux 7.2.6 to retain progressive-only decoding, update BIT_DEPTH and serialize the negotiated plane constraints.
+- `patches/1091-media-iris-support-decode-order-on-HFI-gen1.patch`
+  source: armada
+  upstream: local
+- `patches/1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch`
+  source: armada
+  upstream: local
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0500-ROCKNIX-set-boot-fanspeed.patch
   upstream: unknown
@@ -1008,6 +1039,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/qcs8550-ayn-thor.dts.patch`
   source: armada
   notes: Armada fixes the hall-sensor pinctrl, makes only the lid-open edge wake, corrects touch orientation, and enables DPU dithering on the top panel after copying `dts/qcs8550-ayn-thor.dts`. It also sets `lid-switch` on the power key so it can't wake the device with the lid closed (patches 1306 and 1307). It marks `usb_1` as a Type-C mode switch, so patch 0631 can run USB 2.0 from the UTMI clock while DisplayPort has all four lanes (#959).
+- `dts/qcs8550-ayn-thor-haptics.patch`
+  source: armada
+  upstream: local
 - `dts/sm8650-ayaneo-common.dtsi.patch`
   source: armada
   notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, marks PCIe WAKE# active-low, idles the codec rails in LPM during s2idle, and keeps the RTC offset in an SDAM cell with the alarm enabled after copying `dts/sm8650-ayaneo-common.dtsi`.

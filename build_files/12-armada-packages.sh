@@ -55,6 +55,7 @@ pkgs=(
     /packages/kwin/kwin-[0-9]*.rpm
     /packages/kwin/kwin-common-[0-9]*.rpm
     /packages/kwin/kwin-libs-[0-9]*.rpm
+    /packages/wheekboard/wheekboard-[0-9]*.aarch64.rpm
 
     # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
     /packages/powerdevil/powerdevil-*.fc44.armada.*.rpm

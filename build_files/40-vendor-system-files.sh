@@ -3,6 +3,9 @@ set -euxo pipefail
 
 cp -a /ctx/system_files/. /
 
+sed -i 's|^export XDG_CONFIG_DIRS="|&/usr/share/armada/plasma/keyboard:|' /usr/bin/startplasmamobile
+grep -q '^export XDG_CONFIG_DIRS="/usr/share/armada/plasma/keyboard:' /usr/bin/startplasmamobile
+
 # The SSC registry is only valid for the ADSP firmware it was captured with;
 # see packages/armada-ssc/README.md.
 for source in /usr/share/armada/ssc/*/SOURCE; do
@@ -36,6 +39,9 @@ python3 /usr/lib/armada/armada_fex_thunks.py /usr/share/fex-emu/ThunksDB.json
 # The vendored entries land after the RPM scriptlets ran, so mimeinfo.cache
 # would not otherwise list them.
 update-desktop-database -q /usr/share/applications
+
+# Likewise, the icon cache would not list steam.png.
+gtk-update-icon-cache -q --force /usr/share/icons/hicolor
 
 # Status text font for armada-splash (falls back to its embedded bitmap font
 # if this link dangles). Static face: stb_truetype renders a VF's default

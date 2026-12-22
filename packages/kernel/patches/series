@@ -207,6 +207,16 @@ v9_20260801_sachin_garg_media_iris_cache_work_mode_in_iris_set_stage.patch
 1039-media-iris-add-deblocking-filter-controls-for-HFI-gen2.patch
 1040-media-iris-preserve-timestamps-on-error-buffers.patch
 1041-media-iris-recycle-decoder-buffers-for-non-display-pictures.patch
+1042-media-iris-leave-the-SM8750-core-on-when-no-session-is-open.patch
+1043-media-iris-do-not-power-up-on-open-once-initialized.patch
+1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch
+1045-media-iris-disable-time-delta-based-rate-control-for-VBR.patch
+1046-media-iris-stop-gen1-rate-control-reading-buffer-timestamps.patch
+1047-media-iris-accept-PREPEND-SPSPPS-TO-IDR-on-gen1.patch
+1048-media-iris-give-the-gen1-encoder-the-visible-frame-size.patch
+1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch
+1091-media-iris-support-decode-order-on-HFI-gen1.patch
+1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
