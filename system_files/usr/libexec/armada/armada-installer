@@ -607,7 +607,8 @@ def ufs_performance(directory=Path("/sys/class/devfreq")):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
     governors = []
     try:
-        for path in sorted(directory.glob("*.ufs*/governor")):
+        paths = [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]
+        for path in sorted(paths):
             try:
                 previous = path.read_text().strip()
                 governors.append((path, previous))
@@ -616,11 +617,16 @@ def ufs_performance(directory=Path("/sys/class/devfreq")):
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
         yield
     finally:
-        for path, previous in governors:
-            try:
-                path.write_text(previous + "\n")
-            except OSError as error:
-                print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+        # Finish restoring every governor before delivering a termination signal.
+        previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+        try:
+            for path, previous in governors:
+                try:
+                    path.write_text(previous + "\n")
+                except OSError as error:
+                    print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
 @contextmanager

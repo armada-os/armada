@@ -362,20 +362,23 @@ class ExecutionTests(unittest.TestCase):
     def test_ufs_governor_is_boosted_and_restored(self):
         with tempfile.TemporaryDirectory() as work:
             devfreq = Path(work)
-            for name in ("1d84000.ufs", "1d84000.ufshc", "1c00000.other"):
+            for name in ("1d84000.ufs", "1d84000.ufshc", "1d84000.ufsphy", "1c00000.other"):
                 (devfreq / name).mkdir()
                 (devfreq / name / "governor").write_text("simple_ondemand\n")
             ufs = devfreq / "1d84000.ufs/governor"
             ufshc = devfreq / "1d84000.ufshc/governor"
+            ufsphy = devfreq / "1d84000.ufsphy/governor"
             other = devfreq / "1c00000.other/governor"
             with self.assertRaisesRegex(RuntimeError, "failed"):
                 with i.ufs_performance(devfreq):
                     self.assertEqual(ufs.read_text(), "performance\n")
                     self.assertEqual(ufshc.read_text(), "performance\n")
+                    self.assertEqual(ufsphy.read_text(), "simple_ondemand\n")
                     self.assertEqual(other.read_text(), "simple_ondemand\n")
                     raise RuntimeError("failed")
             self.assertEqual(ufs.read_text(), "simple_ondemand\n")
             self.assertEqual(ufshc.read_text(), "simple_ondemand\n")
+            self.assertEqual(ufsphy.read_text(), "simple_ondemand\n")
             self.assertEqual(other.read_text(), "simple_ondemand\n")
 
     def test_ufs_governor_is_restored_after_success(self):
@@ -407,6 +410,31 @@ class ExecutionTests(unittest.TestCase):
                     with i.ufs_performance(devfreq):
                         self.fail("context body ran after interruption")
             self.assertEqual(written, ["1d84000.ufs", "1d84000.ufshc"])
+            self.assertEqual((devfreq / "1d84000.ufs/governor").read_text(), "simple_ondemand\n")
+            self.assertEqual((devfreq / "1d84000.ufshc/governor").read_text(), "simple_ondemand\n")
+
+    def test_ufs_governor_restore_finishes_after_signal(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            for name in ("1d84000.ufs", "1d84000.ufshc"):
+                (devfreq / name).mkdir()
+                (devfreq / name / "governor").write_text("simple_ondemand\n")
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                result = real_write(path, text, *args, **kwargs)
+                if text == "simple_ondemand\n" and path.parent.name == "1d84000.ufs":
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return result
+            def interrupted(signum, frame):
+                raise i.Interrupted(signum)
+            previous_handler = signal.signal(signal.SIGTERM, interrupted)
+            try:
+                with patch.object(Path, "write_text", write):
+                    with self.assertRaises(i.Interrupted):
+                        with i.ufs_performance(devfreq):
+                            pass
+            finally:
+                signal.signal(signal.SIGTERM, previous_handler)
             self.assertEqual((devfreq / "1d84000.ufs/governor").read_text(), "simple_ondemand\n")
             self.assertEqual((devfreq / "1d84000.ufshc/governor").read_text(), "simple_ondemand\n")
 
