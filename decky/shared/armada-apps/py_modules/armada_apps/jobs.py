@@ -66,8 +66,6 @@ def rollback(app_id, tag):
     if (app is None or not catalog.rollbackable(app) or not app.get("canInstall", True)
             or app.get("retired")):
         raise ValueError("This app has no other releases")
-    if tag not in {release["tag"] for release in _releases(app)}:
-        raise ValueError("Release " + tag + " is not offered")
     # Checked under the lock against this same definition, the one queued, so
     # an uninstall or catalog change in between is not undone or swapped in.
     # No rollbackable type is a Flatpak, so no Flatpak refs are needed.
@@ -79,16 +77,13 @@ def rollback(app_id, tag):
         return _enqueue(app_id, "install", app, tag).snapshot()
 
 
-def _releases(app):
-    install = app["install"]
-    return installers.list_releases(install["releases"], install["asset"], install.get("checksum"))
-
-
 def list_releases(app_id):
     app = catalog.find_app(app_id)
     if app is None or not catalog.rollbackable(app):
         return []
-    return [{**release, "version": catalog.version_label(app, release["tag"])} for release in _releases(app)]
+    install = app["install"]
+    return [{**release, "version": catalog.version_label(app, release["tag"])}
+            for release in installers.list_releases(install["releases"], install["asset"], install.get("checksum"))]
 
 
 def _active(app_id):

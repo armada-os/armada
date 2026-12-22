@@ -438,7 +438,7 @@ class Queued:
 
 
 jobs._enqueue = lambda app_id, action, app, tag=None: started.append((app_id, action, app, tag)) or Queued()
-for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7), ("feed", "v9")):
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
     try:
         jobs.rollback(*args)
         raise AssertionError("rollback accepted " + repr(args))
@@ -512,23 +512,6 @@ for name, value in stubbed_records.items():
     setattr(records, name, value)
 catalog.launch_spec = real_launch_spec
 
-# A Proton tree that a running process was started from is in use.
-proc = work / "proc"
-tool_dir = work / "tools" / "foo-proton"
-(tool_dir / "files/bin").mkdir(parents=True)
-(proc / "10").mkdir(parents=True)
-(proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"/proton\0waitforexitandrun\0")
-(proc / "20").mkdir()
-(proc / "self").mkdir()
-# Each match counts on its own: the command line first, then the executable.
-assert installers.tool_in_use(tool_dir, str(proc))
-(proc / "10" / "cmdline").write_bytes(b"/usr/bin/python3\0" + str(tool_dir).encode() + b"-other/proton\0")
-assert not installers.tool_in_use(tool_dir, str(proc))
-os.symlink(str(tool_dir / "files/bin/wine64"), proc / "20" / "exe")
-assert installers.tool_in_use(tool_dir, str(proc))
-os.unlink(proc / "20" / "exe")
-assert not installers.tool_in_use(tool_dir, str(proc))
-assert not installers.tool_in_use(tool_dir, str(work / "missing"))
 assert jobs.list_releases("feed") == [
     {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"},
     {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False, "version": "1"}]

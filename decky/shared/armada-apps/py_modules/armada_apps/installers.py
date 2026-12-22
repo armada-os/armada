@@ -131,6 +131,15 @@ def _matching_asset(release, pattern, checksum):
     return None
 
 
+def _installable(releases, pattern, checksum):
+    """(release, matching asset) of each non-draft release that has one."""
+    for release in releases:
+        if isinstance(release, dict) and not release.get("draft"):
+            found = _matching_asset(release, pattern, checksum)
+            if found:
+                yield release, found
+
+
 def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None):
     """(tag, asset url, stamp, checksum url) of the newest matching release,
     or of the one with the given tag; the checksum file must come from the
@@ -139,11 +148,8 @@ def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
     if tag:
         feed = release_list_url(releases_url)
-        for release in _fetch_releases(feed) if feed else []:
-            if release.get("draft") or release.get("tag_name") != tag:
-                continue
-            found = _matching_asset(release, pattern, checksum)
-            if found:
+        for release, found in _installable(_fetch_releases(feed) if feed else [], pattern, checksum):
+            if release.get("tag_name") == tag:
                 return tag, found[0], found[1] or _release_date(release), found[2]
         raise RuntimeError("Release " + tag + " is no longer available")
     releases = _fetch_releases(releases_url)
@@ -151,16 +157,14 @@ def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None
     # nothing else must stay installable.
     for skip_prerelease in (True, False):
         best = None
-        for release in releases:
-            if release.get("draft") or (skip_prerelease and release.get("prerelease")):
+        for release, found in _installable(releases, pattern, checksum):
+            if skip_prerelease and release.get("prerelease"):
                 continue
-            found = _matching_asset(release, pattern, checksum)
-            if found:
-                # RPCS3's arm64 feed is ordered by tag string, so taking
-                # the head of the list pinned a build a year stale.
-                date = _release_date(release)
-                if best is None or date > best[0]:
-                    best = (date, release.get("tag_name") or "", found[0], found[1] or date, found[2])
+            # RPCS3's arm64 feed is ordered by tag string, so taking
+            # the head of the list pinned a build a year stale.
+            date = _release_date(release)
+            if best is None or date > best[0]:
+                best = (date, release.get("tag_name") or "", found[0], found[1] or date, found[2])
         if best is not None:
             return best[1], best[2], best[3], best[4]
     raise RuntimeError("No release asset matched " + asset_pattern)
@@ -170,22 +174,14 @@ def list_releases(releases_url, asset_pattern, checksum_pattern=None):
     """[{tag, stamp, prerelease}] of the installable releases, newest first;
     empty when the catalog pins a single release."""
     feed = release_list_url(releases_url)
-    if not feed:
+    releases = _fetch_json(feed) if feed else []
+    if not isinstance(releases, list):
         return []
     pattern = re.compile(asset_pattern)
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
-    releases = _fetch_json(feed)
-    if not isinstance(releases, list):
-        return []
-    found = []
-    for release in releases:
-        if not isinstance(release, dict) or release.get("draft") or not release.get("tag_name"):
-            continue
-        asset = _matching_asset(release, pattern, checksum)
-        if asset:
-            date = _release_date(release)
-            found.append((date, {"tag": release["tag_name"], "stamp": asset[1] or date,
-                                 "prerelease": bool(release.get("prerelease"))}))
+    found = [(_release_date(release), {"tag": release["tag_name"], "stamp": asset[1] or _release_date(release),
+                                       "prerelease": bool(release.get("prerelease"))})
+             for release, asset in _installable(releases, pattern, checksum) if release.get("tag_name")]
     found.sort(key=lambda item: item[0], reverse=True)
     return [entry for _, entry in found[:RELEASE_LIST_LIMIT]]
 
@@ -789,9 +785,6 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
         source = os.path.relpath(os.path.realpath(payload), os.path.realpath(userfs.proc_path(staging_fd)))
         os.rename(source, "out/" + app_id, src_dir_fd=staging_fd, dst_dir_fd=staging_fd)
         userfs.lchown_tree(userfs.proc_path(staging_fd, "out/" + app_id))
-        # Checked last, right before the swap: the old tree is deleted after it.
-        if kind == "compattool" and tool_in_use(paths.component_dir(kind) / app_id):
-            raise RuntimeError("Close the running game to update compatibility tools")
         dest_fd = userfs.open_user_path(list(paths.COMPONENT_PARTS[kind]), create=True)
         _publish_tree(home_fd, staging_name, staging_fd, dest_fd, app_id, preserved_staging, "out/" + app_id)
         return tag, stamp
@@ -806,29 +799,6 @@ def install_component(app_id, install, cancel, on_download, on_extract, name=Non
                     pass
         else:
             userfs.cleanup_staging(home_fd, staging_name, staging_fd)
-
-
-def tool_in_use(path, proc="/proc"):
-    """Whether a running process was started from the tool folder, such as
-    the proton script or a Wine binary of a game using it."""
-    prefix = os.fsencode(os.path.realpath(path)) + b"/"
-    try:
-        pids = [name for name in os.listdir(proc) if name.isdigit()]
-    except OSError:
-        return False
-    for pid in pids:
-        try:
-            if os.fsencode(os.readlink(os.path.join(proc, pid, "exe"))).startswith(prefix):
-                return True
-        except OSError:
-            pass
-        try:
-            with open(os.path.join(proc, pid, "cmdline"), "rb") as fh:
-                if any(arg.startswith(prefix) for arg in fh.read().split(b"\0")):
-                    return True
-        except OSError:
-            pass
-    return False
 
 
 def rename_compat_tools(names):
