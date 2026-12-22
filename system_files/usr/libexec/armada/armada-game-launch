@@ -9,11 +9,11 @@ import pathlib
 import re
 import shutil
 import socket
-import stat
 import sys
 import time
 
 sys.path.insert(0, "/usr/lib/armada")
+import armada_appimage
 import armada_fex_thunks
 import armada_game_tweaks
 import armada_launch_plugins
@@ -24,7 +24,7 @@ import armada_turnip
 BASE_FEX_CONFIG = pathlib.Path("/usr/share/fex-emu/Config.json")
 FEX_PROFILES_CONFIG = pathlib.Path("/usr/share/armada/fex-profiles.json")
 PROTON_INJECT_SRC = pathlib.Path("/usr/share/armada/proton-inject/x86_64-linux-gnu")
-SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
+SYSTEM_EXEC_PATHS = armada_appimage.SYSTEM_EXEC_PATHS
 # The guest rootfs's stock Turnip, for x86 games; absent on the host, so native loaders skip it.
 GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json",
@@ -35,39 +35,6 @@ VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 BUILTIN_LINK = re.compile(r"^/.*/lib(64)?/wine/")
 # set while the plugin wrappers run, so the pass they exec back into skips them
 WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
-
-def is_appimage(command):
-    try:
-        fd = os.open(command, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return False
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        header = os.read(fd, 11)
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-
-    return (
-        len(header) == 11
-        and header[:4] == b"\x7fELF"
-        and header[8:10] == b"AI"
-        and header[10] in (1, 2)
-    )
-
-
-def prepare_appimage_path(args):
-    if not any(is_appimage(arg) for arg in args):
-        return
-
-    paths = [*SYSTEM_EXEC_PATHS]
-
-    if existing := os.environ.get("PATH"):
-        paths.append(existing)
-
-    os.environ["PATH"] = os.pathsep.join(paths)
 
 
 def plugin_wrappers(home=None):
@@ -515,7 +482,7 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: thunk DB skipped: {exc}", file=sys.stderr)
 
-    prepare_appimage_path(args)
+    armada_appimage.prepare_appimage_path(args)
 
     # before apply_perf so the user's env settings win
     apply_hdr(settings)
@@ -547,6 +514,21 @@ def main():
         repair_wedged_controller()
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
+
+    # after apply_perf, so the game's settings can opt out or choose the library path
+    try:
+        env = settings.get("env")
+        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+    except Exception as exc:
+        filtered = False
+        print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
+
+    # last, right before exec: the game takes this pid, which the mount helper watches
+    try:
+        args = armada_appimage.run_appimage_mounted(args, before_apprun=filtered)
+    except Exception as exc:
+        print(f"armada-game-launch: AppImage mount skipped: {exc}", file=sys.stderr)
 
     try:
         drop_foreign_builtin_links(os.environ)
