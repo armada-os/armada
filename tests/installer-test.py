@@ -362,19 +362,53 @@ class ExecutionTests(unittest.TestCase):
     def test_ufs_governor_is_boosted_and_restored(self):
         with tempfile.TemporaryDirectory() as work:
             devfreq = Path(work)
-            (devfreq / "1d84000.ufs").mkdir()
-            (devfreq / "1c00000.other").mkdir()
+            for name in ("1d84000.ufs", "1d84000.ufshc", "1c00000.other"):
+                (devfreq / name).mkdir()
+                (devfreq / name / "governor").write_text("simple_ondemand\n")
             ufs = devfreq / "1d84000.ufs/governor"
+            ufshc = devfreq / "1d84000.ufshc/governor"
             other = devfreq / "1c00000.other/governor"
-            ufs.write_text("simple_ondemand\n")
-            other.write_text("simple_ondemand\n")
             with self.assertRaisesRegex(RuntimeError, "failed"):
                 with i.ufs_performance(devfreq):
                     self.assertEqual(ufs.read_text(), "performance\n")
+                    self.assertEqual(ufshc.read_text(), "performance\n")
                     self.assertEqual(other.read_text(), "simple_ondemand\n")
                     raise RuntimeError("failed")
             self.assertEqual(ufs.read_text(), "simple_ondemand\n")
+            self.assertEqual(ufshc.read_text(), "simple_ondemand\n")
             self.assertEqual(other.read_text(), "simple_ondemand\n")
+
+    def test_ufs_governor_is_restored_after_success(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            (devfreq / "1d84000.ufs").mkdir()
+            ufs = devfreq / "1d84000.ufs/governor"
+            ufs.write_text("simple_ondemand\n")
+            with i.ufs_performance(devfreq):
+                self.assertEqual(ufs.read_text(), "performance\n")
+            self.assertEqual(ufs.read_text(), "simple_ondemand\n")
+
+    def test_ufs_governor_is_restored_when_interrupted_during_setup(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            for name in ("1d84000.ufs", "1d84000.ufshc"):
+                (devfreq / name).mkdir()
+                (devfreq / name / "governor").write_text("simple_ondemand\n")
+            real_write = Path.write_text
+            written = []
+            def write(path, text, *args, **kwargs):
+                if text == "performance\n":
+                    written.append(path.parent.name)
+                    if path.parent.name == "1d84000.ufshc":
+                        raise i.Interrupted(signal.SIGTERM)
+                return real_write(path, text, *args, **kwargs)
+            with patch.object(Path, "write_text", write):
+                with self.assertRaises(i.Interrupted):
+                    with i.ufs_performance(devfreq):
+                        self.fail("context body ran after interruption")
+            self.assertEqual(written, ["1d84000.ufs", "1d84000.ufshc"])
+            self.assertEqual((devfreq / "1d84000.ufs/governor").read_text(), "simple_ondemand\n")
+            self.assertEqual((devfreq / "1d84000.ufshc/governor").read_text(), "simple_ondemand\n")
 
     def test_ufs_governor_errors_do_not_block_install(self):
         with tempfile.TemporaryDirectory() as work:
@@ -385,6 +419,20 @@ class ExecutionTests(unittest.TestCase):
                 with i.ufs_performance(devfreq):
                     pass
             self.assertIn("could not set UFS governor", err.getvalue())
+
+    def test_ufs_governor_write_error_does_not_block_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work)
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            ran = False
+            with patch.object(Path, "write_text", side_effect=PermissionError("read-only governor")), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq):
+                    ran = True
+            self.assertTrue(ran)
+            self.assertIn("could not set UFS governor to performance: read-only governor", err.getvalue())
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
 
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
