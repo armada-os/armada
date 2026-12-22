@@ -1,0 +1,12 @@
+[Unit]
+Description=Nintendo Switch: page out Steam's idle interface while a game runs
+
+[Service]
+ExecStart=/usr/libexec/armada-switch/game-memory
+Restart=on-failure
+Nice=10
+CPUSchedulingPolicy=idle
+MemoryMax=32M
+
+[Install]
+WantedBy=multi-user.target

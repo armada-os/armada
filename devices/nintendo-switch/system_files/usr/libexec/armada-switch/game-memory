@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+"""Give a running game the memory Steam's idle interface holds.
+
+The Switch has 4 GB shared by the CPU and GPU. While a game runs, Steam's
+interface (steamwebhelper, about 1 GB) is idle, so its memory is paged out
+to zram with process_madvise(MADV_PAGEOUT): nothing is stopped, and pages
+come back when the Steam menu opens. Repeats while the game runs.
+"""
+import ctypes
+import os
+import time
+
+SYS_PIDFD_OPEN = 434
+SYS_PROCESS_MADVISE = 440
+MADV_PAGEOUT = 21
+POLL = 3            # seconds between checks for a running game
+SETTLE = 20         # let the game finish loading first
+REPEAT = 120        # page out again while the game keeps running
+IDLE_COMMS = {"steamwebhelper", "PluginLoader", "Decky Loader", "steam_notif_dae", "mangoapp"}
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+class IoVec(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_void_p), ("len", ctypes.c_size_t)]
+
+
+def comm(pid):
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def game_running():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or comm(pid) != "reaper":
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if b"SteamLaunch" in args and any(a.startswith(b"AppId=") and a != b"AppId=0" for a in args):
+            return True
+    return False
+
+
+def ranges(pid):
+    out = []
+    try:
+        with open(f"/proc/{pid}/maps") as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) > 5 and fields[5].startswith("[v"):
+                    continue    # [vdso], [vvar]
+                if "p" not in fields[1]:
+                    continue    # shared mappings stay
+                start, end = (int(x, 16) for x in fields[0].split("-"))
+                out.append((start, end - start))
+    except OSError:
+        pass
+    return out
+
+
+def page_out(pid):
+    pidfd = libc.syscall(SYS_PIDFD_OPEN, int(pid), 0)
+    if pidfd < 0:
+        return 0
+    done = 0
+    try:
+        spans = ranges(pid)
+        for i in range(0, len(spans), 512):
+            chunk = spans[i:i + 512]
+            vec = (IoVec * len(chunk))(*[IoVec(s, n) for s, n in chunk])
+            r = libc.syscall(SYS_PROCESS_MADVISE, pidfd, vec, len(chunk), MADV_PAGEOUT, 0)
+            if r > 0:
+                done += r
+    finally:
+        os.close(pidfd)
+    return done
+
+
+def rss_kb(pid):
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
+
+def page_out_idle():
+    pids = [p for p in os.listdir("/proc") if p.isdigit() and comm(p) in IDLE_COMMS]
+    before = sum(rss_kb(p) for p in pids)
+    for pid in pids:
+        page_out(pid)
+    freed = before - sum(rss_kb(p) for p in pids)
+    print(f"game running: freed {freed >> 10} MB from Steam's idle interface", flush=True)
+
+
+def main():
+    started = None
+    last = 0.0
+    while True:
+        time.sleep(POLL)
+        if not game_running():
+            started = None
+            continue
+        now = time.monotonic()
+        if started is None:
+            started = now
+            last = 0.0
+        if now - started >= SETTLE and now - last >= REPEAT:
+            page_out_idle()
+            last = now
+
+
+if __name__ == "__main__":
+    main()

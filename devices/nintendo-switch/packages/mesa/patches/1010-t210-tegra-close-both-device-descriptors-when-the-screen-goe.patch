@@ -1,0 +1,94 @@
+From aa516c2ddbebcf072e293d907d7baf0e3e61efc4 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 22 Oct 2026 23:07:43 +0900
+Subject: [PATCH] tegra: close both device descriptors when the screen goes
+ away
+
+Each tegra screen leaks two file descriptors:
+
+- the display device descriptor, which tegra_drm_screen_create()
+  duplicates and hands over to tegra_screen_create(), but which
+  tegra_screen_destroy() never closes;
+- the GPU render node, which tegra_screen_create() opens and passes to
+  nouveau_drm_screen_create(), which duplicates it for its own use, so
+  tegra's copy is never used again and never closed either.
+
+EGL creates a screen on every eglInitialize(), so a long-running
+process that initializes and terminates displays in a loop runs out of
+descriptors. dEQP-EGL's egl-main does exactly that: on Jetson Nano,
+after about 2000 cases every eglInitialize() fails with "failed to
+create GPU screen" and the remaining 1739 cases fail with
+EGL_NOT_INITIALIZED.
+
+Close the display descriptor on destroy, and close the render node
+right after nouveau has taken its duplicate.
+
+Fixes: 1755f608f52 ("tegra: Initial support")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/tegra/tegra_screen.c | 12 +++++++-----
+ src/gallium/drivers/tegra/tegra_screen.h |  1 -
+ 2 files changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/drivers/tegra/tegra_screen.c b/src/gallium/drivers/tegra/tegra_screen.c
+index bc1438afcbec..f2ad126ef9c6 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.c
++++ b/src/gallium/drivers/tegra/tegra_screen.c
+@@ -51,6 +51,7 @@ static void tegra_screen_destroy(struct pipe_screen *pscreen)
+    struct tegra_screen *screen = to_tegra_screen(pscreen);
+ 
+    screen->gpu->destroy(screen->gpu);
++   close(screen->fd);
+    free(pscreen);
+ }
+ 
+@@ -542,6 +543,7 @@ tegra_screen_create(int fd)
+ {
+    struct tegra_screen *screen;
+    const char * const drivers[] = {"nouveau"};
++   int gpu_fd;
+ 
+    screen = calloc(1, sizeof(*screen));
+    if (!screen)
+@@ -549,9 +551,8 @@ tegra_screen_create(int fd)
+ 
+    screen->fd = fd;
+ 
+-   screen->gpu_fd =
+-      loader_open_render_node_platform_device(drivers, ARRAY_SIZE(drivers));
+-   if (screen->gpu_fd < 0) {
++   gpu_fd = loader_open_render_node_platform_device(drivers, ARRAY_SIZE(drivers));
++   if (gpu_fd < 0) {
+       if (errno != ENOENT)
+          fprintf(stderr, "failed to open GPU device: %s\n", strerror(errno));
+ 
+@@ -559,10 +560,11 @@ tegra_screen_create(int fd)
+       return NULL;
+    }
+ 
+-   screen->gpu = nouveau_drm_screen_create(screen->gpu_fd);
++   /* nouveau keeps a duplicate of the descriptor */
++   screen->gpu = nouveau_drm_screen_create(gpu_fd);
++   close(gpu_fd);
+    if (!screen->gpu) {
+       fprintf(stderr, "failed to create GPU screen\n");
+-      close(screen->gpu_fd);
+       free(screen);
+       return NULL;
+    }
+diff --git a/src/gallium/drivers/tegra/tegra_screen.h b/src/gallium/drivers/tegra/tegra_screen.h
+index 558d22f2f993..2d67708498d3 100644
+--- a/src/gallium/drivers/tegra/tegra_screen.h
++++ b/src/gallium/drivers/tegra/tegra_screen.h
+@@ -31,7 +31,6 @@ struct tegra_screen {
+    int fd;
+ 
+    struct pipe_screen *gpu;
+-   int gpu_fd;
+ };
+ 
+ static inline struct tegra_screen *
+-- 
+GitLab
+

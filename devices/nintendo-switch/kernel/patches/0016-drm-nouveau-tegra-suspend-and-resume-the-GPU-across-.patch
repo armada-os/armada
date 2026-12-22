@@ -1,0 +1,707 @@
+From 22eaccdac98243ed4d406336e8bb7449aa3a8de5 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 9 Oct 2026 20:07:59 +0900
+Subject: [PATCH 16/16] drm/nouveau/tegra: suspend and resume the GPU across
+ system suspend
+
+On Tegra the nouveau GPU is a platform device whose PM ops only
+suspended and resumed the devfreq governor.  The nvkm device itself -
+engines, fifo, GPCPLL, ACR/PMU/GR firmware state - was never quiesced
+before system suspend nor reinitialised on resume, unlike the PCI path,
+which runs nouveau_do_suspend() and nouveau_do_resume().
+
+In deep sleep (SC7 on Tegra210) the SoC powers the GPU off, so it came
+back uninitialised while nouveau still believed its software state was
+valid: the freezer failed with clients stuck in nvkm_runl_preempt_wait,
+channel teardown timed out, and the display went blank.
+
+Run nouveau_do_suspend() and nouveau_do_resume() from the platform PM
+ops.  nvkm_device_fini() and nvkm_device_init() then run across the
+sleep, which also takes every channel off the hardware runlist and puts
+it back, so userspace contexts such as a compositor and its GL clients
+survive the cycle.
+
+nvkm reinitialisation needs a GPU that has been through reset.  Deep
+sleep gets away with it because the GPU loses power and comes back
+reset, but under s2idle nothing is powered off, and resume fell over
+with MMIO read faults, the first at GPCPLL_CFG, and "pmu(acr):load:
+boot failed: -110".  So the GPU is powered down when nvkm suspends the
+device and powered up before nvkm touches it again, the way the PCI
+device does it with pci_disable_device() and pci_enable_device(): from
+the Tegra device's fini (for a suspend, not a power-off) and preinit
+hooks.  nvkm_device_preinit() now unarms the interrupts after the
+preinit hook rather than before it, and nvkm_device_fini() before the
+fini hook rather than after it, as on Tegra the registers are only
+there while the GPU is powered; PCI's hooks do not touch registers.
+
+nvkm_device_init(), and so preinit, is how the resume and a client
+opening the device after a failed resume reach a suspended device;
+objects an existing client already holds do not come back this way
+(see "Not contained" below).  A power-up that fails there
+fails nvkm_device_init() before any register access, and the next
+attempt tries again.
+
+The sequence follows nvgpu's gm20b_tegra_railgate() and
+gm20b_tegra_unrailgate() and the Tegra X1 TRM (section 12.2.7.17,
+"Procedures for GPU Power Domain"): power-down flushes the GPU's memory
+client, waiting for it to complete, clamps, asserts reset, stops the
+clocks and releases the supply; power-up enables the supply and clocks,
+releases the clamp, releases the reset with CLK_ENB_GPU off, and asserts
+and deasserts the memory client flush, which releases the flush left by
+power-down and re-establishes the MC state after deep sleep.  The TRM's
+list orders reset assertion and clamp removal differently and does not
+flush again after the reset; this is nvgpu's.
+
+The flush is the GPU memory client's MC hot reset, an optional second
+"mc" reset of the GPU node, which a binding patch adds for GM20B and a
+device tree patch describes on Tegra210.  The sequence is only used,
+and system suspend only supported, where it is known to apply: a GM20B
+with the "mc" reset and its supply.  Without them - a Tegra210 device
+tree from before the reset was described, GK20A, whose sequence has
+not been checked and whose binding has no "mc" reset, and GP10B, whose
+power domain need not reset the GPU on every transition (an aborted
+suspend, an always-on domain) - the PM ops do nothing, as before, and
+probe and remove power the GPU up and down as before.  The clamp is
+applied with the new tegra_pmc_gpu_set_clamping().
+
+Failures cannot be handed back: nouveau_do_suspend() has torn the device
+down, and giving it back without a reset faults the same way s2idle
+did.  So power-down never fails the suspend.  The driver records what
+it holds - the supply enable, the clocks, and whether the GPU is clamped
+and in reset - and every exit leaves a state the next power-up or
+power-down starts from:
+
+ - If the flush does not complete, power-down releases it and leaves
+   the GPU powered, clocked, out of reset and unclamped, its registers
+   reachable; the MC's assert returns at once when the request bit is
+   already set, so the request is cleared before each flush.  The next
+   power-up first completes the power-down; if the flush fails again it
+   returns -EBUSY with the GPU still running.
+ - Isolation itself cannot fail on a supported device: the clamp is
+   applied once at probe, and the suspend sequence is only used if
+   that succeeds (the PMC helper fails only on a SoC without the
+   clamp), and asserting the CAR reset fails only for an invalid ID.
+   Should either still fail, power-down does not try to undo the half
+   it did, which would need the same operations to succeed: the GPU is
+   left as it is with its rail and clocks, the driver does not count it
+   as isolated, and the next power-up retries the isolation before
+   anything else, returning -EBUSY if it fails again.
+ - The rail is never cut under a GPU that is not isolated, and the
+   isolation state persists across calls, so a power-up failing early
+   after an earlier failed isolation does not cut it either.  A failed
+   power-up isolates the GPU again before it stops the clocks and drops
+   the supply (the GPU has run nothing since its reset, so there is
+   nothing to flush); if that isolation fails, the supply is kept.
+ - A failed regulator_disable() is reported and the enable kept as
+   held, which with "regulator: core: Fail regulator_disable() only
+   while the consumer holds the enable" is what it means; the next
+   power-down or the destructor retries it.
+ - On remove, and on a failed probe, power-down runs to completion
+   where it can.  A supply enable still held at that point - the GPU
+   could not be isolated, or regulator_disable() failed - is not
+   dropped: the regulator is deliberately not put, keeping the rail on
+   until reboot, and an error is logged.  The regulator core's consumer
+   keeps pointing at the platform device (regulator_summary reads its
+   name and class), so the driver also keeps a reference to the device,
+   which stays allocated if the platform device is then unregistered.
+   Both are held until reboot.
+   The supply is therefore taken with regulator_get() instead of the
+   managed variant.
+
+If nouveau_do_resume() fails in nvkm after a successful power-up, the
+GPU stays powered, as on PCI.
+
+SIMPLE_DEV_PM_OPS routes hibernation through the same callbacks, which
+is what the PCI driver's freeze and thaw do as well; hibernation has not
+been tested.
+
+Tested on a Jetson Nano (GM20B, whose VDD_GPU is a PMIC-GPIO-enabled
+regulator that does go off), with KASAN and lockdep, and the MC, PMC,
+CAR and regulator state logged at every power-down and power-up:
+ - deep sleep, s2idle and suspends aborted after the devices
+   (pm_test=devices), 3, 3 and 2, with glmark2 rendering across each;
+ - power-down faults, each followed by a clean cycle: a clamp failure
+   and a reset failure leave the GPU half isolated (in reset but
+   unclamped, or clamped but out of reset) with its rail, clocks and
+   memory client flush, and an MC request that cannot be cleared leaves
+   it running; the resume completes the power-down and renders; a
+   failing regulator_disable() keeps the enable, and the consumer count
+   is 1 after every resume;
+ - a reset failure at suspend and again in the resume's retry: the
+   resume fails with -EBUSY, and the next client's open completes the
+   isolation, powers the GPU up and renders;
+ - a flush whose completion never comes (the MC driver forced to see
+   the client busy): once, the retry at resume completes; twice, the
+   resume fails with -EBUSY and the GPU stays running, and the next
+   client's open brings it up and renders;
+ - power-up faults at every step (regulator_enable(), the GPU clock,
+   clamp release, gated reset release, the clk_enable() after it, MC
+   flush assert and deassert, and a reset release failure whose unwind
+   also fails to clamp): the resume fails before any register access
+   with the GPU clamped, in reset, unclocked and the rail off; the next
+   client's open powers it up and renders, and unbind and rebind work;
+ - two faults in one cycle (a clamp failure at suspend, then a clock
+   failure at resume; an unwind clamp failure, then a regulator failure)
+   and probe-time faults (an unwind clamp failure, every clamp failing):
+   the rail is never left on under a GPU that is not isolated except by
+   design, the probe fails cleanly and the next bind works;
+ - every clamp failing at unbind: the GPU is left in reset, the regulator
+   is not put and VDD_GPU stays on with that one enable, and the next
+   bind and unbind count their own enable on top of it;
+ - that kept enable, and one kept by a failed probe (a reset release
+   failure with every clamp failing), followed by unregistering the
+   platform device with VDD_GPU's provider still there: the consumer
+   stays listed with its enable and regulator_summary and the debugfs
+   entries read cleanly; without the device reference KASAN reports a
+   use-after-free in regulator_summary_show_subtree();
+ - resumes failing in nvkm after a successful power-up (volt preinit,
+   ACR error and missing reply), then unbind and module reload;
+ - a device tree without the "mc" reset: the PM ops do nothing.
+
+Not contained: a power-up that fails at resume leaves nvkm's objects in
+their suspended state, and only new clients come back through
+nvkm_device_init().  Work queued by an existing client, the kernel's
+own channels and an unbind's teardown (channel idle and preemption,
+VMM and L2 invalidation) reach the GPU directly; with the GPU off, that
+is an SError on Tegra.  On a supported device only the supply enable
+can fail there: releasing the clamp and the CAR reset are register
+writes that fail only for a configuration probe has already exercised,
+the clocks are CAR gates, and the MC flush at power-up either finds its
+request still set and returns at once or waits on a GPU just out of
+reset, with nothing in flight.  That leaves a regulator_enable()
+failure, such as an I2C error talking to an external GPU regulator
+(the MAX77621 on a Nintendo Switch; the Jetson Nano's is a PMIC GPIO).
+A PCI device whose pci_enable_device() fails at resume leaves nouveau
+in the same state, its accesses reading all-ones instead.  nouveau has
+no notion of a device it cannot reach, and what that needs - gating
+channel submission and teardown, not just this resume - is not part of
+this patch.
+
+Deep-sleep power on a Nintendo Switch was measured with v2 of this
+patch plus the then separate flush patch, the same sequence as here on
+success: from the fuel gauge's charge counter over 900 s windows on
+battery, three windows with a second consumer holding the GPU supply
+interleaved with three without, 45.9-49.9 mA held and 14.0 mA gated,
+about 34 mA or 140 mW at 4.08 V (whole-system battery current; 0.5 mAh
+counter steps, about 2 mA per window).  The Switch device tree used
+(posted separately) does not mark the GPU supply always-on.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit aad75a9b049e900debd11c67c4bc446bfaa9c8c7)
+---
+ .../gpu/drm/nouveau/include/nvkm/core/tegra.h |   8 +
+ drivers/gpu/drm/nouveau/nouveau_drm.c         |   4 +-
+ drivers/gpu/drm/nouveau/nouveau_drv.h         |   2 +
+ drivers/gpu/drm/nouveau/nouveau_platform.c    |  22 +-
+ .../gpu/drm/nouveau/nvkm/engine/device/base.c |   8 +-
+ .../drm/nouveau/nvkm/engine/device/tegra.c    | 273 +++++++++++++++---
+ 6 files changed, 275 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/core/tegra.h b/drivers/gpu/drm/nouveau/include/nvkm/core/tegra.h
+index 6aaa30ef1..3ad9c1879 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/core/tegra.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/core/tegra.h
+@@ -12,11 +12,18 @@ struct nvkm_device_tegra {
+ 	void __iomem *regs;
+ 
+ 	struct reset_control *rst;
++	struct reset_control *mc_rst;
+ 	struct clk *clk;
+ 	struct clk *clk_ref;
+ 	struct clk *clk_pwr;
+ 
+ 	struct regulator *vdd;
++	bool vdd_on;
++	bool clk_on;
++	bool clk_gated;
++	bool isolated;
++	bool railgate;
++	bool suspended;
+ 
+ 	struct tegra_pmc *pmc;
+ 
+@@ -56,4 +63,5 @@ int nvkm_device_tegra_new(const struct nvkm_device_tegra_func *,
+ 			  struct platform_device *,
+ 			  const char *cfg, const char *dbg,
+ 			  struct nvkm_device **);
++bool nvkm_device_tegra_can_suspend(struct nvkm_device *);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
+index 0950a38e0..124b8b651 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -949,7 +949,7 @@ nouveau_drm_remove(struct pci_dev *pdev)
+ 	pci_disable_device(pdev);
+ }
+ 
+-static int
++int
+ nouveau_do_suspend(struct nouveau_drm *drm, bool runtime)
+ {
+ 	struct drm_device *dev = drm->dev;
+@@ -1012,7 +1012,7 @@ nouveau_do_suspend(struct nouveau_drm *drm, bool runtime)
+ 	return ret;
+ }
+ 
+-static int
++int
+ nouveau_do_resume(struct nouveau_drm *drm, bool runtime)
+ {
+ 	struct drm_device *dev = drm->dev;
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drv.h b/drivers/gpu/drm/nouveau/nouveau_drv.h
+index 5fc75dc75..44ac2a016 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -330,6 +330,8 @@ nouveau_drm_use_coherent_gpu_mapping(struct nouveau_drm *drm)
+ 
+ int nouveau_pmops_suspend(struct device *);
+ int nouveau_pmops_resume(struct device *);
++int nouveau_do_suspend(struct nouveau_drm *drm, bool runtime);
++int nouveau_do_resume(struct nouveau_drm *drm, bool runtime);
+ bool nouveau_pmops_runtime(void);
+ 
+ #include <nvkm/core/tegra.h>
+diff --git a/drivers/gpu/drm/nouveau/nouveau_platform.c b/drivers/gpu/drm/nouveau/nouveau_platform.c
+index 9fd351273..d7b95b2fd 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_platform.c
++++ b/drivers/gpu/drm/nouveau/nouveau_platform.c
+@@ -45,11 +45,31 @@ static void nouveau_platform_remove(struct platform_device *pdev)
+ #ifdef CONFIG_PM_SLEEP
+ static int nouveau_platform_suspend(struct device *dev)
+ {
+-	return gk20a_devfreq_suspend(dev);
++	struct nouveau_drm *drm = dev_get_drvdata(dev);
++	int ret;
++
++	/* Stop the devfreq governor first: it touches the GPU clocks. */
++	ret = gk20a_devfreq_suspend(dev);
++	if (ret)
++		return ret;
++
++	if (!nvkm_device_tegra_can_suspend(nvxx_device(drm)))
++		return 0;
++
++	return nouveau_do_suspend(drm, false);
+ }
+ 
+ static int nouveau_platform_resume(struct device *dev)
+ {
++	struct nouveau_drm *drm = dev_get_drvdata(dev);
++	int ret;
++
++	if (nvkm_device_tegra_can_suspend(nvxx_device(drm))) {
++		ret = nouveau_do_resume(drm, false);
++		if (ret)
++			return ret;
++	}
++
+ 	return gk20a_devfreq_resume(dev);
+ }
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+index d68a58f10..e57b3d13d 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -2994,11 +2994,11 @@ nvkm_device_fini(struct nvkm_device *device, enum nvkm_suspend_state suspend)
+ 
+ 	nvkm_therm_clkgate_fini(device->therm, suspend);
+ 
++	nvkm_intr_unarm(device);
++
+ 	if (device->func->fini)
+ 		device->func->fini(device, suspend);
+ 
+-	nvkm_intr_unarm(device);
+-
+ 	time = ktime_to_us(ktime_get()) - time;
+ 	nvdev_trace(device, "%s completed in %lldus...\n", action, time);
+ 	return 0;
+@@ -3024,14 +3024,14 @@ nvkm_device_preinit(struct nvkm_device *device)
+ 	nvdev_trace(device, "preinit running...\n");
+ 	time = ktime_to_us(ktime_get());
+ 
+-	nvkm_intr_unarm(device);
+-
+ 	if (device->func->preinit) {
+ 		ret = device->func->preinit(device);
+ 		if (ret)
+ 			goto fail;
+ 	}
+ 
++	nvkm_intr_unarm(device);
++
+ 	list_for_each_entry(subdev, &device->subdev, head) {
+ 		ret = nvkm_subdev_preinit(subdev);
+ 		if (ret)
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/tegra.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/tegra.c
+index c4bfc8764..65782f311 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/tegra.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/tegra.c
+@@ -27,20 +27,30 @@
+ #include <asm/dma-iommu.h>
+ #endif
+ 
+-static int
+-nvkm_device_tegra_power_up(struct nvkm_device_tegra *tdev)
++static void
++nvkm_device_tegra_vdd_off(struct nvkm_device_tegra *tdev)
+ {
+ 	int ret;
+ 
+-	if (tdev->vdd) {
+-		ret = regulator_enable(tdev->vdd);
+-		if (ret)
+-			goto err_power;
+-	}
++	if (!tdev->vdd_on)
++		return;
++
++	/* A failed regulator_disable() leaves our enable in place. */
++	ret = regulator_disable(tdev->vdd);
++	if (ret)
++		dev_err(&tdev->pdev->dev, "failed to disable vdd: %d\n", ret);
++	else
++		tdev->vdd_on = false;
++}
++
++static int
++nvkm_device_tegra_clk_on(struct nvkm_device_tegra *tdev)
++{
++	int ret;
+ 
+ 	ret = clk_prepare_enable(tdev->clk);
+ 	if (ret)
+-		goto err_clk;
++		return ret;
+ 	ret = clk_prepare_enable(tdev->clk_ref);
+ 	if (ret)
+ 		goto err_clk_ref;
+@@ -50,52 +60,195 @@ nvkm_device_tegra_power_up(struct nvkm_device_tegra *tdev)
+ 	clk_set_rate(tdev->clk_pwr, 204000000);
+ 	udelay(10);
+ 
+-	if (!tdev->pdev->dev.pm_domain) {
+-		reset_control_assert(tdev->rst);
+-		udelay(10);
+-
+-		ret = tegra_pmc_powergate_remove_clamping(tdev->pmc,
+-							  TEGRA_POWERGATE_3D);
+-		if (ret)
+-			goto err_clamp;
+-		udelay(10);
+-
+-		reset_control_deassert(tdev->rst);
+-		udelay(10);
+-	}
+-
++	tdev->clk_on = true;
++	tdev->clk_gated = false;
+ 	return 0;
+ 
+-err_clamp:
+-	clk_disable_unprepare(tdev->clk_pwr);
+ err_clk_pwr:
+ 	clk_disable_unprepare(tdev->clk_ref);
+ err_clk_ref:
+ 	clk_disable_unprepare(tdev->clk);
+-err_clk:
+-	if (tdev->vdd)
+-		regulator_disable(tdev->vdd);
+-err_power:
+ 	return ret;
+ }
+ 
+-static int
+-nvkm_device_tegra_power_down(struct nvkm_device_tegra *tdev)
++static void
++nvkm_device_tegra_clk_off(struct nvkm_device_tegra *tdev)
+ {
+-	int ret;
++	if (!tdev->clk_on)
++		return;
+ 
+ 	clk_disable_unprepare(tdev->clk_pwr);
+ 	clk_disable_unprepare(tdev->clk_ref);
+-	clk_disable_unprepare(tdev->clk);
++	if (!tdev->clk_gated)
++		clk_disable(tdev->clk);
++	clk_unprepare(tdev->clk);
++	udelay(10);
++	tdev->clk_on = false;
++}
++
++/* Clamp the GPU and hold it in reset; tdev->isolated says whether both took. */
++static bool
++nvkm_device_tegra_isolate(struct nvkm_device_tegra *tdev)
++{
++	struct device *dev = &tdev->pdev->dev;
++	int clamp, rst;
++
++	if (tdev->isolated)
++		return true;
++
++	clamp = tegra_pmc_gpu_set_clamping(tdev->pmc, true);
++	if (clamp)
++		dev_err(dev, "failed to clamp: %d\n", clamp);
++	udelay(10);
++
++	rst = reset_control_assert(tdev->rst);
++	if (rst)
++		dev_err(dev, "failed to assert reset: %d\n", rst);
++	udelay(10);
++
++	tdev->isolated = !clamp && !rst;
++	return tdev->isolated;
++}
++
++/* Drain the GPU's memory client and isolate it. */
++static int
++nvkm_device_tegra_stop(struct nvkm_device_tegra *tdev)
++{
++	struct device *dev = &tdev->pdev->dev;
++	int ret;
++
++	/* The MC's assert returns at once if a request is left set. */
++	ret = reset_control_deassert(tdev->mc_rst);
++	if (ret)
++		goto err;
++	ret = reset_control_assert(tdev->mc_rst);
++	if (ret)
++		goto err_release;
+ 	udelay(10);
+ 
+-	if (tdev->vdd) {
+-		ret = regulator_disable(tdev->vdd);
++	/* Only a reset controller error fails it; the next power-up retries. */
++	if (nvkm_device_tegra_isolate(tdev))
++		return 0;
++
++	ret = -EIO;
++	goto err;
++
++err_release:
++	if (reset_control_deassert(tdev->mc_rst))
++		dev_err(dev, "failed to release the memory client\n");
++err:
++	dev_err(dev, "failed to stop the GPU: %d\n", ret);
++	return ret;
++}
++
++static void
++nvkm_device_tegra_power_down(struct nvkm_device_tegra *tdev)
++{
++	if (tdev->railgate) {
++		if (tdev->clk_on && !tdev->isolated) {
++			if (nvkm_device_tegra_stop(tdev))
++				return;
++		} else {
++			/* Unclocked since its reset, so it has nothing in flight. */
++			nvkm_device_tegra_isolate(tdev);
++		}
++	}
++
++	nvkm_device_tegra_clk_off(tdev);
++
++	/* Never cut the rail under a GPU that is not clamped and in reset. */
++	if (!tdev->railgate || tdev->isolated)
++		nvkm_device_tegra_vdd_off(tdev);
++}
++
++static int
++nvkm_device_tegra_power_up(struct nvkm_device_tegra *tdev)
++{
++	int ret;
++
++	if (tdev->railgate) {
++		/* Finish what an earlier power_down() could not. */
++		nvkm_device_tegra_power_down(tdev);
++		if (!tdev->isolated)
++			return -EBUSY;
++	}
++
++	if (tdev->vdd && !tdev->vdd_on) {
++		ret = regulator_enable(tdev->vdd);
+ 		if (ret)
+ 			return ret;
++		tdev->vdd_on = true;
++	}
++
++	ret = nvkm_device_tegra_clk_on(tdev);
++	if (ret)
++		goto err;
++
++	if (tdev->railgate) {
++		ret = tegra_pmc_gpu_set_clamping(tdev->pmc, false);
++		tdev->isolated = false;
++		if (ret)
++			goto err;
++		udelay(10);
++
++		clk_disable(tdev->clk);
++		tdev->clk_gated = true;
++		ret = reset_control_deassert(tdev->rst);
++		if (ret)
++			goto err;
++		udelay(10);
++		ret = clk_enable(tdev->clk);
++		if (ret)
++			goto err;
++		tdev->clk_gated = false;
++
++		/* Release the flush, and re-establish it after boot or deep sleep. */
++		ret = reset_control_assert(tdev->mc_rst);
++		if (ret)
++			goto err;
++		udelay(10);
++		ret = reset_control_deassert(tdev->mc_rst);
++		if (ret)
++			goto err;
++		udelay(10);
++	} else if (!tdev->pdev->dev.pm_domain) {
++		reset_control_assert(tdev->rst);
++		udelay(10);
++
++		ret = tegra_pmc_powergate_remove_clamping(tdev->pmc,
++							  TEGRA_POWERGATE_3D);
++		if (ret)
++			goto err;
++		udelay(10);
++
++		reset_control_deassert(tdev->rst);
++		udelay(10);
+ 	}
+ 
+ 	return 0;
++
++err:
++	/* The GPU has run nothing since its reset, there is nothing to flush. */
++	if (tdev->railgate)
++		nvkm_device_tegra_isolate(tdev);
++	nvkm_device_tegra_power_down(tdev);
++	return ret;
++}
++
++/* An enable we hold on a GPU we could not isolate outlives us: keep the rail on. */
++static void
++nvkm_device_tegra_put_vdd(struct nvkm_device_tegra *tdev)
++{
++	if (IS_ERR_OR_NULL(tdev->vdd))
++		return;
++
++	if (tdev->vdd_on) {
++		/* The kept consumer points at our device: keep that allocated too. */
++		get_device(&tdev->pdev->dev);
++		dev_err(&tdev->pdev->dev, "vdd enable not released, leaving it enabled\n");
++	} else {
++		regulator_put(tdev->vdd);
++	}
+ }
+ 
+ static void
+@@ -225,12 +378,43 @@ nvkm_device_tegra_irq(struct nvkm_device *device)
+ 	return platform_get_irq_byname(tdev->pdev, "stall");
+ }
+ 
++static void
++nvkm_device_tegra_fini(struct nvkm_device *device, enum nvkm_suspend_state suspend)
++{
++	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
++
++	if (suspend == NVKM_POWEROFF || !tdev->railgate)
++		return;
++
++	nvkm_device_tegra_power_down(tdev);
++	tdev->suspended = true;
++}
++
++/* nvkm_device_init() brings a suspended GPU back through here: power it up first. */
++static int
++nvkm_device_tegra_preinit(struct nvkm_device *device)
++{
++	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
++	int ret;
++
++	if (!tdev->suspended)
++		return 0;
++
++	ret = nvkm_device_tegra_power_up(tdev);
++	if (ret)
++		return ret;
++
++	tdev->suspended = false;
++	return 0;
++}
++
+ static void *
+ nvkm_device_tegra_dtor(struct nvkm_device *device)
+ {
+ 	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
+ 	nvkm_device_tegra_power_down(tdev);
+ 	nvkm_device_tegra_remove_iommu(tdev);
++	nvkm_device_tegra_put_vdd(tdev);
+ 	return tdev;
+ }
+ 
+@@ -238,6 +422,8 @@ static const struct nvkm_device_func
+ nvkm_device_tegra_func = {
+ 	.tegra = nvkm_device_tegra,
+ 	.dtor = nvkm_device_tegra_dtor,
++	.preinit = nvkm_device_tegra_preinit,
++	.fini = nvkm_device_tegra_fini,
+ 	.irq = nvkm_device_tegra_irq,
+ 	.resource_addr = nvkm_device_tegra_resource_addr,
+ 	.resource_size = nvkm_device_tegra_resource_size,
+@@ -266,7 +452,7 @@ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
+ 		return PTR_ERR(tdev->regs);
+ 
+ 	if (func->require_vdd) {
+-		tdev->vdd = devm_regulator_get(&pdev->dev, "vdd");
++		tdev->vdd = regulator_get(&pdev->dev, "vdd");
+ 		if (IS_ERR(tdev->vdd)) {
+ 			ret = PTR_ERR(tdev->vdd);
+ 			goto free;
+@@ -279,6 +465,12 @@ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
+ 		goto free;
+ 	}
+ 
++	tdev->mc_rst = devm_reset_control_get_optional_exclusive(&pdev->dev, "mc");
++	if (IS_ERR(tdev->mc_rst)) {
++		ret = PTR_ERR(tdev->mc_rst);
++		goto free;
++	}
++
+ 	tdev->clk = devm_clk_get(&pdev->dev, "gpu");
+ 	if (IS_ERR(tdev->clk)) {
+ 		ret = PTR_ERR(tdev->clk);
+@@ -324,6 +516,10 @@ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
+ 
+ 	nvkm_device_tegra_probe_iommu(tdev);
+ 
++	/* nvkm needs a reset to come back: the TRM's GM20B sequence, with a clamp. */
++	tdev->railgate = tdev->vdd && tdev->mc_rst && !pdev->dev.pm_domain &&
++			 !tegra_pmc_gpu_set_clamping(tdev->pmc, true);
++
+ 	ret = nvkm_device_tegra_power_up(tdev);
+ 	if (ret)
+ 		goto remove;
+@@ -351,9 +547,16 @@ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
+ remove:
+ 	nvkm_device_tegra_remove_iommu(tdev);
+ free:
++	nvkm_device_tegra_put_vdd(tdev);
+ 	kfree(tdev);
+ 	return ret;
+ }
++
++bool
++nvkm_device_tegra_can_suspend(struct nvkm_device *device)
++{
++	return nvkm_device_tegra(device)->railgate;
++}
+ #else
+ int
+ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
+-- 
+2.56.1
+

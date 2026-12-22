@@ -1,0 +1,13 @@
+[Unit]
+Description=Grow Armada's root filesystem to fill its SD partition
+ConditionPathExists=/run/ostree-booted
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# The image is flashed shrunk; btrfs grows online. A no-op once it fills the partition.
+# /sysroot is mounted read-only; /var is the same btrfs filesystem, writable.
+ExecStart=/usr/bin/bash -c 'fs=$(findmnt -nvo FSTYPE -T /var); [ "$fs" = btrfs ] && /usr/sbin/btrfs filesystem resize max /var'
+
+[Install]
+WantedBy=multi-user.target

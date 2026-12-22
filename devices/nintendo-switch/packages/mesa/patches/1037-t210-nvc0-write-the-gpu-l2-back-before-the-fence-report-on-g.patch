@@ -1,0 +1,83 @@
+From 413e4fc708b4b563da4eca1300c0ab13466e6c57 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 21 Oct 2026 10:58:37 +0900
+Subject: [PATCH] nvc0: write the GPU L2 back before the fence report on GM20B
+
+On GM20B the GPU L2 caches system memory, and nothing makes the CPU
+see what a shader or the copy engine left dirty in it.  The CPU learns
+that the GPU is done from the fence report, which lands in an
+L2-bypassing buffer as soon as the 3D pipe gets to it, and nvc0 then
+reads slab sub-allocated buffers and query results through their CPU
+mapping with no GEM_CPU_PREP, the only point where the kernel writes the
+L2 back.  Compute shader stores into an SSBO were still in the L2 when
+the report said so.
+
+Before writing the report, wait for the channel to go idle and write
+the L2's dirty lines back, with host SET_REFERENCE and MEM_OP
+L2_FLUSH_DIRTY, so that a fence that has signalled covers the memory
+the GPU wrote before it.
+
+Assisted-by: LLM
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.c |  2 +-
+ src/gallium/drivers/nouveau/nvc0/nvc0_screen.c  | 11 ++++++++++-
+ src/gallium/drivers/nouveau/nvc0/nvc0_screen.h  |  1 +
+ 3 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index 19e8d58dbf27..dbbc8faecf94 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -438,7 +438,7 @@ nvc0_create(struct pipe_screen *pscreen, void *priv, unsigned ctxflags)
+    if (nouveau_pushbuf_order(nvc0->base.pushbuf))
+       goto out_err;
+    nvc0->base.kick_notify = nvc0_default_kick_notify;
+-   nvc0->base.pushbuf->rsvd_kick = 5;
++   nvc0->base.pushbuf->rsvd_kick = 10;
+ 
+    ret = nouveau_bufctx_new(nvc0->base.client, 2, &nvc0->bufctx);
+    if (!ret)
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index ec4e6c006e49..493655ee3942 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -611,7 +611,15 @@ nvc0_screen_fence_emit(struct pipe_context *pcontext, u32 *sequence,
+    /* we need to do it after possible flush in MARK_RING */
+    *sequence = ++screen->base.fence.sequence;
+ 
+-   assert(PUSH_AVAIL(push) + push->rsvd_kick >= 5);
++   assert(PUSH_AVAIL(push) + push->rsvd_kick >= 10);
++   if (screen->fence.l2_flush) {
++      /* host SET_REFERENCE (wait for idle), MEM_OP_C/D L2_FLUSH_DIRTY */
++      PUSH_DATA (push, NVC0_FIFO_PKHDR_SQ(0, 0x0050, 1));
++      PUSH_DATA (push, 0);
++      PUSH_DATA (push, NVC0_FIFO_PKHDR_SQ(0, 0x0030, 2));
++      PUSH_DATA (push, 0);
++      PUSH_DATA (push, 0x10 << 27);
++   }
+    PUSH_DATA (push, NVC0_FIFO_PKHDR_SQ(NVC0_3D(QUERY_ADDRESS_HIGH), 4));
+    PUSH_DATAh(push, screen->fence.bo->offset);
+    PUSH_DATA (push, screen->fence.bo->offset);
+@@ -834,6 +842,7 @@ nvc0_screen_create(struct nouveau_device *dev)
+       FAIL_SCREEN_INIT("Error allocating fence BO: %d\n", ret);
+    BO_MAP(&screen->base, screen->fence.bo, 0, NULL);
+    screen->fence.map = screen->fence.bo->map;
++   screen->fence.l2_flush = dev->chipset == 0x12b && dev->info.type == NV_DEVICE_TYPE_SOC;
+    screen->base.fence.emit = nvc0_screen_fence_emit;
+    screen->base.fence.update = nvc0_screen_fence_update;
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+index d9cbbc558ef0..3cffd7f51f44 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+@@ -99,6 +99,7 @@ struct nvc0_screen {
+    struct {
+       struct nouveau_bo *bo;
+       uint32_t *map;
++      bool l2_flush; /* the GPU L2 caches system memory (GM20B) */
+    } fence;
+ 
+    struct {
+-- 
+GitLab
+

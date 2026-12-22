@@ -1,0 +1,6 @@
+# Nintendo Switch: no gamescope edge-swipe gestures. A tap near the panel edge
+# read as a swipe and opened Steam's menu; the Joy-Cons have buttons for it.
+DISABLE_TOUCH_GESTURES=1
+# Steam checks its installation's file sizes at every start (Armada skips
+# that only off internal storage); on an SD card it delays the interface.
+case " $CLIENTCMD " in *" -noverifyfiles "*) ;; *) CLIENTCMD+=" -noverifyfiles" ;; esac

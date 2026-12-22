@@ -1,0 +1,78 @@
+From 450b9c6b4710ff882070e2fa9af3e73f1d849ba0 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 23 Oct 2026 09:54:33 +0900
+Subject: [PATCH] nvc0: resolve integer and depth/stencil formats from sample 0
+
+A multisample resolve of an integer or depth/stencil format point-samples
+one sample per pixel instead of averaging them. Neither blit engine puts
+that point on a sample: the 2D engine adds half a pixel to its corner-origin
+source coordinate, which only the bilinear footprint needs, and the 3D
+engine maps the destination pixel centre to the source pixel centre in
+sample space. Both land on the boundary between sample columns and rows,
+and the point sample picks the bottom-right one: sample 1 at 2x, 3 at 4x
+and 6 at 8x.
+
+GL leaves the sample open, but Gallium asks that a transfer map of a
+multisampled integer or depth/stencil resource return sample 0
+(docs/gallium/context.rst, Transfers), and nvc0's texture_map is about to
+resolve multisampled resources with a blit.
+
+Keep the 2D engine's source on the pixel's top-left corner when point
+sampling, and move the 3D engine's coordinate onto the centre of the
+top-left sample. That is sample 0 at every sample count
+(nvc0_get_sample_locations()). Averaging resolves are unchanged.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/nvc0/nvc0_surface.c        | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index 5e4c9cbaac32..9a311c3b67df 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -1279,6 +1279,16 @@ nvc0_blit_3d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    y0 *= (float)(1 << nv50_miptree(src)->ms_y);
+    y1 *= (float)(1 << nv50_miptree(src)->ms_y);
+ 
++   /* A point-sampled resolve fetches sample 0, at the pixel's top left. */
++   if (!blit->filter && src->nr_samples > MAX2(dst->nr_samples, 1)) {
++      const float dx = ((1 << nv50_miptree(src)->ms_x) - 1) * 0.5f;
++      const float dy = ((1 << nv50_miptree(src)->ms_y) - 1) * 0.5f;
++      x0 -= dx;
++      x1 -= dx;
++      y0 -= dy;
++      y1 -= dy;
++   }
++
+    dz = (float)info->src.box.depth / (float)info->dst.box.depth;
+    z = (float)info->src.box.z;
+    if (nv50_miptree(src)->layout_3d)
+@@ -1485,9 +1495,10 @@ nvc0_blit_eng2d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    int i;
+    uint32_t mode;
+    uint32_t mask = nv50_blit_eng2d_get_mask(info);
++   const unsigned filter = nv50_blit_get_filter(info);
+    bool b;
+ 
+-   mode = nv50_blit_get_filter(info) ?
++   mode = filter ?
+       NV50_2D_BLIT_CONTROL_FILTER_BILINEAR :
+       NV50_2D_BLIT_CONTROL_FILTER_POINT_SAMPLE;
+    mode |= (src->base.base.nr_samples > dst->base.base.nr_samples) ?
+@@ -1555,8 +1566,9 @@ nvc0_blit_eng2d(struct nvc0_context *nvc0, const struct pipe_blit_info *info)
+    srcx = (int64_t)(info->src.box.x + srcx_adj) << (src->ms_x + 32);
+    srcy = (int64_t)(info->src.box.y + srcy_adj) << (src->ms_y + 32);
+ 
+-   if (src->base.base.nr_samples > dst->base.base.nr_samples) {
+-      /* center src coorinates for proper MS resolve filtering */
++   if (filter && src->base.base.nr_samples > dst->base.base.nr_samples) {
++      /* center src coorinates for proper MS resolve filtering; a point
++       * sample stays at the pixel's top left, which is sample 0 */
+       srcx += (int64_t)1 << (src->ms_x + 31);
+       srcy += (int64_t)1 << (src->ms_y + 31);
+    }
+-- 
+GitLab
+

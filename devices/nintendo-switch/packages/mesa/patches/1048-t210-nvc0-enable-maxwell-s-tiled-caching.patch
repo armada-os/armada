@@ -1,0 +1,235 @@
+From d1d8ff3d9f25a220c5703f43892402d421277dc2 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 30 Sep 2026 18:08:26 +0900
+Subject: [PATCH] nvc0: enable Maxwell's tiled caching
+
+The blob writes, at channel creation, undocumented 3D method 0x0f60 = 1 on
+GM20B, and 0x0f64 per render target. nvc0 never did. 0x0f60 enables
+tiled caching (binned rasterization): with it, a stack of 16 depth-tested
+full-screen layers reads the compressed Z buffer once per iteration on
+L4T, against once per layer on nouveau (0.086 vs 1.07 MB per layer).
+
+0x0f64 is the bin size, 0x80 << 16 | h: a bin 128 pixels wide and h
+rows tall. The blob was seen writing 0x800080 for 32bpp colour alone and
+0x800040 with Z24S8, i.e. 64 KiB of colour plus depth/stencil per bin.
+Do the same when the framebuffer is validated: h is the largest power of
+two for which the bin fits 64 KiB, counting the bytes of every attachment
+times the sample count, clamped to 16..128 rows. Take the sample count
+from the attachments, as the multisample mode is: fb->samples only
+describes an attachmentless framebuffer, and nvc0's own 3D blit swaps in
+its destination but keeps the caller's (resolving an 8x framebuffer
+would size the single-sampled destination's bin for 8 samples).
+
+The clamp is this patch's choice, not something seen from the blob or
+required by the hardware, and 64 KiB is a sizing target, not a capacity:
+above 32 bytes per pixel the 16-row minimum makes the bin larger (RGBA8
++ Z24S8 at 8x: 128 KiB). Those render correctly on GM20B too.
+
+Clear with tiled caching off. A CLEAR_SURFACE that shares a binned
+batch with draws costs a fixed time per bin, whatever the shader: on a
+Jetson Nano at 1280x720 with 128x64 bins, a colour + Z clear followed by
+one full-screen draw costs 0.06-0.10 ms more per frame than unbinned
+(0.01 ms), and a bin-size sweep from 16x16 to 512x256 bins puts the
+cost at 1.1-1.3 us per bin. A frame that clears and then draws little,
+which is most of glmark2, lost up to 24% to it. Turn 0x0f60 off around
+every CLEAR_BUFFERS; the draws after the clear stay binned, and the
+toggle costs nothing measurable even on a 128x64 surface.
+
+Restricted to GM107..GP100; Pascal is untested.
+
+Jetson Nano, GPU 921.6 MHz: a hidden-layer depth-reject test 55 -> 36 us
+per layer (L4T 36 us). Against tiled caching off, with clears binned in
+brackets:
+
+                                Jetson Nano            Switch
+  glmark2 offscreen 1280x720    2960 -> 2986 (2830)    3340 -> 3413 (3134)
+  glmark2 offscreen 1920x1080   1876 -> 1898 (1837)
+  Xonotic 1080p normal          152.1 -> 153.0 (153.2)
+  Xonotic 1080p ultra           60.4 -> 61.2 (61.2)
+
+The Switch has both TPCs of GM20B where the Nano has one fused off; L4T
+scores 3364 on the same Switch.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/nvc0/nvc0_screen.c        |  6 +++++
+ .../drivers/nouveau/nvc0/nvc0_screen.h        |  8 +++++++
+ .../nouveau/nvc0/nvc0_state_validate.c        | 24 +++++++++++++++++++
+ .../drivers/nouveau/nvc0/nvc0_surface.c       | 22 +++++++++++++++--
+ 4 files changed, 58 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+index 5f4a812..8856743 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.c
+@@ -1089,6 +1089,12 @@ nvc0_screen_init_context(struct nvc0_context *nvc0)
+    BEGIN_NVC0(push, SUBC_3D(0x0d9c), 1);
+    PUSH_DATA (push, 0);
+ 
++   /* undocumented: enables tiled caching, like the blob */
++   if (nvc0_screen_has_tiled_cache(screen)) {
++      BEGIN_NVC0(push, SUBC_3D(0x0f60), 1);
++      PUSH_DATA (push, 1);
++   }
++
+    BEGIN_NVC0(push, NVC0_3D(CSAA_ENABLE), 1);
+    PUSH_DATA (push, 0);
+    BEGIN_NVC0(push, NVC0_3D(MULTISAMPLE_ENABLE), 1);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+index 3cffd7f..467d76d 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_screen.h
+@@ -135,6 +135,14 @@ nvc0_screen(struct pipe_screen *screen)
+    return (struct nvc0_screen *)screen;
+ }
+ 
++/* Maxwell's tiled caching (binned rasterization), undocumented method 0x0f60 */
++static inline bool
++nvc0_screen_has_tiled_cache(const struct nvc0_screen *screen)
++{
++   return screen->base.class_3d >= GM107_3D_CLASS &&
++          screen->base.class_3d < GP100_3D_CLASS;
++}
++
+ int nvc0_screen_get_driver_query_info(struct pipe_screen *, unsigned,
+                                       struct pipe_driver_query_info *);
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+index d732590..345c651 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+@@ -139,6 +139,27 @@ validate_sample_locations(struct nvc0_context *nvc0)
+       nvc0_validate_sample_locations(nvc0, ms);
+ }
+ 
++/* the blob's tiled-caching bin: 128 px wide, 64 KiB of colour + ZS */
++static void
++nvc0_validate_tiled_cache_bin(struct nvc0_context *nvc0)
++{
++   struct pipe_framebuffer_state *fb = &nvc0->framebuffer;
++   unsigned bpp = 0, h;
++
++   for (unsigned i = 0; i < fb->nr_cbufs; ++i) {
++      if (fb->cbufs[i].texture)
++         bpp += util_format_get_blocksize(fb->cbufs[i].format);
++   }
++   if (fb->zsbuf.texture)
++      bpp += util_format_get_blocksize(fb->zsbuf.format);
++   bpp *= util_framebuffer_get_num_samples(fb);
++
++   h = bpp ? CLAMP(1u << util_logbase2(512 / MIN2(bpp, 512)), 0x10, 0x80) : 0x80;
++
++   BEGIN_NVC0(nvc0->base.pushbuf, SUBC_3D(0x0f64), 1);
++   PUSH_DATA (nvc0->base.pushbuf, (0x80 << 16) | h);
++}
++
+ static void
+ nvc0_validate_fb(struct nvc0_context *nvc0)
+ {
+@@ -265,6 +286,9 @@ nvc0_validate_fb(struct nvc0_context *nvc0)
+    PUSH_DATA (push, (076543210 << 4) | nr_cbufs);
+    IMMED_NVC0(push, NVC0_3D(MULTISAMPLE_MODE), ms_mode);
+ 
++   if (nvc0_screen_has_tiled_cache(nvc0->screen))
++      nvc0_validate_tiled_cache_bin(nvc0);
++
+    if (serialize)
+       IMMED_NVC0(push, NVC0_3D(SERIALIZE), 0);
+ 
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index 7ce3e9b..8821a95 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -285,6 +285,14 @@ nvc0_resource_copy_region(struct pipe_context *pipe,
+    nouveau_bufctx_reset(nvc0->bufctx, 0);
+ }
+ 
++/* A clear in a binned batch costs about a microsecond per bin: clear unbinned. */
++static void
++nvc0_clear_set_tiled_cache(struct nvc0_context *nvc0, bool enable)
++{
++   if (nvc0_screen_has_tiled_cache(nvc0->screen))
++      IMMED_NVC0(nvc0->base.pushbuf, SUBC_3D(0x0f60), enable);
++}
++
+ static void
+ nvc0_clear_render_target_internal(struct pipe_context *pipe,
+                                   struct nv50_surface *sf,
+@@ -301,7 +309,7 @@ nvc0_clear_render_target_internal(struct pipe_context *pipe,
+ 
+    assert(dst->texture->target != PIPE_BUFFER);
+ 
+-   if (!PUSH_SPACE(push, 32 + sf->depth))
++   if (!PUSH_SPACE(push, 34 + sf->depth))
+       return;
+ 
+    PUSH_REF1 (push, res->bo, res->domain | NOUVEAU_BO_WR);
+@@ -357,11 +365,13 @@ nvc0_clear_render_target_internal(struct pipe_context *pipe,
+    if (!render_condition_enabled)
+       IMMED_NVC0(push, NVC0_3D(COND_MODE), NVC0_3D_COND_MODE_ALWAYS);
+ 
++   nvc0_clear_set_tiled_cache(nvc0, false);
+    BEGIN_NIC0(push, NVC0_3D(CLEAR_BUFFERS), sf->depth);
+    for (z = 0; z < sf->depth; ++z) {
+       PUSH_DATA (push, 0x3c |
+                  (z << NVC0_3D_CLEAR_BUFFERS_LAYER__SHIFT));
+    }
++   nvc0_clear_set_tiled_cache(nvc0, true);
+ 
+    if (!render_condition_enabled)
+       IMMED_NVC0(push, NVC0_3D(COND_MODE), nvc0->cond_condmode);
+@@ -627,7 +637,9 @@ nvc0_clear_buffer(struct pipe_context *pipe,
+ 
+    IMMED_NVC0(push, NVC0_3D(COND_MODE), NVC0_3D_COND_MODE_ALWAYS);
+ 
++   nvc0_clear_set_tiled_cache(nvc0, false);
+    IMMED_NVC0(push, NVC0_3D(CLEAR_BUFFERS), 0x3c);
++   nvc0_clear_set_tiled_cache(nvc0, true);
+ 
+    IMMED_NVC0(push, NVC0_3D(COND_MODE), nvc0->cond_condmode);
+ 
+@@ -663,7 +675,7 @@ nvc0_clear_depth_stencil_internal(struct pipe_context *pipe,
+ 
+    assert(dst->texture->target != PIPE_BUFFER);
+ 
+-   if (!PUSH_SPACE(push, 32 + sf->depth))
++   if (!PUSH_SPACE(push, 34 + sf->depth))
+       return;
+ 
+    PUSH_REF1 (push, mt->base.bo, mt->base.domain | NOUVEAU_BO_WR);
+@@ -703,11 +715,13 @@ nvc0_clear_depth_stencil_internal(struct pipe_context *pipe,
+    if (!render_condition_enabled)
+       IMMED_NVC0(push, NVC0_3D(COND_MODE), NVC0_3D_COND_MODE_ALWAYS);
+ 
++   nvc0_clear_set_tiled_cache(nvc0, false);
+    BEGIN_NIC0(push, NVC0_3D(CLEAR_BUFFERS), sf->depth);
+    for (z = 0; z < sf->depth; ++z) {
+       PUSH_DATA (push, mode |
+                  (z << NVC0_3D_CLEAR_BUFFERS_LAYER__SHIFT));
+    }
++   nvc0_clear_set_tiled_cache(nvc0, true);
+ 
+    if (!render_condition_enabled)
+       IMMED_NVC0(push, NVC0_3D(COND_MODE), nvc0->cond_condmode);
+@@ -791,6 +805,8 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+       mode |= NVC0_3D_CLEAR_BUFFERS_S;
+    }
+ 
++   nvc0_clear_set_tiled_cache(nvc0, false);
++
+    if (mode) {
+       int zs_layers = 0, color0_layers = 0;
+       if (fb->cbufs[0].texture && (mode & 0x3c))
+@@ -825,6 +841,8 @@ nvc0_clear(struct pipe_context *pipe, unsigned buffers,
+       }
+    }
+ 
++   nvc0_clear_set_tiled_cache(nvc0, true);
++
+    /* restore screen scissor */
+    if (scissor_state) {
+       BEGIN_NVC0(push, NVC0_3D(SCREEN_SCISSOR_HORIZ), 2);
+-- 
+2.56.0
+

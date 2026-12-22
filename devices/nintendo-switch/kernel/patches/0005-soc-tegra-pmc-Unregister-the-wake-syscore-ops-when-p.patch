@@ -1,0 +1,184 @@
+From ed27dac5c65718922049be1b1dd0943d76744e1b Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 14 Oct 2026 14:51:39 +0900
+Subject: [PATCH 05/16] soc/tegra: pmc: Unregister the wake syscore ops when
+ probe fails
+
+On Tegra186 and later the SoC init callback registers the wake syscore
+ops from tegra_pmc_init(), before the pinctrl, regmap, powergate and
+IRQ domain setup, any of which can fail.  The probe error path does
+not unregister them, and the struct syscore lives in the devm-allocated
+struct tegra_pmc, so a failed probe leaves freed memory on the syscore
+list, and the next probe attempt links its own entry next to it.  The
+wake bitmaps and the wake status array are allocated with
+bitmap_zalloc() and kcalloc() in the same function and leak on the
+same path.
+
+Name the syscore ops in the SoC data instead, register them in probe
+right before the IRQ domain setup, the last step that can fail, and
+unregister them from a devm action that also waits for a wake replay
+the resume callback may have queued.  Allocate the wake state with
+devm.  Registering any later would add a failure point after the IRQ
+domain, which is not torn down on failure.  The callbacks cannot run
+before the domain exists: system suspend waits for probing to finish.
+
+The PMC driver suppresses bind attributes, so the devm action only runs
+when probe fails.
+
+On a Jetson Nano with KASAN and the next patch, which gives Tegra210
+syscore ops too, an -EPROBE_DEFER injected after the powergate setup
+made the old code report a slab-use-after-free in register_syscore() on
+the next probe attempt.  With this patch, the same injection and one
+right before the IRQ domain setup both probe on the retry, and the
+wake events still resume and replay.
+
+Fixes: 1ddb8f6d44ff ("soc/tegra: pmc: Fix dual edge triggered wakes")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 7810250bc3eabbf1bea53859468a5d014e6b2909)
+---
+ drivers/soc/tegra/pmc.c | 53 +++++++++++++++++++++++++++--------------
+ 1 file changed, 35 insertions(+), 18 deletions(-)
+
+diff --git a/drivers/soc/tegra/pmc.c b/drivers/soc/tegra/pmc.c
+index 7d752f9f1..4eb1b58a0 100644
+--- a/drivers/soc/tegra/pmc.c
++++ b/drivers/soc/tegra/pmc.c
+@@ -437,6 +437,7 @@ struct tegra_pmc_soc {
+ 	unsigned int num_pin_descs;
+ 
+ 	const struct tegra_pmc_regs *regs;
++	const struct syscore_ops *syscore_ops;
+ 	void (*init)(struct tegra_pmc *pmc);
+ 	void (*setup_irq_polarity)(struct tegra_pmc *pmc,
+ 				   struct device_node *np);
+@@ -2456,24 +2457,27 @@ static void tegra186_pmc_wake_handler(struct irq_work *work)
+ 
+ static int tegra_pmc_init(struct tegra_pmc *pmc)
+ {
+-	if (pmc->soc->max_wake_events > 0) {
+-		pmc->wake_type_level_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
++	unsigned int num = pmc->soc->max_wake_events;
++
++	if (num > 0) {
++		pmc->wake_type_level_map = devm_bitmap_zalloc(pmc->dev, num, GFP_KERNEL);
+ 		if (!pmc->wake_type_level_map)
+ 			return -ENOMEM;
+ 
+-		pmc->wake_type_dual_edge_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
++		pmc->wake_type_dual_edge_map = devm_bitmap_zalloc(pmc->dev, num, GFP_KERNEL);
+ 		if (!pmc->wake_type_dual_edge_map)
+ 			return -ENOMEM;
+ 
+-		pmc->wake_sw_status_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
++		pmc->wake_sw_status_map = devm_bitmap_zalloc(pmc->dev, num, GFP_KERNEL);
+ 		if (!pmc->wake_sw_status_map)
+ 			return -ENOMEM;
+ 
+-		pmc->wake_cntrl_level_map = bitmap_zalloc(pmc->soc->max_wake_events, GFP_KERNEL);
++		pmc->wake_cntrl_level_map = devm_bitmap_zalloc(pmc->dev, num, GFP_KERNEL);
+ 		if (!pmc->wake_cntrl_level_map)
+ 			return -ENOMEM;
+ 
+-		pmc->wake_status = kcalloc(pmc->soc->max_wake_vectors, sizeof(u32), GFP_KERNEL);
++		pmc->wake_status = devm_kcalloc(pmc->dev, pmc->soc->max_wake_vectors,
++						sizeof(u32), GFP_KERNEL);
+ 		if (!pmc->wake_status)
+ 			return -ENOMEM;
+ 
+@@ -3487,6 +3491,14 @@ static int tegra_pmc_acpi_probe(struct platform_device *pdev, struct tegra_pmc *
+ 	return 0;
+ }
+ 
++static void tegra_pmc_unregister_syscore(void *data)
++{
++	struct tegra_pmc *pmc = data;
++
++	unregister_syscore(&pmc->syscore);
++	irq_work_sync(&pmc->wake_work);
++}
++
+ static int tegra_pmc_probe(struct platform_device *pdev)
+ {
+ 	struct tegra_pmc *pmc;
+@@ -3684,6 +3696,18 @@ static int tegra_pmc_probe(struct platform_device *pdev)
+ 	if (err < 0)
+ 		goto cleanup_powergates;
+ 
++	if (pmc->soc->syscore_ops) {
++		pmc->syscore.ops = pmc->soc->syscore_ops;
++		pmc->syscore.data = pmc;
++		register_syscore(&pmc->syscore);
++
++		err = devm_add_action_or_reset(&pdev->dev,
++					       tegra_pmc_unregister_syscore,
++					       pmc);
++		if (err < 0)
++			goto cleanup_powergates;
++	}
++
+ 	err = tegra_pmc_irq_init(pmc);
+ 	if (err < 0)
+ 		goto cleanup_powergates;
+@@ -4663,13 +4687,6 @@ static const struct tegra_pmc_regs tegra186_pmc_regs = {
+ 	.aowake_ctrl = 0x4f4,
+ };
+ 
+-static void tegra186_pmc_init(struct tegra_pmc *pmc)
+-{
+-	pmc->syscore.ops = &tegra186_pmc_wake_syscore_ops;
+-	pmc->syscore.data = pmc;
+-	register_syscore(&pmc->syscore);
+-}
+-
+ static void tegra186_pmc_setup_irq_polarity(struct tegra_pmc *pmc,
+ 					    struct device_node *np)
+ {
+@@ -4750,7 +4767,7 @@ static const struct tegra_pmc_soc tegra186_pmc_soc = {
+ 	.num_pin_descs = ARRAY_SIZE(tegra186_pin_descs),
+ 	.pin_descs = tegra186_pin_descs,
+ 	.regs = &tegra186_pmc_regs,
+-	.init = tegra186_pmc_init,
++	.syscore_ops = &tegra186_pmc_wake_syscore_ops,
+ 	.setup_irq_polarity = tegra186_pmc_setup_irq_polarity,
+ 	.set_wake_filters = tegra186_pmc_set_wake_filters,
+ 	.irq_set_wake = tegra186_pmc_irq_set_wake,
+@@ -4954,7 +4971,7 @@ static const struct tegra_pmc_soc tegra194_pmc_soc = {
+ 	.num_pin_descs = ARRAY_SIZE(tegra194_pin_descs),
+ 	.pin_descs = tegra194_pin_descs,
+ 	.regs = &tegra194_pmc_regs,
+-	.init = tegra186_pmc_init,
++	.syscore_ops = &tegra186_pmc_wake_syscore_ops,
+ 	.setup_irq_polarity = tegra186_pmc_setup_irq_polarity,
+ 	.set_wake_filters = tegra186_pmc_set_wake_filters,
+ 	.irq_set_wake = tegra186_pmc_irq_set_wake,
+@@ -5111,7 +5128,7 @@ static const struct tegra_pmc_soc tegra234_pmc_soc = {
+ 	.num_pin_descs = ARRAY_SIZE(tegra234_pin_descs),
+ 	.pin_descs = tegra234_pin_descs,
+ 	.regs = &tegra234_pmc_regs,
+-	.init = tegra186_pmc_init,
++	.syscore_ops = &tegra186_pmc_wake_syscore_ops,
+ 	.setup_irq_polarity = tegra186_pmc_setup_irq_polarity,
+ 	.set_wake_filters = tegra186_pmc_set_wake_filters,
+ 	.irq_set_wake = tegra186_pmc_irq_set_wake,
+@@ -5269,7 +5286,7 @@ static const struct tegra_pmc_soc tegra238_pmc_soc = {
+ 	.num_pin_descs = ARRAY_SIZE(tegra238_pin_descs),
+ 	.pin_descs = tegra238_pin_descs,
+ 	.regs = &tegra238_pmc_regs,
+-	.init = tegra186_pmc_init,
++	.syscore_ops = &tegra186_pmc_wake_syscore_ops,
+ 	.setup_irq_polarity = tegra186_pmc_setup_irq_polarity,
+ 	.set_wake_filters = tegra186_pmc_set_wake_filters,
+ 	.irq_set_wake = tegra186_pmc_irq_set_wake,
+@@ -5461,7 +5478,7 @@ static const struct tegra_pmc_soc tegra264_pmc_soc = {
+ 	.num_pin_descs = ARRAY_SIZE(tegra264_pin_descs),
+ 	.pin_descs = tegra264_pin_descs,
+ 	.regs = &tegra264_pmc_regs,
+-	.init = tegra186_pmc_init,
++	.syscore_ops = &tegra186_pmc_wake_syscore_ops,
+ 	.setup_irq_polarity = tegra186_pmc_setup_irq_polarity,
+ 	.set_wake_filters = tegra186_pmc_set_wake_filters,
+ 	.irq_set_wake = tegra186_pmc_irq_set_wake,
+-- 
+2.56.1
+

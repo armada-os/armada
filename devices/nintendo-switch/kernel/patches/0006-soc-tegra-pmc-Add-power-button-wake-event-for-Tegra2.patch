@@ -1,0 +1,61 @@
+From 98c3c50d1d53dd3ebb7975f5c551b469b4c6a7a4 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Tue, 7 Jul 2026 11:05:56 +0900
+Subject: [PATCH 06/16] soc/tegra: pmc: Add power button wake event for
+ Tegra210
+
+The Tegra X1 TRM lists PMC wake event 24 as button_power_on, which is
+GPIO PX.5.  tegra210_wake_events[] has no entry for it, so the PMC irq
+domain allocator disconnects the hierarchy for that GPIO and its
+interrupt cannot wake the system from deep sleep.
+
+Add the TEGRA_WAKE_GPIO entry.  gpio-tegra.c already sets up the
+hierarchical PMC parent domain, and gpiolib defaults the unset
+child_offset_to_irq hook to an identity mapping, which is correct for
+Tegra210 because its linear GPIO number is port * 8 + pin, so
+TEGRA_GPIO(X, 5) = 189 is the PMC gpio-wake pin (instance 0).
+
+This is a SoC change: every Tegra210 board with a power key on PX.5
+gains the wake source.  In mainline those are the Jetson Nano (p3450),
+the Jetson TX1 (p2597) and the Pixel C (smaug).  The latter two request
+both edges, which the previous patch handles.
+
+Tested on a Jetson Nano with this series, with the board's power key
+described without wakeup-event-action, so that gpio-keys requests both
+edges as on the Jetson TX1 and the Pixel C.  gpio-keys was unbound and
+bound again first, which left PMC_WAKE_LVL bit 24 active-high with the
+pad idle high.  Four suspends with the button untouched ran to their
+RTC alarm (MAX77620 and Tegra RTC alternately); in two suspends with
+60 s alarms, a press 10 s in woke the board on wake 24 alone, and the
+power key interrupt counted the press and the release.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 5e1aee27eeecea52cd5e7688cd01b45fc6add1c6)
+---
+ drivers/soc/tegra/pmc.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/soc/tegra/pmc.c b/drivers/soc/tegra/pmc.c
+index 4eb1b58a0..d2be52f15 100644
+--- a/drivers/soc/tegra/pmc.c
++++ b/drivers/soc/tegra/pmc.c
+@@ -59,6 +59,7 @@
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ #include <dt-bindings/pinctrl/pinctrl-tegra-io-pad.h>
++#include <dt-bindings/gpio/tegra-gpio.h>
+ #include <dt-bindings/gpio/tegra186-gpio.h>
+ #include <dt-bindings/gpio/tegra194-gpio.h>
+ #include <dt-bindings/gpio/tegra234-gpio.h>
+@@ -4432,6 +4433,7 @@ static const char * const tegra210_reset_sources[] = {
+ static const struct tegra_wake_event tegra210_wake_events[] = {
+ 	TEGRA_WAKE_IRQ("rtc", 16, 2),
+ 	TEGRA_WAKE_IRQ("pmu", 51, 86),
++	TEGRA_WAKE_GPIO("power", 24, 0, TEGRA_GPIO(X, 5)),
+ };
+ 
+ static int tegra210_pmc_syscore_suspend(void *data)
+-- 
+2.56.1
+

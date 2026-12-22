@@ -1,0 +1,25 @@
+diff --git a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+index e6707126a..eee9806a9 100644
+--- a/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
++++ b/arch/arm64/boot/dts/nvidia/tegra210b01-fric.dts
+@@ -1432,3 +1432,20 @@ &panel {
+ &backlight {
+ 	status = "disabled";
+ };
++
++/ {
++	/*
++	 * USB device mode on the USB-C port (USB 2.0 only; the SuperSpeed lanes
++	 * stay with DisplayPort when docked), as on Vali. The port is already
++	 * OTG with a role switch driven by the BM92T Type-C controller.
++	 */
++	xudc: usb@700d0000 {
++		status = "okay";
++
++		phys = <&{/padctl@7009f000/pads/usb2/lanes/usb2-0}>;
++		phy-names = "usb2-0";
++
++		hvdd-usb-supply = <&vdd_3v3>;
++		avddio-usb-supply = <&max77620_ldo1>;
++	};
++};

@@ -1,0 +1,220 @@
+From 9dde503a1bd810c5f0b572fbd06b2adc372bed3c Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 7 Sep 2026 15:38:19 +0900
+Subject: [PATCH] nvc0: reset each bufctx bin before re-adding its buffer refs
+
+nouveau_bufctx_refn() appends to a bin unconditionally; refs only return
+to the free list when someone calls nouveau_bufctx_reset() on that bin.
+The state-set hooks (nvc0_stage_set_sampler_views, nvc0_set_constant_buffer,
+nvc0_set_shader_buffers, nvc0_set_shader_images) do reset the bin, so a
+plain rebind is balanced.
+
+Two other paths mark the same state dirty *without* resetting the bin:
+
+  - nvc0_switch_pipe_context(), which sets textures_dirty/constbuf_dirty/
+    buffers_dirty/images_dirty to ~0 for every stage.  It runs whenever two
+    pipe contexts on one screen alternate -- e.g. a browser compositing a
+    WebGL canvas, which switches contexts every frame.
+  - nvc0_blitctx_pre_blit()/post_blit(), which set textures_dirty to cover
+    every bound slot but reset only 3D_FB and 3D_TEX(4,0)/3D_TEX(4,1).
+
+After either of those, the next validate appends a *second* ref for the
+same BO to a bin that already holds one, and nothing ever prunes it.  The
+bins grow linearly with the age of the context.  Nothing breaks --
+pushbuf_kref() dedups by BO, so the kernel-side buffer list and the ioctl
+count stay constant -- but bctx->pending/current grow without bound, and
+they are walked on every flush by pushbuf_validate() and
+nvc0_bufctx_fence().  The result is a per-draw cost that climbs steadily
+in user-mode Mesa for as long as the context lives.
+
+Reproduced on a Tegra X1 (GM20B) with two EGL contexts on one display,
+alternating once per frame, one textured quad each, 30 fps.  CPU per frame
+climbed 2082 -> 14895 us over 285 seconds -- 7.2x -- while bin
+NVC0_BIND_3D_TEX(4,0) held 1663 refs to the same BO and bctx->current sat
+at 1667 entries.  With this patch the same run is flat at ~2950 us/frame
+and the lists never exceed 8 entries.  A pixel-readback test across the
+two contexts (6 textures, 80 draws) passes on both the nouveau and tegra
+drivers.
+
+The same thing shows up in a browser, where the parent process composites
+a WebGL canvas: Firefox on a page issuing one draw call per frame at 30 fps
+went from 21% of a core to 51% over 16 minutes, with ioctl time flat
+(837 ms -> 857 ms) while user-mode libgallium time grew 2.8x (2179 ms ->
+6112 ms), all of it in those two list walks.
+
+Reset each bin immediately before re-adding, which is what the vertex-array
+and framebuffer validates already do.  That makes the invariant local: a
+bin holds exactly the refs for what is bound now, no matter who marked the
+state dirty.
+
+Compute has the same problem: the context switch also marks every
+compute constant buffer, shader buffer and image dirty, and its validates
+append to CP_CB(i), CP_BUF and, on Kepler and later, CP_SUF (GM107 adds a
+second ref there for the image's texture view).  CP_GLOBAL too: the
+globals validate re-adds every resident whenever NVC0_NEW_CP_GLOBALS is
+set, which the switch also does.  Reset CP_CB(i) per slot, and CP_BUF,
+CP_SUF and CP_GLOBAL once before their full rebuild; Fermi's CP_SUF is
+already reset in nvc0_validate_suf().  With two contexts alternating a
+dispatch that reads a UBO, an SSBO, an image and a global binding,
+1000 switches each, CP_CB(1)/CP_BUF/CP_SUF/CP_GLOBAL grew to
+1000/2000/2000/1000 refs and bctx->current to 6004 entries; with this
+patch they stay at 1/2/2/1 and 10, and the output is correct throughout.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/nvc0/nvc0_compute.c        |  5 +++++
+ .../drivers/nouveau/nvc0/nvc0_state_validate.c |  3 +++
+ src/gallium/drivers/nouveau/nvc0/nvc0_tex.c    | 18 +++++++++++++++---
+ .../drivers/nouveau/nvc0/nve4_compute.c        |  9 ++++++++-
+ 4 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+index ee171e08bc7f..b3beb93a023d 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_compute.c
+@@ -204,6 +204,7 @@ nvc0_compute_validate_constbufs(struct nvc0_context *nvc0)
+             BEGIN_NVC0(push, NVC0_CP(CB_BIND), 1);
+             PUSH_DATA (push, (i << 8) | 1);
+ 
++            nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_CB(i));
+             BCTX_REFN(nvc0->bufctx_cp, CP_CB(i), res, RD);
+ 
+             res->cb_bindings[s] |= 1 << i;
+@@ -246,6 +247,8 @@ nvc0_compute_validate_buffers(struct nvc0_context *nvc0)
+    const int s = 5;
+    int i;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_BUF);
++
+    BEGIN_NVC0(push, NVC0_CP(CB_SIZE), 3);
+    PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+    PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+@@ -280,6 +283,8 @@ nvc0_compute_validate_globals(struct nvc0_context *nvc0)
+ {
+    unsigned i;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_GLOBAL);
++
+    for (i = 0; i < nvc0->global_residents.size / sizeof(struct pipe_resource *);
+         ++i) {
+       struct pipe_resource *res = *util_dynarray_element(
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+index 9cedf580b6e8..1e375e4a4f76 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+@@ -559,6 +559,7 @@ nvc0_constbufs_validate(struct nvc0_context *nvc0)
+                                       nvc0->constbuf[s][i].size,
+                                       res->address + nvc0->constbuf[s][i].offset);
+ 
++               nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_CB(s, i));
+                BCTX_REFN(nvc0->bufctx_3d, 3D_CB(s, i), res, RD);
+ 
+                nvc0->cb_dirty = 1; /* Force cache flush for UBO. */
+@@ -588,6 +589,8 @@ nvc0_validate_buffers(struct nvc0_context *nvc0)
+    struct nvc0_screen *screen = nvc0->screen;
+    int i, s;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_BUF);
++
+    for (s = 0; s < 5; s++) {
+       BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+       PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+index 11d88092c748..11cba14dfe9b 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+@@ -521,10 +521,13 @@ nvc0_validate_tic(struct nvc0_context *nvc0, int s)
+          continue;
+       commands[n++] = (tic->id << 9) | (i << 1) | 1;
+ 
+-      if (unlikely(s == 5))
++      if (unlikely(s == 5)) {
++         nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_TEX(i));
+          BCTX_REFN(nvc0->bufctx_cp, CP_TEX(i), res, RD);
+-      else
++      } else {
++         nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_TEX(s, i));
+          BCTX_REFN(nvc0->bufctx_3d, 3D_TEX(s, i), res, RD);
++      }
+    }
+    for (; i < nvc0->state.num_textures[s]; ++i)
+       commands[n++] = (i << 1) | 0;
+@@ -581,8 +584,10 @@ nve4_validate_tic(struct nvc0_context *nvc0, unsigned s)
+ 
+       nvc0->tex_handles[s][i] &= ~NVE4_TIC_ENTRY_INVALID;
+       nvc0->tex_handles[s][i] |= tic->id;
+-      if (dirty)
++      if (dirty) {
++         nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_TEX(s, i));
+          BCTX_REFN(nvc0->bufctx_3d, 3D_TEX(s, i), res, RD);
++      }
+    }
+    for (; i < nvc0->state.num_textures[s]; ++i) {
+       nvc0->tex_handles[s][i] |= NVE4_TIC_ENTRY_INVALID;
+@@ -1133,6 +1138,11 @@ nvc0_validate_suf(struct nvc0_context *nvc0, int s)
+    struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nvc0_screen *screen = nvc0->screen;
+ 
++   if (s == 5)
++      nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_SUF);
++   else
++      nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_SUF);
++
+    for (int i = 0; i < NVC0_MAX_IMAGES; ++i) {
+       struct pipe_image_view *view = &nvc0->images[s][i];
+       int width = 0, height = 0, depth = 0;
+@@ -1297,6 +1307,8 @@ nve4_update_surface_bindings(struct nvc0_context *nvc0)
+    struct nvc0_screen *screen = nvc0->screen;
+    int i, j, s;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_3d, NVC0_BIND_3D_SUF);
++
+    for (s = 0; s < 5; s++) {
+       if (!nvc0->images_dirty[s])
+          continue;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+index f9ad79b81efc..474994a5ad6f 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
++++ b/src/gallium/drivers/nouveau/nvc0/nve4_compute.c
+@@ -251,6 +251,8 @@ nve4_compute_validate_surfaces(struct nvc0_context *nvc0)
+    if (!nvc0->images_dirty[s])
+       return;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_SUF);
++
+    address = nvc0->screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    for (i = 0; i < NVC0_MAX_IMAGES; ++i) {
+@@ -395,6 +397,7 @@ nve4_compute_validate_constbufs(struct nvc0_context *nvc0)
+                PUSH_DATA (push, 0);
+             }
+ 
++            nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_CB(i));
+             BCTX_REFN(nvc0->bufctx_cp, CP_CB(i), res, RD);
+             res->cb_bindings[s] |= 1 << i;
+          }
+@@ -413,6 +416,8 @@ nve4_compute_validate_buffers(struct nvc0_context *nvc0)
+    const int s = 5;
+    int i;
+ 
++   nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_BUF);
++
+    address = nvc0->screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s);
+ 
+    BEGIN_NVC0(push, NVE4_CP(UPLOAD_DST_ADDRESS_HIGH), 2);
+@@ -947,8 +952,10 @@ nve4_compute_validate_textures(struct nvc0_context *nvc0)
+ 
+       nvc0->tex_handles[s][i] &= ~NVE4_TIC_ENTRY_INVALID;
+       nvc0->tex_handles[s][i] |= tic->id;
+-      if (dirty)
++      if (dirty) {
++         nouveau_bufctx_reset(nvc0->bufctx_cp, NVC0_BIND_CP_TEX(i));
+          BCTX_REFN(nvc0->bufctx_cp, CP_TEX(i), res, RD);
++      }
+    }
+    for (; i < nvc0->state.num_textures[s]; ++i) {
+       nvc0->tex_handles[s][i] |= NVE4_TIC_ENTRY_INVALID;
+-- 
+GitLab
+

@@ -1,0 +1,46 @@
+From 730bb6a2e0a962512c9651b6070c890d3f483624 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:56:14 +0900
+Subject: [PATCH] nvc0: clip depth before polygon offset, clamp it after
+
+With depth clipping on, nvc0 left VIEWPORT_CLIP_CONTROL with no geometry Z
+clip, a wide Z guardband and PIXEL_MIN/MAX_Z = CLIP, so depth was clipped
+in the rasterizer, after polygon offset had been applied. Geometry beyond
+the far plane that a negative offset pulled back into range was drawn, and
+geometry an offset pushed out of the range was dropped rather than clamped
+to it. dEQP-GLES{2,3}.functional.polygon_offset.*_factor_1_slope and
+*_result_depth_clamp failed that way, 12 cases in all.
+
+Program it the way NVK does: FRUSTUM_XYZ_CLIP with a tight Z guardband so
+the geometry clipper clips depth before the offset, and CLAMP for the pixel
+depth, which clamps to the depth range in VIEWPORT_CLIP_MIN/MAX_Z.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nvc0/nvc0_state.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+index 83d615caa148..94e543c09493 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+@@ -308,8 +308,14 @@ nvc0_rasterizer_state_create(struct pipe_context *pipe,
+         SB_DATA    (so, fui(cso->offset_clamp));
+     }
+ 
++    /* clip Z before polygon offset (geometry clipper), clamp it after */
+     if (cso->depth_clip_near)
+-       reg = NVC0_3D_VIEW_VOLUME_CLIP_CTRL_UNK1_UNK1;
++       reg =
++          NVC0_3D_VIEW_VOLUME_CLIP_CTRL_UNK1_UNK2 |
++          NVC0_3D_VIEW_VOLUME_CLIP_CTRL_DEPTH_CLAMP_NEAR |
++          NVC0_3D_VIEW_VOLUME_CLIP_CTRL_DEPTH_CLAMP_FAR |
++          NVC0_3D_VIEW_VOLUME_CLIP_CTRL_UNK11 |
++          NVC0_3D_VIEW_VOLUME_CLIP_CTRL_UNK12_UNK1;
+     else
+        reg =
+           NVC0_3D_VIEW_VOLUME_CLIP_CTRL_UNK1_UNK1 |
+-- 
+GitLab
+

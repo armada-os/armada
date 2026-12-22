@@ -1,0 +1,40 @@
+From fefee627b0c518111edbd933b658ca6c4b1e1d9e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 9 Oct 2026 20:00:31 +0900
+Subject: [PATCH 11/16] drm/nouveau/gk20a_devfreq: take a pointer in the
+ gk20a_devfreq_resume() stub
+
+The !CONFIG_PM_DEVFREQ stub of gk20a_devfreq_resume() takes a struct
+device by value, unlike the real function and its suspend counterpart,
+and its only caller passes a pointer.
+
+No configuration builds that combination today: the caller is in
+nouveau_platform.c, NOUVEAU_PLATFORM_DRIVER depends on ARCH_TEGRA, and
+DRM_NOUVEAU selects PM_DEVFREQ if ARCH_TEGRA.  The stub would fail to
+compile as soon as either dependency changed, so give it the same
+prototype as the real function.
+
+Fixes: 6ca1701cecdb ("drm/nouveau: Support devfreq for Tegra")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 77c8bae847fdb79de0c3a6b39572c0d2ebe8fb35)
+---
+ drivers/gpu/drm/nouveau/nvkm/subdev/clk/gk20a_devfreq.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/clk/gk20a_devfreq.h b/drivers/gpu/drm/nouveau/nvkm/subdev/clk/gk20a_devfreq.h
+index 5b7ca8a7a..0666aa179 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/clk/gk20a_devfreq.h
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/clk/gk20a_devfreq.h
+@@ -17,7 +17,7 @@ static inline int gk20a_devfreq_init(struct nvkm_clk *base, struct gk20a_devfreq
+ 	return 0;
+ }
+ 
+-static inline int gk20a_devfreq_resume(struct device dev) { return 0; }
++static inline int gk20a_devfreq_resume(struct device *dev) { return 0; }
+ static inline int gk20a_devfreq_suspend(struct device *dev) { return 0; }
+ #endif /* CONFIG_PM_DEVFREQ */
+ 
+-- 
+2.56.1
+

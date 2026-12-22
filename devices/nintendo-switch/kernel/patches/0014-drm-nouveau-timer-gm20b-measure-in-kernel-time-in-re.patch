@@ -1,0 +1,248 @@
+From adccd1c895185dd10b13ecfe7d1beea28523ec81 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 10 Aug 2026 10:07:33 +0900
+Subject: [PATCH 14/16] drm/nouveau/timer/gm20b: measure in-kernel time in real
+ nanoseconds
+
+PTIMER's counter is defined to tick in nanoseconds, with a 32ns
+resolution, when it is fed the 31.25MHz that gives it. GM20B gets the
+SoC's clk_m instead, which is 19.2MHz, so the counter runs
+31.25/19.2 = 1.6276x slow - and since nvkm measures every timeout with
+it, so does every timeout in the driver. A 2000ms falcon timeout is
+really 3.26s, and the 10s runlist timeout observed on this board took
+16.3s of wall time.
+
+Reading the raw counter from userspace on a Nintendo Switch (GM20B)
+confirms the rate: 1229151968 counts over 2000625150 ns of
+CLOCK_MONOTONIC, a ratio of 0.614384 against the 19.2/31.25 = 0.61440
+the clock predicts.
+
+nv04_timer_init() would correct this by programming a numerator and
+denominator, but those registers do not exist here - both read back as
+0xbad00200 on GM20B. NVIDIA's driver does not try either: it keeps a
+per-SoC ptimer_src_freq (19200000 for gm20b in L4T R32) and scales its
+timeouts in software. Do the same for nvkm's own time: the read that
+timeouts and alarms use, and the two writes of a timestamp back to the
+hardware, so alarms stay in the same units.  nv04_timer_alarm_init()
+takes the 64-bit time for that and truncates it itself.
+
+The alarm deadline is converted rounding up: rounded down, the
+programmed count can read back a nanosecond short of the deadline, and
+nvkm_timer_alarm_trigger() would take the alarm for not due and program
+the same, already passed, count again.  Measured on a Jetson Nano, the
+counter steps by 32 (the low five bits always read 0), the alarm fires
+when the counter reaches the programmed value whatever its low bits,
+and a value already passed when it is written does not fire until the
+low word comes round again, 6.99 s later.  So rounding up to the next
+count is enough.
+
+Userspace keeps the raw counter.  The GPU writes raw PTIMER values into
+query results and semaphore reports, and NV_DEVICE_V0_TIME, which
+backs NOUVEAU_GETPARAM_PTIMER_TIME, is what userspace correlates them
+with (GL_TIMESTAMP against glQueryCounter, or calibrated timestamps in
+NVK), so scaling it would make the two clocks disagree.  Add
+nvkm_timer_read_raw() and use it there.  The tick period userspace
+would need to convert either to nanoseconds is not exposed by this
+patch; that needs a consumer in mesa first.
+
+gk20a_timer is shared with every discrete chip from GM107 on, which is
+fed the full 31.25MHz, so this cannot go there - add a variant for
+GM20B.  GK20A keeps gk20a_timer: its PTIMER source has not been checked
+and it has not been tested.
+
+With the scaling in place, a temporary self-test around a 100ms mdelay()
+reports 100023750 ns of nvkm time over 100028917 ns of wall time. 10
+boots with the now correctly-short timeouts show no new failures.
+
+Alarms were checked through nvkm_timer_alarm() with a temporary test:
+200 at random deadlines from 0.1 to 2 ms, 200 at 100000 to 100199 ns
+(every residue of the 52.08 ns tick), ten with the counter set 5 ms
+short of a low-word wrap and deadlines from 1 to 10 ms, so that half of
+them fall past the wrap, and an alarm re-armed from its callback 1000
+times at 100 us.  None fired before its deadline, none had to be armed
+twice, and none was lost.  Rounding down did no worse in those runs:
+the interrupt comes 17 us or more after the deadline, so a one-count
+shortfall never showed.  In some of the wrap runs, with either
+rounding, alarms due before the wrap fired up to 6.5 ms late; that is
+not explained.
+
+Fixes: d10ae2713018 ("drm/nouveau/device: recognize GM20B")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit 43f82249485057c448e41d49ab7ddf2f582159d7)
+---
+ .../drm/nouveau/include/nvkm/subdev/timer.h   |  2 +
+ .../gpu/drm/nouveau/nvkm/engine/device/base.c |  2 +-
+ .../gpu/drm/nouveau/nvkm/engine/device/user.c |  2 +-
+ .../gpu/drm/nouveau/nvkm/subdev/timer/base.c  | 10 +++++
+ .../gpu/drm/nouveau/nvkm/subdev/timer/gk20a.c | 43 +++++++++++++++++++
+ .../gpu/drm/nouveau/nvkm/subdev/timer/nv04.c  |  4 +-
+ .../gpu/drm/nouveau/nvkm/subdev/timer/priv.h  |  5 ++-
+ 7 files changed, 62 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/subdev/timer.h b/drivers/gpu/drm/nouveau/include/nvkm/subdev/timer.h
+index c805a3d1a..b54c12df2 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/subdev/timer.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/subdev/timer.h
+@@ -26,6 +26,7 @@ struct nvkm_timer {
+ };
+ 
+ u64 nvkm_timer_read(struct nvkm_timer *);
++u64 nvkm_timer_read_raw(struct nvkm_timer *);
+ void nvkm_timer_alarm(struct nvkm_timer *, u32 nsec, struct nvkm_alarm *);
+ 
+ struct nvkm_timer_wait {
+@@ -88,4 +89,5 @@ int nv04_timer_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct
+ int nv40_timer_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_timer **);
+ int nv41_timer_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_timer **);
+ int gk20a_timer_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_timer **);
++int gm20b_timer_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_timer **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+index 5bccc95a3..d68a58f10 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -2062,7 +2062,7 @@ nv12b_chipset = {
+ 	.mmu      = { 0x00000001, gm20b_mmu_new },
+ 	.pmu      = { 0x00000001, gm20b_pmu_new },
+ 	.privring = { 0x00000001, gk20a_privring_new },
+-	.timer    = { 0x00000001, gk20a_timer_new },
++	.timer    = { 0x00000001, gm20b_timer_new },
+ 	.top      = { 0x00000001, gk104_top_new },
+ 	.volt     = { 0x00000001, gm20b_volt_new },
+ 	.ce       = { 0x00000004, gm200_ce_new },
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
+index f6517edfa..650082db1 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/user.c
+@@ -185,7 +185,7 @@ nvkm_udevice_time(struct nvkm_udevice *udev, void *data, u32 size)
+ 	nvif_ioctl(object, "device time size %d\n", size);
+ 	if (!(ret = nvif_unpack(ret, &data, &size, args->v0, 0, 0, false))) {
+ 		nvif_ioctl(object, "device time vers %d\n", args->v0.version);
+-		args->v0.time = nvkm_timer_read(device->timer);
++		args->v0.time = nvkm_timer_read_raw(device->timer);
+ 	}
+ 
+ 	return ret;
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/base.c b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/base.c
+index e971b6643..a1f3335e1 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/base.c
+@@ -65,6 +65,16 @@ nvkm_timer_read(struct nvkm_timer *tmr)
+ 	return tmr->func->read(tmr);
+ }
+ 
++/* The counter as the GPU sees it, e.g. in the timestamps it writes. */
++u64
++nvkm_timer_read_raw(struct nvkm_timer *tmr)
++{
++	if (tmr->func->read_raw)
++		return tmr->func->read_raw(tmr);
++
++	return tmr->func->read(tmr);
++}
++
+ void
+ nvkm_timer_alarm_trigger(struct nvkm_timer *tmr)
+ {
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/gk20a.c b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/gk20a.c
+index 73c3776b6..5135f0370 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/gk20a.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/gk20a.c
+@@ -23,6 +23,8 @@
+  */
+ #include "priv.h"
+ 
++#include <linux/math64.h>
++
+ static const struct nvkm_timer_func
+ gk20a_timer = {
+ 	.intr = nv04_timer_intr,
+@@ -38,3 +40,44 @@ gk20a_timer_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst
+ {
+ 	return nvkm_timer_new_(&gk20a_timer, device, type, inst, ptmr);
+ }
++
++/* Fed clk_m at 19.2MHz, not 31.25MHz, and the scaling registers are absent. */
++#define GM20B_PTIMER_NUM 625	/* 31250000 / gcd */
++#define GM20B_PTIMER_DEN 384	/* 19200000 / gcd */
++
++static u64
++gm20b_timer_read(struct nvkm_timer *tmr)
++{
++	return mul_u64_u32_div(nv04_timer_read(tmr), GM20B_PTIMER_NUM, GM20B_PTIMER_DEN);
++}
++
++static void
++gm20b_timer_time(struct nvkm_timer *tmr, u64 time)
++{
++	nv04_timer_time(tmr, mul_u64_u32_div(time, GM20B_PTIMER_DEN, GM20B_PTIMER_NUM));
++}
++
++/* Rounded up, so that nvkm_timer_read() has reached time when the alarm fires. */
++static void
++gm20b_timer_alarm_init(struct nvkm_timer *tmr, u64 time)
++{
++	nv04_timer_alarm_init(tmr, mul_u64_u64_div_u64_roundup(time, GM20B_PTIMER_DEN,
++							       GM20B_PTIMER_NUM));
++}
++
++static const struct nvkm_timer_func
++gm20b_timer = {
++	.intr = nv04_timer_intr,
++	.read = gm20b_timer_read,
++	.read_raw = nv04_timer_read,
++	.time = gm20b_timer_time,
++	.alarm_init = gm20b_timer_alarm_init,
++	.alarm_fini = nv04_timer_alarm_fini,
++};
++
++int
++gm20b_timer_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_timer **ptmr)
++{
++	return nvkm_timer_new_(&gm20b_timer, device, type, inst, ptmr);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/nv04.c b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/nv04.c
+index 0058e856b..91d9f1b98 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/nv04.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/nv04.c
+@@ -61,10 +61,10 @@ nv04_timer_alarm_fini(struct nvkm_timer *tmr)
+ }
+ 
+ void
+-nv04_timer_alarm_init(struct nvkm_timer *tmr, u32 time)
++nv04_timer_alarm_init(struct nvkm_timer *tmr, u64 time)
+ {
+ 	struct nvkm_device *device = tmr->subdev.device;
+-	nvkm_wr32(device, NV04_PTIMER_ALARM_0, time);
++	nvkm_wr32(device, NV04_PTIMER_ALARM_0, lower_32_bits(time));
+ 	nvkm_wr32(device, NV04_PTIMER_INTR_EN_0, 0x00000001);
+ }
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/priv.h b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/priv.h
+index e6debe7e2..b81236775 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/timer/priv.h
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/timer/priv.h
+@@ -11,8 +11,9 @@ struct nvkm_timer_func {
+ 	void (*init)(struct nvkm_timer *);
+ 	void (*intr)(struct nvkm_timer *);
+ 	u64 (*read)(struct nvkm_timer *);
++	u64 (*read_raw)(struct nvkm_timer *);
+ 	void (*time)(struct nvkm_timer *, u64 time);
+-	void (*alarm_init)(struct nvkm_timer *, u32 time);
++	void (*alarm_init)(struct nvkm_timer *, u64 time);
+ 	void (*alarm_fini)(struct nvkm_timer *);
+ };
+ 
+@@ -22,6 +23,6 @@ void nv04_timer_fini(struct nvkm_timer *);
+ void nv04_timer_intr(struct nvkm_timer *);
+ void nv04_timer_time(struct nvkm_timer *, u64);
+ u64 nv04_timer_read(struct nvkm_timer *);
+-void nv04_timer_alarm_init(struct nvkm_timer *, u32);
++void nv04_timer_alarm_init(struct nvkm_timer *, u64);
+ void nv04_timer_alarm_fini(struct nvkm_timer *);
+ #endif
+-- 
+2.56.1
+

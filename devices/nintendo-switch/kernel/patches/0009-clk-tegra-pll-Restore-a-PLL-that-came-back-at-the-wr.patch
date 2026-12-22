@@ -1,0 +1,85 @@
+From 6b7682671e3652546e62c6d6d66677b7e3528388 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 14 Aug 2026 18:28:24 +0900
+Subject: [PATCH 09/16] clk: tegra: pll: Restore a PLL that came back at the
+ wrong rate
+
+tegra_clk_pll_restore_context() skips any PLL that is enabled at resume,
+assuming that an enabled PLL is still in the state the framework left it
+in. PLLM breaks that assumption across SC7. It comes back from the LP0
+exit running at the SDRAM boot configuration's PLLM setting (N = 0x22,
+M = 1: 1305.6 MHz from the 38.4 MHz oscillator, the value in both
+NVIDIA's Jetson Nano BCT and hekate's Nintendo Switch configuration),
+while the clock framework keeps the rate it cached before suspend.
+Nothing reconciles the two.
+
+Measured on a Jetson Nano and on a Nintendo Switch, with identical
+readings:
+
+                      PLLM_BASE   enable  rate          cached rate
+  at suspend          0x00007d03  0       1600 MHz      1600 MHz
+  restore, entry      0x4c002201  1       1305.6 MHz    1600 MHz
+  restore, exit       0x00007d03  0       1600 MHz      1600 MHz
+
+PLLM_OVERRIDE is clear in PMC_PLLP_WB0_OVERRIDE (0x00018416) throughout,
+so PLLM_BASE is what sets the rate. The resume firmware was L4T
+R32.7.6's warmboot.bin on the Nano and hekate v6.5.3's sc7exit.bin on
+the Switch (hashes in the cover letter). Firmware that hands PLLM back
+at the cached rate does not hit this.
+
+tegra210_clk_emc_set_rate() then compares the cached rate with the
+parent rate its timing needs, finds them equal, skips reprogramming the
+PLL, and switches the EMC onto a PLLM running about 300 MHz away from the
+rate the timing registers were written for. The SDRAM is clocked out of
+spec and the machine dies with no oops and no console output, on the
+first EMC transition after resume that wants PLLM at its cached rate.
+
+Skip the restore only when the hardware still reads back the cached
+rate. PLLM is the only PLL that comes back both enabled and off its
+cached rate; PLLP, for example, comes back enabled at its cached 408 MHz
+and is left alone.
+
+The restore relocks PLLM through clk_pll_set_rate(), which disables an
+enabled PLLM while it changes the dividers, and then gates it again
+because its enable count is 0. That is safe in the handoff measured
+above because nothing runs from PLLM at that point:
+tegra210_emc_suspend() parks the EMC on PLLP_OUT0 at 204 MHz before
+suspend, and at restore time CLK_SOURCE_EMC (0x40188002),
+CLK_SOURCE_EMC_DLL and the SCLK, CCLK_G and CCLK_LP burst policies all
+select a PLLP output on both boards. A resume path that left a live
+consumer on PLLM would be interrupted by the relock; this change does
+not handle that case.
+
+Among the Tegra clock drivers only tegra210_clk_resume() calls
+clk_restore_context(), so although tegra_clk_pll_ops and
+tegra_clk_pllss_ops are shared with other SoCs, this changes Tegra210
+alone.
+
+Fixes: bc0b3a60fe19 ("clk: tegra: pll: Save and restore pll context")
+Cc: stable@vger.kernel.org
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+(cherry picked from commit f120b846cfc4af73653ac454227cd2f49cbe3ea3)
+---
+ drivers/clk/tegra/clk-pll.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/tegra/clk-pll.c b/drivers/clk/tegra/clk-pll.c
+index fc3abe864..6fb23e3b2 100644
+--- a/drivers/clk/tegra/clk-pll.c
++++ b/drivers/clk/tegra/clk-pll.c
+@@ -1044,7 +1044,9 @@ static void tegra_clk_pll_restore_context(struct clk_hw *hw)
+ 	unsigned long parent_rate = clk_hw_get_rate(parent);
+ 	unsigned long rate = clk_hw_get_rate(hw);
+ 
+-	if (clk_pll_is_enabled(hw))
++	/* Warm boot may relock an enabled PLL; trust it only at the cached rate. */
++	if (clk_pll_is_enabled(hw) &&
++	    clk_pll_recalc_rate(hw, parent_rate) == rate)
+ 		return;
+ 
+ 	if (pll->params->set_defaults)
+-- 
+2.56.1
+

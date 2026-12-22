@@ -1,0 +1,14 @@
+[Unit]
+Description=Nintendo Switch: rail Joy-Cons and motion sensor as a Pro Controller
+After=systemd-udevd.service systemd-sysext.service
+Before=display-manager.service
+
+[Service]
+ExecStart=/usr/libexec/armada-switch/joycon-procon
+Restart=always
+RestartSec=1
+Nice=-10
+MemoryMax=16M
+
+[Install]
+WantedBy=multi-user.target

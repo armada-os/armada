@@ -1,0 +1,47 @@
+From 4b66d1e06ba0ce3bfdb1da76d517cfb9109942ed Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sun, 20 Sep 2026 08:51:31 +0900
+Subject: [PATCH] nvk: only advertise fp64 atomic add on Volta+
+
+NVK advertised shaderBufferFloat64AtomicAdd and
+shaderSharedFloat64AtomicAdd unconditionally, but NAK's SM50 encoder has
+no F64 entry in its ATOM data-type table and panics --
+"sm50.rs:2775: Unsupported data type".  All 12
+dEQP-VK.glsl.atomic_operations.add_float64_* cases died in
+vkCreate{Graphics,Compute}Pipelines with VK_ERROR_UNKNOWN on a GM20B,
+and a Rust panic is a process-level crash, not a clean VK_ERROR_*.
+
+Native fp64 atomic add is a compute-capability-6.0 feature; GM20B is
+5.3.  Gate both on VOLTA_A, which is where sm70_encode.rs has
+AtomType::F64 and the encoder can actually emit it.  The non-add fp64
+atomics stay on -- those work.
+
+dEQP-VK.glsl.atomic_operations.* is now 1040/1040 on GM20B.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/vulkan/nvk_physical_device.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/nouveau/vulkan/nvk_physical_device.c b/src/nouveau/vulkan/nvk_physical_device.c
+index c66a394e8ded..823613b02a0a 100644
+--- a/src/nouveau/vulkan/nvk_physical_device.c
++++ b/src/nouveau/vulkan/nvk_physical_device.c
+@@ -777,11 +777,11 @@ nvk_get_device_features(const struct nv_device_info *info,
+       .shaderBufferFloat32Atomics = true,
+       .shaderBufferFloat32AtomicAdd = true,
+       .shaderBufferFloat64Atomics = true,
+-      .shaderBufferFloat64AtomicAdd = true,
++      .shaderBufferFloat64AtomicAdd = info->cls_eng3d >= VOLTA_A,
+       .shaderSharedFloat32Atomics = true,
+       .shaderSharedFloat32AtomicAdd = true,
+       .shaderSharedFloat64Atomics = true,
+-      .shaderSharedFloat64AtomicAdd = true,
++      .shaderSharedFloat64AtomicAdd = info->cls_eng3d >= VOLTA_A,
+       .shaderImageFloat32Atomics = true,
+       .shaderImageFloat32AtomicAdd = true,
+       .sparseImageFloat32Atomics = true,
+-- 
+GitLab
+

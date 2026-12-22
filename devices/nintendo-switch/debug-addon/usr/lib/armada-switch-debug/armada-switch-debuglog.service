@@ -1,0 +1,10 @@
+[Unit]
+Description=Armada Switch debug logs to the SD card's FAT32 partition
+ConditionKernelCommandLine=armada.debug
+DefaultDependencies=no
+After=systemd-journald.service systemd-udevd.service
+Before=sysinit.target
+
+[Service]
+Type=simple
+ExecStart=/etc/armada-switch/debuglog

@@ -1,0 +1,132 @@
+From 5783d263c4997004dda0e8ae8ad992288e435416 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Sun, 20 Sep 2026 08:51:12 +0900
+Subject: [PATCH] nouveau/mme: zero the destination before the Fermi multiply
+ loop
+
+mme_fermi_umul_32x32_32_to_free_srcs() and
+mme_fermi_umul_32x64_64_to_free_srcs() multiply by shift-and-add into
+dst, but never initialise it.  They are the pre-Turing paths of
+mme_mul_32x32_32_free_srcs(), mme_umul_32x32_64_free_srcs() and
+mme_umul_32x64_64_free_srcs(); the 32-bit one also serves mme_mul() and
+mme_mul_to() through mme_fermi_build_alu().  dst is either newly
+allocated or a register the caller picked, so its value is unspecified
+and the result is old dst + x*y -- or just old dst for a zero
+multiplier, which never enters the loop.  A register reused within one
+macro is enough to get a dirty one.
+
+mme_builder_test did not notice because each multiply test ran in a
+macro that had not written its destination yet, and mme_fermi_sim
+starts the register file at zero.  The three tests now leave a distinct
+value in every free register before the multiply, and check that the
+destination is one of them.  Without this fix all three fail, and
+dropping either half of the 64-bit initialisation fails the check for
+that half.
+
+The symptom on a Tegra X1 (GM20B):
+dEQP-VK.query_pool.statistics_query.compute_shader_invocations.* reports
+128 where 64 is expected, for a single vkCmdDispatch of 2x2x2 groups of
+2x2x2 local size.  NVK counts compute invocations in software, in
+nvk_mme_add_cs_invocations(), and that macro's multiply is the only one
+in the push buffer -- which NVK_DEBUG=push confirms is otherwise
+correct.  All 78 of those cases now pass.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/mme/mme_fermi_builder.c        |  5 ++++
+ src/nouveau/mme/tests/mme_builder_test.cpp | 32 +++++++++++++++++++++-
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/src/nouveau/mme/mme_fermi_builder.c b/src/nouveau/mme/mme_fermi_builder.c
+index 2888e2afeb50..3064bc99ac83 100644
+--- a/src/nouveau/mme/mme_fermi_builder.c
++++ b/src/nouveau/mme/mme_fermi_builder.c
+@@ -349,6 +349,8 @@ mme_fermi_umul_32x32_32_to_free_srcs(struct mme_builder *b,
+                                      struct mme_value x,
+                                      struct mme_value y)
+ {
++   mme_mov_to(b, dst, mme_zero());
++
+    mme_while (b, ine, x, mme_zero()) {
+       struct mme_value lsb = mme_and(b, x, mme_imm(1));
+       mme_if (b, ine, lsb, mme_zero()) {
+@@ -368,6 +370,9 @@ mme_fermi_umul_32x64_64_to_free_srcs(struct mme_builder *b,
+                                      struct mme_value x,
+                                      struct mme_value64 y)
+ {
++   mme_mov_to(b, dst.lo, mme_zero());
++   mme_mov_to(b, dst.hi, mme_zero());
++
+    mme_while (b, ine, x, mme_zero()) {
+       struct mme_value lsb = mme_and(b, x, mme_imm(1));
+       mme_if (b, ine, lsb, mme_zero()) {
+diff --git a/src/nouveau/mme/tests/mme_builder_test.cpp b/src/nouveau/mme/tests/mme_builder_test.cpp
+index 6c9afd438716..d255a0a647c7 100644
+--- a/src/nouveau/mme/tests/mme_builder_test.cpp
++++ b/src/nouveau/mme/tests/mme_builder_test.cpp
+@@ -205,6 +205,26 @@ static const uint32_t mul_cases[] = {
+    0xfffe0000,
+ };
+ 
++/* Returns the mask of free registers, each left holding a distinct value */
++static uint32_t
++dirty_free_regs(mme_builder *b)
++{
++   std::vector<mme_value> regs;
++   uint32_t dirty = 0;
++
++   while (b->reg_alloc.alloc != b->reg_alloc.exists) {
++      mme_value r = mme_alloc_reg(b);
++      mme_mov_to(b, r, mme_imm(0x1000 * r.reg + 0x5a));
++      regs.push_back(r);
++      dirty |= BITFIELD_BIT(r.reg);
++   }
++
++   for (auto r : regs)
++      mme_free_reg(b, r);
++
++   return dirty;
++}
++
+ TEST_F(mme_builder_test, mul_32x32_32)
+ {
+    for (auto sim : sims) {
+@@ -214,7 +234,11 @@ TEST_F(mme_builder_test, mul_32x32_32)
+       mme_value x = mme_load(&b);
+       mme_value y = mme_load(&b);
+ 
+-      sim->mme_store_data(&b, 0, mme_mul_32x32_32_free_srcs(&b, x, y));
++      uint32_t dirty = dirty_free_regs(&b);
++      mme_value d = mme_mul_32x32_32_free_srcs(&b, x, y);
++      ASSERT_TRUE(dirty & BITFIELD_BIT(d.reg));
++
++      sim->mme_store_data(&b, 0, d);
+ 
+       auto macro = mme_builder_finish_vec(&b);
+ 
+@@ -240,7 +264,10 @@ TEST_F(mme_builder_test, umul_32x32_64)
+       mme_value x = mme_load(&b);
+       mme_value y = mme_load(&b);
+ 
++      uint32_t dirty = dirty_free_regs(&b);
+       struct mme_value64 d = mme_umul_32x32_64_free_srcs(&b, x, y);
++      ASSERT_TRUE(dirty & BITFIELD_BIT(d.lo.reg));
++      ASSERT_TRUE(dirty & BITFIELD_BIT(d.hi.reg));
+ 
+       sim->mme_store_data(&b, 0, d.lo);
+       sim->mme_store_data(&b, 1, d.hi);
+@@ -274,7 +301,10 @@ TEST_F(mme_builder_test, umul_32x64_64)
+       y.lo = mme_load(&b);
+       y.hi = mme_load(&b);
+ 
++      uint32_t dirty = dirty_free_regs(&b);
+       struct mme_value64 d = mme_umul_32x64_64_free_srcs(&b, x, y);
++      ASSERT_TRUE(dirty & BITFIELD_BIT(d.lo.reg));
++      ASSERT_TRUE(dirty & BITFIELD_BIT(d.hi.reg));
+ 
+       sim->mme_store_data(&b, 0, d.lo);
+       sim->mme_store_data(&b, 1, d.hi);
+-- 
+GitLab
+

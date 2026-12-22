@@ -1,0 +1,138 @@
+#!/usr/bin/python3
+"""Ambient-light auto brightness for the Nintendo Switch OLED (BH1730 sensor).
+
+Steam's adaptive brightness only runs on Valve hardware, so this follows the
+light sensor itself. A brightness change it did not make (Steam's slider,
+KDE, the brightness keys) is taken as the user's preference for the current
+light: it scales the curve, and is kept in /var/lib/armada-switch.
+Off by default: turn it on with "enabled=1" in
+/etc/armada/auto-brightness.conf (read every few seconds, no restart).
+"""
+import glob
+import math
+import os
+import time
+
+CONF = "/etc/armada/auto-brightness.conf"
+STATE = "/var/lib/armada-switch/auto-brightness-gain"
+POLL = 2.0
+# Each backlight write is a uevent that udev and systemd process: few steps.
+RAMP_STEPS = 3
+RAMP_STEP_TIME = 0.12
+EMA = 0.4           # lux smoothing per poll
+DEADBAND = 0.12     # relative target change that moves the backlight
+GAIN_MIN, GAIN_MAX = 0.2, 5.0
+FLOOR = 0.04        # never go below 4% from the curve alone
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def write(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(str(value))
+        return True
+    except OSError:
+        return False
+
+
+def enabled():
+    text = read(CONF) or ""
+    for line in text.splitlines():
+        key, _, val = line.partition("=")
+        if key.strip() == "enabled":
+            return val.strip() == "1"
+    return False
+
+
+def find_sensor():
+    for dev in glob.glob("/sys/bus/iio/devices/iio:device*"):
+        if (read(dev + "/name") or "").startswith("bh1730") and \
+                os.path.exists(dev + "/in_illuminance_input"):
+            return dev + "/in_illuminance_input"
+    return None
+
+
+def find_backlight():
+    for bl in sorted(glob.glob("/sys/class/backlight/*")):
+        if read(bl + "/max_brightness"):
+            return bl
+    return None
+
+
+def curve(lux):
+    # Perceived brightness follows log(lux): ~4% in the dark, full at ~2000 lux.
+    return min(1.0, max(FLOOR, math.log10(lux + 1.0) / math.log10(2001.0)))
+
+
+def load_gain():
+    try:
+        return min(GAIN_MAX, max(GAIN_MIN, float(read(STATE))))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def save_gain(gain):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    if write(tmp, "%.4f" % gain):
+        os.replace(tmp, STATE)
+
+
+def main():
+    sensor = backlight = None
+    while not (sensor and backlight):
+        sensor, backlight = find_sensor(), find_backlight()
+        if not (sensor and backlight):
+            time.sleep(5)
+    bright_path = backlight + "/brightness"
+    blank_path = backlight + "/bl_power"
+    maximum = int(read(backlight + "/max_brightness"))
+    gain = load_gain()
+    lux = None
+    last_written = None
+
+    while True:
+        time.sleep(POLL)
+        if not enabled():
+            last_written = None
+            continue
+        try:
+            raw = float(read(sensor))
+            current = int(read(bright_path))
+        except (TypeError, ValueError):
+            continue
+        # Display off (sleep, blanking): neither follow nor learn.
+        if current == 0 or (read(blank_path) or "0") != "0":
+            last_written = None
+            continue
+        lux = raw if lux is None else lux + EMA * (raw - lux)
+        base = curve(lux)
+
+        if last_written is not None and abs(current - last_written) > max(2, maximum // 100):
+            gain = min(GAIN_MAX, max(GAIN_MIN, (current / maximum) / base))
+            save_gain(gain)
+            last_written = current
+            continue
+        if last_written is None:
+            last_written = current
+
+        target = max(1, min(maximum, round(maximum * base * gain)))
+        if abs(target - current) <= max(1, current * DEADBAND):
+            continue
+        for i in range(1, RAMP_STEPS + 1):
+            value = round(current + (target - current) * i / RAMP_STEPS)
+            if not write(bright_path, value):
+                break
+            last_written = value
+            time.sleep(RAMP_STEP_TIME)
+
+
+if __name__ == "__main__":
+    main()

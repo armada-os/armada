@@ -1,0 +1,14 @@
+[Unit]
+Description=Nintendo Switch: backlight follows the ambient light sensor
+After=systemd-sysext.service
+
+[Service]
+ExecStart=/usr/libexec/armada-switch/auto-brightness
+Restart=on-failure
+RestartSec=10
+Nice=10
+CPUSchedulingPolicy=idle
+MemoryMax=48M
+
+[Install]
+WantedBy=multi-user.target

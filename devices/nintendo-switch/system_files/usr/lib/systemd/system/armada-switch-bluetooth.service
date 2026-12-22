@@ -1,0 +1,12 @@
+[Unit]
+Description=Nintendo Switch Bluetooth: console address and hekate Joy-Con pairings
+After=local-fs.target systemd-sysext.service sys-subsystem-bluetooth-devices-hci0.device
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/armada-switch/bluetooth-setup
+
+[Install]
+WantedBy=bluetooth.target multi-user.target

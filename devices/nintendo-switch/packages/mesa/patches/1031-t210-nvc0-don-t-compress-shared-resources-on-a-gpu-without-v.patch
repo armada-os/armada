@@ -1,0 +1,275 @@
+From 60713e37720ce681b815fb5558baa30c70fd15f6 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 15 Oct 2026 12:50:15 +0900
+Subject: [PATCH] nvc0: don't compress shared resources on a GPU without VRAM
+
+A discrete GPU decompresses a compressed surface whenever it leaves VRAM:
+an export is pinned to GART, and the copy engine reads the source with
+its compressed kind.  Tegra (GM20B) has no VRAM; its compressed surfaces
+live in system memory, and nothing decompresses them for an importer
+such as the display controller, so the kernel refuses to export a buffer
+object that is or can be stored compressed.
+
+Resources created with modifiers already pick an uncompressed kind.
+Without modifiers, a PIPE_BIND_SHARED resource still chose a compressed
+one and its export would now fail.  Leave those uncompressed when the
+screen has no VRAM domain.
+
+Storage allocated before sharing was asked for is not covered by that:
+an ordinary GL texture or renderbuffer that becomes an EGLImage was
+created without PIPE_BIND_SHARED.  dri_helpers.c calls flush_resource()
+on it while the context is still at hand, before the image can be
+exported, and nvc0's was empty.  Move the resource there to the storage
+a shared one gets: create a PIPE_BIND_SHARED miptree from the same
+template - the tiled layout does not depend on the kind, so it is the
+same layout with the uncompressed kind - copy every level and layer
+into it on the GPU, which reads the source through its compressed kind,
+and swap the BOs.  The pipe_resource keeps its identity, and with it
+every GL object and EGLImage sibling aliasing it; the old BO is released
+once the copy's fence has signalled.  Only clearing the kind would
+reinterpret compressed contents.
+
+What changes is the BO and its address.  Framebuffer and shader-image
+surfaces read the address at validation, but texture views baked it into
+their TIC, so nvc0_update_tic() now recomputes it for textures as it did
+for buffers, and flush_resource() updates every view that already owns a
+TIC slot (bindless handles never revalidate).  Kepler image handles are
+no TIC entries: the surface info they are read through, address
+included, is uploaded to the aux constbuf once, at creation, so
+flush_resource() uploads it again for every handle on the resource,
+resident or not.  Every context's bufctx still lists the old BO until it
+rebinds, so flush_resource() switches to its own context: every context
+then runs nvc0_switch_pipe_context() on its next validate, this one
+included, and rebuilds its bindings.
+
+Tested on a Jetson Nano (GM20B, kernel-side compression support in),
+legacy and VM_BIND submission: an RGBA8 texture, a renderbuffer and a
+texture exported before its first render, each sampled in two shared
+contexts before the EGLImage is made.  Before, eglExportDMABUFImageMESA()
+fails on kind 0xdb; after, they export as 0xfe, original, EGLImage
+sibling and dma-buf reimport read the rendered pattern, and a write
+through any of them is seen through the others in both contexts,
+including a redraw with unchanged state in the context that was current
+when the storage moved.  A GBM buffer and an explicit-modifier one are
+unchanged.  Without the TIC update sampling faults on the old address;
+without the context switch the next submission references the freed BO.
+With the Kepler image handle functions forced on a Switch (GM20B), the
+surface info the GPU wrote for handles created in either context, made
+resident before, after or never, reads back with the new address and
+every other word as before; without the new upload it keeps the old
+address.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ .../drivers/nouveau/nvc0/nvc0_context.h       |  2 +
+ .../drivers/nouveau/nvc0/nvc0_miptree.c       |  5 ++
+ .../nouveau/nvc0/nvc0_state_validate.c        |  2 +-
+ .../drivers/nouveau/nvc0/nvc0_surface.c       | 58 +++++++++++++++++++
+ src/gallium/drivers/nouveau/nvc0/nvc0_tex.c   | 52 ++++++++++++-----
+ 5 files changed, 103 insertions(+), 16 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+index afb46f58c531..4478f940ee4a 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.h
+@@ -378,6 +378,7 @@ struct nvc0_state_validate {
+ bool nvc0_state_validate(struct nvc0_context *, uint32_t,
+                          struct nvc0_state_validate *, int, uint32_t *,
+                          struct nouveau_bufctx *);
++void nvc0_switch_pipe_context(struct nvc0_context *);
+ bool nvc0_state_validate_3d(struct nvc0_context *, uint32_t);
+ 
+ /* nvc0_surface.c */
+@@ -398,6 +399,7 @@ void nvc0_validate_samplers(struct nvc0_context *);
+ void nvc0_upload_tsc0(struct nvc0_context *);
+ void nve4_set_tex_handles(struct nvc0_context *);
+ void nvc0_validate_surfaces(struct nvc0_context *);
++void nve4_update_image_handles(struct nvc0_context *, struct pipe_resource *);
+ void nve4_set_surface_info(struct nouveau_pushbuf *,
+                            const struct pipe_image_view *,
+                            struct nvc0_context *);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_miptree.c b/src/gallium/drivers/nouveau/nvc0/nvc0_miptree.c
+index 26c1df0222b8..bb5f2e54d37c 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_miptree.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_miptree.c
+@@ -482,6 +482,11 @@ nvc0_miptree_create(struct pipe_screen *pscreen,
+    if (pt->bind & PIPE_BIND_LINEAR)
+       pt->flags |= NOUVEAU_RESOURCE_FLAG_LINEAR;
+ 
++   /* No VRAM: nothing decompresses a shared buffer, the kernel won't export it */
++   if ((pt->bind & PIPE_BIND_SHARED) &&
++       !(NV_VRAM_DOMAIN(nouveau_screen(pscreen)) & NOUVEAU_BO_VRAM))
++      compressed = false;
++
+    if (count > 0) {
+       modifier = nvc0_miptree_select_best_modifier(pscreen, mt,
+                                                    modifiers, count);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+index 245bf8b878b6..b0ec6209a764 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state_validate.c
+@@ -799,7 +799,7 @@ nvc0_validate_fbread(struct nvc0_context *nvc0)
+    }
+ }
+ 
+-static void
++void
+ nvc0_switch_pipe_context(struct nvc0_context *ctx_to)
+ {
+    struct nvc0_context *ctx_from = ctx_to->screen->cur_ctx;
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+index 9a311c3b67df..bfbb08171807 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_surface.c
+@@ -1763,6 +1763,64 @@ static void
+ nvc0_flush_resource(struct pipe_context *ctx,
+                     struct pipe_resource *resource)
+ {
++   struct nvc0_context *nvc0 = nvc0_context(ctx);
++   struct nvc0_screen *screen = nvc0->screen;
++   struct nv50_miptree *mt = nv50_miptree(resource);
++   const unsigned ms = util_logbase2(resource->nr_samples);
++   struct pipe_resource templ = *resource;
++   struct pipe_resource *res;
++   struct nv50_miptree *tmp;
++   bool flush = false;
++   unsigned l, i;
++
++   /* No VRAM: the kernel won't export a compressed buffer, so a resource about
++    * to be shared moves to the storage a shared one is created with. */
++   if (resource->target == PIPE_BUFFER || (resource->bind & PIPE_BIND_SHARED) ||
++       (NV_VRAM_DOMAIN(&screen->base) & NOUVEAU_BO_VRAM))
++      return;
++   if (nouveau_bo_memtype(mt->base.bo) !=
++          nvc0_choose_tiled_storage_type(ctx->screen, resource->format, ms, true) ||
++       nouveau_bo_memtype(mt->base.bo) ==
++          nvc0_choose_tiled_storage_type(ctx->screen, resource->format, ms, false))
++      return;
++
++   templ.bind |= PIPE_BIND_SHARED;
++   res = nvc0_miptree_create(ctx->screen, &templ, NULL, 0);
++   if (!res)
++      return;
++   tmp = nv50_miptree(res);
++
++   for (l = 0; l <= templ.last_level; ++l) {
++      struct pipe_box box;
++
++      u_box_3d(0, 0, 0, u_minify(templ.width0, l), u_minify(templ.height0, l),
++               util_num_layers(&templ, l), &box);
++      nvc0_resource_copy_region(ctx, res, l, 0, 0, 0, resource, l, &box);
++   }
++
++   /* same layout, only the kind differs */
++   SWAP(mt->base.bo, tmp->base.bo);
++   SWAP(mt->base.address, tmp->base.address);
++   resource->bind = templ.bind;
++   mt->base.status |= NOUVEAU_BUFFER_STATUS_GPU_WRITING;
++   nouveau_fence_ref(nvc0->base.fence, &mt->base.fence, &screen->base);
++   nouveau_fence_ref(nvc0->base.fence, &mt->base.fence_wr, &screen->base);
++   nouveau_fence_ref(nvc0->base.fence, &tmp->base.fence, &screen->base);
++   pipe_resource_reference(&res, NULL);
++
++   /* Every context rebinds its views and surfaces; bindless handles never
++    * revalidate, so TIC slots and Kepler image handles get the new address. */
++   simple_mtx_lock(&screen->state_lock);
++   nvc0_switch_pipe_context(nvc0);
++   for (i = 0; i < NVC0_TIC_MAX_ENTRIES; ++i) {
++      struct nv50_tic_entry *tic = screen->tic.entries[i];
++      if (tic && tic->pipe.texture == resource)
++         flush |= nvc0_update_tic(nvc0, tic, &mt->base);
++   }
++   if (flush)
++      IMMED_NVC0(nvc0->base.pushbuf, NVC0_3D(TIC_FLUSH), 0);
++   nve4_update_image_handles(nvc0, resource);
++   simple_mtx_unlock(&screen->state_lock);
+ }
+ 
+ bool
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+index cf2396bb4e2f..b47184cef618 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_tex.c
+@@ -453,9 +453,10 @@ nvc0_update_tic(struct nvc0_context *nvc0, struct nv50_tic_entry *tic,
+                 struct nv04_resource *res)
+ {
+    uint64_t address = res->address;
+-   if (res->base.target != PIPE_BUFFER)
+-      return false;
+-   address += tic->pipe.u.buf.offset;
++   if (res->base.target == PIPE_BUFFER)
++      address += tic->pipe.u.buf.offset;
++   else if (res->base.array_size > 1 && nouveau_bo_memtype(res->bo))
++      address += tic->pipe.u.tex.first_layer * nv50_miptree(&res->base)->layer_stride;
+    if (tic->tic[1] == (uint32_t)address &&
+        (tic->tic[2] & 0xff) == address >> 32)
+       return false;
+@@ -1358,14 +1359,44 @@ nvc0_validate_surfaces(struct nvc0_context *nvc0)
+    }
+ }
+ 
++static void
++nve4_upload_image_handle(struct nvc0_context *nvc0, int i)
++{
++   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
++   struct nvc0_screen *screen = nvc0->screen;
++   int s;
++
++   for (s = 0; s < 6; s++) {
++      BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
++      PUSH_DATA (push, NVC0_CB_AUX_SIZE);
++      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
++      BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 16);
++      PUSH_DATA (push, NVC0_CB_AUX_BINDLESS_INFO(i));
++      nve4_set_surface_info(push, screen->img.entries[i], nvc0);
++   }
++}
++
++/* Kepler image handles bake the resource's address into their surface info */
++void
++nve4_update_image_handles(struct nvc0_context *nvc0, struct pipe_resource *res)
++{
++   struct nvc0_screen *screen = nvc0->screen;
++   int i;
++
++   for (i = 0; i < NVE4_IMG_MAX_HANDLES; ++i) {
++      if (screen->img.entries[i] && screen->img.entries[i]->resource == res)
++         nve4_upload_image_handle(nvc0, i);
++   }
++}
++
+ static uint64_t
+ nve4_create_image_handle(struct pipe_context *pipe,
+                          const struct pipe_image_view *view)
+ {
+    struct nvc0_context *nvc0 = nvc0_context(pipe);
+-   struct nouveau_pushbuf *push = nvc0->base.pushbuf;
+    struct nvc0_screen *screen = nvc0->screen;
+-   int i = screen->img.next, s;
++   int i = screen->img.next;
+ 
+    while (screen->img.entries[i]) {
+       i = (i + 1) & (NVE4_IMG_MAX_HANDLES - 1);
+@@ -1376,16 +1407,7 @@ nve4_create_image_handle(struct pipe_context *pipe,
+    screen->img.next = (i + 1) & (NVE4_IMG_MAX_HANDLES - 1);
+    screen->img.entries[i] = calloc(1, sizeof(struct pipe_image_view));
+    *screen->img.entries[i] = *view;
+-
+-   for (s = 0; s < 6; s++) {
+-      BEGIN_NVC0(push, NVC0_3D(CB_SIZE), 3);
+-      PUSH_DATA (push, NVC0_CB_AUX_SIZE);
+-      PUSH_DATAh(push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      PUSH_DATA (push, screen->uniform_bo->offset + NVC0_CB_AUX_INFO(s));
+-      BEGIN_1IC0(push, NVC0_3D(CB_POS), 1 + 16);
+-      PUSH_DATA (push, NVC0_CB_AUX_BINDLESS_INFO(i));
+-      nve4_set_surface_info(push, view, nvc0);
+-   }
++   nve4_upload_image_handle(nvc0, i);
+ 
+    return 0x100000000ULL | i;
+ }
+-- 
+GitLab
+

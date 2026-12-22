@@ -1,0 +1,128 @@
+From a1e3254d78cb2d0b975b9a61624a4981fb06af8e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 18 Sep 2026 11:31:35 +0900
+Subject: [PATCH] nouveau: do not submit a pushbuf that holds no commands
+
+pushbuf_submit() already skips the ioctl when the push list is empty,
+but it calls kick_notify() first, and nvc0_default_kick_notify() emits
+the context's fence.  The fence release alone makes the list non-empty,
+so a kick with nothing to send still costs a full
+DRM_NOUVEAU_GEM_PUSHBUF -- about 16.5 us on a Tegra X1, with eight
+buffer-list entries to validate.
+
+That is not hypothetical.  A glmark2 off-screen frame issues four
+submits: one each from nvc0_clear() and nvc0_draw_vbo(), and two from
+nvc0_flush(), one behind eglCreateSync(EGL_SYNC_FENCE) and one behind
+eglClientWaitSync(..., EGL_SYNC_FLUSH_COMMANDS_BIT, ...).  Both flushes
+run on a pushbuf that has been empty since the draw kick.  On a scene
+that is CPU-bound the submits are over half the frame.
+
+Skip pushbuf_submit(), and with it kick_notify(), when nothing has been
+written since the last kick.  Only the submit: the bookkeeping after it
+still has to run, because callers such as nouveau_pushbuf_space() count
+on a flush leaving the krec empty, and a krec that keeps its buffers
+unrefs them a second time on the next flush.
+
+A flush that hands out a fence still submits it, through the new
+nouveau_fence_flush().  Left to whoever kicks next, the fence would also
+cover that next piece of work: the swap throttle waits on the previous
+frame's fence, and with the fence riding on the next frame's first
+submit it waited for part of the frame it was meant to overlap.  For a
+fence that is waited on at once this costs nothing, the submit only
+moves from nouveau_fence_kick() on the waiter's side to the flush.
+
+glmark2 2023.01 off-screen on a Nintendo Switch (Tegra X1, GPU pinned
+921.6 MHz), measured with nvc0 batching draws and clears until the
+flush, which leaves the two empty flushes as two of a frame's three
+submits; score 5007 -> 5299: build use-vbo=true 10049 -> 13448, bump
+normals 9016 -> 12028, desktop shadow 1991 -> 2375, ideas 1097 -> 1238,
+refract 280 -> 311.  The GPU-bound scenes are unchanged, as expected --
+effect2d 3189 -> 3227, terrain 186 -> 187, conditionals 7840 -> 7885.
+No scene regressed.
+
+The fence part only shows once a clear is not kicked on its own, as when
+nvc0 batches its draws and clears: then the next submit is the next
+frame's draw and the throttle serialises the two frames.  On-screen
+glmark2 subset (fullscreen 720x1280 under sway, CPU 1785 MHz / GPU
+921.6 MHz): 1870 with clears kicked, 1579 with them batched, 1889 with
+this as well.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_fence.c     | 10 ++++++++++
+ src/gallium/drivers/nouveau/nouveau_fence.h     |  2 ++
+ src/gallium/drivers/nouveau/nvc0/nvc0_context.c |  5 +++++
+ src/gallium/winsys/nouveau/drm/nouveau.c        |  6 +++++-
+ 4 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.c b/src/gallium/drivers/nouveau/nouveau_fence.c
+index d9b2920e2d98..a584518291a7 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.c
++++ b/src/gallium/drivers/nouveau/nouveau_fence.c
+@@ -431,6 +431,16 @@ nouveau_fence_wait(struct nouveau_fence *fence, struct util_debug_callback *debu
+    return res;
+ }
+ 
++bool
++nouveau_fence_flush(struct nouveau_fence *fence)
++{
++   struct nouveau_fence_list *fence_list = &fence->screen->fence;
++   simple_mtx_lock(&fence_list->lock);
++   bool res = nouveau_fence_kick(fence);
++   simple_mtx_unlock(&fence_list->lock);
++   return res;
++}
++
+ bool
+ nouveau_fence_next_if_current(struct nouveau_context *nv, struct nouveau_fence *fence)
+ {
+diff --git a/src/gallium/drivers/nouveau/nouveau_fence.h b/src/gallium/drivers/nouveau/nouveau_fence.h
+index 5283c9dbe78a..784d2bd6144b 100644
+--- a/src/gallium/drivers/nouveau/nouveau_fence.h
++++ b/src/gallium/drivers/nouveau/nouveau_fence.h
+@@ -73,6 +73,8 @@ void nouveau_fence_update(struct nouveau_screen *, bool flushed);
+ /** returns false on error */
+ MUST_CHECK bool nouveau_fence_next_if_current(struct nouveau_context *, struct nouveau_fence *);
+ bool nouveau_fence_wait(struct nouveau_fence *, struct util_debug_callback *);
++/** submits the fence unless it already went out */
++bool nouveau_fence_flush(struct nouveau_fence *);
+ bool nouveau_fence_signalled(struct nouveau_fence *);
+ void nouveau_fence_ref(struct nouveau_fence *, struct nouveau_fence **,
+                        struct nouveau_screen *);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+index dbbc8faecf94..7fd1162525fd 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_context.c
+@@ -90,6 +90,11 @@ nvc0_flush(struct pipe_context *pipe,
+    PUSH_KICK(nvc0->base.pushbuf); /* fencing handled in kick_notify */
+    nvc0->draw_kicked = false;
+ 
++   /* an empty kick skips kick_notify(), which would leave the fence to
++    * whatever is submitted next */
++   if (fence && *fence)
++      nouveau_fence_flush(nouveau_fence(*fence));
++
+    nouveau_context_update_frame_stats(&nvc0->base);
+ }
+ 
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index 9c47664241da..dc876c4314c4 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -1377,7 +1377,11 @@ pushbuf_flush(struct nouveau_pushbuf *push)
+    struct drm_nouveau_gem_pushbuf_bo *kref;
+    int i;
+ 
+-   int ret = pushbuf_submit(push, push->channel);
++   /* kick_notify() emits a fence, and that alone makes the push list
++    * non-empty, so an otherwise empty kick still costs a GEM_PUSHBUF. */
++   bool empty = push->cur == nvpb->bgn && !krec->nr_push && nvpb->list == krec;
++
++   int ret = empty ? 0 : pushbuf_submit(push, push->channel);
+ 
+    kref = krec->buffer;
+    for (i = 0; i < krec->nr_buffer; i++, kref++) {
+-- 
+GitLab
+

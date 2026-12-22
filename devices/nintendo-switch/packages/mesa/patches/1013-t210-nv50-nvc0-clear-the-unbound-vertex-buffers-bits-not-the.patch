@@ -1,0 +1,82 @@
+From 461e166dcfe248a30697d2d5f2cf425dab68e19b Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 28 Sep 2026 18:55:32 +0900
+Subject: [PATCH] nv50,nvc0: clear the unbound vertex buffers' bits, not the
+ bound ones'
+
+eb20ef92772 ("gallium: remove unbind_trailing_count from set_vertex_buffers")
+turned
+
+   clear_mask = ~u_bit_consecutive(count, unbind_num_trailing_slots);
+
+into
+
+   clear_mask = last_count > count ? BITFIELD_RANGE(count, last_count - count) : 0;
+
+without keeping the complement, so "vbo_user &= clear_mask" now keeps only
+the bits of the slots being unbound and drops the bound ones (which the loop
+below then sets again).  Whenever the number of vertex buffers shrinks, the
+removed slots stay marked as user buffers, constant buffers and coherent.
+
+A stale vbo_user bit makes the driver treat an unbound slot as a user array.
+On a Jetson Nano (GM20B) this is reproducible with darkplaces: making a
+fragment shader stop reading most of its varyings drops the vertex shader's
+inputs, and the next draws fault with
+
+   gr: DATA_ERROR 0000000c [INVALID_BITFIELD] ... mthd 1c44 data ffa35f33
+   fifo: PBDMA0: 00040000 [PBENTRY] ...
+   channel 4 killed!
+
+(SET_VERTEX_STREAM_A_LOCATION_A(4) and SET_VERTEX_STREAM_LIMIT_A_A(4) with
+garbage).  With the complement restored the same run completes and dmesg
+stays clean.  The stale bits also feed vbo_mode selection
+(vbo_user & ~constant_vbos), which can push a draw onto the translate path.
+
+dEQP-GLES3.functional.{vertex_arrays,draw,buffer}.* and
+dEQP-GLES2.functional.vertex_arrays.*: 2595 passes before and after.
+
+Fixes: eb20ef92772 ("gallium: remove unbind_trailing_count from set_vertex_buffers")
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nv50/nv50_state.c | 6 +++---
+ src/gallium/drivers/nouveau/nvc0/nvc0_state.c | 6 +++---
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_state.c b/src/gallium/drivers/nouveau/nv50/nv50_state.c
+index 16bf48a1d1c2..510e8e18aca2 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_state.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_state.c
+@@ -1087,9 +1087,9 @@ nv50_set_vertex_buffers(struct pipe_context *pipe,
+ 
+    unsigned clear_mask =
+       last_count > count ? BITFIELD_RANGE(count, last_count - count) : 0;
+-   nv50->vbo_user &= clear_mask;
+-   nv50->vbo_constant &= clear_mask;
+-   nv50->vtxbufs_coherent &= clear_mask;
++   nv50->vbo_user &= ~clear_mask;
++   nv50->vbo_constant &= ~clear_mask;
++   nv50->vtxbufs_coherent &= ~clear_mask;
+ 
+    if (!vb) {
+       clear_mask = ~u_bit_consecutive(0, count);
+diff --git a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+index f6a86b96553b..83d615caa148 100644
+--- a/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
++++ b/src/gallium/drivers/nouveau/nvc0/nvc0_state.c
+@@ -1028,9 +1028,9 @@ nvc0_set_vertex_buffers(struct pipe_context *pipe,
+ 
+     unsigned clear_mask =
+        last_count > count ? BITFIELD_RANGE(count, last_count - count) : 0;
+-    nvc0->vbo_user &= clear_mask;
+-    nvc0->constant_vbos &= clear_mask;
+-    nvc0->vtxbufs_coherent &= clear_mask;
++    nvc0->vbo_user &= ~clear_mask;
++    nvc0->constant_vbos &= ~clear_mask;
++    nvc0->vtxbufs_coherent &= ~clear_mask;
+ 
+     if (!vb) {
+        clear_mask = ~u_bit_consecutive(0, count);
+-- 
+GitLab
+

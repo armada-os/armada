@@ -1,0 +1,42 @@
+#!/usr/bin/sh
+# initrd (every boot): mount the SD card's FAT read-only at
+# /run/armada-switch/fat (the mount moves into the real root with /run) and
+# copy its system extensions to /run/extensions and /run/confexts, where
+# systemd-sysext/-confext merge them. Runs before anything in the real root
+# can mount the FAT read-write, which would block a read-only mount.
+# Its own mount point: the image's loader (older images) then mounts the
+# same read-only superblock at /run/armada-switch/fat on its first try.
+# /proc/mounts check: the initramfs has no mountpoint(1).
+ismnt() { while read -r _d _p _r; do [ "$_p" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+m=/run/armada-switch/fat-early
+mkdir -p "$m"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    for d in /dev/mmcblk0p1 /dev/mmcblk1p1; do
+        [ -b "$d" ] && mount -t vfat -o ro,nodev,nosuid,noexec "$d" "$m" 2>/dev/null && break 2
+    done
+    sleep 0.1
+done
+ismnt "$m" || exit 0
+src="$m/switchroot/armada"
+for sub in sysext:extensions confext:confexts; do
+    for raw in "$src/${sub%%:*}"/*.raw; do
+        [ -f "$raw" ] || continue
+        mkdir -p "/run/${sub#*:}"
+        cp -p "$raw" "/run/${sub#*:}/" && echo "fat-early: ${raw##*/}"
+    done
+done
+# Runtime configuration: <FAT>/switchroot/armada/runtime/ mirrors /run
+# (udev/rules.d, sysctl.d, ...), read by the real root's udev and sysctl.
+[ -d "$src/runtime" ] && cp -r "$src/runtime/." /run/ && echo "fat-early: runtime config"
+# Persistent configuration: <FAT>/switchroot/armada/etc/ is copied over the
+# deployment's /etc (adds or replaces files, never deletes).
+if [ -d "$src/etc" ] && [ -d /sysroot/etc ]; then
+    cp -r --remove-destination "$src/etc/." /sysroot/etc/ && echo "fat-early: etc"
+    # FAT has no symlinks: a placeholder file in a systemd *.wants/ directory
+    # becomes the enable link for the unit of that name.
+    for w in /sysroot/etc/systemd/system/*.wants/*; do
+        [ -f "$w" ] && [ ! -L "$w" ] || continue
+        rm -f "$w" && ln -s "/usr/lib/systemd/system/${w##*/}" "$w" && echo "fat-early: enabled ${w##*/}"
+    done
+fi
+exit 0

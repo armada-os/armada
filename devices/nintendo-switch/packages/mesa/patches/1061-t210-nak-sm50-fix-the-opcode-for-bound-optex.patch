@@ -1,0 +1,105 @@
+From be8082b0aaa2cae76837f7f743a7391a170e934e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Mon, 21 Sep 2026 10:02:01 +0900
+Subject: [PATCH] nak/sm50: fix the opcode for bound OpTex
+
+The Maxwell encoder emits 0x0380 for a bound TEX.  nvc0 uses 0xc0380000
+and NAK's opcodes are that high half-word, so the two nibbles are
+transposed: it should be 0xc038.  Every other bound texture op in the
+file already matches nvc0 -- TLD 0xdc38, TLD4 0xc838, TXD 0xde38,
+TMML 0xdf58, TXQ 0xdf48 -- and bindless TEX is 0xdeb8.
+
+This has never mattered because nothing emits a bound TEX on Maxwell:
+nak_nir_lower_tex.c gates has_cbuf_tex() to Volta and later, so every
+texture op on sm50 is TEX.B.  The path is dead code.
+
+Found while wiring up cbuf textures for GM20B to compare the two forms.
+With the typo the malformed instruction retires without fetching -- 15
+taps of an effect2d blur in 0.477 ms, about 30 Gtex/s, four times the
+hardware's peak.  With it fixed the shader costs exactly what the
+bindless one costs.
+
+Add test_sm50_bound_tex to the nvdisasm tests, which until now only
+covered texture ops on SM70+: bound TEX with texture slots 0x5 and 0x1a3,
+auto and explicit LOD, decoded as "tex.nodep r0, r1, r2, 0x5, 2d, 0x7"
+on SM50 through SM62.  With 0x0380, nvdisasm decodes the same word as a
+lop3.lut.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/compiler/nak/nvdisasm_tests.rs | 47 ++++++++++++++++++++++
+ src/nouveau/compiler/nak/sm50.rs           |  2 +-
+ 2 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/src/nouveau/compiler/nak/nvdisasm_tests.rs b/src/nouveau/compiler/nak/nvdisasm_tests.rs
+index 846a1f6bc264..337c81c67884 100644
+--- a/src/nouveau/compiler/nak/nvdisasm_tests.rs
++++ b/src/nouveau/compiler/nak/nvdisasm_tests.rs
+@@ -1833,3 +1833,50 @@ pub fn test_float_ops() {
+         c.check(sm);
+     }
+ }
++
++#[test]
++pub fn test_sm50_bound_tex() {
++    let r0 = RegRef::new(RegFile::GPR, 0, 1);
++    let r1 = RegRef::new(RegFile::GPR, 1, 1);
++    let r2 = RegRef::new(RegFile::GPR, 2, 1);
++
++    for &sm in sm_list() {
++        if sm >= 70 {
++            continue;
++        }
++
++        let mut c = DisasmCheck::new();
++        for (idx, lod_mode) in
++            [(0x5, TexLodMode::Auto), (0x1a3, TexLodMode::Lod)]
++        {
++            let instr = OpTex {
++                dsts: [Dst::Reg(r0), Dst::None],
++                fault: Dst::None,
++
++                tex: TexRef::Bound(idx),
++
++                srcs: [SrcRef::Reg(r1).into(), SrcRef::Reg(r2).into()],
++
++                dim: TexDim::_2D,
++                lod_mode,
++                deriv_mode: TexDerivMode::Auto,
++                z_cmpr: false,
++                offset_mode: TexOffsetMode::None,
++                mem_eviction_priority: MemEvictionPriority::First,
++                nodep: true,
++                channel_mask: ChannelMask::for_comps(3),
++                scalar: false,
++            };
++            let ll = if lod_mode == TexLodMode::Lod {
++                ".ll"
++            } else {
++                ""
++            };
++            c.push(
++                instr,
++                format!("tex{ll}.nodep r0, r1, r2, {idx:#x}, 2d, 0x7;"),
++            );
++        }
++        c.check(sm);
++    }
++}
+diff --git a/src/nouveau/compiler/nak/sm50.rs b/src/nouveau/compiler/nak/sm50.rs
+index 69f53702eafb..8e89ebf10820 100644
+--- a/src/nouveau/compiler/nak/sm50.rs
++++ b/src/nouveau/compiler/nak/sm50.rs
+@@ -2169,7 +2169,7 @@ impl SM50Op for OpTex {
+     fn encode(&self, e: &mut SM50Encoder<'_>) {
+         match self.tex {
+             TexRef::Bound(idx) => {
+-                e.set_opcode(0x0380);
++                e.set_opcode(0xc038);
+                 e.set_field(36..49, idx);
+                 e.set_bit(54, self.offset_mode == TexOffsetMode::AddOffI);
+                 e.set_tex_lod_mode(55..57, self.lod_mode);
+-- 
+GitLab
+

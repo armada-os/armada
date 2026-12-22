@@ -1,0 +1,32 @@
+Recognise the four Nintendo Switch models, and allow SC7 (deep) sleep
+
+--- a/usr/libexec/armada/device-env
++++ b/usr/libexec/armada/device-env
+@@ -40,6 +40,10 @@
+     "Retroid Pocket 6 TOP-DPAD") profile=retroid-pocket-6 ;;
+     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
+     "Retroid Pocket Duo") profile=retroid-pocket-duo ;;
++    "Nintendo Switch (2017)") profile=nintendo-switch-v1 ;;
++    "Nintendo Switch (2019)") profile=nintendo-switch-v2 ;;
++    "Nintendo Switch Lite") profile=nintendo-switch-lite ;;
++    "Nintendo Switch (OLED model)") profile=nintendo-switch-oled ;;
+     *) profile= ;;
+ esac
+ 
+@@ -56,13 +60,13 @@
+ sleep_config=${ARMADA_SLEEP_CONFIG:-/etc/armada/sleep.conf}
+ if [[ -r "$sleep_config" ]]; then
+     while IFS= read -r line || [[ -n "$line" ]]; do
+-        if [[ "$line" =~ ^[[:space:]]*suspend_mode[[:space:]]*=[[:space:]]*(fake|s2idle)[[:space:]]*$ ]]; then
++        if [[ "$line" =~ ^[[:space:]]*suspend_mode[[:space:]]*=[[:space:]]*(fake|s2idle|deep)[[:space:]]*$ ]]; then
+             ARMADA_SUSPEND_MODE=${BASH_REMATCH[1]}
+         fi
+     done <"$sleep_config"
+ fi
+-if [[ "${ARMADA_SUSPEND_MODE:-s2idle}" == "s2idle" ]] &&
+-    ! grep -qw s2idle <<<"$mem_sleep_modes"; then
++if [[ "${ARMADA_SUSPEND_MODE:-s2idle}" == s2idle || "${ARMADA_SUSPEND_MODE:-}" == deep ]] &&
++    ! grep -qw "${ARMADA_SUSPEND_MODE:-s2idle}" <<<"$mem_sleep_modes"; then
+     ARMADA_SUSPEND_MODE=fake
+ fi
+ 

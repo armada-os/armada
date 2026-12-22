@@ -1,0 +1,70 @@
+From 317966ebff7b0384882eb9d3580109e58d988039 Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Fri, 25 Sep 2026 00:50:31 +0900
+Subject: [PATCH] nvk: allow presenting on the SoC's display device on Tegra
+
+On Tegra the GPU (nouveau, a platform device) and the display controller
+(tegra-drm, a host1x device) are separate DRM devices sharing system memory,
+and tegra-drm imports NVK's block-linear images directly. The default
+can_present_on_device only matches PCI devices, so any compositor or X
+server on tegra-drm made WSI fall back to the PRIME buffer blit.
+
+Like panvk and hk, accept platform (and host1x) DRM devices when NVK runs
+on an SoC. Discrete GPUs keep the PCI match.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/nouveau/vulkan/nvk_wsi.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
+index ae36a8828f3f..6a515a1a45db 100644
+--- a/src/nouveau/vulkan/nvk_wsi.c
++++ b/src/nouveau/vulkan/nvk_wsi.c
+@@ -7,6 +7,8 @@
+ #include "nvkmd/nvkmd.h"
+ #include "wsi_common.h"
+ 
++#include <xf86drm.h>
++
+ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+ nvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+ {
+@@ -14,6 +16,22 @@ nvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+    return vk_instance_get_proc_addr_unchecked(pdev->vk.instance, pName);
+ }
+ 
++/* Tegra's display controller imports our images directly */
++static bool
++nvk_wsi_soc_can_present_on_device(VkPhysicalDevice physicalDevice, int fd)
++{
++   drmDevicePtr device;
++   if (drmGetDevice2(fd, 0, &device) != 0)
++      return false;
++
++   bool match = device->bustype == DRM_BUS_PLATFORM ||
++                device->bustype == DRM_BUS_HOST1X;
++
++   drmFreeDevice(&device);
++
++   return match;
++}
++
+ VkResult
+ nvk_init_wsi(struct nvk_physical_device *pdev)
+ {
+@@ -37,6 +55,10 @@ nvk_init_wsi(struct nvk_physical_device *pdev)
+    pdev->wsi_device.supports_scanout = false;
+    pdev->wsi_device.supports_modifiers =
+       pdev->vk.supported_extensions.table.EXT_image_drm_format_modifier;
++   if (pdev->info.type == NV_DEVICE_TYPE_SOC) {
++      pdev->wsi_device.can_present_on_device =
++         nvk_wsi_soc_can_present_on_device;
++   }
+ 
+    pdev->vk.wsi_device = &pdev->wsi_device;
+ 
+-- 
+GitLab
+

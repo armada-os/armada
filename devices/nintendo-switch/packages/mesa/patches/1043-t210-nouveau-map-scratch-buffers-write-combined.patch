@@ -1,0 +1,75 @@
+From 3412186bbac7da6391837e4ea5627f7f1c117dde Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Wed, 23 Sep 2026 21:41:27 +0900
+Subject: [PATCH] nouveau: map scratch buffers write-combined
+
+Every draw from a client-side vertex array, and every translated vertex
+or index array, is copied into a scratch bo.  The CPU only ever streams
+writes into it, but it is allocated as a plain cached GART bo, so on a
+non-coherent SoC the kernel has to discover and clean each write: it
+unmaps the bo on every submit, takes a fault per page (or per 64 KiB)
+when the next draw writes it again, and cleans the written range out of
+the D-cache.
+
+Ask for NOUVEAU_GEM_DOMAIN_WC instead.  The mapping is write-combined,
+so there is nothing to track or clean, while the GPU keeps reading it
+through its L2 -- which is why this is not NOUVEAU_BO_COHERENT: that
+also bypasses the GPU L2, and on a GPU-bound workload the vertex fetch
+pays for it (Xonotic 1080p effects-ultra 52.0 -> 50.6 fps).  Kernels
+without the flag ignore it and allocate the bo cached, as before.
+
+Xonotic 0.8.6 timedemo, little-bot-orchestra, Jetson Nano with CPU and
+GPU clocks pinned: 1280x720 146.9 -> 153.1 fps, 1920x1080 effects-ultra
+52.04 -> 52.02, minor faults 1450/s -> 0.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/nouveau_buffer.c | 3 ++-
+ src/gallium/winsys/nouveau/drm/nouveau.c     | 3 +++
+ src/gallium/winsys/nouveau/drm/nouveau.h     | 1 +
+ 3 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
+index 3fb27ec22f0a..28ccbdcedf8a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_buffer.c
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c
+@@ -1133,7 +1133,8 @@ static inline int
+ nouveau_scratch_bo_alloc(struct nouveau_context *nv, struct nouveau_bo **pbo,
+                          unsigned size)
+ {
+-   return nouveau_bo_new(nv->screen->device, NOUVEAU_BO_GART | NOUVEAU_BO_MAP,
++   return nouveau_bo_new(nv->screen->device,
++                         NOUVEAU_BO_GART | NOUVEAU_BO_MAP | NOUVEAU_BO_WC,
+                          4096, size, NULL, pbo);
+ }
+ 
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.c b/src/gallium/winsys/nouveau/drm/nouveau.c
+index dc876c4314c4..ca0d13f4468d 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -819,6 +819,9 @@ nouveau_bo_new(struct nouveau_device *dev, uint32_t flags, uint32_t align, uint6
+    if (bo->flags & NOUVEAU_BO_COHERENT)
+       info->domain |= NOUVEAU_GEM_DOMAIN_COHERENT;
+ 
++   if (bo->flags & NOUVEAU_BO_WC)
++      info->domain |= NOUVEAU_GEM_DOMAIN_WC;
++
+    if (!(bo->flags & NOUVEAU_BO_CONTIG))
+       info->tile_flags = NOUVEAU_GEM_TILE_NONCONTIG;
+ 
+diff --git a/src/gallium/winsys/nouveau/drm/nouveau.h b/src/gallium/winsys/nouveau/drm/nouveau.h
+index c205fceb32ac..0f4df9a83e33 100644
+--- a/src/gallium/winsys/nouveau/drm/nouveau.h
++++ b/src/gallium/winsys/nouveau/drm/nouveau.h
+@@ -21,6 +21,7 @@
+ #define NOUVEAU_BO_NOBLOCK  0x00000400
+ #define NOUVEAU_BO_LOW      0x00001000
+ #define NOUVEAU_BO_OR       0x00004000
++#define NOUVEAU_BO_WC       0x08000000
+ #define NOUVEAU_BO_COHERENT 0x10000000
+ #define NOUVEAU_BO_NOSNOOP  0x20000000
+ #define NOUVEAU_BO_CONTIG   0x40000000
+-- 
+GitLab
+

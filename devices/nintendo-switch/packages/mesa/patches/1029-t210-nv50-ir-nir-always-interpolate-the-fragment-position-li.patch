@@ -1,0 +1,37 @@
+From 1ff64aa1bbdeeea826ac726542b7fa4b83a1059e Mon Sep 17 00:00:00 2001
+From: mojyack <mojyack@gmail.com>
+Date: Thu, 24 Sep 2026 13:39:09 +0900
+Subject: [PATCH] nv50/ir/nir: always interpolate the fragment position
+ linearly
+
+The hardware's position attribute a[0x7c] already holds 1/w, so it has to
+be read with a linear interpolation. setInterpolate() only made position
+linear for INTERP_MODE_NONE, but gl_FragCoord now reaches the backend as a
+smooth load_interpolated_input, which turned the read of .w into a
+perspective-corrected one: w * (1/w) instead of 1/w.
+dEQP-GLES{2,3}.functional.shaders.builtin_variable.fragcoord_w drew
+1/gl_FragCoord.w - 1 off by up to 254/255.
+
+Assisted-by: LLM
+Signed-off-by: mojyack <mojyack@gmail.com>
+---
+ src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+index 28496df0c0b0..d330c6938062 100644
+--- a/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
++++ b/src/gallium/drivers/nouveau/codegen/nv50_ir_from_nir.cpp
+@@ -881,6 +881,9 @@ Converter::setInterpolate(nv50_ir_varying *var,
+       var->linear = 1;
+       break;
+    case INTERP_MODE_SMOOTH:
++      /* a[0x7c] already holds 1/w: position must not be divided by it again */
++      if (semantic == TGSI_SEMANTIC_POSITION)
++         var->linear = 1;
+       break;
+    }
+    var->centroid = centroid;
+-- 
+GitLab
+
