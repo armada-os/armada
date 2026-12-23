@@ -56,7 +56,12 @@ function menuAppId(items: any[], fallback: number): number {
   return findInTree(items, (node) => node?.app?.appid, { walkable: ["props", "children"] })?.app.appid ?? fallback;
 }
 
+const isLibraryMenu = (value: any) => typeof value === "function" && !!value.prototype?.BuildManageSubmenu;
+
 function findLibraryContextMenu(): any {
+  // Decky 4 only reaches the menu class through findVar, which Decky 3 and its types lack.
+  const findVar = (window as any).DFL?.findVar;
+  if (findVar) return findVar(isLibraryMenu);
   const module = findModuleByExport((value) => value?.toString?.().includes("().LibraryContextMenu"));
   const component = module && Object.values(module).find((sibling: any) => sibling?.toString?.().includes("navigator:"));
   return component ? fakeRenderComponent(component as FC).type : undefined;
