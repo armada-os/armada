@@ -1,7 +1,7 @@
 diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
 --- /dev/null
 +++ b/drivers/input/misc/qcom-hv-haptics.c
-@@ -0,0 +1,6772 @@
+@@ -0,0 +1,6775 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
@@ -1555,11 +1555,14 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	return 0;
 +}
 +
-+static int __haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv)
++static int __haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv,
++		bool *written)
 +{
 +	int rc = 0;
 +	u8 val, vmax_step;
 +
++	if (written)
++		*written = false;
 +	if (vmax_mv > chip->max_vmax_mv) {
 +		dev_dbg(chip->dev, "vmax (%d) exceed the max value: %d\n",
 +					vmax_mv, chip->max_vmax_mv);
@@ -1574,6 +1577,8 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +		dev_err(chip->dev, "config VMAX failed, rc=%d\n", rc);
 +		return rc;
 +	}
++	if (written)
++		*written = true;
 +
 +	dev_dbg(chip->dev, "Set Vmax to %u mV\n", vmax_mv);
 +	rc = haptics_check_hpwr_status(chip);
@@ -1597,7 +1602,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +}
 +
 +static int haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv,
-+		bool *touched)
++		bool *written)
 +{
 +	int rc = 0, saved_rc;
 +	u32 nominal_ohm, vmax_hdrm_mv;
@@ -1605,8 +1610,8 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	bool zx_enabled = false;
 +	bool cl_disabled = false;
 +
-+	if (touched)
-+		*touched = false;
++	if (written)
++		*written = false;
 +
 +	mutex_lock(&chip->vmax_lock);
 +	if (vmax_mv > chip->clamped_vmax_mv)
@@ -1668,9 +1673,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +			goto restore_ctrl;
 +	}
 +
-+	if (touched)
-+		*touched = true;
-+	rc = __haptics_set_vmax_mv(chip, vmax_mv);
++	rc = __haptics_set_vmax_mv(chip, vmax_mv, written);
 +	if (rc < 0)
 +		goto restore_ctrl;
 +
@@ -5476,7 +5479,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	/* Set square drive waveform, 10V Vmax, no HDRM */
-+	rc = __haptics_set_vmax_mv(chip, 10000);
++	rc = __haptics_set_vmax_mv(chip, 10000, NULL);
 +	if (rc < 0)
 +		goto restore;
 +
