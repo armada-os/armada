@@ -1,0 +1,35 @@
+From b4a686e57925f1d8f84942c135c9c5879a538c53 Mon Sep 17 00:00:00 2001
+From: danyi <308664957+mydanyi@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 16:03:18 +0800
+Subject: [PATCH] ASoC: qcom: cap Pocket S Mini speaker gain
+
+Keep the Mini digital playback gain at or below -13 dB with the speaker companders enabled to avoid distortion at maximum volume.
+---
+ sound/soc/qcom/sc8280xp.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index fae6650..ae6a63d 100644
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -4,6 +4,7 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/clk.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+@@ -51,8 +52,10 @@ static int sc8280xp_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 		 * to reduce the risk of speaker damage until we have active
+ 		 * speaker protection in place.
+ 		 */
+-		snd_soc_limit_volume(card, "WSA_RX0 Digital Volume", 81);
+-		snd_soc_limit_volume(card, "WSA_RX1 Digital Volume", 81);
++		snd_soc_limit_volume(card, "WSA_RX0 Digital Volume",
++				     of_machine_is_compatible("ayaneo,pocket-s-mini") ? 71 : 81);
++		snd_soc_limit_volume(card, "WSA_RX1 Digital Volume",
++				     of_machine_is_compatible("ayaneo,pocket-s-mini") ? 71 : 81);
+ 		snd_soc_limit_volume(card, "SpkrLeft PA Volume", 17);
+ 		snd_soc_limit_volume(card, "SpkrRight PA Volume", 17);
+ 		break;

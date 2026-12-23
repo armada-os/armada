@@ -34,6 +34,12 @@ variant       = "PocketS1K"
 friendly_name = "AYANEO Pocket S 1K"
 
 [[device]]
+dt.compatible = "ayaneo,pocket-s-mini"
+device        = "ayaneo_pocket_s_mini"
+variant       = "PocketSMini"
+friendly_name = "AYANEO Pocket S Mini"
+
+[[device]]
 dt.compatible = "ayn,odin2"
 device        = "ayn_odin_2"
 variant       = "Odin2"
