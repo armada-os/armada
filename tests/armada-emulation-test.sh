@@ -733,6 +733,25 @@ assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
 setup.reset_config("rpcs3")
 assert not state_file.exists()
 
+# An existing unreadable state file fails closed instead of looking fresh.
+state_file.write_text('{"backup": true, "swap": false}\n')
+saved_read_fd_bytes = setup._read_fd_bytes
+setup._read_fd_bytes = lambda *args, **kwargs: None
+try:
+    dir_fd = setup._open_user_dir(str(rpcs3_cfg.parent))
+    try:
+        try:
+            setup._read_reset_state(dir_fd, "Default.yml")
+        except OSError as error:
+            assert "Could not read RPCS3 reset state" in str(error)
+        else:
+            raise AssertionError("unreadable reset state was treated as fresh")
+    finally:
+        os.close(dir_fd)
+finally:
+    setup._read_fd_bytes = saved_read_fd_bytes
+state_file.unlink(missing_ok=True)
+
 # A failed state cleanup restores earlier state files and preserves backups.
 global_cfg.write_text("<global backup source>\n")
 rpcs3_cfg.write_text("<default cleanup source>\n")

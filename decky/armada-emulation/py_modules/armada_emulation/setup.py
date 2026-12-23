@@ -480,16 +480,22 @@ def _acquire_lock(dir_fd, name, suffix):
 
 
 def _read_reset_state(dir_fd, name):
-    text = _read_fd_text(dir_fd, _reset_state_name(name), 4096)
-    if not text:
+    state_name = _reset_state_name(name)
+    info = _lstat(dir_fd, state_name)
+    if info is None:
         return {"backup": False, "swap": False}
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError("Not a regular file: " + state_name)
+    data = _read_fd_bytes(dir_fd, state_name, 4096)
+    if data is None:
+        raise OSError("Could not read RPCS3 reset state: " + state_name)
     try:
-        data = json.loads(text)
-    except ValueError:
-        return {"backup": False, "swap": False}
-    if not isinstance(data, dict):
-        return {"backup": False, "swap": False}
-    return {"backup": bool(data.get("backup")), "swap": bool(data.get("swap"))}
+        parsed = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise RuntimeError("Invalid RPCS3 reset state: " + state_name) from None
+    if not isinstance(parsed, dict):
+        raise RuntimeError("Invalid RPCS3 reset state: " + state_name)
+    return {"backup": bool(parsed.get("backup")), "swap": bool(parsed.get("swap"))}
 
 
 def _write_reset_state(dir_fd, name, backup, swap):
@@ -626,6 +632,8 @@ def _reset_rpcs3():
         try:
             for path, dir_fd in opened:
                 data = _read_fd_bytes(dir_fd, state_name, 4096)
+                if data is None and _lstat(dir_fd, state_name) is not None:
+                    raise OSError("Could not read RPCS3 reset state: " + state_name)
                 _unlink_quiet(dir_fd, state_name)
                 deleted.append((dir_fd, data))
         except OSError:
