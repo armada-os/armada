@@ -365,7 +365,12 @@ try:
     marker_fifo_cfg.parent.mkdir(parents=True)
     marker_fifo_cfg.write_text("Player 1 Input:\n  Handler: SDL\n  Device: SteamOS Handheld Controller 1\n")
     os.mkfifo(marker_fifo_cfg.with_name(marker_fifo_cfg.name + rpcs3_launch.MANAGED_SUFFIX))
-    assert rpcs3_launch.read_managed(marker_fifo_cfg) is None
+    try:
+        rpcs3_launch.read_managed(marker_fifo_cfg)
+    except rpcs3_launch.ReadError:
+        pass
+    else:
+        raise AssertionError("unreadable marker was treated as absent")
     # the effective config root includes per-game env and portable folders
     import armada_game_tweaks
     saved_load, saved_merged = armada_game_tweaks.load, armada_game_tweaks.merged_settings
@@ -491,7 +496,8 @@ assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
 
 # Failed publication restores the old marker and is reported.
 rpcs3_cfg.write_text(rpcs3_cfg.read_text().replace(
-    "Device: SteamOS Handheld Controller 1", 'Device: "Xbox 360 Controller 1"'))
+    "Device: SteamOS Handheld Controller 1", 'Device: "Xbox 360 Controller 1"').replace(
+    "  Handler: SDL", "  Handler: SDL\n  Extra: 1"))
 home_managed.write_text('{"device": "Xbox 360 Controller 1"}\n')
 saved_exchange = setup.userfs.exchange
 def fail_exchange(dir_fd, src, dst_fd, dst):
@@ -510,6 +516,9 @@ assert json.loads(home_managed.read_text()) == {"device": "Xbox 360 Controller 1
 assert 'Device: "Xbox 360 Controller 1"' in rpcs3_cfg.read_text()
 
 # A failure after exchange keeps the template marker and leaves the backup recoverable.
+bak = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak")
+bak.unlink(missing_ok=True)
+rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX).unlink(missing_ok=True)
 def fail_state_write(dir_fd, name, backup, swap):
     raise RuntimeError("state failed")
 setup.userfs.exchange = portable_exchange
@@ -529,7 +538,6 @@ assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
 setup.reset_config("rpcs3")
 assert not home_managed.exists()
 assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
-bak = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak")
 assert "Xbox 360 Controller 1" in bak.read_text()
 
 # A retried reset after an interrupted backup preserves the original backup.
@@ -551,6 +559,7 @@ stage_file = rpcs3_cfg.with_name("." + "Default.yml" + setup.STAGE_SUFFIX)
 big_original = b"<original>\n" + b"x" * (1024 * 1024 + 64)
 rpcs3_cfg.write_bytes(template_bytes)
 swap_file.write_bytes(big_original)
+bak.unlink(missing_ok=True)
 state_file.unlink(missing_ok=True)
 setup.reset_config("rpcs3")
 assert bak.read_bytes() == big_original
@@ -560,6 +569,7 @@ assert not swap_file.exists() and not state_file.exists()
 original = "<pre-reset original>\n"
 rpcs3_cfg.write_bytes(template_bytes)
 swap_file.write_text(original)
+bak.unlink(missing_ok=True)
 state_file.unlink(missing_ok=True)
 setup.after_install(rpcs3)
 assert bak.read_text() == original
@@ -572,6 +582,7 @@ assert not state_file.exists()
 rpcs3_cfg.write_bytes(template_bytes)
 original = "<state retry original>\n"
 swap_file.write_text(original)
+bak.unlink(missing_ok=True)
 state_file.unlink(missing_ok=True)
 def fail_state_retry(dir_fd, name, backup, swap):
     raise RuntimeError("state failed")
@@ -613,7 +624,49 @@ assert rpcs3_cfg.read_text() == "<custom live>\n"
 assert bak.read_text() == "<backup keep>\n"
 assert not swap_file.exists() and not state_file.exists()
 
-# An interrupted disposable exchange leaves a stage, not a backup swap.
+# Non-regular backup entries are rejected before live configs are displaced.
+rpcs3_cfg.write_text("<protected live>\n")
+backup_path = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak")
+backup_path.unlink(missing_ok=True)
+backup_path.mkdir()
+state_file.unlink(missing_ok=True)
+swap_file.unlink(missing_ok=True)
+stage_file.unlink(missing_ok=True)
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "Not a regular file" in str(error)
+    else:
+        raise AssertionError("directory backup was accepted")
+finally:
+    backup_path.rmdir()
+assert rpcs3_cfg.read_text() == "<protected live>\n"
+
+# Failed fresh exchange keeps a managed custom Device in the ownership marker.
+managed_custom = template_bytes.replace(
+    b"Device: SteamOS Handheld Controller 1",
+    b'Device: "#SettingsController_SteamController 1"')
+rpcs3_cfg.write_bytes(managed_custom)
+bak.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+swap_file.unlink(missing_ok=True)
+managed_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+managed_marker.write_text('{"device": "#SettingsController_SteamController 1"}\n')
+setup.userfs.exchange = unsupported_exchange
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "atomic config exchange" in str(error)
+    else:
+        raise AssertionError("unsupported exchange was accepted")
+finally:
+    setup.userfs.exchange = portable_exchange
+assert json.loads(managed_marker.read_text()) == {"device": "#SettingsController_SteamController 1"}
+assert rpcs3_cfg.read_bytes() == managed_custom
+
+# An interrupted exchange recovers the displaced config from stage before cleanup.
 rpcs3_cfg.write_text("<custom live>\n")
 bak.write_text("<backup keep>\n")
 state_file.write_text('{"backup": true, "swap": false}\n')
@@ -621,6 +674,8 @@ stage_file.write_text("<intervening save>\n")
 setup.reset_config("rpcs3")
 assert rpcs3_cfg.read_bytes() == template_bytes
 assert bak.read_text() == "<backup keep>\n"
+assert any(path.read_text() == "<intervening save>\n"
+           for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
 assert not stage_file.exists() and not state_file.exists()
 
 # Comparison failures during cleanup keep the original error and remove the stage.
@@ -776,14 +831,138 @@ finally:
 state_file.unlink(missing_ok=True)
 
 # Retrying a completed reset keeps the original backup when live is the template.
-rpcs3_cfg.write_text("<retry backup original>\n")
+rpcs3_cfg.write_text("<first original>\n")
 bak.unlink(missing_ok=True)
 state_file.unlink(missing_ok=True)
 setup.reset_config("rpcs3")
-assert bak.read_text() == "<retry backup original>\n"
+assert bak.read_text() == "<first original>\n"
 setup.reset_config("rpcs3")
-assert bak.read_text() == "<retry backup original>\n"
+assert bak.read_text() == "<first original>\n"
 assert not state_file.exists()
+
+# Reset, edit, reset again keeps the original .bak and saves the edited file.
+rpcs3_cfg.write_text("<first original>\n")
+bak.unlink(missing_ok=True)
+backup_one = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak.1")
+backup_one.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<first original>\n"
+rpcs3_cfg.write_text("<edited settings>\n")
+setup.reset_config("rpcs3")
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert bak.read_text() == "<first original>\n"
+assert backup_one.read_text() == "<edited settings>\n"
+
+# A launch-updated managed Device still counts as installed and keeps the backup.
+rpcs3_cfg.write_bytes(template_bytes)
+os.environ["XDG_CONFIG_HOME"] = str(home / ".config")
+rpcs3_launch.update_config("#SettingsController_SteamController 1")
+assert 'Device: "#SettingsController_SteamController 1"' in rpcs3_cfg.read_text()
+os.environ.pop("XDG_CONFIG_HOME", None)
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<first original>\n"
+owned_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+assert json.loads(owned_marker.read_text()) == {"device": "#SettingsController_SteamController 1"}
+os.environ["XDG_CONFIG_HOME"] = str(home / ".config")
+rpcs3_launch.update_config("Xbox Series X Controller 1")
+os.environ.pop("XDG_CONFIG_HOME", None)
+assert 'Device: "Xbox Series X Controller 1"' in rpcs3_cfg.read_text()
+assert bak.read_text() == "<first original>\n"
+
+# Ownership comes from the validated snapshot, not a later config edit.
+rpcs3_cfg.write_bytes(template_bytes)
+rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX).unlink(missing_ok=True)
+os.environ["XDG_CONFIG_HOME"] = str(home / ".config")
+rpcs3_launch.update_config("Xbox Series X Controller 1")
+os.environ.pop("XDG_CONFIG_HOME", None)
+saved_atomic_snapshot = setup._write_fd_atomic
+def write_marker_then_change_device(dir_fd, name, data):
+    result = saved_atomic_snapshot(dir_fd, name, data)
+    if name.endswith(rpcs3_launch.MANAGED_SUFFIX):
+        rpcs3_cfg.write_text(
+            rpcs3_cfg.read_text().replace(
+                "Xbox Series X Controller 1",
+                "#SettingsController_SteamController 1"))
+    return result
+setup._write_fd_atomic = write_marker_then_change_device
+try:
+    setup.reset_config("rpcs3")
+finally:
+    setup._write_fd_atomic = saved_atomic_snapshot
+snapshot_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+assert json.loads(snapshot_marker.read_text()) == {"device": "Xbox Series X Controller 1"}
+assert "#SettingsController_SteamController 1" in rpcs3_cfg.read_text()
+
+# Malformed trailing content after a quoted Device is not accepted as installed.
+malformed = template_bytes.replace(
+    b"Device: SteamOS Handheld Controller 1",
+    b'Device: "SteamOS Handheld Controller 1" trailing')
+rpcs3_cfg.write_bytes(malformed)
+setup.reset_config("rpcs3")
+assert rpcs3_cfg.read_bytes() == template_bytes
+
+# Publication failure rolls the exchange back and keeps the edited config live.
+rpcs3_cfg.write_text("<edited before publish failure>\n")
+saved_publish_backup = setup._publish_backup
+def fail_publish_backup(*args, **kwargs):
+    raise OSError("publish failed")
+setup._publish_backup = fail_publish_backup
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except OSError as error:
+        assert "publish failed" in str(error)
+    else:
+        raise AssertionError("publication failure was accepted")
+finally:
+    setup._publish_backup = saved_publish_backup
+assert rpcs3_cfg.read_text() == "<edited before publish failure>\n"
+assert not stage_file.exists()
+
+# If rollback also fails, the displaced config survives in swap for recovery.
+rpcs3_cfg.write_text("<rollback failure config>\n")
+saved_exchange_for_rollback = setup.userfs.exchange
+exchange_calls = [0]
+def fail_rollback_exchange(dir_fd, src, dst_fd, dst):
+    exchange_calls[0] += 1
+    if exchange_calls[0] == 1:
+        return saved_exchange_for_rollback(dir_fd, src, dst_fd, dst)
+    raise RuntimeError("rollback exchange failed")
+setup._publish_backup = fail_publish_backup
+setup.userfs.exchange = fail_rollback_exchange
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except OSError as error:
+        assert "publish failed" in str(error)
+    else:
+        raise AssertionError("publication failure was accepted")
+finally:
+    setup._publish_backup = saved_publish_backup
+    setup.userfs.exchange = portable_exchange
+assert swap_file.exists()
+setup.reset_config("rpcs3")
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert any(path.read_text() == "<rollback failure config>\n"
+           for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
+
+# A save made after the installed check remains in live instead of being replaced.
+later_save = "<later editor save>\n"
+rpcs3_cfg.write_bytes(template_bytes)
+saved_atomic = setup._write_fd_atomic
+def write_marker_then_save(dir_fd, name, data):
+    result = saved_atomic(dir_fd, name, data)
+    if name.endswith(rpcs3_launch.MANAGED_SUFFIX):
+        rpcs3_cfg.write_text(later_save)
+    return result
+setup._write_fd_atomic = write_marker_then_save
+try:
+    setup.reset_config("rpcs3")
+finally:
+    setup._write_fd_atomic = saved_atomic
+assert rpcs3_cfg.read_text() == later_save
+assert bak.read_text() == "<first original>\n"
 
 # Finalization stops when the reset state cannot be read.
 rpcs3_cfg.write_text("<finalization custom>\n")
@@ -881,6 +1060,7 @@ rules_bak = rules.with_name(rules.name + ".bak")
 big_original = b"<ruleList><rule>" + b"x" * (1024 * 1024 + 100) + b"</rule></ruleList>\n"
 rules.write_bytes(es_template)
 rules_swap.write_bytes(big_original)
+rules_bak.unlink(missing_ok=True)
 setup.reset_config("es-de")
 assert rules_bak.read_bytes() == big_original
 assert not rules_swap.exists()
@@ -888,6 +1068,7 @@ assert not rules_swap.exists()
 original = "<recovered original/>\n"
 rules.write_bytes(es_template)
 rules_swap.write_text(original)
+rules_bak.unlink(missing_ok=True)
 setup.reset_config("es-de")
 assert rules_bak.read_text() == original
 assert rules.read_bytes() == es_template
@@ -916,6 +1097,18 @@ setup.reset_config("es-de")
 assert rules_bak.read_text() == "<es retry original/>\n"
 setup.reset_config("es-de")
 assert rules_bak.read_text() == "<es retry original/>\n"
+
+rules_one = rules.with_name(rules.name + ".bak.1")
+rules.write_text("<first es original/>\n")
+rules_bak.unlink(missing_ok=True)
+rules_one.unlink(missing_ok=True)
+setup.reset_config("es-de")
+assert rules_bak.read_text() == "<first es original/>\n"
+rules.write_text("<edited es settings/>\n")
+setup.reset_config("es-de")
+assert rules.read_bytes() == es_template
+assert rules_bak.read_text() == "<first es original/>\n"
+assert rules_one.read_text() == "<edited es settings/>\n"
 
 rules.write_text("<keep live/>\n")
 rules_bak.write_text("<keep backup/>\n")

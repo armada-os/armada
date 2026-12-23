@@ -209,11 +209,7 @@ def parse_managed(text):
 
 
 def read_managed(path):
-    try:
-        text = read_regular_text(managed_path(path), limit=64 * 1024)
-    except ReadError:
-        return None
-    return parse_managed(text)
+    return parse_managed(read_regular_text(managed_path(path), limit=64 * 1024))
 
 
 def config_device(text):
