@@ -20,6 +20,7 @@ early_firmware=(
     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp_dtb.mbn
 )
 
+# The omitted modules load the ADSP driver early and add 40 MB of laptop firmware.
 dracut \
     --force \
     --no-hostonly \
@@ -28,6 +29,7 @@ dracut \
     --add ostree \
     --add armada-splash \
     --add armada-ostree-fallback \
+    --omit "qcom-adsp devicetree-firmware" \
     --install "${early_firmware[*]}" \
     "${IMG}" "${KVER}"
 

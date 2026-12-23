@@ -8,7 +8,7 @@ REST="${SRPM#wireplumber-}"
 WP_VER="${REST%%-*}"
 WP_REL="${REST#*-}"
 WP_REL="${WP_REL%.fc*}"
-DIST=".fc44.armada" # sorts above stock .fc44 so dnf upgrades to the armada build
+DIST=".fc45.armada" # sorts above stock .fc45 so dnf upgrades to the armada build
 
 # wireplumber requires wireplumber-libs at the exact version-release.
 SUBPKGS="wireplumber wireplumber-libs"
@@ -30,7 +30,7 @@ koji download-build --arch=src "${SRPM}"
 rpm -i "${SRPM}.src.rpm"
 SPEC="$HOME/rpmbuild/SPECS/wireplumber.spec"
 
-# Force the stock numeric release so .fc44.armada sorts just above the base
+# Force the stock numeric release so .fc45.armada sorts just above the base
 # build, whatever release macro the spec uses.
 sed -i "s/^Release:.*/Release:    ${WP_REL}%{?dist}/" "$SPEC"
 sed -i "/^%autochangelog/d" "$SPEC"

@@ -111,3 +111,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0047-drm-present-a-rotated-partial-overlay-without-waiting-on-its-composite.patch`
   source: armada
+
+- `patches/0048-backend-libinput-add-support-for-v1.33.patch`
+  source: https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/34faf7a8f48513729856b505324b9dcefc5247c9.patch
+  notes: Paths moved under subprojects/wlroots.

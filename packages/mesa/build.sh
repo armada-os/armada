@@ -15,8 +15,8 @@ SOURCE_SHA256="${SOURCE_SHA256:-}"
 SOURCE_TARBALL="${SOURCE_URL##*/}"
 
 # The pinned Rawhide SRPM supplies Fedora's packaging; SOURCE_URL can replace its
-# Mesa source for prereleases. Packages target the fedora:44 runtime ABI.
-DIST=".fc44.armada"
+# Mesa source for prereleases. Packages target the fedora:45 runtime ABI.
+DIST=".fc45.armada"
 SUBPKGS="mesa-filesystem mesa-libgbm mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL"
 
 export CCACHE_DIR="${CCACHE_DIR:-/ccache}"
@@ -28,9 +28,6 @@ mkdir -p out
 
 export HOME=/tmp
 dnf -y install rpm-build rpmdevtools koji 'dnf-command(builddep)' ccache curl
-# Mesa 26.3 needs the Venus protocol headers, which on Fedora 44 are only in
-# updates-testing so far, so builddep can't find them.
-dnf -y install --enablerepo=updates-testing venus-protocol-devel
 export PATH=/usr/lib64/ccache:$PATH CC=gcc CXX=g++
 ccache -z
 rpmdev-setuptree

@@ -66,7 +66,10 @@ sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/arma
 
 find /etc/NetworkManager/system-connections -name '*.nmconnection' -exec chmod 0600 {} + -exec chown root:root {} + 2>/dev/null || true
 
-systemctl disable getty@tty1.service || true
+# Fedora's default VT console opens the display, which the splash and gamescope own.
+dnf5 -y remove --no-autoremove kmscon
+systemctl enable getty@.service
+systemctl disable getty@tty1.service
 systemctl disable sshd.service || true
 systemctl disable armada-mtp.service || true
 systemctl enable sddm.service
