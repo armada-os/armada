@@ -95,6 +95,28 @@ def open_user_path(parts, create=False):
         raise
 
 
+def open_path(path, create=False):
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in os.path.realpath(os.fspath(path)).split(os.sep):
+            if not name:
+                continue
+            try:
+                next_fd = _open_component(fd, name)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(name, 0o755, dir_fd=fd)
+                _chown_at(name, fd)
+                next_fd = _open_component(fd, name)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
 def make_staging(prefix):
     # Root-owned 0700 staging inside the user's home: closed to tampering, yet
     # on the same filesystem as the publish targets so rename stays atomic.

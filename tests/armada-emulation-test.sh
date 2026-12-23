@@ -86,7 +86,7 @@ PY
 
 # Setup, overrides, takeover from the Store and the rollback guard.
 python3 - "$EMU" "$WORK" <<'PY'
-import asyncio, json, os, pathlib, shutil, subprocess, sys, threading
+import asyncio, json, os, pathlib, shutil, stat, subprocess, sys, threading
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 home, state, bundled = work / "home", work / "state", work / "bundled"
 for path in (home / "Applications", state, bundled):
@@ -136,6 +136,37 @@ info = work / "virtualgamepadinfo.txt"
 info.write_text("[slot 0]\nname=Xbox Series X Controller\nVID=0x045e\nPID=0x0b12\n")
 saved_xdg = os.environ.get("XDG_CONFIG_HOME")
 saved_info = os.environ.get("SteamVirtualGamepadInfo")
+saved_execv = os.execv
+
+
+def run_wrapper(argv, env_updates=None, supported=True):
+    calls = []
+    saved_argv = sys.argv
+    saved_bundled = rpcs3_launch.BUNDLED_PLUGINS
+    saved_env = {}
+    try:
+        rpcs3_launch.BUNDLED_PLUGINS = bundled if supported else work / "no-bundled-plugins"
+        for key, value in (env_updates or {}).items():
+            saved_env[key] = os.environ.get(key)
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        sys.argv = [str(wrapper), *argv]
+        os.execv = lambda path, args: calls.append((path, args))
+        rpcs3_launch.main()
+    finally:
+        sys.argv = saved_argv
+        os.execv = saved_execv
+        rpcs3_launch.BUNDLED_PLUGINS = saved_bundled
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    return calls
+
+
 try:
     os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     os.environ["SteamVirtualGamepadInfo"] = str(info)
@@ -147,7 +178,7 @@ try:
     wrap_cfg = rpcs3_config_home / "rpcs3/input_configs/global/Default.yml"
     managed = wrap_cfg.with_name(wrap_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
     assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
-    assert managed.read_text().strip() == "Xbox Series X Controller 1"
+    assert json.loads(managed.read_text()) == {"device": "Xbox Series X Controller 1"}
     # user mappings survive controller-type switches
     wrap_cfg.write_text(wrap_cfg.read_text().replace(
         "    Product ID: 616", "    Product ID: 616\n    Cross: North"))
@@ -169,12 +200,67 @@ try:
         'Device: "Xbox 360 Controller 1"', 'Device: "DualSense Wireless Controller 1"'))
     rpcs3_launch.update_config("Xbox Series X Controller 1")
     assert 'Device: "DualSense Wireless Controller 1"' in wrap_cfg.read_text()
+    # an explicit non-allowlisted device matching the active controller stays unmanaged
+    explicit_cfg = work / "rpcs3-explicit/rpcs3/input_configs/global/Default.yml"
+    explicit_cfg.parent.mkdir(parents=True)
+    explicit_cfg.write_text(text.replace(
+        "  Handler: SDL", '  Handler: "SDL"').replace(
+        'Device: "SteamOS Handheld Controller 1"',
+        'Device: "#SettingsController_SteamController 1"'))
+    explicit_managed = explicit_cfg.with_name(explicit_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+    os.environ["XDG_CONFIG_HOME"] = str(work / "rpcs3-explicit")
+    rpcs3_launch.update_config("#SettingsController_SteamController 1")
+    assert not explicit_managed.exists()
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert '"#SettingsController_SteamController 1"' in explicit_cfg.read_text()
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     # an auto-written name outside the legacy allowlist stays managed and quoted
     managed.unlink()
+    wrap_cfg.write_text(text.replace("  Handler: SDL", '  Handler: "SDL"'))
     rpcs3_launch.update_config("#SettingsController_SteamController 1")
     assert 'Device: "#SettingsController_SteamController 1"' in wrap_cfg.read_text()
     rpcs3_launch.update_config("Xbox Series X Controller 1")
     assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
+    # an interrupted marker update is repaired on the next launch
+    wrap_cfg.write_text(text)
+    managed.unlink()
+    saved_write_managed = rpcs3_launch.write_managed
+    def fail_marker(path, device):
+        raise OSError("disk full")
+    rpcs3_launch.write_managed = fail_marker
+    try:
+        try:
+            rpcs3_launch.update_config("Xbox Series X Controller 1")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed marker write was accepted")
+    finally:
+        rpcs3_launch.write_managed = saved_write_managed
+    assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
+    assert json.loads(managed.read_text())["pending"] == "Xbox Series X Controller 1"
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert json.loads(managed.read_text()) == {"device": "Xbox Series X Controller 1"}
+    rpcs3_launch.update_config("DualSense Wireless Controller 1")
+    assert 'Device: "DualSense Wireless Controller 1"' in wrap_cfg.read_text()
+    # blocking metadata, config, and marker paths do not stall the launch
+    info_fifo = work / "virtualgamepadinfo.fifo"
+    os.mkfifo(info_fifo)
+    os.environ["SteamVirtualGamepadInfo"] = str(info_fifo)
+    assert rpcs3_launch.virtual_gamepad_name() is None
+    os.environ["SteamVirtualGamepadInfo"] = str(info)
+    fifo_cfg = work / "rpcs3-fifo/rpcs3/input_configs/global/Default.yml"
+    fifo_cfg.parent.mkdir(parents=True)
+    os.mkfifo(fifo_cfg)
+    os.environ["XDG_CONFIG_HOME"] = str(work / "rpcs3-fifo")
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert stat.S_ISFIFO(os.stat(fifo_cfg).st_mode)
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
+    marker_fifo_cfg = work / "rpcs3-marker-fifo/rpcs3/input_configs/global/Default.yml"
+    marker_fifo_cfg.parent.mkdir(parents=True)
+    marker_fifo_cfg.write_text("Player 1 Input:\n  Handler: SDL\n  Device: SteamOS Handheld Controller 1\n")
+    os.mkfifo(marker_fifo_cfg.with_name(marker_fifo_cfg.name + rpcs3_launch.MANAGED_SUFFIX))
+    assert rpcs3_launch.read_managed(marker_fifo_cfg) is None
     # the effective config root includes per-game env and portable folders
     import armada_game_tweaks
     saved_load, saved_merged = armada_game_tweaks.load, armada_game_tweaks.merged_settings
@@ -203,7 +289,7 @@ try:
     assert rpcs3_launch.config_path(
         env={"HOME": "/home"}, command=str(portable_app), game={}) == (
             portable_home / ".config/rpcs3/input_configs/global/Default.yml")
-    # the wrapper updates only the real RPCS3 command and creates a missing config
+    # the wrapper updates only the real RPCS3 command and keeps exec args unchanged
     true_cmd = shutil.which("true")
     assert true_cmd
     rpcs3_cmd = work / "Applications/rpcs3.AppImage"
@@ -211,13 +297,12 @@ try:
     rpcs3_cmd.write_text("#!/bin/sh\nexit 0\n")
     rpcs3_cmd.chmod(0o755)
     passthrough = work / "rpcs3-wrapper-pass"
-    result = subprocess.run([str(wrapper), true_cmd, str(rpcs3_cmd)],
-                            env={**os.environ, "XDG_CONFIG_HOME": str(passthrough)})
-    assert result.returncode == 0 and not (passthrough / "rpcs3").exists()
+    calls = run_wrapper([true_cmd, str(rpcs3_cmd)], {"XDG_CONFIG_HOME": str(passthrough)})
+    assert calls == [(true_cmd, [true_cmd, str(rpcs3_cmd)])]
+    assert not (passthrough / "rpcs3").exists()
     run_dir = work / "rpcs3-wrapper-run"
-    result = subprocess.run([str(wrapper), str(rpcs3_cmd)],
-                            env={**os.environ, "XDG_CONFIG_HOME": str(run_dir)})
-    assert result.returncode == 0
+    calls = run_wrapper([str(rpcs3_cmd)], {"XDG_CONFIG_HOME": str(run_dir)})
+    assert calls == [(str(rpcs3_cmd), [str(rpcs3_cmd)])]
     assert 'Device: "Xbox Series X Controller 1"' in (
         run_dir / "rpcs3/input_configs/global/Default.yml").read_text()
     fake_launcher = work / "bin/armada-game-launch"
@@ -225,12 +310,13 @@ try:
     fake_launcher.write_text("#!/bin/sh\nexit 0\n")
     fake_launcher.chmod(0o755)
     chain_dir = work / "rpcs3-wrapper-chain"
-    result = subprocess.run([
-        str(wrapper), str(fake_launcher),
+    chain_args = [
+        str(fake_launcher),
         "/path/steam-launch-wrapper", "--oom-score-adjust", "900", "--",
         "/path/reaper", "SteamLaunch", "AppId=2554053337", "--", str(rpcs3_cmd),
-    ], env={**os.environ, "XDG_CONFIG_HOME": str(chain_dir)})
-    assert result.returncode == 0
+    ]
+    calls = run_wrapper(chain_args, {"XDG_CONFIG_HOME": str(chain_dir)})
+    assert calls == [(str(fake_launcher), chain_args)]
     assert 'Device: "Xbox Series X Controller 1"' in (
         chain_dir / "rpcs3/input_configs/global/Default.yml").read_text()
     portable_run = work / "PortableRun/rpcs3.AppImage"
@@ -240,18 +326,26 @@ try:
     real_portable_run = pathlib.Path(os.path.realpath(portable_run))
     portable_run_config = pathlib.Path(str(real_portable_run) + ".config")
     portable_run_config.mkdir()
-    result = subprocess.run([str(wrapper), str(portable_run)],
-                            env={**os.environ, "XDG_CONFIG_HOME": str(work / "ignored")})
-    assert result.returncode == 0
+    calls = run_wrapper([str(portable_run)], {"XDG_CONFIG_HOME": str(work / "ignored")})
+    assert calls == [(str(portable_run), [str(portable_run)])]
     assert 'Device: "Xbox Series X Controller 1"' in (
         portable_run_config / "rpcs3/input_configs/global/Default.yml").read_text()
-    # without bundled Emulation ownership the wrapper leaves RPCS3 alone
-    shutil.rmtree(bundled / "armada-emulation")
+    # without the real image plugin path the wrapper leaves RPCS3 alone
     blocked = work / "rpcs3-wrapper-blocked"
-    result = subprocess.run([str(wrapper), str(rpcs3_cmd)],
-                            env={**os.environ, "XDG_CONFIG_HOME": str(blocked)})
-    assert result.returncode == 0 and not (blocked / "rpcs3").exists()
-    (bundled / "armada-emulation").mkdir()
+    run_wrapper([str(rpcs3_cmd)], {"XDG_CONFIG_HOME": str(blocked)}, supported=False)
+    assert not (blocked / "rpcs3").exists()
+    # setup and reset follow XDG_CONFIG_HOME
+    alt_config = work / "rpcs3-alt-config"
+    os.environ["XDG_CONFIG_HOME"] = str(alt_config)
+    setup.after_install(rpcs3)
+    alt_cfg = alt_config / "rpcs3/input_configs/global/Default.yml"
+    assert "Device: SteamOS Handheld Controller 1" in alt_cfg.read_text()
+    alt_managed = alt_cfg.with_name(alt_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+    alt_managed.write_text('{"device": "Xbox 360 Controller 1"}\n')
+    setup.reset_config("rpcs3")
+    assert not alt_managed.exists()
+    assert "Device: SteamOS Handheld Controller 1" in alt_cfg.read_text()
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
 finally:
     if saved_xdg is None:
         os.environ.pop("XDG_CONFIG_HOME", None)

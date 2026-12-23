@@ -93,12 +93,20 @@ STEPS = {"retroarch": retroarch}
 _seed_lock = threading.Lock()
 
 
-def _seed_templates(files, dest_parts, overwrite=False):
+def _template_dir(app_id, dest_parts, create=True):
+    if app_id == "rpcs3":
+        base = os.environ.get("XDG_CONFIG_HOME")
+        if base and os.path.isabs(base):
+            return userfs.open_path(os.path.join(base, *dest_parts[1:]), create=create)
+    return userfs.open_user_path(list(dest_parts), create=create)
+
+
+def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
     """Write {name: bytes} under the user's home, leaving present files alone.
     With overwrite, existing files are kept as .bak and replaced."""
     # The staged names are fixed, so two seeds of one folder must not overlap.
     with _seed_lock:
-        dir_fd = userfs.open_user_path(list(dest_parts), create=True)
+        dir_fd = _template_dir(app_id, dest_parts)
         try:
             for name in sorted(files):
                 try:
@@ -142,7 +150,7 @@ def seed_config(app_id, overwrite=False):
         return False
     folder, dest, names = TEMPLATES[app_id]
     files = {name: (plugin_dir() / "templates" / folder / name).read_bytes() for name in names}
-    _seed_templates(files, dest, overwrite)
+    _seed_templates(files, dest, overwrite, app_id)
     return True
 
 
@@ -159,7 +167,7 @@ def reset_config(app_id):
     if app_id == "rpcs3":
         from .rpcs3_launch import MANAGED_SUFFIX
         _, dest, names = TEMPLATES[app_id]
-        dir_fd = userfs.open_user_path(list(dest), create=True)
+        dir_fd = _template_dir(app_id, dest)
         try:
             for name in names:
                 try:

@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 
@@ -24,7 +25,40 @@ TARGET_NAMES = {
 }
 AUTO_DEVICES = {name + " 1" for name in TARGET_NAMES.values()}
 MANAGED_SUFFIX = ".armada-managed"
+# Launch environment can set ARMADA_BUNDLED_PLUGINS; only trust the image path.
+BUNDLED_PLUGINS = pathlib.Path("/usr/share/decky-plugins")
+MAX_READ_BYTES = 1024 * 1024
 _UNSET = object()
+
+
+class ReadError(Exception):
+    pass
+
+
+def read_regular_text(path, limit=MAX_READ_BYTES):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise ReadError(str(exc)) from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ReadError("not a regular file")
+        if info.st_size > limit:
+            raise ReadError("file too large")
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
+            fd = None
+            return stream.read(limit)
+    except OSError as exc:
+        raise ReadError(str(exc)) from exc
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def parse_scalar(raw):
@@ -64,8 +98,10 @@ def virtual_gamepad_name():
     if not path:
         return None
     try:
-        text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = read_regular_text(path, limit=64 * 1024)
+    except ReadError:
+        return None
+    if text is None:
         return None
     slots = {}
     slot = None
@@ -143,10 +179,26 @@ def managed_path(path):
 
 def read_managed(path):
     try:
-        value = managed_path(path).read_text(encoding="utf-8").strip()
-    except OSError:
+        text = read_regular_text(managed_path(path), limit=64 * 1024)
+    except ReadError:
         return None
-    return value or None
+    if text is None:
+        return None
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {"device": text}
+    if not isinstance(data, dict):
+        return {"device": text}
+    marker = {}
+    for key in ("device", "pending"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            marker[key] = value
+    return marker or None
 
 
 def _write_atomic(path, text):
@@ -163,16 +215,29 @@ def _write_atomic(path, text):
         tmp.unlink(missing_ok=True)
 
 
+def _write_managed_data(path, data):
+    _write_atomic(managed_path(path), json.dumps(data, ensure_ascii=False) + "\n")
+
+
 def write_managed(path, device):
-    _write_atomic(managed_path(path), device + "\n")
+    _write_managed_data(path, {"device": device})
+
+
+def write_pending(path, current, device):
+    marker = {"pending": device}
+    if current:
+        marker["device"] = current
+    _write_managed_data(path, marker)
 
 
 def is_managed(current, previous):
     if not current:
         return True
-    if previous is not None:
-        return current == previous
-    return current in AUTO_DEVICES
+    if previous is None:
+        return current in AUTO_DEVICES
+    if previous.get("pending") == current:
+        return True
+    return previous.get("device") == current
 
 
 def template_text():
@@ -193,12 +258,13 @@ def update_config(device, command=None):
     path = config_path(command=command)
     previous = read_managed(path)
     try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        text = ""
-    except OSError as exc:
+        text = read_regular_text(path)
+    except ReadError as exc:
         print(f"armada-emulation: RPCS3 input config unreadable: {exc}", file=sys.stderr)
         return
+    if text is None:
+        text = ""
+    current = ""
     if not text.strip():
         updated = render_template(device)
     else:
@@ -219,7 +285,7 @@ def update_config(device, command=None):
             return
         current = parse_scalar(lines[device_index].split(":", 1)[1])
         if current == device:
-            if previous is None:
+            if is_managed(current, previous):
                 write_managed(path, device)
             return
         if not is_managed(current, previous):
@@ -227,9 +293,10 @@ def update_config(device, command=None):
         lines[device_index] = f"  Device: {format_scalar(device)}\n"
         updated = "".join(lines)
     if updated == text:
-        if previous is None:
+        if is_managed(current, previous):
             write_managed(path, device)
         return
+    write_pending(path, current, device)
     _write_atomic(path, updated)
     write_managed(path, device)
 
@@ -244,11 +311,7 @@ def game_command(args):
 
 
 def emulation_supported():
-    try:
-        import takeover
-        return takeover.supported()
-    except Exception:
-        return False
+    return (BUNDLED_PLUGINS / "armada-emulation").is_dir()
 
 
 def main():
