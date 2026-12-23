@@ -9,7 +9,6 @@ import stat
 import struct
 import subprocess
 import tarfile
-import termios
 import threading
 import urllib.parse
 import urllib.request
@@ -20,6 +19,8 @@ from .proc import clean_env
 from .profile import profile
 
 DOWNLOAD_CHUNK = 262144
+# Decky's bundled Python has no termios module to provide this.
+TIOCSWINSZ = 0x5414
 PERCENT_RE = re.compile(rb"(\d{1,3})%")
 # flatpak renders "Installing 2/5" and restarts its percentage for every
 # operation (each runtime, then the app), so weight them into one bar.
@@ -216,7 +217,7 @@ def _run_flatpak(args, cancel, on_percent):
     # flatpak renders progress only on a sized tty with TERM set, and
     # --noninteractive suppresses it entirely; -y alone keeps this unattended.
     master, slave = os.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    fcntl.ioctl(slave, TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     env = clean_env({"LC_ALL": "C.UTF-8", "TERM": "xterm"})
     proc = subprocess.Popen(["flatpak", *args], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
     os.close(slave)
