@@ -495,7 +495,11 @@ def _read_reset_state(dir_fd, name):
         raise RuntimeError("Invalid RPCS3 reset state: " + state_name) from None
     if not isinstance(parsed, dict):
         raise RuntimeError("Invalid RPCS3 reset state: " + state_name)
-    return {"backup": bool(parsed.get("backup")), "swap": bool(parsed.get("swap"))}
+    backup = parsed.get("backup")
+    swap = parsed.get("swap")
+    if not isinstance(backup, bool) or not isinstance(swap, bool):
+        raise RuntimeError("Invalid RPCS3 reset state: " + state_name)
+    return {"backup": backup, "swap": swap}
 
 
 def _write_reset_state(dir_fd, name, backup, swap):

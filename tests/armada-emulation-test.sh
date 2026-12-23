@@ -752,6 +752,53 @@ finally:
     setup._read_fd_bytes = saved_read_fd_bytes
 state_file.unlink(missing_ok=True)
 
+# Non-boolean reset-state fields fail closed rather than coercing to flags.
+state_file.write_text('{"backup": "false", "swap": false}\n')
+dir_fd = setup._open_user_dir(str(rpcs3_cfg.parent))
+try:
+    try:
+        setup._read_reset_state(dir_fd, "Default.yml")
+    except RuntimeError as error:
+        assert "Invalid RPCS3 reset state" in str(error)
+    else:
+        raise AssertionError("non-boolean reset state was accepted")
+finally:
+    os.close(dir_fd)
+state_file.unlink(missing_ok=True)
+
+# Finalization stops when the reset state cannot be read.
+rpcs3_cfg.write_text("<finalization custom>\n")
+bak.unlink(missing_ok=True)
+saved_reset_at = setup._reset_rpcs3_at
+cleanup_reads = [False]
+def reset_then_unreadable(*args, **kwargs):
+    result = saved_reset_at(*args, **kwargs)
+    cleanup_reads[0] = True
+    return result
+saved_read_state = setup._read_fd_bytes
+def unreadable_cleanup_state(dir_fd, name, limit=1024 * 1024):
+    if cleanup_reads[0] and name.endswith(setup.RESET_SUFFIX):
+        return None
+    return saved_read_state(dir_fd, name, limit)
+setup._reset_rpcs3_at = reset_then_unreadable
+setup._read_fd_bytes = unreadable_cleanup_state
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except OSError as error:
+        assert "Could not read RPCS3 reset state" in str(error)
+    else:
+        raise AssertionError("unreadable finalization state was accepted")
+finally:
+    setup._reset_rpcs3_at = saved_reset_at
+    setup._read_fd_bytes = saved_read_state
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert state_file.exists()
+assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<finalization custom>\n"
+assert not state_file.exists()
+
 # A failed state cleanup restores earlier state files and preserves backups.
 global_cfg.write_text("<global backup source>\n")
 rpcs3_cfg.write_text("<default cleanup source>\n")
