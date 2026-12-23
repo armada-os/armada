@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check Armada Store catalogs the way a Store built from this checkout reads
 them: every category and entry must pass, every category icon must be a
-usable SVG, and every art slot must be one a device would use. Merging
-publishes, so a rejected entry would vanish from every Store. The Emulation
-catalog gets the same checks, and no app, package or folder may belong to two
-entries across them and the emulators' own apps.
+usable SVG, and every art slot must be one a device would use, with
+Armada's own art committed. Merging publishes, so a rejected entry would
+vanish from every Store. The Emulation catalog gets the same checks, and
+no app, package or folder may belong to two entries across them and the
+emulators' own apps.
 Usage: tools/check-store-catalog.py [catalog ...]"""
 import json
 import os
@@ -203,7 +204,8 @@ def problems(path, devices=None, vocabulary=()):
         elif isinstance(app, dict) and "devices" in app and devices is not None:
             found += ["app {}: {}".format(app["id"], error)
                       for error in devices_problems(app, devices, vocabulary)]
-        found += ["app {}: {}".format(app.get("id"), error) for error in art.problems(app)]
+        found += ["app {}: {}".format(app.get("id"), error)
+                  for error in art.problems(app) + art.hosted_problems(app, STORE / "art")]
     return found
 
 

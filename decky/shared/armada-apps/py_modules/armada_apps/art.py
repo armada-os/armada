@@ -11,6 +11,9 @@ SLOTS = ("capsule", "hero", "logo", "wide", "icon")
 MAX_BYTES = 4 << 20
 # Not per plugin: a shortcut can move from the Store to Emulation.
 ICON_PARTS = (".local", "state", "armada", "icons")
+# Armada's own art, published from decky/armada-store/art in its repo.
+HOSTED = "https://downloads.armadaos.dev/store/art/"
+HOSTED_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9_-]*\.(png|jpg)")
 
 
 def _url(value):
@@ -36,6 +39,27 @@ def problems(app):
         return ["art is not an object"]
     return ["art {}: {}".format(slot, "not an https URL" if slot in SLOTS else "unknown slot")
             for slot, url in art.items() if slot not in SLOTS or not _url(url)]
+
+
+def hosted_problems(app, folder):
+    """For the catalog checks: which hosted art has no usable file in folder."""
+    found = []
+    for slot in slots(app):
+        url = _source(app, slot)
+        if not url.startswith(HOSTED):
+            continue
+        name, data = url[len(HOSTED):], b""
+        if HOSTED_NAME.fullmatch(name):
+            try:
+                with open(os.path.join(folder, name), "rb") as fh:
+                    data = fh.read(MAX_BYTES + 1)
+            except OSError:
+                pass
+        # Published with a content type from its extension.
+        if len(data) > MAX_BYTES or image_type(data) != name.rpartition(".")[2]:
+            found.append("art {}: {} is not a committed PNG or JPEG of at most 4 MiB, "
+                         "named for its type".format(slot, url))
+    return found
 
 
 def image_type(data):

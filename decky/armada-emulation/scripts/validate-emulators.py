@@ -36,7 +36,7 @@ def main(argv: list[str]) -> int:
     shipped += [(defs.folder(emulator["id"]), app) for emulator in defs.emulators()
                 if defs.shipped(emulator["id"]) for app in defs.apps(emulator)]
     for where, app in shipped:
-        for problem in art.problems(app):
+        for problem in art.problems(app) + art.hosted_problems(app, PLUGIN.parent / "armada-store/art"):
             problems.append((where, problem))
             print(f"{where}: app {app.get('id')}: {problem}")
     print("Emulator folders: " + ("all valid" if not problems else f"{len(problems)} with problems"))

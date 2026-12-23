@@ -1727,6 +1727,17 @@ assert art.problems({"art": "https://a/c.png"}) == ["art is not an object"]
 assert art.problems({"art": {"icon": "https://a/i.png"}}) == []
 assert art.problems({"art": {"cover": "https://a/c.png", "hero": "http://a/h.jpg"}}) == [
     "art cover: unknown slot", "art hero: not an https URL"]
+# Armada's own art must be committed, and published under the right type.
+hosted = home / "art"
+(hosted / "arty").mkdir(parents=True)
+(hosted / "arty/capsule.png").write_bytes(png)
+(hosted / "arty/hero.jpg").write_bytes(png)
+(hosted / "arty/wide.png").write_bytes(png + b"\0" * art.MAX_BYTES)
+url = art.HOSTED + "arty/"
+assert art.hosted_problems({"icon": url + "capsule.png", "art": {"capsule": "https://a/c.png"}}, hosted) == []
+assert [p.split(":")[0] for p in art.hosted_problems({"art": {
+    "capsule": url + "missing.png", "hero": url + "hero.jpg", "wide": url + "wide.png",
+    "logo": art.HOSTED + "arty/../arty/capsule.png"}}, hosted)] == ["art capsule", "art hero", "art logo", "art wide"]
 
 # A catalog change to a release feed is looked up within the update TTL.
 looked_up = []
