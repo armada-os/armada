@@ -611,7 +611,8 @@ def _read_ufs_state(path):
     if not isinstance(data, dict):
         return {}
     return {key: value for key, value in data.items()
-            if isinstance(key, str) and isinstance(value, str) and value}
+            if isinstance(key, str) and "\0" not in key
+            and isinstance(value, str) and value}
 
 
 def _write_ufs_state(path, state):
@@ -619,38 +620,70 @@ def _write_ufs_state(path, state):
         try:
             path.unlink()
         except FileNotFoundError:
-            pass
+            return True
         except OSError as error:
             print(f"WARNING: could not remove UFS governor state: {error}", file=sys.stderr)
-        return
+            return False
+        return True
     tmp = path.with_name(path.name + ".tmp")
     try:
         tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(tmp, path)
+        return True
     except OSError as error:
         print(f"WARNING: could not save UFS governor state: {error}", file=sys.stderr)
         try:
             tmp.unlink()
         except OSError:
             pass
+        return False
 
 
 @contextmanager
 def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
     governors = []
-    saved = _read_ufs_state(state_path)
+    loaded = _read_ufs_state(state_path)
+    saved = {}
+    for key, previous in loaded.items():
+        try:
+            current = Path(key).read_text().strip()
+        except OSError:
+            saved[key] = previous
+            continue
+        if current == previous:
+            continue
+        if current == "performance":
+            saved[key] = previous
+    if saved != loaded:
+        _write_ufs_state(state_path, saved)
     try:
         paths = {str(path): path for path in
                  [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
         for key in saved:
             paths.setdefault(key, Path(key))
         for key, path in sorted(paths.items()):
+            if key in saved:
+                previous = saved[key]
+                try:
+                    if path.read_text().strip() != "performance":
+                        continue
+                    governors.append((path, previous))
+                    path.write_text("performance\n")
+                except OSError as error:
+                    print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
+                continue
             try:
-                previous = saved[key] if key in saved else path.read_text().strip()
+                current = path.read_text().strip()
+                if current != "simple_ondemand":
+                    continue
+                previous = current
+                next_saved = {**saved, key: previous}
+                if not _write_ufs_state(state_path, next_saved):
+                    print(f"WARNING: could not save UFS governor baseline for {path}", file=sys.stderr)
+                    continue
+                saved = next_saved
                 governors.append((path, previous))
-                saved[key] = previous
-                _write_ufs_state(state_path, saved)
                 path.write_text("performance\n")
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
