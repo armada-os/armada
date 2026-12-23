@@ -13,8 +13,7 @@ label to distinguish it from the lower touchscreen.
 ---
  Documentation/devicetree/bindings/arm/qcom.yaml    |  7 ++++
  .../bindings/input/touchscreen/himax,hx83112a.yaml | 43 ++++++++++++++++++++++
- .../devicetree/bindings/vendor-prefixes.yaml       |  2 +
- 3 files changed, 52 insertions(+)
+ 2 files changed, 50 insertions(+)
 
 diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
 index 121ca557ce1e..956bc6e00491 100644
@@ -90,16 +89,3 @@ index 000000000000..ca68086ce706
 +
 +unevaluatedProperties: false
 +...
-diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
-index 5471a06f93f1..ff34692527e0 100644
---- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
-+++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
-@@ -1437,6 +1437,8 @@ patternProperties:
-     description: Retroid Pocket
-   "^retronix,.*":
-     description: Retronix Technology Inc.
-+  "^retroidpocket,.*":
-+    description: Retroid Pocket
-   "^revotics,.*":
-     description: Revolution Robotics, Inc. (Revotics)
-   "^rex,.*":
