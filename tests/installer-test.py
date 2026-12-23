@@ -758,6 +758,26 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(governor.read_text(), "simple_ondemand\n")
             self.assertFalse(state.exists())
 
+    def test_ufs_governor_write_error_after_apply_still_restores(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                result = real_write(path, text, *args, **kwargs)
+                if path == governor and text == "performance\n":
+                    raise OSError("status update failed after apply")
+                return result
+            with patch.object(Path, "write_text", write), patch("sys.stderr", new_callable=io.StringIO):
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "performance\n")
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
+
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
         source = Mock(checksum="selected")

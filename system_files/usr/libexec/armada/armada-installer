@@ -713,9 +713,14 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                         continue
                     path.write_text("performance\n")
                 except OSError:
-                    saved.pop(key, None)
-                    if not _write_ufs_state(state_path, saved):
-                        print("WARNING: could not restore UFS governor state", file=sys.stderr)
+                    try:
+                        applied = path.read_text().strip() != "simple_ondemand"
+                    except OSError:
+                        applied = True
+                    if not applied:
+                        saved.pop(key, None)
+                        if not _write_ufs_state(state_path, saved):
+                            print("WARNING: could not restore UFS governor state", file=sys.stderr)
                     raise
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
