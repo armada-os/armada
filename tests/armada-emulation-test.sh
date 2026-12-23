@@ -101,6 +101,16 @@ import armada_emulation
 from armada_apps import catalog, installers, jobs, paths, records, userfs
 from armada_emulation import setup, takeover
 assert str(paths.state_root()) == str(state)
+saved_system_exchange = setup.userfs.exchange
+def portable_exchange(src_fd, src, dst_fd, dst):
+    try:
+        return saved_system_exchange(src_fd, src, dst_fd, dst)
+    except NotImplementedError:
+        tmp = ".exchange." + src
+        setup.userfs.rename(src_fd, src, src_fd, tmp)
+        setup.userfs.rename(dst_fd, dst, src_fd, src)
+        setup.userfs.rename(src_fd, tmp, dst_fd, dst)
+setup.userfs.exchange = portable_exchange
 
 # open_path never follows symlinks.
 outside = work / "outside"
@@ -484,14 +494,6 @@ assert json.loads(home_managed.read_text()) == {"device": "Xbox 360 Controller 1
 assert 'Device: "Xbox 360 Controller 1"' in rpcs3_cfg.read_text()
 
 # A failure after exchange keeps the template marker and leaves the backup recoverable.
-def portable_exchange(src_fd, src, dst_fd, dst):
-    try:
-        return saved_exchange(src_fd, src, dst_fd, dst)
-    except NotImplementedError:
-        tmp = ".exchange." + src
-        setup.userfs.rename(src_fd, src, src_fd, tmp)
-        setup.userfs.rename(dst_fd, dst, src_fd, src)
-        setup.userfs.rename(src_fd, tmp, dst_fd, dst)
 def fail_state_write(dir_fd, name, backup, swap):
     raise RuntimeError("state failed")
 setup.userfs.exchange = portable_exchange
@@ -523,6 +525,77 @@ setup.reset_config("rpcs3")
 assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
 assert bak.read_text() == original_backup
 assert not rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX).exists()
+
+template_bytes = (setup.plugin_dir() / "templates/rpcs3/Default.yml").read_bytes()
+state_file = rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX)
+swap_file = rpcs3_cfg.with_name("." + "Default.yml" + setup.SWAP_SUFFIX)
+
+# A recovery swap larger than the comparison limit is published by size.
+big_original = b"<original>\n" + b"x" * (1024 * 1024 + 64)
+rpcs3_cfg.write_bytes(template_bytes)
+swap_file.write_bytes(big_original)
+state_file.unlink(missing_ok=True)
+setup.reset_config("rpcs3")
+assert bak.read_bytes() == big_original
+assert not swap_file.exists() and not state_file.exists()
+
+# Post-install seeding records a recovered reset backup for the next reset.
+original = "<pre-reset original>\n"
+rpcs3_cfg.write_bytes(template_bytes)
+swap_file.write_text(original)
+state_file.unlink(missing_ok=True)
+setup.after_install(rpcs3)
+assert bak.read_text() == original
+assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
+setup.reset_config("rpcs3")
+assert bak.read_text() == original
+assert not state_file.exists()
+
+# Repeated state publication failures leave the recovery swap in place.
+rpcs3_cfg.write_bytes(template_bytes)
+original = "<state retry original>\n"
+swap_file.write_text(original)
+state_file.unlink(missing_ok=True)
+def fail_state_retry(dir_fd, name, backup, swap):
+    raise RuntimeError("state failed")
+setup._write_reset_state = fail_state_retry
+try:
+    for _ in range(2):
+        try:
+            setup.reset_config("rpcs3")
+        except RuntimeError as error:
+            assert "state failed" in str(error)
+        else:
+            raise AssertionError("state failure was accepted")
+        assert swap_file.read_text() == original
+        assert not state_file.exists()
+finally:
+    setup._write_reset_state = saved_write_reset_state
+setup.reset_config("rpcs3")
+assert bak.read_text() == original
+assert not swap_file.exists() and not state_file.exists()
+
+# Without atomic exchange the reset fails closed and leaves both files alone.
+rpcs3_cfg.write_text("<custom live>\n")
+bak.write_text("<backup keep>\n")
+state_file.unlink(missing_ok=True)
+swap_file.unlink(missing_ok=True)
+def unsupported_exchange(*args, **kwargs):
+    raise NotImplementedError("unsupported")
+setup.userfs.exchange = unsupported_exchange
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "atomic config exchange" in str(error)
+    else:
+        raise AssertionError("unsupported exchange was accepted")
+finally:
+    setup.userfs.exchange = portable_exchange
+assert rpcs3_cfg.read_text() == "<custom live>\n"
+assert bak.read_text() == "<backup keep>\n"
+assert not swap_file.exists() and not state_file.exists()
+
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)
 else:
@@ -539,6 +612,46 @@ setup.after_install(es_de)
 assert rules.read_text() == "<ruleList/>\n", "reinstall clobbered a customised file"
 setup.reset_config("es-de")
 assert "ARMSX2" in rules.read_text() and (rules.parent / "es_find_rules.xml.bak").read_text() == "<ruleList/>\n"
+
+es_template = (setup.plugin_dir() / "templates/es-de/es_find_rules.xml").read_bytes()
+rules_swap = rules.with_name("." + rules.name + setup.SWAP_SUFFIX)
+rules_bak = rules.with_name(rules.name + ".bak")
+big_original = b"<ruleList><rule>" + b"x" * (1024 * 1024 + 100) + b"</rule></ruleList>\n"
+rules.write_bytes(es_template)
+rules_swap.write_bytes(big_original)
+setup.reset_config("es-de")
+assert rules_bak.read_bytes() == big_original
+assert not rules_swap.exists()
+
+original = "<recovered original/>\n"
+rules.write_bytes(es_template)
+rules_swap.write_text(original)
+setup.reset_config("es-de")
+assert rules_bak.read_text() == original
+assert rules.read_bytes() == es_template
+assert not rules_swap.exists()
+
+rules.write_text("<intervening save/>\n")
+rules_swap.write_text(original)
+setup.reset_config("es-de")
+assert rules_bak.read_text() == original
+assert rules.read_bytes() == es_template
+
+rules.write_text("<keep live/>\n")
+rules_bak.write_text("<keep backup/>\n")
+setup.userfs.exchange = unsupported_exchange
+try:
+    try:
+        setup.reset_config("es-de")
+    except RuntimeError as error:
+        assert "atomic config exchange" in str(error)
+    else:
+        raise AssertionError("unsupported exchange was accepted")
+finally:
+    setup.userfs.exchange = portable_exchange
+assert rules.read_text() == "<keep live/>\n"
+assert rules_bak.read_text() == "<keep backup/>\n"
+assert not rules_swap.exists()
 try:
     setup.reset_config("dolphin")
     raise AssertionError("reset an app without templates")
