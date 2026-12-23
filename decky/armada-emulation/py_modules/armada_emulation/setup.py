@@ -5,6 +5,7 @@ import os
 import pwd
 import stat
 import threading
+import time
 
 from armada_apps import installers, userfs
 from armada_apps.paths import apps_dir, plugin_dir, user_home, user_ids, user_name
@@ -34,6 +35,10 @@ RETROARCH_CONFIG = "retroarch.cfg"
 # DEFAULT_BUILDBOT_SERVER_URL compiles to "" and the Online Updater has no source.
 CORES_URL_KEY = "core_updater_buildbot_cores_url"
 CORES_URL = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"
+SETUP_LOCK_TIMEOUT_SECONDS = 5.0
+RESET_SUFFIX = ".armada-reset"
+STAGE_SUFFIX = ".armada-stage"
+SWAP_SUFFIX = ".armada-swap"
 
 
 def _read_at(dir_fd, name):
@@ -148,7 +153,7 @@ def _open_user_dir(path, create=True):
     if rel == ".":
         return userfs.open_user_path([], create=create)
     if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
-        return userfs.open_path(path, create=create)
+        raise userfs.UnsafePathError("Refusing to write outside the user home")
     return userfs.open_user_path(rel.split(os.sep), create=create)
 
 
@@ -190,69 +195,141 @@ def _write_fd_atomic(dir_fd, name, data):
             pass
 
 
-def _copy_fd_to_file(dir_fd, src_name, dst_name):
-    src_fd = os.open(src_name,
+def _lstat(dir_fd, name):
+    try:
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _unlink_quiet(dir_fd, name):
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+
+
+def _read_fd_bytes(dir_fd, name, limit=1024 * 1024):
+    try:
+        fd = os.open(name,
                      os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
                      dir_fd=dir_fd)
+    except OSError:
+        return None
     try:
-        info = os.fstat(src_fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError("Not a regular file: " + src_name)
-        with userfs.create_file(dir_fd, dst_name, stat.S_IMODE(info.st_mode)) as dst:
-            while True:
-                chunk = os.read(src_fd, 65536)
-                if not chunk:
-                    break
-                dst.write(chunk)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        chunks = []
+        remaining = info.st_size
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
     finally:
-        os.close(src_fd)
+        os.close(fd)
+
+
+def _stage_name(name):
+    return "." + name + STAGE_SUFFIX
+
+
+def _swap_name(name):
+    return "." + name + SWAP_SUFFIX
+
+
+def _reset_state_name(name):
+    return name + RESET_SUFFIX
+
+
+def _recover_swap(dir_fd, name, template):
+    swap = _swap_name(name)
+    info = _lstat(dir_fd, swap)
+    if info is None:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError("Not a regular file: " + swap)
+    data = _read_fd_bytes(dir_fd, swap)
+    if data is None:
+        raise RuntimeError("Not a regular file: " + swap)
+    if data == template:
+        _unlink_quiet(dir_fd, swap)
+        return False
+    userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+    return True
 
 
 def _seed_files(dir_fd, files, overwrite=False):
     for name in sorted(files):
-        try:
-            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            info = None
+        template = files[name]
+        _unlink_quiet(dir_fd, _stage_name(name))
+        _recover_swap(dir_fd, name, template)
+        info = _lstat(dir_fd, name)
         # Never open what the user put there: a FIFO would block here.
         if info is not None and not stat.S_ISREG(info.st_mode):
             raise RuntimeError("Not a regular file: " + name)
         present = info is not None
         if present and not overwrite:
             continue
-        staged = "." + name + ".armada-tmp"
-        backup_staged = "." + name + ".armada-bak-tmp"
+        stage = _stage_name(name)
+        swap = _swap_name(name)
+        exchanged = False
         try:
-            with userfs.create_file(dir_fd, staged) as fh:
-                fh.write(files[name])
-            if present:
-                _copy_fd_to_file(dir_fd, name, backup_staged)
-                userfs.rename(dir_fd, backup_staged, dir_fd, name + ".bak")
-            userfs.rename(dir_fd, staged, dir_fd, name)
-        finally:
-            for leftover in (staged, backup_staged):
+            with userfs.create_file(dir_fd, stage) as fh:
+                fh.write(template)
+            if not present:
+                userfs.rename(dir_fd, stage, dir_fd, name)
+                continue
+            userfs.rename(dir_fd, stage, dir_fd, swap)
+            try:
+                userfs.exchange(dir_fd, swap, dir_fd, name)
+                exchanged = True
+            except NotImplementedError:
+                backup_tmp = "." + name + ".armada-bak"
+                _unlink_quiet(dir_fd, backup_tmp)
                 try:
-                    os.unlink(leftover, dir_fd=dir_fd)
-                except FileNotFoundError:
-                    pass
+                    os.link(name, backup_tmp,
+                            src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)
+                    userfs.rename(dir_fd, backup_tmp, dir_fd, name + ".bak")
+                finally:
+                    _unlink_quiet(dir_fd, backup_tmp)
+                userfs.rename(dir_fd, swap, dir_fd, name)
+                continue
+            userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+        finally:
+            _unlink_quiet(dir_fd, stage)
+            if not exchanged:
+                _unlink_quiet(dir_fd, swap)
 
 
 def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
     """Write {name: bytes} under the user's home, leaving present files alone.
     With overwrite, existing files are kept as .bak and replaced."""
     # The staged names are fixed, so two seeds of one folder must not overlap.
-    with _seed_lock:
+    if app_id == "rpcs3" and files:
+        from . import rpcs3_launch
         dir_fd = _template_dir(app_id, dest_parts)
-        lock_fd = None
         try:
-            if app_id == "rpcs3" and files:
-                from . import rpcs3_launch
-                lock_fd = _acquire_lock(dir_fd, sorted(files)[0], rpcs3_launch.LOCK_SUFFIX)
-            _seed_files(dir_fd, files, overwrite)
-        finally:
-            if lock_fd is not None:
+            lock_fd = _acquire_lock(dir_fd, sorted(files)[0], rpcs3_launch.LOCK_SUFFIX)
+            try:
+                with _seed_lock:
+                    _seed_files(dir_fd, files, overwrite)
+            finally:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
                 os.close(lock_fd)
+        finally:
+            os.close(dir_fd)
+        return
+    with _seed_lock:
+        dir_fd = _template_dir(app_id, dest_parts)
+        try:
+            _seed_files(dir_fd, files, overwrite)
+        finally:
             os.close(dir_fd)
 
 
@@ -289,11 +366,39 @@ def _acquire_lock(dir_fd, name, suffix):
                 os.fchown(fd, ids[0], ids[1])
             except OSError:
                 pass
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        deadline = time.monotonic() + SETUP_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("timed out waiting for RPCS3 lock") from None
+                time.sleep(0.05)
         return fd
     except Exception:
         os.close(fd)
         raise
+
+
+def _read_reset_state(dir_fd, name):
+    text = _read_fd_text(dir_fd, _reset_state_name(name), 4096)
+    if not text:
+        return {"backup": False, "swap": False}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {"backup": False, "swap": False}
+    if not isinstance(data, dict):
+        return {"backup": False, "swap": False}
+    return {"backup": bool(data.get("backup")), "swap": bool(data.get("swap"))}
+
+
+def _write_reset_state(dir_fd, name, backup, swap):
+    data = {"backup": bool(backup), "swap": bool(swap)}
+    _write_fd_atomic(
+        dir_fd, _reset_state_name(name),
+        (json.dumps(data) + "\n").encode("utf-8"))
 
 
 def _reset_rpcs3():
@@ -303,12 +408,45 @@ def _reset_rpcs3():
     marker_name = name + rpcs3_launch.MANAGED_SUFFIX
     files = {item: (plugin_dir() / "templates" / folder / item).read_bytes()
              for item in names}
-    template_device = rpcs3_launch.config_device(files[name].decode("utf-8")) or ""
-    with _seed_lock:
-        dir_fd = _template_dir("rpcs3", dest)
+    template = files[name]
+    template_device = rpcs3_launch.config_device(template.decode("utf-8")) or ""
+    dir_fd = _template_dir("rpcs3", dest)
+    try:
+        lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
         try:
-            lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
-            try:
+            with _seed_lock:
+                state = _read_reset_state(dir_fd, name)
+                stage = _stage_name(name)
+                swap = _swap_name(name)
+                _unlink_quiet(dir_fd, stage)
+                swap_info = _lstat(dir_fd, swap)
+                if swap_info is not None and not stat.S_ISREG(swap_info.st_mode):
+                    raise RuntimeError("Not a regular file: " + swap)
+                if state["swap"]:
+                    if not state["backup"]:
+                        if swap_info is not None:
+                            userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+                    else:
+                        _unlink_quiet(dir_fd, swap)
+                    state = {"backup": True, "swap": False}
+                    _write_reset_state(dir_fd, name, True, False)
+                elif swap_info is not None:
+                    if state["backup"]:
+                        _unlink_quiet(dir_fd, swap)
+                    else:
+                        data = _read_fd_bytes(dir_fd, swap)
+                        if data is None:
+                            raise RuntimeError("Not a regular file: " + swap)
+                        if data == template:
+                            _unlink_quiet(dir_fd, swap)
+                        else:
+                            userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+                            state = {"backup": True, "swap": False}
+                            _write_reset_state(dir_fd, name, True, False)
+                if _lstat(dir_fd, name) is None and not state["backup"]:
+                    state = {"backup": True, "swap": False}
+                    _write_reset_state(dir_fd, name, True, False)
+
                 marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
                 old_marker = rpcs3_launch.parse_managed(marker_raw)
                 config_text = _read_fd_text(dir_fd, name)
@@ -320,11 +458,52 @@ def _reset_rpcs3():
                     dir_fd, marker_name,
                     (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
                 try:
-                    _seed_files(dir_fd, files, overwrite=True)
+                    if not state["backup"]:
+                        with userfs.create_file(dir_fd, stage) as fh:
+                            fh.write(template)
+                        userfs.rename(dir_fd, stage, dir_fd, swap)
+                        try:
+                            userfs.exchange(dir_fd, swap, dir_fd, name)
+                        except NotImplementedError:
+                            backup_tmp = "." + name + ".armada-bak"
+                            _unlink_quiet(dir_fd, backup_tmp)
+                            try:
+                                os.link(name, backup_tmp,
+                                        src_dir_fd=dir_fd, dst_dir_fd=dir_fd,
+                                        follow_symlinks=False)
+                                userfs.rename(dir_fd, backup_tmp, dir_fd, name + ".bak")
+                            finally:
+                                _unlink_quiet(dir_fd, backup_tmp)
+                            _write_reset_state(dir_fd, name, True, False)
+                            state = {"backup": True, "swap": False}
+                            userfs.rename(dir_fd, swap, dir_fd, name)
+                        else:
+                            _write_reset_state(dir_fd, name, False, True)
+                            state = {"backup": False, "swap": True}
+                            userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+                            _write_reset_state(dir_fd, name, True, False)
+                            state = {"backup": True, "swap": False}
+                    else:
+                        live_data = _read_fd_bytes(dir_fd, name)
+                        if live_data != template:
+                            with userfs.create_file(dir_fd, stage) as fh:
+                                fh.write(template)
+                            userfs.rename(dir_fd, stage, dir_fd, name)
+                    try:
+                        userfs.unlink(dir_fd, marker_name)
+                    except OSError:
+                        try:
+                            _write_fd_atomic(
+                                dir_fd, marker_name,
+                                (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                        except OSError:
+                            pass
+                    _unlink_quiet(dir_fd, stage)
+                    _unlink_quiet(dir_fd, swap)
+                    _unlink_quiet(dir_fd, _reset_state_name(name))
                 except Exception:
-                    installed_text = _read_fd_text(dir_fd, name)
-                    installed = (installed_text is not None and
-                                 installed_text.encode("utf-8") == files[name])
+                    installed_data = _read_fd_bytes(dir_fd, name)
+                    installed = installed_data == template
                     try:
                         if installed:
                             _write_fd_atomic(
@@ -336,22 +515,13 @@ def _reset_rpcs3():
                             _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
                     except OSError:
                         pass
+                    _unlink_quiet(dir_fd, stage)
                     raise
-                try:
-                    userfs.unlink(dir_fd, marker_name)
-                except OSError:
-                    try:
-                        _write_fd_atomic(
-                            dir_fd, marker_name,
-                            (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
-                    except OSError:
-                        pass
-            finally:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                os.close(lock_fd)
         finally:
-            os.close(dir_fd)
-
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+    finally:
+        os.close(dir_fd)
 
 def reset_config(app_id):
     if app_id == "rpcs3":

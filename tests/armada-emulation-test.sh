@@ -449,53 +449,80 @@ finally:
         os.environ["SteamVirtualGamepadInfo"] = saved_info
 home_managed = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
 home_managed.write_text("Xbox 360 Controller 1\n")
-saved_seed_files = setup._seed_files
 seen_markers = []
-def capture_seed_files(dir_fd, files, overwrite=False):
+saved_write_reset_state = setup._write_reset_state
+def capture_reset_state(dir_fd, name, backup, swap):
     seen_markers.append(setup._read_fd_text(dir_fd, "Default.yml" + rpcs3_launch.MANAGED_SUFFIX))
-    return saved_seed_files(dir_fd, files, overwrite)
-setup._seed_files = capture_seed_files
+    return saved_write_reset_state(dir_fd, name, backup, swap)
+setup._write_reset_state = capture_reset_state
 try:
     setup.reset_config("rpcs3")
 finally:
-    setup._seed_files = saved_seed_files
+    setup._write_reset_state = saved_write_reset_state
 assert seen_markers and seen_markers[0] and json.loads(seen_markers[0])["pending"] == "SteamOS Handheld Controller 1"
 assert not home_managed.exists()
 assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
-# A failed seed restores the old marker and is reported.
+
+# Failed publication restores the old marker and is reported.
 rpcs3_cfg.write_text(rpcs3_cfg.read_text().replace(
     "Device: SteamOS Handheld Controller 1", 'Device: "Xbox 360 Controller 1"'))
 home_managed.write_text('{"device": "Xbox 360 Controller 1"}\n')
-def fail_seed_files(dir_fd, files, overwrite=False):
-    raise RuntimeError("seed failed")
-setup._seed_files = fail_seed_files
+saved_exchange = setup.userfs.exchange
+def fail_exchange(dir_fd, src, dst_fd, dst):
+    raise RuntimeError("exchange failed")
+setup.userfs.exchange = fail_exchange
 try:
     try:
         setup.reset_config("rpcs3")
     except RuntimeError as error:
-        assert "seed failed" in str(error)
+        assert "exchange failed" in str(error)
     else:
-        raise AssertionError("failed seed was accepted")
+        raise AssertionError("failed exchange was accepted")
 finally:
-    setup._seed_files = saved_seed_files
+    setup.userfs.exchange = saved_exchange
 assert json.loads(home_managed.read_text()) == {"device": "Xbox 360 Controller 1"}
-# A failure after the template is installed leaves the template marker, not the old one.
-def publish_then_fail(dir_fd, files, overwrite=False):
-    with userfs.create_file(dir_fd, "Default.yml", 0o644) as fh:
-        fh.write(files["Default.yml"])
-    raise RuntimeError("late seed failure")
-setup._seed_files = publish_then_fail
+assert 'Device: "Xbox 360 Controller 1"' in rpcs3_cfg.read_text()
+
+# A failure after exchange keeps the template marker and leaves the backup recoverable.
+def portable_exchange(src_fd, src, dst_fd, dst):
+    try:
+        return saved_exchange(src_fd, src, dst_fd, dst)
+    except NotImplementedError:
+        tmp = ".exchange." + src
+        setup.userfs.rename(src_fd, src, src_fd, tmp)
+        setup.userfs.rename(dst_fd, dst, src_fd, src)
+        setup.userfs.rename(src_fd, tmp, dst_fd, dst)
+def fail_state_write(dir_fd, name, backup, swap):
+    raise RuntimeError("state failed")
+setup.userfs.exchange = portable_exchange
+setup._write_reset_state = fail_state_write
 try:
     try:
         setup.reset_config("rpcs3")
     except RuntimeError as error:
-        assert "late seed failure" in str(error)
+        assert "state failed" in str(error)
     else:
-        raise AssertionError("late seed failure was accepted")
+        raise AssertionError("failed state write was accepted")
 finally:
-    setup._seed_files = saved_seed_files
+    setup._write_reset_state = saved_write_reset_state
+    setup.userfs.exchange = saved_exchange
 assert json.loads(home_managed.read_text()) == {"device": "SteamOS Handheld Controller 1"}
-home_managed.unlink()
+assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
+setup.reset_config("rpcs3")
+assert not home_managed.exists()
+assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
+bak = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak")
+assert "Xbox 360 Controller 1" in bak.read_text()
+
+# A retried reset after an interrupted backup preserves the original backup.
+original_backup = "<original custom mappings>\n"
+rpcs3_cfg.write_text('Player 1 Input:\n  Handler: SDL\n  Device: "#SettingsController_SteamController 1"\n')
+bak.write_text(original_backup)
+rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX).write_text('{"backup": true, "swap": false}\n')
+setup.reset_config("rpcs3")
+assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
+assert bak.read_text() == original_backup
+assert not rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX).exists()
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)
 else:

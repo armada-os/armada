@@ -415,10 +415,22 @@ def emulation_supported():
     return (BUNDLED_PLUGINS / "armada-emulation").is_dir()
 
 
+def split_wrappers(args):
+    for index, arg in enumerate(args):
+        if os.path.basename(arg) == "armada-game-launch":
+            return args[:index], args[index:]
+    return [], args
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit("usage: rpcs3_launch.py COMMAND [ARGS...]")
+    wrappers, rest = split_wrappers(args)
+    if wrappers:
+        script = os.path.abspath(__file__)
+        os.execv(wrappers[0], [wrappers[0], *wrappers[1:], script, *rest])
+        return
     command = game_command(args)
     if command and os.path.basename(command) == "rpcs3.AppImage":
         try:
