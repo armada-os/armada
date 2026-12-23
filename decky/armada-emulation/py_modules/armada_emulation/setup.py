@@ -1,9 +1,11 @@
+import fcntl
+import json
 import os
 import stat
 import threading
 
 from armada_apps import installers, userfs
-from armada_apps.paths import plugin_dir
+from armada_apps.paths import apps_dir, plugin_dir, user_home, user_ids
 
 # Setup each emulator gets after every install or update. Updates reinstall,
 # so every step must be idempotent and never clobber a user edit.
@@ -93,12 +95,115 @@ STEPS = {"retroarch": retroarch}
 _seed_lock = threading.Lock()
 
 
+def _user_writable_dir(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    if os.geteuid() != 0:
+        return os.access(path, os.W_OK)
+    ids = user_ids()
+    if not ids:
+        return False
+    uid, gid = ids
+    if info.st_uid == uid:
+        return bool(info.st_mode & stat.S_IWUSR)
+    if info.st_gid == gid:
+        return bool(info.st_mode & stat.S_IWGRP)
+    return bool(info.st_mode & stat.S_IWOTH)
+
+
+def _rpcs3_config_path():
+    from . import rpcs3_launch
+    env = dict(os.environ)
+    env["HOME"] = str(user_home())
+    command = os.path.join(str(apps_dir()), "rpcs3.AppImage")
+    return rpcs3_launch.config_path(
+        env=env, command=command, game={}, writable=_user_writable_dir)
+
+
+def _open_user_dir(path, create=True):
+    home = os.path.realpath(str(user_home()))
+    target = os.path.realpath(path)
+    rel = os.path.relpath(target, home)
+    if rel == ".":
+        return userfs.open_user_path([], create=create)
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        return userfs.open_path(path, create=create)
+    return userfs.open_user_path(rel.split(os.sep), create=create)
+
+
 def _template_dir(app_id, dest_parts, create=True):
     if app_id == "rpcs3":
-        base = os.environ.get("XDG_CONFIG_HOME")
-        if base and os.path.isabs(base):
-            return userfs.open_path(os.path.join(base, *dest_parts[1:]), create=create)
+        return _open_user_dir(str(_rpcs3_config_path().parent), create=create)
     return userfs.open_user_path(list(dest_parts), create=create)
+
+
+def _read_fd_text(dir_fd, name, limit=1024 * 1024):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+            fd = None
+            return fh.read(limit)
+    except OSError:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _write_fd_atomic(dir_fd, name, data):
+    staged = "." + name + ".armada-tmp"
+    try:
+        with userfs.create_file(dir_fd, staged) as fh:
+            fh.write(data)
+        userfs.rename(dir_fd, staged, dir_fd, name)
+    finally:
+        try:
+            os.unlink(staged, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+
+
+def _seed_files(dir_fd, files, overwrite=False):
+    for name in sorted(files):
+        try:
+            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        # Never open what the user put there: a FIFO would block here.
+        if info is not None and not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("Not a regular file: " + name)
+        present = info is not None
+        if present and not overwrite:
+            continue
+        staged = "." + name + ".armada-tmp"
+        with userfs.create_file(dir_fd, staged) as fh:
+            fh.write(files[name])
+        if not present:
+            userfs.rename(dir_fd, staged, dir_fd, name)
+            continue
+        # The live file is never absent: swap in the staged template and
+        # only then park the old contents as the backup.
+        try:
+            userfs.exchange(dir_fd, staged, dir_fd, name)
+        except NotImplementedError:
+            userfs.rename(dir_fd, name, dir_fd, name + ".bak")
+            try:
+                userfs.rename(dir_fd, staged, dir_fd, name)
+            except OSError:
+                userfs.rename(dir_fd, name + ".bak", dir_fd, name)
+                raise
+            continue
+        userfs.rename(dir_fd, staged, dir_fd, name + ".bak")
 
 
 def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
@@ -108,36 +213,7 @@ def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
     with _seed_lock:
         dir_fd = _template_dir(app_id, dest_parts)
         try:
-            for name in sorted(files):
-                try:
-                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    info = None
-                # Never open what the user put there: a FIFO would block here.
-                if info is not None and not stat.S_ISREG(info.st_mode):
-                    raise RuntimeError("Not a regular file: " + name)
-                present = info is not None
-                if present and not overwrite:
-                    continue
-                staged = "." + name + ".armada-tmp"
-                with userfs.create_file(dir_fd, staged) as fh:
-                    fh.write(files[name])
-                if not present:
-                    userfs.rename(dir_fd, staged, dir_fd, name)
-                    continue
-                # The live file is never absent: swap in the staged template and
-                # only then park the old contents as the backup.
-                try:
-                    userfs.exchange(dir_fd, staged, dir_fd, name)
-                except NotImplementedError:
-                    userfs.rename(dir_fd, name, dir_fd, name + ".bak")
-                    try:
-                        userfs.rename(dir_fd, staged, dir_fd, name)
-                    except OSError:
-                        userfs.rename(dir_fd, name + ".bak", dir_fd, name)
-                        raise
-                    continue
-                userfs.rename(dir_fd, staged, dir_fd, name + ".bak")
+            _seed_files(dir_fd, files, overwrite)
         finally:
             os.close(dir_fd)
 
@@ -161,21 +237,82 @@ def after_install(app):
         step()
 
 
-def reset_config(app_id):
-    if not seed_config(app_id, overwrite=True):
-        raise RuntimeError("No configuration template for " + str(app_id))
-    if app_id == "rpcs3":
-        from .rpcs3_launch import MANAGED_SUFFIX
-        _, dest, names = TEMPLATES[app_id]
-        dir_fd = _template_dir(app_id, dest)
+def _acquire_lock(dir_fd, name, suffix):
+    lock_name = name + suffix
+    fd = os.open(lock_name,
+                 os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                 0o600, dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise userfs.UnsafePathError("Refusing non-regular lock at " + lock_name)
+        ids = user_ids()
+        if ids:
+            try:
+                os.fchown(fd, ids[0], ids[1])
+            except OSError:
+                pass
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _reset_rpcs3():
+    from . import rpcs3_launch
+    folder, dest, names = TEMPLATES["rpcs3"]
+    name = names[0]
+    marker_name = name + rpcs3_launch.MANAGED_SUFFIX
+    files = {item: (plugin_dir() / "templates" / folder / item).read_bytes()
+             for item in names}
+    template_device = rpcs3_launch.config_device(files[name].decode("utf-8")) or ""
+    dir_fd = _template_dir("rpcs3", dest)
+    try:
+        lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
         try:
-            for name in names:
+            marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
+            old_marker = rpcs3_launch.parse_managed(marker_raw)
+            config_text = _read_fd_text(dir_fd, name)
+            current = rpcs3_launch.config_device(config_text) if config_text else ""
+            marker = {"pending": template_device}
+            if current and rpcs3_launch.is_managed(current, old_marker):
+                marker["device"] = current
+            _write_fd_atomic(
+                dir_fd, marker_name,
+                (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
+            try:
+                _seed_files(dir_fd, files, overwrite=True)
+            except Exception:
                 try:
-                    os.unlink(name + MANAGED_SUFFIX, dir_fd=dir_fd)
+                    if marker_raw is None:
+                        userfs.unlink(dir_fd, marker_name)
+                    else:
+                        _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
+                except OSError:
+                    pass
+                raise
+            try:
+                userfs.unlink(dir_fd, marker_name)
+            except OSError:
+                try:
+                    _write_fd_atomic(
+                        dir_fd, marker_name,
+                        (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
                 except OSError:
                     pass
         finally:
-            os.close(dir_fd)
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def reset_config(app_id):
+    if app_id == "rpcs3":
+        _reset_rpcs3()
+        return
+    if not seed_config(app_id, overwrite=True):
+        raise RuntimeError("No configuration template for " + str(app_id))
 
 
 def payload_extra(app):

@@ -96,9 +96,12 @@ def open_user_path(parts, create=False):
 
 
 def open_path(path, create=False):
+    path = os.fspath(path)
+    if not os.path.isabs(path):
+        raise UnsafePathError("Refusing relative path")
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for name in os.path.realpath(os.fspath(path)).split(os.sep):
+        for name in os.path.normpath(path).split(os.sep):
             if not name:
                 continue
             try:

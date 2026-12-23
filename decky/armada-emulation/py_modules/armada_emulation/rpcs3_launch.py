@@ -1,10 +1,13 @@
 #!/usr/bin/python3
+import contextlib
+import fcntl
 import json
 import os
 import pathlib
 import stat
 import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 PY_MODULES = HERE.parent
@@ -25,6 +28,7 @@ TARGET_NAMES = {
 }
 AUTO_DEVICES = {name + " 1" for name in TARGET_NAMES.values()}
 MANAGED_SUFFIX = ".armada-managed"
+LOCK_SUFFIX = ".armada-lock"
 # Launch environment can set ARMADA_BUNDLED_PLUGINS; only trust the image path.
 BUNDLED_PLUGINS = pathlib.Path("/usr/share/decky-plugins")
 MAX_READ_BYTES = 1024 * 1024
@@ -150,21 +154,23 @@ def game_env(env):
             and value is not None}
 
 
-def apply_portable(env, command):
+def apply_portable(env, command, writable=None):
     result = dict(env)
     appimage = os.path.realpath(command)
+    if writable is None:
+        writable = lambda path: os.path.isdir(path) and os.access(path, os.W_OK)
     for suffix, var in armada_appimage.APPIMAGE_PORTABLE_DIRS:
         portable = appimage + suffix
-        if os.path.isdir(portable) and os.access(portable, os.W_OK):
+        if writable(portable):
             result[var] = portable
     return result
 
 
-def config_path(env=None, command=None, game=_UNSET):
+def config_path(env=None, command=None, game=_UNSET, writable=None):
     result = dict(os.environ if env is None else env)
     result.update(game_env(result) if game is _UNSET else (game or {}))
     if command:
-        result = apply_portable(result, command)
+        result = apply_portable(result, command, writable)
     base = result.get("XDG_CONFIG_HOME")
     if base and os.path.isabs(base):
         root = pathlib.Path(base)
@@ -177,11 +183,7 @@ def managed_path(path):
     return path.with_name(path.name + MANAGED_SUFFIX)
 
 
-def read_managed(path):
-    try:
-        text = read_regular_text(managed_path(path), limit=64 * 1024)
-    except ReadError:
-        return None
+def parse_managed(text):
     if text is None:
         return None
     text = text.strip()
@@ -201,18 +203,71 @@ def read_managed(path):
     return marker or None
 
 
+def read_managed(path):
+    try:
+        text = read_regular_text(managed_path(path), limit=64 * 1024)
+    except ReadError:
+        return None
+    return parse_managed(text)
+
+
+def config_device(text):
+    lines = text.splitlines()
+    in_player = False
+    device = None
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if stripped and not stripped[0].isspace():
+            in_player = stripped == "Player 1 Input:"
+        elif in_player and line.startswith("  Device:"):
+            device = parse_scalar(line.split(":", 1)[1])
+    return device
+
+
+def lock_path(path):
+    return path.with_name(path.name + LOCK_SUFFIX)
+
+
+@contextlib.contextmanager
+def config_lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_path(path)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ReadError("lock is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _write_atomic(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
-        tmp.write_text(text, encoding="utf-8")
+        stream = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with stream:
+            stream.write(text)
         try:
             os.chmod(tmp, 0o644)
         except OSError:
             pass
         os.replace(tmp, path)
     finally:
-        tmp.unlink(missing_ok=True)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def _write_managed_data(path, data):
@@ -228,6 +283,16 @@ def write_pending(path, current, device):
     if current:
         marker["device"] = current
     _write_managed_data(path, marker)
+
+
+def restore_managed(path, previous):
+    if previous is None:
+        try:
+            managed_path(path).unlink()
+        except FileNotFoundError:
+            pass
+        return
+    _write_managed_data(path, previous)
 
 
 def is_managed(current, previous):
@@ -254,8 +319,7 @@ def render_template(device):
     return "".join(lines)
 
 
-def update_config(device, command=None):
-    path = config_path(command=command)
+def _update_config_locked(device, path):
     previous = read_managed(path)
     try:
         text = read_regular_text(path)
@@ -296,9 +360,29 @@ def update_config(device, command=None):
         if is_managed(current, previous):
             write_managed(path, device)
         return
+    if len(updated.encode("utf-8")) > MAX_READ_BYTES:
+        raise ValueError("RPCS3 input config too large")
     write_pending(path, current, device)
-    _write_atomic(path, updated)
+    try:
+        _write_atomic(path, updated)
+    except Exception:
+        installed = False
+        try:
+            installed = read_regular_text(path) == updated
+        except ReadError:
+            pass
+        if installed:
+            write_managed(path, device)
+        else:
+            restore_managed(path, previous)
+        raise
     write_managed(path, device)
+
+
+def update_config(device, command=None):
+    path = config_path(command=command)
+    with config_lock(path):
+        _update_config_locked(device, path)
 
 
 def game_command(args):

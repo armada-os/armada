@@ -95,10 +95,25 @@ store_state = work / "store-state.json"
 os.environ.update({"DECKY_USER_HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
                    "ARMADA_EMULATION_STATE_DIR": str(state), "ARMADA_BUNDLED_PLUGINS": str(bundled),
                    "ARMADA_EMULATION_STORE_STATE": str(store_state)})
+saved_xdg = os.environ.get("XDG_CONFIG_HOME")
+os.environ.pop("XDG_CONFIG_HOME", None)
 import armada_emulation
-from armada_apps import catalog, installers, jobs, paths, records
+from armada_apps import catalog, installers, jobs, paths, records, userfs
 from armada_emulation import setup, takeover
 assert str(paths.state_root()) == str(state)
+
+# open_path never follows symlinks.
+outside = work / "outside"
+outside.mkdir()
+home_real = pathlib.Path(os.path.realpath(home))
+(home_real / "escape").symlink_to(outside)
+try:
+    userfs.open_path(str(home_real / "escape" / "nested"), create=True)
+except userfs.UnsafePathError:
+    pass
+else:
+    raise AssertionError("open_path followed a symlink")
+assert not (outside / "nested").exists()
 
 # RetroArch seeding keeps the flatpak skeleton and never clobbers user edits.
 setup._skeleton = lambda: 'assets_directory = "/app/share/libretro/assets/"\n'
@@ -134,7 +149,6 @@ assert os.access(wrapper, os.X_OK)
 rpcs3_config_home = work / "rpcs3-config-home"
 info = work / "virtualgamepadinfo.txt"
 info.write_text("[slot 0]\nname=Xbox Series X Controller\nVID=0x045e\nPID=0x0b12\n")
-saved_xdg = os.environ.get("XDG_CONFIG_HOME")
 saved_info = os.environ.get("SteamVirtualGamepadInfo")
 saved_execv = os.execv
 
@@ -243,6 +257,46 @@ try:
     assert json.loads(managed.read_text()) == {"device": "Xbox Series X Controller 1"}
     rpcs3_launch.update_config("DualSense Wireless Controller 1")
     assert 'Device: "DualSense Wireless Controller 1"' in wrap_cfg.read_text()
+    # a failed config write restores the previous marker state
+    wrap_cfg.write_text(text)
+    managed.unlink()
+    saved_atomic_write = rpcs3_launch._write_atomic
+    def fail_config_write(path, value):
+        if path == wrap_cfg:
+            raise OSError("disk full")
+        return saved_atomic_write(path, value)
+    rpcs3_launch._write_atomic = fail_config_write
+    try:
+        try:
+            rpcs3_launch.update_config("Xbox Series X Controller 1")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed config write was accepted")
+    finally:
+        rpcs3_launch._write_atomic = saved_atomic_write
+    assert 'Device: "SteamOS Handheld Controller 1"' in wrap_cfg.read_text()
+    assert not managed.exists()
+    # an oversized updated config is refused before publication
+    large_dir = work / "rpcs3-too-large"
+    large_cfg = large_dir / "rpcs3/input_configs/global/Default.yml"
+    large_cfg.parent.mkdir(parents=True)
+    base = "Player 1 Input:\n  Handler: SDL\n  Device: SteamOS Handheld Controller 1\n  Config:\n    Cross: South\n"
+    old_line = "  Device: SteamOS Handheld Controller 1\n"
+    new_line = "  Device: " + rpcs3_launch.format_scalar("#SettingsController_SteamController 1") + "\n"
+    delta = len(new_line) - len(old_line)
+    target = rpcs3_launch.MAX_READ_BYTES - delta + 1
+    padding = "#" + "x" * (target - len(base) - 2) + "\n"
+    large_cfg.write_text(base + padding)
+    os.environ["XDG_CONFIG_HOME"] = str(large_dir)
+    try:
+        rpcs3_launch.update_config("#SettingsController_SteamController 1")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("oversized config update was accepted")
+    assert large_cfg.read_text() == base + padding
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     # blocking metadata, config, and marker paths do not stall the launch
     info_fifo = work / "virtualgamepadinfo.fifo"
     os.mkfifo(info_fifo)
@@ -335,7 +389,7 @@ try:
     run_wrapper([str(rpcs3_cmd)], {"XDG_CONFIG_HOME": str(blocked)}, supported=False)
     assert not (blocked / "rpcs3").exists()
     # setup and reset follow XDG_CONFIG_HOME
-    alt_config = work / "rpcs3-alt-config"
+    alt_config = home / "rpcs3-alt-config"
     os.environ["XDG_CONFIG_HOME"] = str(alt_config)
     setup.after_install(rpcs3)
     alt_cfg = alt_config / "rpcs3/input_configs/global/Default.yml"
@@ -346,20 +400,63 @@ try:
     assert not alt_managed.exists()
     assert "Device: SteamOS Handheld Controller 1" in alt_cfg.read_text()
     os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
+    # reset targets the portable configuration of the installed RPCS3 AppImage
+    portable_rpcs3 = home / "Applications/rpcs3.AppImage"
+    portable_rpcs3.write_text("")
+    portable_rpcs3_config = pathlib.Path(str(portable_rpcs3) + ".config")
+    portable_rpcs3_cfg = portable_rpcs3_config / "rpcs3/input_configs/global/Default.yml"
+    portable_rpcs3_cfg.parent.mkdir(parents=True)
+    portable_rpcs3_cfg.write_text("Player 1 Input:\n  Handler: SDL\n  Device: Xbox 360 Controller 1\n")
+    portable_rpcs3_marker = portable_rpcs3_cfg.with_name(
+        portable_rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+    portable_rpcs3_marker.write_text('{"device": "Xbox 360 Controller 1"}\n')
+    os.environ.pop("XDG_CONFIG_HOME", None)
+    setup.reset_config("rpcs3")
+    assert "Device: SteamOS Handheld Controller 1" in portable_rpcs3_cfg.read_text()
+    assert not portable_rpcs3_marker.exists()
+    portable_rpcs3.unlink()
+    shutil.rmtree(portable_rpcs3_config)
 finally:
-    if saved_xdg is None:
-        os.environ.pop("XDG_CONFIG_HOME", None)
-    else:
-        os.environ["XDG_CONFIG_HOME"] = saved_xdg
+    os.environ.pop("XDG_CONFIG_HOME", None)
     if saved_info is None:
         os.environ.pop("SteamVirtualGamepadInfo", None)
     else:
         os.environ["SteamVirtualGamepadInfo"] = saved_info
 home_managed = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
 home_managed.write_text("Xbox 360 Controller 1\n")
-setup.reset_config("rpcs3")
+saved_seed_files = setup._seed_files
+seen_markers = []
+def capture_seed_files(dir_fd, files, overwrite=False):
+    seen_markers.append(setup._read_fd_text(dir_fd, "Default.yml" + rpcs3_launch.MANAGED_SUFFIX))
+    return saved_seed_files(dir_fd, files, overwrite)
+setup._seed_files = capture_seed_files
+try:
+    setup.reset_config("rpcs3")
+finally:
+    setup._seed_files = saved_seed_files
+assert seen_markers and seen_markers[0] and json.loads(seen_markers[0])["pending"] == "SteamOS Handheld Controller 1"
 assert not home_managed.exists()
 assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
+# A failed seed restores the old marker and is reported.
+home_managed.write_text('{"device": "Xbox 360 Controller 1"}\n')
+def fail_seed_files(dir_fd, files, overwrite=False):
+    raise RuntimeError("seed failed")
+setup._seed_files = fail_seed_files
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "seed failed" in str(error)
+    else:
+        raise AssertionError("failed seed was accepted")
+finally:
+    setup._seed_files = saved_seed_files
+assert json.loads(home_managed.read_text()) == {"device": "Xbox 360 Controller 1"}
+home_managed.unlink()
+if saved_xdg is None:
+    os.environ.pop("XDG_CONFIG_HOME", None)
+else:
+    os.environ["XDG_CONFIG_HOME"] = saved_xdg
 
 # ES-DE templates land once and are then left alone; Reset rewrites them and
 # keeps the old file.
