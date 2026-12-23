@@ -18,6 +18,7 @@ sys.path.insert(0, "/usr/lib/armada")
 import armada_auto_hdr
 import armada_game_tweaks
 import armada_perf
+import armada_vibration
 
 SOCKET = Path("/run/armada/control.sock")
 SESSION_SOCKET = Path(armada_perf.SESSION_SOCKET)
@@ -437,6 +438,14 @@ def action_set_controller_type(request):
 def action_get_controller_type(request):
     result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
     return {"value": result}
+
+
+def action_get_vibration_level(request):
+    return armada_vibration.state()
+
+
+def action_set_vibration_level(request):
+    return armada_vibration.set_level(request.get("level"))
 
 
 def action_set_ssh_enabled(request):
@@ -1074,6 +1083,8 @@ ACTIONS = {
     "set_gyro_orientation": action_set_gyro_orientation,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
+    "get_vibration_level": action_get_vibration_level,
+    "set_vibration_level": action_set_vibration_level,
     "get_device_env": action_get_device_env,
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,
@@ -1170,6 +1181,7 @@ def main():
     PERF = PerfManager(selector)
     bottom_screen_backlight = secondary_backlight()
     restore_bottom_screen_brightness(bottom_screen_backlight)
+    armada_vibration.apply_saved()
     # Root-only socket; config rendering still belongs to the plugin client.
     control = bind_socket(SOCKET, 0o600)
     session = bind_socket(SESSION_SOCKET, 0o660, group="armada")

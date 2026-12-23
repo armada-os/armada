@@ -24,6 +24,7 @@ DESKTOP_MODE_LABELS = {
     "mobile": "Plasma Mobile",
     "desktop": "Plasma Desktop"
 }
+VIBRATION_LEVELS = ("low", "medium", "high", "strong")
 
 
 def run_cmd(cmd, timeout=5, capture=True):
@@ -130,6 +131,23 @@ def set_gyro_enabled(enabled):
 
 def set_gyro_orientation(orientation):
     return call("set_gyro_orientation", orientation=orientation)["orientation"]
+
+
+def vibration_state():
+    try:
+        state = call("get_vibration_level")
+        level = str(state.get("level") or "medium")
+        if level not in VIBRATION_LEVELS:
+            level = "medium"
+        return {"supported": bool(state.get("supported")), "level": level}
+    except Exception:
+        return {"supported": False, "level": "medium"}
+
+
+def set_vibration_level(level):
+    if level not in VIBRATION_LEVELS:
+        raise ValueError("invalid vibration level")
+    return str(call("set_vibration_level", level=level).get("level") or level)
 
 
 def set_ssh_enabled(enabled):

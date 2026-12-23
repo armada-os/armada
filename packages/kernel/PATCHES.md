@@ -315,6 +315,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: The imported periodic-sine compatibility patch changed zero-amplitude updates to gain 1, then stopped the motor five seconds later. The configured brake pattern made that stop a distinct delayed tap. Zero-amplitude updates now erase immediately, a following playback request cannot restart stale motor state when no effect is loaded, and in-place gain updates balance their transient runtime-PM reference.
+- `patches/1009-input-haptics-add-vibration-strength-levels.patch`
+  source: armada
+  upstream: local
+  notes: Adds a writable `vibration_level` class attribute with low, medium, high and strong gain steps. The level scales every effect path before upload and updates the active effect without overriding FF_GAIN.
 - `patches/1005-input-rsinput-quiesce-the-mcu-across-system-sleep.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/d2544c1481b55e9dec18ff74a8751d4a67b351f8/kernel/sm8550/patches/20-sm8550/1004-input-rsinput-suspend-resume-gamepad-mcu.patch
   upstream: local
@@ -1524,7 +1528,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX matches the Odin 3 effect ceiling (3600 mV) instead of its 1700 mV direct-play value so the vibration strength presets reach the same range.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada

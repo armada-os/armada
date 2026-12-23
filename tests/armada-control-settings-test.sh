@@ -19,6 +19,7 @@ work = pathlib.Path(sys.argv[2])
 lib = root / "system_files/usr/lib/armada"
 sys.path.insert(0, str(lib))
 import armada_perf  # noqa: F401
+import armada_vibration
 
 control_path = root / "system_files/usr/libexec/armada/armada-control"
 loader = importlib.machinery.SourceFileLoader("armada_control", str(control_path))
@@ -27,6 +28,8 @@ control = importlib.util.module_from_spec(spec)
 loader.exec_module(control)
 
 control.SLEEP_CONFIG = work / "sleep.conf"
+armada_vibration.CONFIG = work / "vibration.conf"
+armada_vibration.BACKENDS = (work / "missing-vibration-level", work / "vibration_level")
 control.NM_IGNORE_SLEEP = work / "ignore-sleep"
 control.MEM_SLEEP_PATH = work / "mem_sleep"
 control.MEM_SLEEP_PATH.write_text("[s2idle] deep\n")
@@ -190,6 +193,33 @@ except RuntimeError:
 else:
     raise AssertionError("unsupported bottom-screen brightness was changed")
 
+# Vibration level persists and applies to the haptics class node.
+assert control.action_get_vibration_level({}) == {"supported": False, "level": "medium"}
+try:
+    control.action_set_vibration_level({"level": "strong"})
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("vibration level was set without hardware support")
+assert not armada_vibration.CONFIG.exists()
+(work / "vibration_level").write_text("medium\n")
+assert control.action_get_vibration_level({}) == {"supported": True, "level": "medium"}
+assert control.action_set_vibration_level({"level": "strong"}) == {"supported": True, "level": "strong"}
+assert (work / "vibration_level").read_text() == "strong\n"
+assert armada_vibration.CONFIG.read_text() == "vibration_level=strong\n"
+(work / "vibration_level").write_text("low\n")
+assert control.action_get_vibration_level({})["level"] == "low"
+armada_vibration.apply_saved()
+assert (work / "vibration_level").read_text() == "strong\n"
+for invalid in ("hight", "max", None):
+    try:
+        control.action_set_vibration_level({"level": invalid})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid vibration level was accepted")
+    assert armada_vibration.CONFIG.read_text() == "vibration_level=strong\n"
+
 plugin_lib = root / "decky/armada-control/py_modules"
 sys.path.insert(0, str(plugin_lib))
 from armada_control import system as plugin_system
@@ -199,6 +229,10 @@ def fake_plugin_call(action, **payload):
         return {"supported": True, "brightness": 50, "active": True}
     if action == "set_bottom_screen_brightness":
         return {"brightness": int(payload["brightness"])}
+    if action == "get_vibration_level":
+        return {"supported": True, "level": "medium"}
+    if action == "set_vibration_level":
+        return {"supported": True, "level": payload["level"]}
     return {"enabled": action == "get_bottom_screen_enabled" or bool(payload.get("enabled"))}
 
 
@@ -209,6 +243,14 @@ assert plugin_system.bottom_screen_brightness() == 50
 assert plugin_system.bottom_screen_active()
 assert plugin_system.set_bottom_screen_brightness(40) == 40
 assert plugin_system.set_bottom_screen_brightness_sync(True)
+assert plugin_system.vibration_state() == {"supported": True, "level": "medium"}
+assert plugin_system.set_vibration_level("strong") == "strong"
+try:
+    plugin_system.set_vibration_level("max")
+except ValueError:
+    pass
+else:
+    raise AssertionError("invalid vibration level reached the daemon")
 
 plugin_system.MEM_SLEEP_PATH = control.MEM_SLEEP_PATH
 assert plugin_system.sleep_modes() == [
