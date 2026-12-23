@@ -554,6 +554,64 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(governor.read_text(), "simple_ondemand\n")
             self.assertFalse(state.exists())
 
+    def test_ufs_governor_retries_pending_restore_after_setup_read_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("performance\n")
+            state = Path(work) / "ufs-state.json"
+            state.write_text(json.dumps({str(governor): "simple_ondemand"}))
+            real_read = Path.read_text
+            reads = 0
+            def read(path, *args, **kwargs):
+                nonlocal reads
+                if path == governor:
+                    reads += 1
+                    if reads == 2:
+                        raise PermissionError("temporary read failure")
+                return real_read(path, *args, **kwargs)
+            with patch.object(Path, "read_text", read), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "performance\n")
+            self.assertIn("could not set UFS governor to performance", err.getvalue())
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
+
+    def test_ufs_governor_preserves_changes_made_during_installation(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            with i.ufs_performance(devfreq, state_path=state):
+                governor.write_text("powersave\n")
+            self.assertEqual(governor.read_text(), "powersave\n")
+            self.assertFalse(state.exists())
+
+    def test_ufs_governor_restore_read_failure_keeps_state(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("performance\n")
+            state = Path(work) / "ufs-state.json"
+            state.write_text(json.dumps({str(governor): "simple_ondemand"}))
+            real_read = Path.read_text
+            def read(path, *args, **kwargs):
+                if path == governor:
+                    raise PermissionError("read failure")
+                return real_read(path, *args, **kwargs)
+            with patch.object(Path, "read_text", read), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    pass
+            self.assertIn("could not restore UFS governor", err.getvalue())
+            self.assertEqual(json.loads(state.read_text()), {str(governor): "simple_ondemand"})
+
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
         source = Mock(checksum="selected")

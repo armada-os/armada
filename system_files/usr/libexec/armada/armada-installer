@@ -642,7 +642,6 @@ def _write_ufs_state(path, state):
 @contextmanager
 def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
-    governors = []
     loaded = _read_ufs_state(state_path)
     saved = {}
     for key, previous in loaded.items():
@@ -664,11 +663,9 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
             paths.setdefault(key, Path(key))
         for key, path in sorted(paths.items()):
             if key in saved:
-                previous = saved[key]
                 try:
                     if path.read_text().strip() != "performance":
                         continue
-                    governors.append((path, previous))
                     path.write_text("performance\n")
                 except OSError as error:
                     print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
@@ -683,7 +680,6 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     print(f"WARNING: could not save UFS governor baseline for {path}", file=sys.stderr)
                     continue
                 saved = next_saved
-                governors.append((path, previous))
                 path.write_text("performance\n")
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
@@ -692,16 +688,24 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
         # Finish restoring every governor before delivering a termination signal.
         previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
         try:
-            for path, previous in governors:
-                key = str(path)
+            for key, previous in list(saved.items()):
+                path = Path(key)
+                try:
+                    current = path.read_text().strip()
+                except OSError as error:
+                    print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+                    continue
+                if current != "performance":
+                    saved.pop(key, None)
+                    _write_ufs_state(state_path, saved)
+                    continue
                 try:
                     path.write_text(previous + "\n")
                 except OSError as error:
                     print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
-                else:
-                    if saved.get(key) == previous:
-                        saved.pop(key, None)
-                        _write_ufs_state(state_path, saved)
+                    continue
+                saved.pop(key, None)
+                _write_ufs_state(state_path, saved)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
