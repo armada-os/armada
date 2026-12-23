@@ -674,6 +674,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
         yield
         return
     saved = dict(loaded)
+    body_completed = False
     try:
         for key, previous in loaded.items():
             try:
@@ -727,6 +728,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
         _restore_active = False
         _take_pending_interrupt()
         yield
+        body_completed = True
     finally:
         # Finish restoring every governor before delivering a termination signal.
         _restore_active = True
@@ -758,7 +760,13 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             finally:
                 _restore_active = False
-                _take_pending_interrupt()
+                pending = _pending_interrupt
+                _pending_interrupt = None
+                if pending is not None:
+                    if body_completed:
+                        print(f"WARNING: deferred termination signal {pending} ignored after installation completed", file=sys.stderr)
+                    else:
+                        raise Interrupted(pending)
 
 
 @contextmanager

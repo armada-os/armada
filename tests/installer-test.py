@@ -778,6 +778,56 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(governor.read_text(), "simple_ondemand\n")
             self.assertFalse(state.exists())
 
+    def test_ufs_governor_write_error_with_failed_reconciliation_still_restores(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_read = Path.read_text
+            real_write = Path.write_text
+            reads = 0
+            def read(path, *args, **kwargs):
+                nonlocal reads
+                if path == governor:
+                    reads += 1
+                    if reads == 3:
+                        raise PermissionError("reconciliation read failed")
+                return real_read(path, *args, **kwargs)
+            def write(path, text, *args, **kwargs):
+                result = real_write(path, text, *args, **kwargs)
+                if path == governor and text == "performance\n":
+                    raise OSError("status update failed after apply")
+                return result
+            with patch.object(Path, "read_text", read), patch.object(Path, "write_text", write), patch("sys.stderr", new_callable=io.StringIO):
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "performance\n")
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
+
+    def test_ufs_governor_deferred_signal_after_completion_is_not_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                result = real_write(path, text, *args, **kwargs)
+                if path == governor and text == "simple_ondemand\n":
+                    i._interrupt(signal.SIGTERM, None)
+                return result
+            with patch.object(Path, "write_text", write), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    pass
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertIn("ignored after installation completed", err.getvalue())
+            self.assertFalse(state.exists())
+
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
         source = Mock(checksum="selected")
