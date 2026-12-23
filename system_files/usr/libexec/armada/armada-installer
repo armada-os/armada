@@ -613,6 +613,14 @@ def operation(plan):
                 print("ERROR: " + job.recovery(), file=sys.stderr)
 
 
+def _take_pending_interrupt():
+    global _pending_interrupt
+    pending = _pending_interrupt
+    _pending_interrupt = None
+    if pending is not None:
+        raise Interrupted(pending)
+
+
 def _read_ufs_state(path):
     try:
         text = path.read_text(encoding="utf-8")
@@ -621,9 +629,11 @@ def _read_ufs_state(path):
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("UFS governor state is not a mapping")
-    return {key: value for key, value in data.items()
-            if isinstance(key, str) and "\0" not in key
-            and isinstance(value, str) and value}
+    for key, value in data.items():
+        if (not isinstance(key, str) or "\0" in key
+                or not isinstance(value, str) or not value):
+            raise ValueError("invalid UFS governor state entry")
+    return data
 
 
 def _write_ufs_state(path, state):
@@ -654,10 +664,13 @@ def _write_ufs_state(path, state):
 def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
     global _restore_active, _pending_interrupt
+    _restore_active = True
     try:
         loaded = _read_ufs_state(state_path)
     except (OSError, ValueError) as error:
         print(f"WARNING: could not restore UFS governor: could not read state: {error}", file=sys.stderr)
+        _restore_active = False
+        _take_pending_interrupt()
         yield
         return
     saved = dict(loaded)
@@ -669,8 +682,8 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 continue
             if current != "performance":
                 saved.pop(key, None)
-        if saved != loaded:
-            _write_ufs_state(state_path, saved)
+        if saved != loaded and not _write_ufs_state(state_path, saved):
+            print("WARNING: could not restore UFS governor state", file=sys.stderr)
         paths = {str(path): path for path in
                  [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
         for key in saved:
@@ -694,9 +707,16 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     print(f"WARNING: could not save UFS governor baseline for {path}", file=sys.stderr)
                     continue
                 saved = next_saved
+                if path.read_text().strip() != "simple_ondemand":
+                    saved.pop(key, None)
+                    if not _write_ufs_state(state_path, saved):
+                        print("WARNING: could not restore UFS governor state", file=sys.stderr)
+                    continue
                 path.write_text("performance\n")
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
+        _restore_active = False
+        _take_pending_interrupt()
         yield
     finally:
         # Finish restoring every governor before delivering a termination signal.
@@ -712,7 +732,8 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     continue
                 if current != "performance":
                     saved.pop(key, None)
-                    _write_ufs_state(state_path, saved)
+                    if not _write_ufs_state(state_path, saved):
+                        print(f"WARNING: could not restore UFS governor state for {key}", file=sys.stderr)
                     continue
                 try:
                     # sysfs has no compare-and-swap; a writer between read and write can still be overwritten.
@@ -721,16 +742,14 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
                     continue
                 saved.pop(key, None)
-                _write_ufs_state(state_path, saved)
+                if not _write_ufs_state(state_path, saved):
+                    print(f"WARNING: could not restore UFS governor state for {key}", file=sys.stderr)
         finally:
             try:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             finally:
                 _restore_active = False
-                pending = _pending_interrupt
-                _pending_interrupt = None
-                if pending is not None:
-                    raise Interrupted(pending)
+                _take_pending_interrupt()
 
 
 @contextmanager
@@ -914,10 +933,20 @@ class Gui:
                         "If internal storage was modified: " + RECOVERY)
         warnings = []
         try:
-            with open(name, "rb") as log:
-                log.seek(max(0, os.fstat(log.fileno()).st_size - 16384))
-                warnings = [line.strip() for line in log.read().decode(errors="replace").splitlines()
-                            if "WARNING: could not restore UFS governor" in line]
+            with open(name, "r", encoding="utf-8", errors="replace") as log:
+                carry = ""
+                while True:
+                    chunk = log.read(65536)
+                    if not chunk:
+                        break
+                    lines = (carry + chunk).splitlines(keepends=True)
+                    carry = ""
+                    if lines and not lines[-1].endswith(("\n", "\r")):
+                        carry = lines.pop()
+                    warnings.extend(line.strip() for line in lines
+                                    if "WARNING: could not restore UFS governor" in line)
+                if carry and "WARNING: could not restore UFS governor" in carry:
+                    warnings.append(carry.strip())
         except OSError:
             pass
         if warnings:

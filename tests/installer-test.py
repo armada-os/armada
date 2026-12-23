@@ -520,15 +520,84 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(governor.read_text(), "powersave\n")
             self.assertFalse(state.exists())
 
-    def test_ufs_state_rejects_nul_keys(self):
+    def test_ufs_state_rejects_malformed_entries(self):
         with tempfile.TemporaryDirectory() as work:
             devfreq = Path(work) / "devfreq"
             devfreq.mkdir()
             state = Path(work) / "ufs-state.json"
+            for invalid in ({"bad\u0000key": "simple_ondemand"},
+                            {"1d84000.ufs/governor": 1},
+                            {"1d84000.ufs/governor": ""}):
+                state.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    i._read_ufs_state(state)
             state.write_text(json.dumps({"bad\u0000key": "simple_ondemand"}))
-            self.assertEqual(i._read_ufs_state(state), {})
-            with i.ufs_performance(devfreq, state_path=state):
-                pass
+            with patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    pass
+            self.assertIn("could not restore UFS governor", err.getvalue())
+            self.assertTrue(state.exists())
+
+    def test_ufs_governor_preserves_change_before_boost(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_read = Path.read_text
+            real_write = Path.write_text
+            reads = 0
+            def read(path, *args, **kwargs):
+                nonlocal reads
+                if path == governor:
+                    reads += 1
+                    if reads == 2:
+                        real_write(governor, "powersave\n")
+                        return "powersave\n"
+                return real_read(path, *args, **kwargs)
+            with patch.object(Path, "read_text", read):
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "powersave\n")
+            self.assertEqual(governor.read_text(), "powersave\n")
+            self.assertFalse(state.exists())
+
+    def test_ufs_governor_state_cleanup_failure_warns(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("performance\n")
+            state = Path(work) / "ufs-state.json"
+            state.write_text(json.dumps({str(governor): "simple_ondemand"}))
+            real_unlink = Path.unlink
+            def unlink(path, *args, **kwargs):
+                if path == state:
+                    raise PermissionError("read-only state")
+                return real_unlink(path, *args, **kwargs)
+            with patch.object(Path, "unlink", unlink), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    pass
+            self.assertIn("could not restore UFS governor state", err.getvalue())
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertTrue(state.exists())
+
+    def test_ufs_governor_defers_signal_during_journal_init(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            state = Path(work) / "ufs-state.json"
+            def read_state(path):
+                i._interrupt(signal.SIGTERM, None)
+                return {}
+            with patch.object(i, "_read_ufs_state", read_state):
+                with self.assertRaises(i.Interrupted):
+                    with i.ufs_performance(devfreq, state_path=state):
+                        self.fail("context body ran after interrupted initialization")
+            self.assertFalse(i._restore_active)
+            self.assertIsNone(i._pending_interrupt)
 
     def test_ufs_governor_restore_failure_resumes_on_next_run(self):
         with tempfile.TemporaryDirectory() as work:
@@ -777,6 +846,7 @@ class ExecutionTests(unittest.TestCase):
             def command(*args, **kwargs):
                 kwargs["stdout"].write(
                     "WARNING: could not restore UFS governor to simple_ondemand: read-only governor\n"
+                    + ("x" * 20000) + "\n"
                     "Install complete. Power off, remove the SD card, then power on.\n")
                 return Mock(returncode=0)
             with patch.object(i.tempfile, "mkstemp", return_value=(fd, str(log))), patch.object(i.subprocess, "Popen"), patch.object(i, "run", side_effect=command):
