@@ -1,0 +1,41 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] backlight: sy7758: make the enable GPIO optional
+
+The AYANEO Pocket DS reaches its SY7758 without a separate enable line.
+With the GPIO required, the backlight never probes and the lower DSI
+display that uses it stays deferred. Request it as optional and drop it
+from the binding's required list.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ Documentation/devicetree/bindings/leds/backlight/silergy,sy7758.yaml | 1 -
+ drivers/video/backlight/sy7758.c                                     | 4 ++--
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/leds/backlight/silergy,sy7758.yaml b/Documentation/devicetree/bindings/leds/backlight/silergy,sy7758.yaml
+index 64af6b34641a..bf1d9c2b8b5b 100644
+--- a/Documentation/devicetree/bindings/leds/backlight/silergy,sy7758.yaml
++++ b/Documentation/devicetree/bindings/leds/backlight/silergy,sy7758.yaml
+@@ -31,7 +31,6 @@ properties:
+ required:
+   - compatible
+   - reg
+-  - enable-gpios
+ 
+ unevaluatedProperties: false
+ 
+diff --git a/drivers/video/backlight/sy7758.c b/drivers/video/backlight/sy7758.c
+index e9017c74a750..cf699f1c8312 100644
+--- a/drivers/video/backlight/sy7758.c
++++ b/drivers/video/backlight/sy7758.c
+@@ -184,8 +184,8 @@ static int sy7758_probe(struct i2c_client *client)
+ 
+ 	fsleep(100);
+ 
+-	/* Get enable GPIO and set to high */
+-	sydev->gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_HIGH);
++	/* Some boards leave the enable pin undescribed */
++	sydev->gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(sydev->gpio))
+ 		return dev_err_probe(dev, PTR_ERR(sydev->gpio),
+ 				     "failed to get enable GPIO\n");

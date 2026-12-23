@@ -593,6 +593,20 @@
 	};
 };
 
+/* Nothing on this board uses these clocks */
+&cambistmclkcc {
+	status = "disabled";
+};
+
+&camcc {
+	status = "disabled";
+};
+
+&cpu_bwmon_opp_table {
+	/* Start at the vendor's lowest vote, 5.6 GB/s */
+	/delete-node/ opp-0;
+};
+
 &gpu {
 	status = "okay";
 };
@@ -1409,4 +1423,9 @@
 	vdda12-supply = <&vreg_l4b>;
 	phys = <&pm7550ba_eusb2_repeater>;
 	status = "okay";
+};
+
+/* Nothing on this board uses these clocks */
+&videocc {
+	status = "disabled";
 };

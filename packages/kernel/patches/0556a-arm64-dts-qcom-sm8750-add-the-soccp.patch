@@ -11,10 +11,16 @@ controller moved to its own block and nothing else uses it.
 The node is enabled in the SoC file: the bootloader starts the SoCCP
 on every SM8750 board, and a board without soccp.mbn still needs the
 driver's bus vote to wake from s2idle.
+
 ---
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 65 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index 0fb1a42be7f1..41219f4f1878 100644
 --- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
-@@ -665,6 +665,66 @@
+@@ -664,6 +664,66 @@ ipa_smp2p_in: ipa-modem-to-ap {
  		/* TODO: smem mailbox in and out */
  	};
  
@@ -81,7 +87,7 @@ driver's bus vote to wake from s2idle.
  	soc: soc@0 {
  		compatible = "simple-bus";
  
-@@ -2190,6 +2250,11 @@
+@@ -2191,6 +2251,11 @@ tcsr_mutex: hwlock@1f40000 {
  			#hwlock-cells = <1>;
  		};
  
@@ -90,6 +96,6 @@ driver's bus vote to wake from s2idle.
 +			reg = <0x0 0x01fc0000 0x0 0x30000>;
 +		};
 +
- 		remoteproc_mpss: remoteproc@4080000 {
- 			compatible = "qcom,sm8750-mpss-pas";
- 			reg = <0x0 0x04080000 0x0 0x10000>;
+ 		gpu: gpu@3d00000 {
+ 			compatible = "qcom,adreno-44050000", "qcom,adreno";
+ 			reg = <0x0 0x03d00000 0x0 0x6d000>,

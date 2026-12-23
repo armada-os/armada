@@ -1,9 +1,17 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 driver, fix PCIe WAKE# polarity, codec rail sleep modes, RTC offset in SDAM
+Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 driver, drop PCIe WAKE#, codec rail sleep modes, RTC offset in SDAM
 
 --- a/arch/arm64/boot/dts/qcom/sm8650-ayaneo-common.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8650-ayaneo-common.dtsi
-@@ -121,6 +121,22 @@
+@@ -18,6 +18,7 @@
+ #include "pmk8550.dtsi"
+ 
+ /delete-node/ &camera_mem;
++/delete-node/ &ipa;
+ /delete-node/ &ipa_fw_mem;
+ /delete-node/ &ipa_gsi_mem;
+ /delete-node/ &rmtfs_mem;
+@@ -121,6 +122,22 @@
  		pinctrl-names = "default";
  	};
  
@@ -26,7 +34,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	gpio-keys {
  		compatible = "gpio-keys";
  
-@@ -133,7 +149,6 @@
+@@ -133,7 +150,6 @@
  			gpios = <&pm8550_gpios 6 GPIO_ACTIVE_LOW>;
  			debounce-interval = <15>;
  			linux,can-disable;
@@ -34,7 +42,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		};
  	};
  
-@@ -1019,9 +1034,7 @@
+@@ -1019,9 +1035,7 @@
  		regulator-min-microvolt = <5000000>;
  		regulator-max-microvolt = <5000000>;
  		reset-gpios = <&tlmm 59 GPIO_ACTIVE_HIGH>,
@@ -45,7 +53,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		status = "okay";
  	};
  
-@@ -1029,6 +1042,13 @@
+@@ -1029,6 +1043,13 @@
  	sy7758_bl: sy7758@2e {
  		reg = <0x2e>;
  		compatible = "silergy,sy7758";
@@ -59,25 +67,23 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		status = "okay";
  	};
  };
-@@ -1093,7 +1113,7 @@
+@@ -1093,7 +1114,6 @@
  };
  
  &pcieport0 {
 -	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
-+	wake-gpios = <&tlmm 96 GPIO_ACTIVE_LOW>;
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1127,7 +1147,7 @@
+@@ -1127,7 +1147,6 @@
  };
  
  &pcie1_port0 {
 -	wake-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
-+	wake-gpios = <&tlmm 99 GPIO_ACTIVE_LOW>;
  	reset-gpios = <&tlmm 97 GPIO_ACTIVE_LOW>;
  
  	/* Renesas μPD720201 PCIe USB3.0 HOST CONTROLLER */
-@@ -1265,12 +1285,19 @@
+@@ -1265,12 +1284,19 @@
  	};
  };
  
@@ -99,7 +105,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  &remoteproc_adsp {
  	firmware-name = "qcom/sm8650/ayaneo/ps2/adsp.mbn",
  			"qcom/sm8650/ayaneo/ps2/adsp_dtb.mbn";
-@@ -1452,13 +1479,27 @@
+@@ -1452,13 +1478,27 @@
  	};
  
  	panel_pwr_active: panel-pwr-active-state {
@@ -128,7 +134,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	disp0_reset_n_active: disp0-reset-n-active-state {
  		pins = "gpio133";
  		function = "gpio";
-@@ -1659,3 +1700,25 @@
+@@ -1659,3 +1699,25 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

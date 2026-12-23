@@ -11,13 +11,20 @@ ab->mem; validate it and only re-arm the windows.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
 Source: https://github.com/RetroidPocket/linux/commit/c8d5b4abbc9af8fa3e1d4fc8fd530bb3f6353677
+
 ---
+ drivers/net/wireless/ath/ath12k/core.h |   6 ++
+ drivers/net/wireless/ath/ath12k/qmi.c  | 165 +++++++++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath12k/qmi.h  |  17 ++++
+ 3 files changed, 188 insertions(+)
+
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index f34de5934278..0e577fc41069 100644
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
-@@ -1054,6 +1054,12 @@
+@@ -1037,6 +1037,12 @@ struct ath12k_base {
  	/* UMAC/CE window bases */
  	const struct ath12k_pci_reg_base *reg_base;
  
@@ -31,6 +38,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/a
  	struct ath12k_wmi_target_cap_arg target_caps;
  	u32 ext_service_bitmap[WMI_SERVICE_EXT_BM_SIZE];
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/ath12k/qmi.c
+index be4fce5f493f..5e430abb8669 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
 @@ -9,6 +9,7 @@
@@ -41,17 +49,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  #include <linux/of.h>
  #include <linux/firmware.h>
  #include <linux/of_address.h>
-@@ -1058,6 +1059,68 @@
+@@ -1101,6 +1102,68 @@ static const struct qmi_elem_info qmi_wlanfw_cap_req_msg_v01_ei[] = {
+ 	},
  };
  
- static const struct qmi_elem_info qmi_wlanfw_cap_req_msg_v01_ei[] = {
-+	{
-+		.data_type	= QMI_EOTI,
-+		.array_type	= NO_ARRAY,
-+		.tlv_type	= QMI_COMMON_TLV_TYPE,
-+	},
-+};
-+
 +static const struct qmi_elem_info qmi_wlanfw_device_info_req_msg_v01_ei[] = {
 +	{
 +		.data_type	= QMI_EOTI,
@@ -107,10 +108,17 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
 +		.offset		= offsetof(struct qmi_wlanfw_device_info_resp_msg_v01,
 +					   bar_size),
 +	},
++	{
++		.data_type	= QMI_EOTI,
++		.array_type	= NO_ARRAY,
++		.tlv_type	= QMI_COMMON_TLV_TYPE,
++	},
++};
++
+ static const struct qmi_elem_info qmi_wlanfw_rf_chip_info_s_v01_ei[] = {
  	{
- 		.data_type	= QMI_EOTI,
- 		.array_type	= NO_ARRAY,
-@@ -2939,6 +3002,101 @@
+ 		.data_type	= QMI_UNSIGNED_4_BYTE,
+@@ -3038,6 +3101,101 @@ static int ath12k_qmi_assign_target_mem_chunk(struct ath12k_base *ab)
  	return ret;
  }
  
@@ -212,26 +220,27 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  /* clang stack usage explodes if this is inlined */
  static noinline_for_stack
  int ath12k_qmi_request_target_cap(struct ath12k_base *ab)
-@@ -3955,6 +4113,13 @@
- 	ret = ath12k_qmi_request_target_cap(ab);
- 	if (ret < 0) {
- 		ath12k_warn(ab, "qmi failed to req target capabilities:%d\n", ret);
-+		return ret;
-+	}
-+
+@@ -4061,6 +4219,13 @@ int ath12k_qmi_event_load_bdf(struct ath12k_qmi *qmi)
+ 		return ret;
+ 	}
+ 
 +	/* Hybrid bus only: learn where the register BAR lives and map it. */
 +	ret = ath12k_qmi_request_device_info(ab);
 +	if (ret < 0) {
 +		ath12k_warn(ab, "qmi failed to req device info:%d\n", ret);
- 		return ret;
- 	}
- 
++		return ret;
++	}
++
+ 	ret = ath12k_qmi_load_bdf_qmi(ab, ATH12K_QMI_BDF_TYPE_REGDB);
+ 	if (ret < 0) {
+ 		ath12k_warn(ab, "qmi failed to load regdb file:%d\n", ret);
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.h b/drivers/net/wireless/ath/ath12k/qmi.h
+index 1b247d85e787..7bad6a6346df 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.h
 +++ b/drivers/net/wireless/ath/ath12k/qmi.h
-@@ -389,6 +389,23 @@
+@@ -381,6 +381,23 @@ struct qmi_wlanfw_fw_ready_ind_msg_v01 {
+ #define QMI_WLANFW_CAP_REQ_MSG_V01_MAX_LEN	0
  #define QMI_WLANFW_CAP_REQ_V01			0x0024
- #define QMI_WLANFW_CAP_RESP_V01			0x0024
  
 +/* The target reports its register BAR once the Q6 is up. */
 +#define QMI_WLANFW_DEVICE_INFO_REQ_V01			0x004C

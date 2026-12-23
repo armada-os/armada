@@ -26,16 +26,17 @@ and 23 after EE 01), and its porches, sync mode and its delays after
 sleep-out and display-on differ.
 
 retroforge: not posted. HW 2026-12-13 on a Duo Lite Plus.
+
 ---
  .../panel/retroidpocket,duolite-plus-gh7005.yaml   |  84 +++++
  drivers/gpu/drm/panel/Kconfig                      |  10 +
  drivers/gpu/drm/panel/Makefile                     |   1 +
- .../drm/panel/panel-retroid-duolite-plus-gh7005.c  | 341 +++++++++++++++++++++
- 4 files changed, 436 insertions(+)
+ .../drm/panel/panel-retroid-duolite-plus-gh7005.c  | 342 +++++++++++++++++++++
+ 4 files changed, 437 insertions(+)
 
 diff --git a/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-gh7005.yaml b/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-gh7005.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ab86984cba27d8a4949c0c4da0d03675ca9a9c1
+index 000000000000..6ab86984cba2
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-gh7005.yaml
 @@ -0,0 +1,84 @@
@@ -124,10 +125,10 @@ index 0000000000000000000000000000000000000000..6ab86984cba27d8a4949c0c4da0d0367
 +
 +...
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 6780c9e3f8a94597ed07f3206260c3325302c1ec..f9e0f0b8debf4f406010545af5b73c5bb6fdb6f8 100644
+index f3a5f8d3d51d..36a423153feb 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -913,6 +913,16 @@ config DRM_PANEL_RENESAS_R69328
+@@ -1019,6 +1019,16 @@ config DRM_PANEL_RENESAS_R69328
  	  This panel controller can be found in LG Optimus 4X P895 smartphone
  	  in combination with LCD panel.
  
@@ -145,12 +146,12 @@ index 6780c9e3f8a94597ed07f3206260c3325302c1ec..f9e0f0b8debf4f406010545af5b73c5b
  	tristate "Retroid Pocket Duo Lite Plus top panel (Himax HX83112A)"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 2f519298be448279b239d63f815921a1207df113..bf2d6edc28a71dbe0cb05bc315d08c83b3bda8aa 100644
+index c7c0e9e7bc71..7f2c460b9cda 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -88,6 +88,7 @@ obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM692E5) += panel-raydium-rm692e5.o
- obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM69380) += panel-raydium-rm69380.o
+@@ -97,6 +97,7 @@ obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM69380) += panel-raydium-rm69380.o
  obj-$(CONFIG_DRM_PANEL_RENESAS_R61307) += panel-renesas-r61307.o
+ obj-$(CONFIG_DRM_PANEL_RENESAS_R63419) += panel-renesas-r63419.o
  obj-$(CONFIG_DRM_PANEL_RENESAS_R69328) += panel-renesas-r69328.o
 +obj-$(CONFIG_DRM_PANEL_RETROID_DUOLITE_PLUS_GH7005) += panel-retroid-duolite-plus-gh7005.o
  obj-$(CONFIG_DRM_PANEL_RETROID_DUOLITE_PLUS_HX83112A) += panel-retroid-duolite-plus-hx83112a.o
@@ -158,10 +159,10 @@ index 2f519298be448279b239d63f815921a1207df113..bf2d6edc28a71dbe0cb05bc315d08c83
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS581VF01) += panel-samsung-ams581vf01.o
 diff --git a/drivers/gpu/drm/panel/panel-retroid-duolite-plus-gh7005.c b/drivers/gpu/drm/panel/panel-retroid-duolite-plus-gh7005.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee81c459750bcf54432de0cd8b8a4b427242606e
+index 000000000000..fc0ae6cf8952
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-retroid-duolite-plus-gh7005.c
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,342 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/delay.h>
@@ -174,6 +175,7 @@ index 0000000000000000000000000000000000000000..ee81c459750bcf54432de0cd8b8a4b42
 +
 +#include <drm/drm_mipi_dsi.h>
 +#include <drm/drm_modes.h>
++#include <drm/drm_of.h>
 +#include <drm/drm_panel.h>
 +#include <drm/drm_probe_helper.h>
 +
@@ -445,7 +447,7 @@ index 0000000000000000000000000000000000000000..ee81c459750bcf54432de0cd8b8a4b42
 +		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 +				     "Failed to get reset-gpios\n");
 +
-+	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
++	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
 +	if (ret < 0)
 +		return dev_err_probe(dev, ret, "Failed to get orientation\n");
 +
