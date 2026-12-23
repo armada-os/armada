@@ -45,6 +45,7 @@ def current_level():
 
 
 def state():
+    apply_saved()
     return {"supported": backend() is not None, "level": current_level()}
 
 
@@ -67,11 +68,17 @@ def apply_saved():
     path = backend()
     level = config_level()
     if path is None or level is None:
-        return
+        return False
+    try:
+        if path.read_text(encoding="utf-8").strip() == level:
+            return True
+    except OSError:
+        pass
     try:
         path.write_text(f"{level}\n", encoding="utf-8")
     except OSError:
-        pass
+        return False
+    return True
 
 
 def set_level(level):
@@ -81,16 +88,22 @@ def set_level(level):
     if path is None:
         raise RuntimeError("this device has no vibration control")
     try:
-        previous = CONFIG.read_text(encoding="utf-8", errors="replace")
+        previous_live = path.read_text(encoding="utf-8").strip()
     except OSError:
-        previous = None
-    _write_config(f"{KEY}={level}\n")
+        previous_live = None
+    if previous_live not in LEVELS:
+        previous_live = None
     try:
         path.write_text(f"{level}\n", encoding="utf-8")
     except OSError as error:
-        if previous is None:
-            CONFIG.unlink(missing_ok=True)
-        else:
-            _write_config(previous)
         raise RuntimeError("could not set vibration level") from error
+    try:
+        _write_config(f"{KEY}={level}\n")
+    except OSError as error:
+        if previous_live is not None:
+            try:
+                path.write_text(f"{previous_live}\n", encoding="utf-8")
+            except OSError:
+                pass
+        raise RuntimeError("could not save vibration level") from error
     return state()

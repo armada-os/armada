@@ -207,10 +207,46 @@ assert control.action_get_vibration_level({}) == {"supported": True, "level": "m
 assert control.action_set_vibration_level({"level": "strong"}) == {"supported": True, "level": "strong"}
 assert (work / "vibration_level").read_text() == "strong\n"
 assert armada_vibration.CONFIG.read_text() == "vibration_level=strong\n"
+# A saved level is restored when the backend appears with the driver default.
 (work / "vibration_level").write_text("low\n")
-assert control.action_get_vibration_level({})["level"] == "low"
-armada_vibration.apply_saved()
+assert control.action_get_vibration_level({}) == {"supported": True, "level": "strong"}
 assert (work / "vibration_level").read_text() == "strong\n"
+# A rejected live write leaves the saved preference unchanged.
+live_backend = armada_vibration.backend
+class FailingBackend:
+    def is_file(self):
+        return True
+    def read_text(self, *args, **kwargs):
+        return "strong\n"
+    def write_text(self, *args, **kwargs):
+        raise OSError("denied")
+armada_vibration.backend = lambda: FailingBackend()
+try:
+    try:
+        control.action_set_vibration_level({"level": "low"})
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("failed live vibration write was accepted")
+finally:
+    armada_vibration.backend = live_backend
+assert armada_vibration.CONFIG.read_text() == "vibration_level=strong\n"
+# A failed save restores the previous live value.
+def fail_write_config(text):
+    raise OSError("disk full")
+saved_write_config = armada_vibration._write_config
+armada_vibration._write_config = fail_write_config
+try:
+    try:
+        control.action_set_vibration_level({"level": "low"})
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("failed vibration config save was accepted")
+finally:
+    armada_vibration._write_config = saved_write_config
+assert (work / "vibration_level").read_text() == "strong\n"
+assert armada_vibration.CONFIG.read_text() == "vibration_level=strong\n"
 for invalid in ("hight", "max", None):
     try:
         control.action_set_vibration_level({"level": invalid})

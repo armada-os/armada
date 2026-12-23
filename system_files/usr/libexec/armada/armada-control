@@ -1200,6 +1200,7 @@ def main():
         for key, _events in selector.select(BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL):
             key.data()
         PERF.retry_auto_hdr()
+        armada_vibration.apply_saved()
         restore_bottom_screen_brightness(bottom_screen_backlight)
 
 
