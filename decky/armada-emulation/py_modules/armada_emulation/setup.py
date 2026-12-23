@@ -1,11 +1,13 @@
 import fcntl
+import grp
 import json
 import os
+import pwd
 import stat
 import threading
 
 from armada_apps import installers, userfs
-from armada_apps.paths import apps_dir, plugin_dir, user_home, user_ids
+from armada_apps.paths import apps_dir, plugin_dir, user_home, user_ids, user_name
 
 # Setup each emulator gets after every install or update. Updates reinstall,
 # so every step must be idempotent and never clobber a user edit.
@@ -95,6 +97,21 @@ STEPS = {"retroarch": retroarch}
 _seed_lock = threading.Lock()
 
 
+def _user_groups(uid, gid):
+    groups = {gid}
+    try:
+        name = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        name = user_name()
+    try:
+        for entry in grp.getgrall():
+            if name in entry.gr_mem:
+                groups.add(entry.gr_gid)
+    except OSError:
+        pass
+    return groups
+
+
 def _user_writable_dir(path):
     try:
         info = os.stat(path)
@@ -110,7 +127,7 @@ def _user_writable_dir(path):
     uid, gid = ids
     if info.st_uid == uid:
         return bool(info.st_mode & stat.S_IWUSR)
-    if info.st_gid == gid:
+    if info.st_gid in _user_groups(uid, gid):
         return bool(info.st_mode & stat.S_IWGRP)
     return bool(info.st_mode & stat.S_IWOTH)
 
@@ -173,6 +190,24 @@ def _write_fd_atomic(dir_fd, name, data):
             pass
 
 
+def _copy_fd_to_file(dir_fd, src_name, dst_name):
+    src_fd = os.open(src_name,
+                     os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=dir_fd)
+    try:
+        info = os.fstat(src_fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("Not a regular file: " + src_name)
+        with userfs.create_file(dir_fd, dst_name, stat.S_IMODE(info.st_mode)) as dst:
+            while True:
+                chunk = os.read(src_fd, 65536)
+                if not chunk:
+                    break
+                dst.write(chunk)
+    finally:
+        os.close(src_fd)
+
+
 def _seed_files(dir_fd, files, overwrite=False):
     for name in sorted(files):
         try:
@@ -186,24 +221,20 @@ def _seed_files(dir_fd, files, overwrite=False):
         if present and not overwrite:
             continue
         staged = "." + name + ".armada-tmp"
-        with userfs.create_file(dir_fd, staged) as fh:
-            fh.write(files[name])
-        if not present:
-            userfs.rename(dir_fd, staged, dir_fd, name)
-            continue
-        # The live file is never absent: swap in the staged template and
-        # only then park the old contents as the backup.
+        backup_staged = "." + name + ".armada-bak-tmp"
         try:
-            userfs.exchange(dir_fd, staged, dir_fd, name)
-        except NotImplementedError:
-            userfs.rename(dir_fd, name, dir_fd, name + ".bak")
-            try:
-                userfs.rename(dir_fd, staged, dir_fd, name)
-            except OSError:
-                userfs.rename(dir_fd, name + ".bak", dir_fd, name)
-                raise
-            continue
-        userfs.rename(dir_fd, staged, dir_fd, name + ".bak")
+            with userfs.create_file(dir_fd, staged) as fh:
+                fh.write(files[name])
+            if present:
+                _copy_fd_to_file(dir_fd, name, backup_staged)
+                userfs.rename(dir_fd, backup_staged, dir_fd, name + ".bak")
+            userfs.rename(dir_fd, staged, dir_fd, name)
+        finally:
+            for leftover in (staged, backup_staged):
+                try:
+                    os.unlink(leftover, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    pass
 
 
 def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
@@ -212,9 +243,16 @@ def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
     # The staged names are fixed, so two seeds of one folder must not overlap.
     with _seed_lock:
         dir_fd = _template_dir(app_id, dest_parts)
+        lock_fd = None
         try:
+            if app_id == "rpcs3" and files:
+                from . import rpcs3_launch
+                lock_fd = _acquire_lock(dir_fd, sorted(files)[0], rpcs3_launch.LOCK_SUFFIX)
             _seed_files(dir_fd, files, overwrite)
         finally:
+            if lock_fd is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
             os.close(dir_fd)
 
 
@@ -266,45 +304,53 @@ def _reset_rpcs3():
     files = {item: (plugin_dir() / "templates" / folder / item).read_bytes()
              for item in names}
     template_device = rpcs3_launch.config_device(files[name].decode("utf-8")) or ""
-    dir_fd = _template_dir("rpcs3", dest)
-    try:
-        lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
+    with _seed_lock:
+        dir_fd = _template_dir("rpcs3", dest)
         try:
-            marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
-            old_marker = rpcs3_launch.parse_managed(marker_raw)
-            config_text = _read_fd_text(dir_fd, name)
-            current = rpcs3_launch.config_device(config_text) if config_text else ""
-            marker = {"pending": template_device}
-            if current and rpcs3_launch.is_managed(current, old_marker):
-                marker["device"] = current
-            _write_fd_atomic(
-                dir_fd, marker_name,
-                (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
+            lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
             try:
-                _seed_files(dir_fd, files, overwrite=True)
-            except Exception:
+                marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
+                old_marker = rpcs3_launch.parse_managed(marker_raw)
+                config_text = _read_fd_text(dir_fd, name)
+                current = rpcs3_launch.config_device(config_text) if config_text else ""
+                marker = {"pending": template_device}
+                if current and rpcs3_launch.is_managed(current, old_marker):
+                    marker["device"] = current
+                _write_fd_atomic(
+                    dir_fd, marker_name,
+                    (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
                 try:
-                    if marker_raw is None:
-                        userfs.unlink(dir_fd, marker_name)
-                    else:
-                        _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
-                except OSError:
-                    pass
-                raise
-            try:
-                userfs.unlink(dir_fd, marker_name)
-            except OSError:
+                    _seed_files(dir_fd, files, overwrite=True)
+                except Exception:
+                    installed_text = _read_fd_text(dir_fd, name)
+                    installed = (installed_text is not None and
+                                 installed_text.encode("utf-8") == files[name])
+                    try:
+                        if installed:
+                            _write_fd_atomic(
+                                dir_fd, marker_name,
+                                (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                        elif marker_raw is None:
+                            userfs.unlink(dir_fd, marker_name)
+                        else:
+                            _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
+                    except OSError:
+                        pass
+                    raise
                 try:
-                    _write_fd_atomic(
-                        dir_fd, marker_name,
-                        (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                    userfs.unlink(dir_fd, marker_name)
                 except OSError:
-                    pass
+                    try:
+                        _write_fd_atomic(
+                            dir_fd, marker_name,
+                            (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                    except OSError:
+                        pass
+            finally:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
         finally:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            os.close(lock_fd)
-    finally:
-        os.close(dir_fd)
+            os.close(dir_fd)
 
 
 def reset_config(app_id):

@@ -86,7 +86,7 @@ PY
 
 # Setup, overrides, takeover from the Store and the rollback guard.
 python3 - "$EMU" "$WORK" <<'PY'
-import asyncio, json, os, pathlib, shutil, stat, subprocess, sys, threading
+import asyncio, fcntl, json, os, pathlib, shutil, stat, subprocess, sys, threading
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 home, state, bundled = work / "home", work / "state", work / "bundled"
 for path in (home / "Applications", state, bundled):
@@ -193,12 +193,14 @@ try:
     managed = wrap_cfg.with_name(wrap_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
     assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
     assert json.loads(managed.read_text()) == {"device": "Xbox Series X Controller 1"}
-    # user mappings survive controller-type switches
+    # user mappings and file permissions survive controller-type switches
     wrap_cfg.write_text(wrap_cfg.read_text().replace(
         "    Product ID: 616", "    Product ID: 616\n    Cross: North"))
+    wrap_cfg.chmod(0o600)
     rpcs3_launch.update_config("SteamOS Handheld Controller 1")
     text = wrap_cfg.read_text()
     assert 'Device: "SteamOS Handheld Controller 1"' in text and "Cross: North" in text
+    assert stat.S_IMODE(wrap_cfg.stat().st_mode) == 0o600
     # an explicit external device choice is left alone
     wrap_cfg.write_text(text.replace(
         'Device: "SteamOS Handheld Controller 1"', 'Device: "8BitDo Controller 1"'))
@@ -296,6 +298,29 @@ try:
     else:
         raise AssertionError("oversized config update was accepted")
     assert large_cfg.read_text() == base + padding
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
+    # a stalled lock holder does not block the launch indefinitely
+    timeout_dir = work / "rpcs3-lock-timeout"
+    os.environ["XDG_CONFIG_HOME"] = str(timeout_dir)
+    saved_flock = rpcs3_launch.fcntl.flock
+    saved_lock_timeout = rpcs3_launch.LOCK_TIMEOUT_SECONDS
+    def busy_lock(fd, operation):
+        if operation & fcntl.LOCK_NB:
+            raise BlockingIOError()
+        return saved_flock(fd, operation)
+    rpcs3_launch.fcntl.flock = busy_lock
+    rpcs3_launch.LOCK_TIMEOUT_SECONDS = 0.01
+    try:
+        try:
+            rpcs3_launch.update_config("Xbox Series X Controller 1")
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("lock timeout was accepted")
+    finally:
+        rpcs3_launch.fcntl.flock = saved_flock
+        rpcs3_launch.LOCK_TIMEOUT_SECONDS = saved_lock_timeout
+    assert not (timeout_dir / "rpcs3/input_configs/global/Default.yml").exists()
     os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     # blocking metadata, config, and marker paths do not stall the launch
     info_fifo = work / "virtualgamepadinfo.fifo"
@@ -438,6 +463,8 @@ assert seen_markers and seen_markers[0] and json.loads(seen_markers[0])["pending
 assert not home_managed.exists()
 assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
 # A failed seed restores the old marker and is reported.
+rpcs3_cfg.write_text(rpcs3_cfg.read_text().replace(
+    "Device: SteamOS Handheld Controller 1", 'Device: "Xbox 360 Controller 1"'))
 home_managed.write_text('{"device": "Xbox 360 Controller 1"}\n')
 def fail_seed_files(dir_fd, files, overwrite=False):
     raise RuntimeError("seed failed")
@@ -452,6 +479,22 @@ try:
 finally:
     setup._seed_files = saved_seed_files
 assert json.loads(home_managed.read_text()) == {"device": "Xbox 360 Controller 1"}
+# A failure after the template is installed leaves the template marker, not the old one.
+def publish_then_fail(dir_fd, files, overwrite=False):
+    with userfs.create_file(dir_fd, "Default.yml", 0o644) as fh:
+        fh.write(files["Default.yml"])
+    raise RuntimeError("late seed failure")
+setup._seed_files = publish_then_fail
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "late seed failure" in str(error)
+    else:
+        raise AssertionError("late seed failure was accepted")
+finally:
+    setup._seed_files = saved_seed_files
+assert json.loads(home_managed.read_text()) == {"device": "SteamOS Handheld Controller 1"}
 home_managed.unlink()
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)

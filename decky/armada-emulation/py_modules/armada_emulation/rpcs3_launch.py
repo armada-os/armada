@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 PY_MODULES = HERE.parent
@@ -29,6 +30,7 @@ TARGET_NAMES = {
 AUTO_DEVICES = {name + " 1" for name in TARGET_NAMES.values()}
 MANAGED_SUFFIX = ".armada-managed"
 LOCK_SUFFIX = ".armada-lock"
+LOCK_TIMEOUT_SECONDS = 2.0
 # Launch environment can set ARMADA_BUNDLED_PLUGINS; only trust the image path.
 BUNDLED_PLUGINS = pathlib.Path("/usr/share/decky-plugins")
 MAX_READ_BYTES = 1024 * 1024
@@ -236,7 +238,15 @@ def config_lock(path):
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ReadError("lock is not a regular file")
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("timed out waiting for RPCS3 config lock") from None
+                time.sleep(0.05)
         try:
             yield
         finally:
@@ -247,6 +257,13 @@ def config_lock(path):
 
 def _write_atomic(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = 0o644
+    try:
+        info = os.stat(path, follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode):
+            mode = stat.S_IMODE(info.st_mode)
+    except OSError:
+        pass
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         stream = os.fdopen(fd, "w", encoding="utf-8")
@@ -254,7 +271,7 @@ def _write_atomic(path, text):
         with stream:
             stream.write(text)
         try:
-            os.chmod(tmp, 0o644)
+            os.chmod(tmp, mode)
         except OSError:
             pass
         os.replace(tmp, path)
