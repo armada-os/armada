@@ -153,19 +153,24 @@ def _rpcs3_config_paths():
         tweaks = armada_game_tweaks.load()
     except Exception:
         return paths
-    games = tweaks.get("games")
-    if not isinstance(games, dict):
-        return paths
     from . import rpcs3_launch
     env = dict(os.environ)
     env["HOME"] = str(user_home())
     command = os.path.join(str(apps_dir()), "rpcs3.AppImage")
-    for appid in sorted(games):
-        try:
-            settings = armada_game_tweaks.merged_settings(tweaks, appid)
-        except Exception:
-            continue
-        extra = settings.get("env")
+    settings_list = []
+    try:
+        settings_list.append(armada_game_tweaks.merged_settings(tweaks, None))
+    except Exception:
+        pass
+    games = tweaks.get("games")
+    if isinstance(games, dict):
+        for appid in sorted(games):
+            try:
+                settings_list.append(armada_game_tweaks.merged_settings(tweaks, appid))
+            except Exception:
+                continue
+    for settings in settings_list:
+        extra = settings.get("env") if isinstance(settings, dict) else None
         if not isinstance(extra, dict):
             continue
         game = {key: str(value) for key, value in extra.items()
@@ -563,7 +568,6 @@ def _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device):
                         pass
                 _unlink_quiet(dir_fd, stage)
                 _unlink_quiet(dir_fd, swap)
-                _unlink_quiet(dir_fd, _reset_state_name(name))
             except Exception:
                 installed = None
                 try:
@@ -602,11 +606,26 @@ def _reset_rpcs3():
              for item in names}
     template = files[name]
     template_device = rpcs3_launch.config_device(template.decode("utf-8")) or ""
-    for path in _rpcs3_config_paths():
-        dir_fd = _open_user_dir(str(path.parent))
-        try:
+    opened = []
+    skipped = []
+    try:
+        for path in _rpcs3_config_paths():
+            try:
+                dir_fd = _open_user_dir(str(path.parent))
+            except userfs.UnsafePathError:
+                skipped.append(str(path))
+                continue
+            opened.append((path, dir_fd))
+        for path, dir_fd in opened:
             _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device)
-        finally:
+        if skipped:
+            raise userfs.UnsafePathError(
+                "Refusing to reset RPCS3 configuration outside the user home: "
+                + ", ".join(skipped))
+        for path, dir_fd in opened:
+            _unlink_quiet(dir_fd, _reset_state_name(name))
+    finally:
+        for path, dir_fd in opened:
             os.close(dir_fd)
 
 def reset_config(app_id):

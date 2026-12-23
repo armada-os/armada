@@ -101,6 +101,9 @@ import armada_emulation
 from armada_apps import catalog, installers, jobs, paths, records, userfs
 from armada_emulation import setup, takeover
 assert str(paths.state_root()) == str(state)
+import armada_game_tweaks
+original_tweaks_load = armada_game_tweaks.load
+armada_game_tweaks.load = lambda *args, **kwargs: {}
 saved_system_exchange = setup.userfs.exchange
 def portable_exchange(src_fd, src, dst_fd, dst):
     try:
@@ -632,18 +635,23 @@ assert not stage_file.exists()
 rpcs3_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
 assert rpcs3_marker.exists() and json.loads(rpcs3_marker.read_text())["pending"] == "SteamOS Handheld Controller 1"
 
-# Reset covers the default root and per-game absolute config roots.
+# Reset covers the default root, global tweaks and per-game config roots.
 game_config_root = home / "rpcs3-game-config"
 game_cfg = game_config_root / "rpcs3/input_configs/global/Default.yml"
 game_cfg.parent.mkdir(parents=True)
 game_cfg.write_text("<game custom>\n")
 game_marker = game_cfg.with_name(game_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
 game_marker.write_text('{"device": "Xbox 360 Controller 1"}\n')
+global_config_root = home / "rpcs3-global-config"
+global_cfg = global_config_root / "rpcs3/input_configs/global/Default.yml"
+global_cfg.parent.mkdir(parents=True)
+global_cfg.write_text("<global custom>\n")
+global_marker = global_cfg.with_name(global_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+global_marker.write_text('{"device": "Xbox 360 Controller 1"}\n')
 rpcs3_cfg.write_text("<default custom>\n")
-import armada_game_tweaks
 saved_tweaks_load = armada_game_tweaks.load
 armada_game_tweaks.load = lambda *args, **kwargs: {
-    "global": {},
+    "global": {"env": {"XDG_CONFIG_HOME": str(global_config_root)}},
     "games": {"2554053337": {"env": {"XDG_CONFIG_HOME": str(game_config_root)}}},
 }
 try:
@@ -653,6 +661,33 @@ finally:
 assert rpcs3_cfg.read_bytes() == template_bytes
 assert game_cfg.read_bytes() == template_bytes
 assert not game_marker.exists()
+assert global_cfg.read_bytes() == template_bytes
+assert not global_marker.exists()
+
+# A root outside home is skipped and reported, preserving completed-root state.
+outside_config_root = work / "outside-rpcs3-config"
+rpcs3_cfg.write_text("<default backup source>\n")
+bak.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+armada_game_tweaks.load = lambda *args, **kwargs: {
+    "global": {},
+    "games": {"2554053337": {"env": {"XDG_CONFIG_HOME": str(outside_config_root)}}},
+}
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except userfs.UnsafePathError as error:
+        assert str(outside_config_root) in str(error)
+    else:
+        raise AssertionError("external RPCS3 root was accepted")
+finally:
+    armada_game_tweaks.load = lambda *args, **kwargs: {}
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert bak.read_text() == "<default backup source>\n"
+assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<default backup source>\n"
+assert not state_file.exists()
 
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)
@@ -811,6 +846,7 @@ except RuntimeError:
 (bundled / "armada-emulation").mkdir()
 payload = asyncio.run(plugin.get_catalog())
 assert "notice" not in payload and len(payload["apps"]) == 19, payload.get("notice")
+armada_game_tweaks.load = original_tweaks_load
 print("emulation: setup, overrides, takeover and rollback guard OK")
 PY
 
