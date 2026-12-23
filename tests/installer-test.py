@@ -716,6 +716,48 @@ class ExecutionTests(unittest.TestCase):
         finally:
             i._restore_active, i._pending_interrupt = saved_active, saved_pending
 
+    def test_ufs_governor_pending_startup_does_not_rewrite_policy(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("performance\n")
+            state = Path(work) / "ufs-state.json"
+            state.write_text(json.dumps({str(governor): "simple_ondemand"}))
+            writes = []
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                if path == governor and text == "performance\n":
+                    writes.append(text)
+                return real_write(path, text, *args, **kwargs)
+            with patch.object(Path, "write_text", write):
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "performance\n")
+            self.assertEqual(writes, [])
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
+
+    def test_ufs_governor_failed_boost_drops_pending_baseline(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                if path == governor and text == "performance\n":
+                    raise PermissionError("read-only governor")
+                return real_write(path, text, *args, **kwargs)
+            with patch.object(Path, "write_text", write), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertIn("could not set UFS governor", err.getvalue())
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
+
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
         source = Mock(checksum="selected")

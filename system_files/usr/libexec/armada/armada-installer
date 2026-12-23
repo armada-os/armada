@@ -691,9 +691,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
         for key, path in sorted(paths.items()):
             if key in saved:
                 try:
-                    if path.read_text().strip() != "performance":
-                        continue
-                    path.write_text("performance\n")
+                    path.read_text()
                 except OSError as error:
                     print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
                 continue
@@ -707,12 +705,18 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     print(f"WARNING: could not save UFS governor baseline for {path}", file=sys.stderr)
                     continue
                 saved = next_saved
-                if path.read_text().strip() != "simple_ondemand":
+                try:
+                    if path.read_text().strip() != "simple_ondemand":
+                        saved.pop(key, None)
+                        if not _write_ufs_state(state_path, saved):
+                            print("WARNING: could not restore UFS governor state", file=sys.stderr)
+                        continue
+                    path.write_text("performance\n")
+                except OSError:
                     saved.pop(key, None)
                     if not _write_ufs_state(state_path, saved):
                         print("WARNING: could not restore UFS governor state", file=sys.stderr)
-                    continue
-                path.write_text("performance\n")
+                    raise
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
         _restore_active = False
@@ -950,7 +954,7 @@ class Gui:
         except OSError:
             pass
         if warnings:
-            return ("Armada was installed, but a live UFS governor could not be restored:\n\n"
+            return ("Armada was installed, but UFS governor restoration or state cleanup reported warnings:\n\n"
                     + "\n".join(warnings)
                     + f"\n\nFull log (available until reboot): {name}")
         return None
