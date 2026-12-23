@@ -631,6 +631,35 @@ assert rpcs3_cfg.read_text() == "<custom live>\n"
 assert bak.read_text() == "<backup keep>\n"
 assert not swap_file.exists() and not state_file.exists()
 
+# Marker cleanup failures do not replace the unsupported-exchange error.
+rpcs3_cfg.write_text("<custom live>\n")
+bak.write_text("<backup keep>\n")
+state_file.unlink(missing_ok=True)
+swap_file.unlink(missing_ok=True)
+saved_os_unlink = os.unlink
+def fail_exposed_unlink(path, *args, **kwargs):
+    if str(path).endswith(setup.EXPOSED_SUFFIX):
+        try:
+            os.stat(path, dir_fd=kwargs.get("dir_fd"), follow_symlinks=False)
+        except FileNotFoundError:
+            return saved_os_unlink(path, *args, **kwargs)
+        raise PermissionError("exposed cleanup failed")
+    return saved_os_unlink(path, *args, **kwargs)
+setup.userfs.exchange = unsupported_exchange
+os.unlink = fail_exposed_unlink
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "atomic config exchange" in str(error), error
+    else:
+        raise AssertionError("unsupported exchange was accepted")
+finally:
+    os.unlink = saved_os_unlink
+    setup.userfs.exchange = portable_exchange
+assert rpcs3_cfg.read_text() == "<custom live>\n"
+assert bak.read_text() == "<backup keep>\n"
+
 # Non-regular backup entries are rejected before live configs are displaced.
 rpcs3_cfg.write_text("<protected live>\n")
 backup_path = rpcs3_cfg.with_name(rpcs3_cfg.name + ".bak")

@@ -4,6 +4,7 @@ import json
 import os
 import pwd
 import stat
+import sys
 import threading
 import time
 
@@ -293,6 +294,15 @@ def _exposed_name(name):
     return "." + name + EXPOSED_SUFFIX
 
 
+def _unlink_exposed(dir_fd, name):
+    try:
+        os.unlink(_exposed_name(name), dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        print(f"WARNING: could not remove RPCS3 exposed marker: {error}", file=sys.stderr)
+
+
 def _matches_template(dir_fd, name, info, template):
     if not stat.S_ISREG(info.st_mode) or info.st_size != len(template):
         return False
@@ -411,7 +421,7 @@ def _recover_stage(dir_fd, name, template):
     stage = _stage_name(name)
     info = _lstat(dir_fd, stage)
     if info is None:
-        _unlink_quiet(dir_fd, _exposed_name(name))
+        _unlink_exposed(dir_fd, name)
         return
     if not stat.S_ISREG(info.st_mode):
         raise RuntimeError("Not a regular file: " + stage)
@@ -420,7 +430,7 @@ def _recover_stage(dir_fd, name, template):
         _unlink_quiet(dir_fd, stage)
         return
     _publish_backup(dir_fd, name, stage)
-    _unlink_quiet(dir_fd, _exposed_name(name))
+    _unlink_exposed(dir_fd, name)
 
 
 def _cleanup_stage(dir_fd, name, template):
@@ -428,7 +438,7 @@ def _cleanup_stage(dir_fd, name, template):
     try:
         info = _lstat(dir_fd, stage)
         if info is None:
-            _unlink_quiet(dir_fd, _exposed_name(name))
+            _unlink_exposed(dir_fd, name)
             return
         if _lstat(dir_fd, _exposed_name(name)) is not None:
             return
@@ -446,11 +456,11 @@ def _exchange_publish(dir_fd, name, stage):
     try:
         userfs.exchange(dir_fd, stage, dir_fd, name)
     except NotImplementedError:
-        _unlink_quiet(dir_fd, _exposed_name(name))
+        _unlink_exposed(dir_fd, name)
         raise RuntimeError(
             "Filesystem does not support atomic config exchange") from None
     except Exception:
-        _unlink_quiet(dir_fd, _exposed_name(name))
+        _unlink_exposed(dir_fd, name)
         raise
     try:
         _publish_backup(dir_fd, name, stage)
@@ -465,7 +475,7 @@ def _exchange_publish(dir_fd, name, stage):
             except Exception:
                 pass
             else:
-                _unlink_quiet(dir_fd, _exposed_name(name))
+                _unlink_exposed(dir_fd, name)
         if _lstat(dir_fd, stage) is not None:
             try:
                 _write_reset_state(dir_fd, name, True, True)
@@ -479,9 +489,9 @@ def _exchange_publish(dir_fd, name, stage):
                 except OSError:
                     pass
                 else:
-                    _unlink_quiet(dir_fd, _exposed_name(name))
+                    _unlink_exposed(dir_fd, name)
         raise
-    _unlink_quiet(dir_fd, _exposed_name(name))
+    _unlink_exposed(dir_fd, name)
 
 
 def _recover_swap(dir_fd, name, template, reset_state=False):
