@@ -441,13 +441,17 @@ def _exchange_publish(dir_fd, name, stage):
         try:
             userfs.exchange(dir_fd, stage, dir_fd, name)
         except Exception:
-            swap = _swap_name(name)
-            _unlink_quiet(dir_fd, swap)
-            userfs.rename(dir_fd, stage, dir_fd, swap)
             try:
                 _write_reset_state(dir_fd, name, True, True)
             except OSError:
                 pass
+            else:
+                swap = _swap_name(name)
+                _unlink_quiet(dir_fd, swap)
+                try:
+                    userfs.rename(dir_fd, stage, dir_fd, swap)
+                except OSError:
+                    pass
         raise
 
 

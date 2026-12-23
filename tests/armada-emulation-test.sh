@@ -203,6 +203,13 @@ try:
     assert rpcs3_launch.parse_scalar(" SDL # comment") == "SDL"
     rpcs3_launch.update_config("Xbox Series X Controller 1")
     wrap_cfg = rpcs3_config_home / "rpcs3/input_configs/global/Default.yml"
+    commented = wrap_cfg.read_text().replace(
+        "  Device: \"Xbox Series X Controller 1\"",
+        "# boundary comment\n  Device: \"Xbox Series X Controller 1\"")
+    wrap_cfg.write_text(commented)
+    assert rpcs3_launch.config_device(commented) == "Xbox Series X Controller 1"
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert rpcs3_launch.config_device(wrap_cfg.read_text()) == "Xbox Series X Controller 1"
     managed = wrap_cfg.with_name(wrap_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
     assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
     assert json.loads(managed.read_text()) == {"device": "Xbox Series X Controller 1"}
@@ -939,6 +946,38 @@ assert rpcs3_cfg.read_text() == "<before editor save>\n"
 assert stage_file.read_text() == "<new editor save>\n"
 setup.reset_config("rpcs3")
 assert any(path.read_text() == "<new editor save>\n"
+           for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
+
+# Failed recovery-intent write leaves the displaced config in stage for recovery.
+rpcs3_cfg.write_text("<recovery intent failure config>\n")
+saved_write_recovery_state = setup._write_reset_state
+def fail_recovery_state(dir_fd, name, backup, swap):
+    raise OSError("recovery state failed")
+setup._write_reset_state = fail_recovery_state
+setup._publish_backup = fail_publish_backup
+saved_exchange_for_intent = setup.userfs.exchange
+intent_exchange_calls = [0]
+def fail_intent_rollback(dir_fd, src, dst_fd, dst):
+    intent_exchange_calls[0] += 1
+    if intent_exchange_calls[0] == 1:
+        return saved_exchange_for_intent(dir_fd, src, dst_fd, dst)
+    raise RuntimeError("rollback exchange failed")
+setup.userfs.exchange = fail_intent_rollback
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except OSError as error:
+        assert "publish failed" in str(error)
+    else:
+        raise AssertionError("publication failure was accepted")
+finally:
+    setup._write_reset_state = saved_write_recovery_state
+    setup._publish_backup = saved_publish_backup
+    setup.userfs.exchange = portable_exchange
+assert stage_file.read_text() == "<recovery intent failure config>\n"
+assert not swap_file.exists()
+setup.reset_config("rpcs3")
+assert any(path.read_text() == "<recovery intent failure config>\n"
            for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
 
 # If rollback also fails, the displaced config survives in swap for recovery.

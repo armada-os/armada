@@ -218,6 +218,8 @@ def config_device(text):
     device = None
     for line in lines:
         stripped = line.rstrip("\r\n")
+        if stripped.lstrip().startswith("#"):
+            continue
         if stripped and not stripped[0].isspace():
             in_player = stripped == "Player 1 Input:"
         elif in_player and line.startswith("  Device:"):
@@ -355,6 +357,8 @@ def _update_config_locked(device, path):
         device_index = None
         for index, line in enumerate(lines):
             stripped = line.rstrip("\r\n")
+            if stripped.lstrip().startswith("#"):
+                continue
             if stripped and not stripped[0].isspace():
                 in_player = stripped == "Player 1 Input:"
             elif in_player:
