@@ -612,6 +612,41 @@ class ExecutionTests(unittest.TestCase):
             self.assertIn("could not restore UFS governor", err.getvalue())
             self.assertEqual(json.loads(state.read_text()), {str(governor): "simple_ondemand"})
 
+    def test_ufs_governor_unreadable_state_skips_boost(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            original = json.dumps({str(governor): "powersave"})
+            state.write_text(original)
+            real_read = Path.read_text
+            def read(path, *args, **kwargs):
+                if path == state:
+                    raise PermissionError("read-only state")
+                return real_read(path, *args, **kwargs)
+            ran = False
+            with patch.object(Path, "read_text", read), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    ran = True
+                    self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertTrue(ran)
+            self.assertIn("could not restore UFS governor", err.getvalue())
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertEqual(state.read_text(), original)
+
+    def test_interrupt_handler_defers_during_restore(self):
+        saved_active, saved_pending = i._restore_active, i._pending_interrupt
+        try:
+            i._restore_active = True
+            i._pending_interrupt = None
+            i._interrupt(signal.SIGTERM, None)
+            self.assertEqual(i._pending_interrupt, signal.SIGTERM)
+        finally:
+            i._restore_active, i._pending_interrupt = saved_active, saved_pending
+
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
         source = Mock(checksum="selected")

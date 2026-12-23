@@ -36,6 +36,8 @@ EFIUPDATE = "/usr/libexec/armada/armada-efi-update"
 RECOVERY = ("To retry from SD, select SD as the boot source in ABL and re-run the installer. "
             "To abandon the internal installation, select UNINSTALL CFW in ABL.")
 UFS_STATE = Path("/run/armada-installer-ufs-governors.json")
+_restore_active = False
+_pending_interrupt = None
 
 
 class Error(Exception):
@@ -50,6 +52,14 @@ class Interrupted(Error):
     def __init__(self, signum):
         self.signum = signum
         super().__init__(f"operation interrupted by signal {signum}")
+
+
+def _interrupt(signum, _frame):
+    global _pending_interrupt
+    if _restore_active:
+        _pending_interrupt = signum
+        return
+    raise Interrupted(signum)
 
 
 def run(*args, capture=False, check=True, input=None, **kwargs):
@@ -605,11 +615,12 @@ def operation(plan):
 
 def _read_ufs_state(path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {}
+    data = json.loads(text)
     if not isinstance(data, dict):
-        return {}
+        raise ValueError("UFS governor state is not a mapping")
     return {key: value for key, value in data.items()
             if isinstance(key, str) and "\0" not in key
             and isinstance(value, str) and value}
@@ -642,21 +653,24 @@ def _write_ufs_state(path, state):
 @contextmanager
 def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
-    loaded = _read_ufs_state(state_path)
-    saved = {}
-    for key, previous in loaded.items():
-        try:
-            current = Path(key).read_text().strip()
-        except OSError:
-            saved[key] = previous
-            continue
-        if current == previous:
-            continue
-        if current == "performance":
-            saved[key] = previous
-    if saved != loaded:
-        _write_ufs_state(state_path, saved)
+    global _restore_active, _pending_interrupt
     try:
+        loaded = _read_ufs_state(state_path)
+    except (OSError, ValueError) as error:
+        print(f"WARNING: could not restore UFS governor: could not read state: {error}", file=sys.stderr)
+        yield
+        return
+    saved = dict(loaded)
+    try:
+        for key, previous in loaded.items():
+            try:
+                current = Path(key).read_text().strip()
+            except OSError:
+                continue
+            if current != "performance":
+                saved.pop(key, None)
+        if saved != loaded:
+            _write_ufs_state(state_path, saved)
         paths = {str(path): path for path in
                  [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
         for key in saved:
@@ -686,6 +700,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
         yield
     finally:
         # Finish restoring every governor before delivering a termination signal.
+        _restore_active = True
         previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
         try:
             for key, previous in list(saved.items()):
@@ -700,6 +715,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     _write_ufs_state(state_path, saved)
                     continue
                 try:
+                    # sysfs has no compare-and-swap; a writer between read and write can still be overwritten.
                     path.write_text(previous + "\n")
                 except OSError as error:
                     print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
@@ -707,7 +723,14 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 saved.pop(key, None)
                 _write_ufs_state(state_path, saved)
         finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+            finally:
+                _restore_active = False
+                pending = _pending_interrupt
+                _pending_interrupt = None
+                if pending is not None:
+                    raise Interrupted(pending)
 
 
 @contextmanager
@@ -945,11 +968,8 @@ def main(argv=None):
     install.add_argument("-y", "--assume-yes", action="store_true")
     args = parser.parse_args(argv)
 
-    def interrupt(signum, _frame):
-        raise Interrupted(signum)
-
     for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, interrupt)
+        signal.signal(signum, _interrupt)
     try:
         if args.command == "gui":
             Gui(args.device).start()
