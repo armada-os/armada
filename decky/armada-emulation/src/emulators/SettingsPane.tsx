@@ -1,11 +1,15 @@
 import { DialogButton, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field, Focusable, gamepadDialogClasses, SteamSpinner } from "@decky/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { optimizeEmulator, readAllEmulatorSettings, readEmulatorSettings, writeEmulatorSetting, type OptimizeSwitch } from "../backend";
-import { confirm } from "../dialogs";
+import { runAction, useActiveAction } from "../actions";
+import { resetConfig } from "../armada-apps/backend";
+import { confirm, toastDone } from "../dialogs";
 import { SWITCHES } from "../prefs";
 import { t, type Key } from "../i18n";
 import { EmulatorIcon, PathTypeBadge } from "./EmulatorIcon";
+import { useLocale } from "../armada-apps/hooks/useLocale";
 import { errorText } from "../armada-apps/lib/errors";
+import { displayVersion } from "../armada-apps/lib/updates";
 import { CUSTOM_VALUE, isEditable, systemName, toSettingEntries, type EmulatorEntry, type EmulatorSettingDefinition, type SettingValue } from "./types";
 
 type Values = Record<string, SettingValue>;
@@ -46,6 +50,11 @@ function groupByCategory(entries: Array<[string, EmulatorSettingDefinition]>) {
   return [...groups.entries()];
 }
 
+// Space kept below a row focused at the bottom of the page.
+const REVEAL_MARGIN = 12;
+const QUIET_MS = 100;
+const SETTLE_MS = 1000;
+
 // Covers the scroller's top padding with the first opaque background behind
 // it, so rows scrolling underneath stay hidden whatever the theme.
 export function useStickyHeader() {
@@ -67,13 +76,59 @@ export function useStickyHeader() {
       paddingTop: `${padding}px`,
       background,
     });
+    if (!scroller) return;
     // Rows scrolled into view by gamepad focus land below the header, not under it.
-    if (scroller) scroller.style.scrollPaddingTop = `${element.offsetHeight}px`;
+    scroller.style.scrollPaddingTop = `${element.offsetHeight}px`;
+    // The plugin runs in a window of its own: timers and focus are the page's.
+    const view = element.ownerDocument.defaultView ?? window;
+    // Steam scrolls only to bring focus inside the scroller, and counts a row under
+    // the header, or in the bottom padding below the visible part, as inside it.
+    const reveal = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || element.contains(target)) return;
+      const fix = () => {
+        const box = target.getBoundingClientRect();
+        const hidden = element.getBoundingClientRect().bottom - box.top;
+        const below = box.bottom + REVEAL_MARGIN - scroller.getBoundingClientRect().bottom;
+        if (hidden > 0) scroller.scrollTop -= hidden;
+        else if (below > 0) scroller.scrollTop += below;
+      };
+      view.requestAnimationFrame(fix);
+      // Steam's smooth scroll may still be running and end where it meant to, so
+      // again once the scroller is still. Not on scrollend: Steam animates by
+      // setting scrollTop each frame, and every step fires it.
+      settle?.();
+      let quiet = 0;
+      const wait = () => {
+        view.clearTimeout(quiet);
+        quiet = view.setTimeout(() => {
+          settle?.();
+          if (element.ownerDocument.activeElement === target) fix();
+        }, QUIET_MS);
+      };
+      const limit = view.setTimeout(() => settle?.(), SETTLE_MS);
+      settle = () => {
+        view.clearTimeout(quiet);
+        view.clearTimeout(limit);
+        scroller.removeEventListener("scroll", wait);
+        settle = null;
+      };
+      scroller.addEventListener("scroll", wait, { passive: true });
+      wait();
+    };
+    let settle: (() => void) | null = null;
+    scroller.addEventListener("focusin", reveal);
+    return () => {
+      settle?.();
+      scroller.removeEventListener("focusin", reveal);
+    };
   }, []);
   return header;
 }
 
 export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
+  const locale = useLocale();
+  const version = displayVersion(locale, emulator.version ?? undefined, emulator.date ?? undefined);
   const entries = useMemo(() => toSettingEntries(emulator.settings), [emulator]);
   const [values, setValues] = useState<Values | null>(() => loaded.get(emulator.name) ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -85,6 +140,9 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
   const [reads, setReads] = useState(0);
   const [optimizing, setOptimizing] = useState<OptimizeSwitch | "all" | null>(null);
   const [optimizeError, setOptimizeError] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const job = useActiveAction();
 
   useEffect(() => {
     if (values !== null) return;
@@ -101,6 +159,50 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
     };
   }, [emulator.name, reads]);
 
+  const reread = () => {
+    loaded.delete(emulator.name);
+    setValues(null);
+    setReads((count) => count + 1);
+  };
+
+  const runReset = async () => {
+    if (!(await confirm(t("editor.resetTitle", { name: emulator.name }), t("editor.resetText", { name: emulator.name }), t("actions.reset")))) return;
+    setResetting(true);
+    setResetError(null);
+    try {
+      await resetConfig(emulator.id);
+      reread();
+      toastDone(emulator.name, t("editor.resetDone"));
+    } catch (error) {
+      setResetError(t("editor.resetFailed", { name: emulator.name, error: errorText(error) }));
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const resetSection = () => {
+    const busy = resetting || optimizing !== null || job !== null;
+    const coresRunning = job?.action === "installRetroArchConfigs";
+    return (
+      <DialogControlsSection>
+        <DialogControlsSectionHeader>{t("actions.reset")}</DialogControlsSectionHeader>
+        <Focusable flow-children="horizontal" className="armada-emulation-optimize-row">
+          <DialogButton className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button armada-emulation-reset-button`}
+            disabled={!isEditable(emulator) || busy} onClick={runReset}>
+            {t(resetting ? "editor.resetting" : "editor.resetSettings")}
+          </DialogButton>
+          {emulator.id === "retroarch" ? (
+            <DialogButton className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button armada-emulation-reset-button`}
+              disabled={!isEditable(emulator) || busy} onClick={() => void runAction(t("editor.resetCores"), "installRetroArchConfigs")}>
+              {t(coresRunning ? "editor.resetting" : "editor.resetCores")}
+            </DialogButton>
+          ) : null}
+        </Focusable>
+        {resetError ? <div className="armada-emulation-settings-notice armada-emulation-settings-error">{resetError}</div> : null}
+      </DialogControlsSection>
+    );
+  };
+
   const runOptimize = async (name: OptimizeSwitch | "all") => {
     const label = name === "all" ? t("editor.optimizeAllName") : t(SWITCHES.find((item) => item.name === name)!.label);
     const title = name === "all" ? t("editor.optimizeAllTitle") : t("editor.optimizeTitle", { name: label });
@@ -109,9 +211,7 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
     setOptimizeError(null);
     try {
       await optimizeEmulator(emulator.id, name);
-      loaded.delete(emulator.name);
-      setValues(null);
-      setReads((count) => count + 1);
+      reread();
     } catch (error) {
       setOptimizeError(t("editor.optimizeFailed", { name: label, error: errorText(error) }));
     } finally {
@@ -131,7 +231,7 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
         <Focusable flow-children="horizontal" className="armada-emulation-optimize-row">
           {buttons.map((item) => (
             <DialogButton key={item.name} className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button`}
-              disabled={!isEditable(emulator) || optimizing !== null} onClick={() => runOptimize(item.name)}>
+              disabled={!isEditable(emulator) || optimizing !== null || resetting} onClick={() => runOptimize(item.name)}>
               {t(optimizing === item.name ? "editor.optimizeRunning" : item.short)}
             </DialogButton>
           ))}
@@ -203,13 +303,13 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
           <div className="armada-emulation-settings-summary">{emulator.summary || systemName(emulator)}</div>
         </div>
         <div className="armada-emulation-settings-install">
-          {emulator.version ? <span className="armada-emulation-settings-version">{t("editor.version", { version: emulator.version })}</span> : null}
           <PathTypeBadge emulator={emulator} />
+          {version ? <span className="armada-emulation-settings-version" title={version}>{t("editor.version", { version })}</span> : null}
         </div>
       </div>
 
       {emulator.note ? <div className="armada-emulation-settings-notice">{emulator.note}</div> : null}
-      {!emulator.configFound ? (
+      {!isEditable(emulator) || !emulator.configFound ? (
         <div className="armada-emulation-settings-notice">
           {t(isEditable(emulator) ? "editor.createsConfig" : "editor.noConfig", { name: emulator.name })}
         </div>
@@ -234,6 +334,8 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
           </DialogControlsSection>
         ))
       )}
+
+      {resetSection()}
     </div>
   );
 }

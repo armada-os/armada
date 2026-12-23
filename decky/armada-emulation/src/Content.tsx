@@ -1,23 +1,17 @@
-import { PanelTabs } from "./armada-apps/components/PanelTabs";
+import { useEffect } from "react";
 import { useLocale } from "./armada-apps/hooks/useLocale";
-import { localeStyle, t } from "./i18n";
-import { tabIcons } from "./icons";
+import { localeStyle } from "./i18n";
 import { AppsTab } from "./tabs/Apps";
-import { FilesTab } from "./tabs/Files";
-import { SettingsTab } from "./tabs/Settings";
+import { offerDetectedData } from "./tabs/Files";
 
 export function Content() {
   const locale = useLocale();
+  useEffect(() => {
+    void offerDetectedData();
+  }, []);
   return (
-    <PanelTabs
-      panelId="armada-emulation"
-      lang={locale}
-      style={localeStyle(locale)}
-      tabs={[
-        { id: "Apps", title: t("apps.title"), icon: tabIcons.Apps, content: <AppsTab /> },
-        { id: "Files", title: t("files.tab"), icon: tabIcons.Files, content: <FilesTab /> },
-        { id: "Settings", title: t("settings.title"), icon: tabIcons.Settings, content: <SettingsTab /> },
-      ]}
-    />
+    <div lang={locale} style={localeStyle(locale)}>
+      <AppsTab />
+    </div>
   );
 }

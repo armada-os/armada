@@ -7,6 +7,7 @@ from __future__ import annotations
 import configparser
 import json
 import re
+import struct
 import tomllib
 import xml.etree.ElementTree as ET
 from typing import Any, Callable
@@ -154,6 +155,44 @@ def _set_sectioned(text: str | None, section: str, prop: str, value_text: str, k
     return _join(lines, original)
 
 
+# QSettings keeps some numbers as a QVariant in QDataStream's Qt 4.0 format: a
+# big-endian type id (Qt 4's), then the value, with no null flag. long (129,
+# 132) is 8 bytes on 64-bit Linux.
+_QT_NUMBERS = {1: ("bool", (1,)), 2: ("signed", (4,)), 3: ("unsigned", (4,)), 4: ("signed", (8,)), 5: ("unsigned", (8,)),
+               6: ("double", (8,)), 129: ("signed", (4, 8)), 130: ("signed", (2,)), 131: ("signed", (1,)),
+               132: ("unsigned", (4, 8)), 133: ("unsigned", (2,)), 134: ("unsigned", (1,)), 135: ("float", (4,))}
+_QT_VARIANT = re.compile(r"@Variant\((.*)\)")
+_QT_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0abfnrtv\\\"])|(.)", re.S)
+
+
+def _qt_variant(text: str) -> str:
+    """A number QSettings wrote as @Variant(...) as plain text; anything else as it is."""
+    found = _QT_VARIANT.fullmatch(text.strip())
+    if not found:
+        return text
+    named = {"0": 0, "a": 7, "b": 8, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92, '"': 34}
+    data = bytearray()
+    for hex_code, escape, char in _QT_ESCAPE.findall(found.group(1)):
+        if hex_code:
+            data.append(int(hex_code, 16))
+        elif escape:
+            data.append(named[escape])
+        elif ord(char) > 255:
+            return text
+        else:
+            data.append(ord(char))
+    kind = _QT_NUMBERS.get(int.from_bytes(data[:4], "big")) if len(data) > 4 else None
+    value = bytes(data[4:])
+    if kind is None or len(value) not in kind[1]:
+        return text
+    if kind[0] == "bool":
+        return "true" if value[0] else "false"
+    if kind[0] in ("double", "float"):
+        number = struct.unpack(">d" if kind[0] == "double" else ">f", value)[0]
+        return f"{number:g}"
+    return str(int.from_bytes(value, "big", signed=kind[0] == "signed"))
+
+
 def _get_ini(text: str, section: str, prop: str) -> Value:
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.optionxform = str  # type: ignore[assignment]
@@ -168,7 +207,7 @@ def _get_ini(text: str, section: str, prop: str) -> Value:
     if not name:
         owner = next((each for each in parser.sections() if parser.has_option(each, prop)), None)
     # Same comment rule as the writer: configparser's own would cut "#FF0000".
-    return _split_comment(parser.get(owner, prop))[0] if owner else None
+    return _qt_variant(_split_comment(parser.get(owner, prop))[0]) if owner else None
 
 
 def _set_ini(text: str | None, section: str, prop: str, value: Value) -> str:

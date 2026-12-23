@@ -13,7 +13,7 @@ os.environ["DECKY_PLUGIN_DIR"] = str(PLUGIN)
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(PLUGIN.parent / "shared/armada-apps/py_modules"), str(PLUGIN / "py_modules")]
 
-from armada_emulation import defs, layers, layout, sync  # noqa: E402
+from armada_emulation import layers, layout, sync  # noqa: E402
 
 OUT = PLUGIN / "EmulationFolder.md"
 NOTES = "## Notes"
@@ -58,7 +58,9 @@ def how(emulator, item, target):
 
 def synced(item):
     found = sync.patterns({"home": {"folders": [item]}})
-    return ", ".join(f"`{path}`" for path in found) if found else "No"
+    left_out = sync.unsynced({"home": {"folders": [item]}})
+    text = ", ".join(f"`{path}`" for path in found) if found else "No"
+    return text + (", not " + ", ".join(f"`{path}`" for path in left_out) if found and left_out else "")
 
 
 def emulator_section(emulator):
@@ -106,9 +108,9 @@ def page():
         "",
         "## Syncing",
         "",
-        f"Each `data/<folder>` has a `{sync.NAME}` file, and `data` has one for all of them, so a Syncthing share of either "
-        "syncs only the saves, states and data marked Synced below; everything else in the share is ignored. "
-        "Armada rewrites a file that holds only its kind of patterns (`!/` lines and a final `*`) when it updates; "
+        f"With the Data tab's Syncthing Ignore Files option on, each `data/<folder>` has a `{sync.NAME}` file, or `data` has one for all of them, "
+        "so a Syncthing share there syncs only the saves, states and data marked Synced below; everything else in the share is ignored. "
+        "Armada rewrites a file that holds only its kind of patterns (`/` and `!/` lines and a final `*`) when it updates; "
         "one with anything else is the user's and stays as it is.",
         "",
         "Shared with another platform, a share has to start at the same place on both, for example `data/pcsx2` and the PCSX2 data folder on Windows.",

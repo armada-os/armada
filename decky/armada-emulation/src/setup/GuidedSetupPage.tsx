@@ -1,4 +1,4 @@
-import { DialogBody, DialogBodyText, DialogButton, DialogButtonPrimary, DialogButtonSecondary, DialogControlsSection, DialogFooter, DialogHeader, gamepadDialogClasses, DialogControlsSectionHeader, Field, Focusable, GamepadButton, Navigation, NavEntryPositionPreferences, SidebarNavigation, SteamSpinner, TextField, ToggleField, type SidebarNavigationPage } from "@decky/ui";
+import { DialogBody, DialogBodyText, DialogButton, DialogButtonPrimary, DialogButtonSecondary, DialogControlsSection, DialogFooter, DialogHeader, gamepadDialogClasses, DialogControlsSectionHeader, Dropdown, Field, Focusable, GamepadButton, NavEntryPositionPreferences, SidebarNavigation, SteamSpinner, TextField, ToggleField, type SidebarNavigationPage } from "@decky/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { installApps } from "../armada-apps/backend";
 import { AppIcon, jobLabel } from "../armada-apps/components/AppRow";
@@ -13,13 +13,14 @@ import type { CatalogApp } from "../armada-apps/types";
 import { useAppManager } from "../armada-apps/useAppManager";
 import * as backend from "../backend";
 import { emulatorDefinitions } from "../emulators/catalog";
+import { leaveFullPage } from "../emulators/routes";
 import { PagedSettings } from "../emulators/SettingsPage";
 import { systemName } from "../emulators/types";
 import { localeStyle, t } from "../i18n";
 import { tabIcons } from "../icons";
 import { loadPrefs, savePrefs, SWITCHES, usePrefs } from "../prefs";
 import { addShortcutToCollection, taskLabel } from "../tabs/Apps";
-import { EmulationHomeSection } from "../tabs/Files";
+import { setUp, targetLabel } from "../tabs/Files";
 import { turnOffAutoApply, turnOnAutoApply } from "../tabs/Settings";
 
 type SwitchPref = (typeof SWITCHES)[number]["pref"];
@@ -30,6 +31,8 @@ interface Draft {
   addToCollection: boolean;
   collectionName: string;
   installs: string[];
+  // Where to create the Emulation home on Apply, "" for none.
+  homeTarget: string;
 }
 
 type Phase =
@@ -270,22 +273,22 @@ export function GuidedSetupPage() {
     if (leaving) window.requestAnimationFrame(() => stayNav.current?.TakeFocus?.());
   }, [leaving]);
 
-  // The home is set up on its own page, as on the Files tab, so the summary reads it again.
+  // The home is set up on its own page, as on the Data tab, so the summary reads it again.
   const refreshHome = () => backend.getEmulationHomeState().then(setHome).catch(() => {});
   useEffect(() => {
     void refreshHome();
   }, []);
 
-  // Starts from the current settings. Before the setup was finished once,
-  // automatic setup is suggested on.
+  // Starts from the current settings.
   useEffect(() => {
     if (draft || !prefs) return;
     setDraft({
-      autoApply: prefs.onboarded ? prefs.autoApplyConfigs : true,
+      autoApply: prefs.autoApplyConfigs,
       switches: Object.fromEntries(SWITCHES.map((entry) => [entry.pref, prefs[entry.pref]])) as Record<SwitchPref, boolean>,
       addToCollection: prefs.addToCollection,
       collectionName: prefs.collectionName,
       installs: [],
+      homeTarget: "",
     });
   }, [prefs, draft]);
 
@@ -315,7 +318,7 @@ export function GuidedSetupPage() {
   const turningOn = draft.autoApply && SWITCHES.some((entry) => draft.switches[entry.pref] && !prefs[entry.pref]);
 
   const leave = () => {
-    if (phase.kind === "done") Navigation.NavigateBack();
+    if (phase.kind === "done") leaveFullPage();
     else setLeaving(true);
   };
   const stay = () => {
@@ -329,6 +332,15 @@ export function GuidedSetupPage() {
 
   const apply = async () => {
     try {
+      if (draft.homeTarget && home?.state === "setup") {
+        setPhase({ kind: "applying", step: t("setup.stepHome") });
+        if (!(await setUp(t("files.title"), draft.homeTarget))) {
+          setPhase({ kind: "failed", message: t("setup.homeFailed") });
+          return;
+        }
+        change({ homeTarget: "" });
+        await refreshHome();
+      }
       setPhase({ kind: "applying", step: t("setup.stepSettings") });
       const current = await loadPrefs();
       if (draft.autoApply !== current.autoApplyConfigs) await (draft.autoApply ? turnOnAutoApply() : turnOffAutoApply());
@@ -369,12 +381,35 @@ export function GuidedSetupPage() {
     </>
   );
 
+  const targets = home?.targets ?? [];
+  const pickedTarget = targets.find((target) => target.path === draft.homeTarget);
+  const found = targets.filter((target) => target.existing).map(targetLabel);
   const homePage: ReactNode = (
     <>
       <Heading title={t("setup.homeTab")} />
       <div className="armada-setup-intro">{t("files.intro")}</div>
-      <EmulationHomeSection embedded />
-      {home?.state === "setup" ? <div className="armada-setup-intro">{t("setup.homeIntro")}</div> : null}
+      {home === null ? <Field label={t("files.loading")} /> : home.state === "info" ? (
+        <>
+          <Field label={t("files.currentPath")} description={home.physicalPath ?? home.currentPath ?? ""}>
+            {home.location ? t(home.location === "external" ? "files.external" : "files.internal") : null}
+          </Field>
+          <div className="armada-setup-intro">{t("setup.homeChangeLater")}</div>
+        </>
+      ) : (
+        <>
+          {home.oldLayout ? <div className="armada-setup-intro">{t("files.oldLayout")}</div> : null}
+          {found.length ? <div className="armada-setup-intro">{t("files.found", { places: found.join(", ") })}</div> : null}
+          <Field label={t("setup.homeTab")} childrenContainerWidth="fixed">
+            <Dropdown
+              rgOptions={[{ data: "", label: t("setup.homeDontUse") }, ...targets.map((target) => ({ data: target.path, label: targetLabel(target) }))]}
+              selectedOption={pickedTarget ? pickedTarget.path : ""}
+              menuLabel={t("setup.homeTab")}
+              onChange={(option) => change({ homeTarget: option.data as string })}
+            />
+          </Field>
+          <div className="armada-setup-intro">{t("setup.homeIntro")}</div>
+        </>
+      )}
     </>
   );
 
@@ -465,8 +500,8 @@ export function GuidedSetupPage() {
   );
 
   const on = (value: boolean) => t(value ? "setup.on" : "setup.off");
-  const homeUsed = !!home?.setUp;
-  const external = home?.location === "external";
+  const homeUsed = !!home?.setUp || !!pickedTarget;
+  const external = home?.setUp ? home.location === "external" : pickedTarget?.kind === "external";
   const homeSummary = homeUsed
     ? t("setup.homeWhere", { where: t(external ? "setup.external" : "setup.internal") })
     : t("setup.no");
@@ -480,7 +515,7 @@ export function GuidedSetupPage() {
         const state = job ? jobLabel(job) : status?.installed?.[id]?.installed ? t("setup.installed") : "";
         return <Field key={id} label={appName(id)}>{state}</Field>;
       })}
-      <Action label={t("common.close")} onClick={() => Navigation.NavigateBack()} />
+      <Action label={t("common.close")} onClick={() => leaveFullPage()} />
     </>
   ) : (
     <>
@@ -491,7 +526,7 @@ export function GuidedSetupPage() {
         {homeUsed ? (
           <>
             <div>{t("setup.homePath")}</div>
-            <div>{home?.physicalPath ?? home?.realPath ?? home?.currentPath}</div>
+            <div>{home?.setUp ? home.physicalPath ?? home.realPath ?? home.currentPath : pickedTarget?.path}</div>
           </>
         ) : null}
         <div>{t("settings.autoApply")}</div>
@@ -552,7 +587,7 @@ export function GuidedSetupPage() {
                 </DialogBody>
                 <DialogFooter>
                   <Focusable className="DialogTwoColLayout _DialogColLayout" flow-children="horizontal">
-                    <DialogButtonPrimary onClick={() => Navigation.NavigateBack()}>{t("setup.leave")}</DialogButtonPrimary>
+                    <DialogButtonPrimary onClick={() => leaveFullPage()}>{t("setup.leave")}</DialogButtonPrimary>
                     <DialogButtonSecondary {...{ navRef: stayNav }} onClick={stay}>{t("setup.stay")}</DialogButtonSecondary>
                   </Focusable>
                 </DialogFooter>

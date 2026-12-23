@@ -39,7 +39,7 @@ function addMenuItem(items: any[], appid: number) {
     findInReactTree(item, (node) => node?.onSelected && String(node.onSelected).includes("AppProperties")));
   if (properties === -1) return;
   items.splice(properties, 0, (
-    <MenuItem key={ITEM_KEY} onSelected={() => openEmulatorSettings(id)}>
+    <MenuItem key={ITEM_KEY} onSelected={() => openEmulatorSettings(id, false)}>
       {t("menu.configureEmulator")}
     </MenuItem>
   ));

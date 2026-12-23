@@ -2,15 +2,15 @@ import { definePlugin, routerHook } from "@decky/api";
 import { detectLocaleFromEnvironment, setCurrentLocale } from "./armada-apps/i18n";
 import { Content } from "./Content";
 import { patchLibraryContextMenu } from "./emulators/contextMenu";
+import { SettingsApp } from "./app/SettingsApp";
 import { SETTINGS_ROUTE_PATTERN, SETUP_ROUTE } from "./emulators/routes";
-import { SettingsPage } from "./emulators/SettingsPage";
 import { GuidedSetupPage } from "./setup/GuidedSetupPage";
 
 export default definePlugin(() => {
   // The library context menu renders before any panel has looked up the language.
   setCurrentLocale(detectLocaleFromEnvironment());
-  routerHook.addRoute(SETTINGS_ROUTE_PATTERN, SettingsPage);
   routerHook.addRoute(SETUP_ROUTE, GuidedSetupPage);
+  routerHook.addRoute(SETTINGS_ROUTE_PATTERN, SettingsApp);
   const unpatchContextMenu = patchLibraryContextMenu();
   return {
     name: "Armada Emulation",
@@ -36,8 +36,8 @@ export default definePlugin(() => {
     ),
     onDismount() {
       unpatchContextMenu();
-      routerHook.removeRoute(SETTINGS_ROUTE_PATTERN);
       routerHook.removeRoute(SETUP_ROUTE);
+      routerHook.removeRoute(SETTINGS_ROUTE_PATTERN);
     },
   };
 });

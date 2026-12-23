@@ -70,7 +70,10 @@ def _active_target(current: Path, targets: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def get_emulation_home_state() -> dict[str, Any]:
+def get_emulation_home_state(saves: list[str] | None = None) -> dict[str, Any]:
+    """saves: migrate.pending's names, when the caller has them already."""
+    if saves is None:
+        saves = migrate.pending()
     targets = _targets()
     current = default_home()
     broken = current.is_symlink() and not current.exists()
@@ -88,7 +91,7 @@ def get_emulation_home_state() -> dict[str, Any]:
             "targets": targets,
             "activeTarget": None,
             "setUp": False,
-            "saves": migrate.pending(),
+            "saves": saves,
             "oldLayout": _old_layout(current if current.exists() else None),
         }
 
@@ -104,7 +107,7 @@ def get_emulation_home_state() -> dict[str, Any]:
         "targets": targets,
         "activeTarget": None if broken else _active_target(current, targets),
         "setUp": not broken,
-        "saves": migrate.pending(),
+        "saves": saves,
         "oldLayout": False,
     }
 

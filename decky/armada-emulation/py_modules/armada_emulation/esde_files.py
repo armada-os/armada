@@ -40,6 +40,11 @@ PLACEHOLDER = "PLACEHOLDER"
 TIMEOUT = 30
 HEADER = '<?xml version="1.0"?>\n'
 _SETTING = r'<(bool|int|float|string)\s+name="{}"\s+value="([^"]*)"\s*/>'
+# Put before the commands of emulators Armada installs as AppImages: runs them
+# from a mount that outlasts Steam's exit signals.
+PRECOMMAND = "ARMADA"
+PRECOMMAND_PATH = "/usr/libexec/armada/armada-image-launch"
+PRECOMMAND_RULE = {"staticpath": [PRECOMMAND_PATH]}
 
 
 def _data_dir() -> Path:
@@ -53,8 +58,9 @@ def data() -> dict[str, Any]:
     shared = spec["es_systems.xml"]
     added: dict[str, dict[str, str]] = {}
     for emulator in defs.emulators():
-        for system, commands in ((emulator.get("esde") or {}).get("commands") or {}).items():
-            added.setdefault(system, {}).update(commands)
+        for esde, _ in defs.esde_blocks(emulator):
+            for system, commands in (esde.get("commands") or {}).items():
+                added.setdefault(system, {}).update(commands)
     # Systems by name, then the ones copied from another, as the shared data lists them.
     copies = [name for name, system in shared.items() if "from" in system]
     systems = {}
@@ -64,19 +70,37 @@ def data() -> dict[str, Any]:
         if commands:
             system["commands"] = commands
         systems[name] = system
-    return {**spec, "es_systems.xml": systems, "es_find_rules.xml": find_rules()}
+    rules = {PRECOMMAND: PRECOMMAND_RULE} if os.access(PRECOMMAND_PATH, os.X_OK) else {}
+    return {**spec, "es_systems.xml": systems, "es_find_rules.xml": {**rules, **find_rules()}}
 
 
 def emulator_apps() -> dict[str, str]:
-    """ES-DE's emulator variables (%EMULATOR_X%) and the emulators that provide them."""
-    return {emulator["esde"]["emulator"]: emulator["id"] for emulator in defs.emulators() if "esde" in emulator}
+    """ES-DE's emulator variables (%EMULATOR_X%) and the app that provides each:
+    the emulator's own id, or an app of it with an ES-DE emulator of its own."""
+    return {esde["emulator"]: owner for emulator in defs.emulators() for esde, owner in defs.esde_blocks(emulator)}
+
+
+def appimage_emulators() -> set[str]:
+    """ES-DE's emulator variables of the emulators Armada installs as AppImages,
+    whose commands get the precommand; none on a system without it, where ES-DE
+    would refuse to run them."""
+    if not os.access(PRECOMMAND_PATH, os.X_OK):
+        return set()
+    found = set()
+    for emulator in defs.emulators():
+        for esde, owner in defs.esde_blocks(emulator):
+            # The emulator's own name goes with its apps that have none of their own.
+            ours = [app for app in emulator.get("apps") or [] if (app.get("id") == owner if owner != emulator["id"] else "esde" not in app)]
+            if any((app.get("install") or {}).get("type") == "appimage" for app in ours):
+                found.add(esde["emulator"])
+    return found
 
 
 def find_rules() -> dict[str, Any]:
     """What each emulator adds to ES-DE's find rule of its name, by name so the
     file does not change with where an emulator's folder is."""
-    found = {emulator["esde"]["emulator"]: emulator["esde"]["findRules"]
-             for emulator in defs.emulators() if "findRules" in emulator.get("esde", {})}
+    found = {esde["emulator"]: esde["findRules"] for emulator in defs.emulators()
+             for esde, _ in defs.esde_blocks(emulator) if "findRules" in esde}
     return dict(sorted(found.items()))
 
 
@@ -214,6 +238,18 @@ def _system(name: str, spec: dict[str, Any], bundled: dict[str, ET.Element],
     return element
 
 
+def _precommand(element: ET.Element, mounted: set[str]) -> None:
+    """Armada's precommand before the first AppImage emulator a command runs,
+    unless it already has a precommand."""
+    for command in element.findall("command"):
+        text = command.text or ""
+        if "%PRECOMMAND_" in text:
+            continue
+        used = next((match for match in re.finditer(r"%EMULATOR_([A-Z0-9_.!-]+)%", text) if match.group(1) in mounted), None)
+        if used is not None:
+            command.text = text[:used.start()] + f"%PRECOMMAND_{PRECOMMAND}% " + text[used.start():]
+
+
 def _rule(name: str, spec: dict[str, list[str]], bundled: dict[str, ET.Element]) -> ET.Element:
     """spec: entries per rule type, added to the bundled rule's."""
     base = bundled.get(name)
@@ -230,18 +266,28 @@ def _rule(name: str, spec: dict[str, list[str]], bundled: dict[str, ET.Element])
 
 
 def wanted(name: str, bundled_text: str, specs: dict[str, Any], installed: set[str] | None = None,
-           apps: dict[str, str] | None = None) -> tuple[dict[str, ET.Element], list[str], list[str]]:
+           apps: dict[str, str] | None = None, mounted: set[str] | None = None
+           ) -> tuple[dict[str, ET.Element], list[str], list[str]]:
     """The entries the custom file needs, those that could not be built, and
     systems whose default command this version lacks (left in its order). One
-    no different from the bundled entry is not needed."""
+    no different from the bundled entry is not needed. mounted: emulator
+    variables whose commands get Armada's precommand, in every system."""
     tag = FILES[name][1]
     bundled = _entries(bundled_text, tag)
+    if tag == "system" and mounted:
+        # Bundled systems that run an AppImage emulator, so they get the precommand too.
+        specs = {**{system: {} for system, element in bundled.items() if not specs.get(system, {}).get("from")
+                    and any(used in mounted for command in element.findall("command")
+                            for used in re.findall(r"%EMULATOR_([A-Z0-9_.!-]+)%", command.text or ""))},
+                 **specs}
     found, missing, lost = {}, [], []
     for entry_name, spec in specs.items():
         element = _system(entry_name, spec, bundled, installed, apps) if tag == "system" else _rule(entry_name, spec, bundled)
         if element is None:
             missing.append(entry_name)
             continue
+        if tag == "system" and mounted:
+            _precommand(element, mounted)
         labels = {command.get("label") for command in element.findall("command")}
         lost += [f"{entry_name} ({default})" for default in (_defaults(spec) if tag == "system" else []) if default not in labels]
         base = bundled.get(entry_name)
@@ -407,7 +453,7 @@ def merge_settings(text: str, keys: dict[str, Any], recorded: dict[str, str],
     return text, record, kept
 
 
-def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str, Any]) -> str:
+def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str, Any], mounted: set[str]) -> str:
     """Changes with the AppImage, the data, the plugin and the emulators installed."""
     info = appimage.stat()
     digest = hashlib.sha256(f"{info.st_size}:{info.st_mtime_ns}:{settings}:{','.join(installed)}".encode("utf-8"))
@@ -415,7 +461,7 @@ def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str,
         if path.is_file():
             digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
     # In order: the order of commands is what ES-DE shows.
-    digest.update(json.dumps([emulator_apps(), spec]).encode("utf-8"))
+    digest.update(json.dumps([emulator_apps(), sorted(mounted), spec]).encode("utf-8"))
     return digest.hexdigest()[:16]
 
 
@@ -433,11 +479,12 @@ def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: b
     # Only the apps a default can depend on: others coming and going change nothing.
     relevant = None if installed is None else sorted(set(installed) & set(apps.values()))
     spec = data()
-    stamp = _stamp(path, settings, relevant or [], spec)
+    mounted = appimage_emulators()
+    stamp = _stamp(path, settings, relevant or [], spec, mounted)
     if not (force or reset) and record.get("stamp") == stamp:
         return {"record": None}
     texts = _bundled(path, spec["bundled"])
-    built = {name: wanted(name, texts[name], spec.get(name) or {}, None if relevant is None else set(relevant), apps)
+    built = {name: wanted(name, texts[name], spec.get(name) or {}, None if relevant is None else set(relevant), apps, mounted)
              for name in FILES}
 
     # Everything is read and merged before anything is written.

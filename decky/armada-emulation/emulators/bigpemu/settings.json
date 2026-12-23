@@ -1,0 +1,46 @@
+[
+  {
+    "label": "Output Resolution",
+    "category": "Graphics",
+    "file": "BigPEmuConfig.bigpcfg",
+    "property": "BigPEmuConfig.Video.ScreenScaling",
+    "options": [
+      { "label": "Auto", "value": "0" },
+      { "label": "720p", "value": "4" },
+      { "label": "1080p", "value": "5" },
+      { "label": "1440p", "value": "6" },
+      { "label": "4K", "value": "7" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "BigPEmuConfig.bigpcfg",
+    "property": "BigPEmuConfig.Video.ScreenAspect",
+    "options": [
+      { "value": "2", "common": "auto" },
+      { "value": "0", "common": "4:3" },
+      { "value": "1", "common": "16:9" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "BigPEmuConfig.bigpcfg",
+    "property": "BigPEmuConfig.Video.VSync",
+    "options": [
+      { "value": "0", "common": "off" },
+      { "value": "1", "common": "on" }
+    ]
+  },
+  {
+    "label": "GPU Sync",
+    "category": "Graphics",
+    "file": "BigPEmuConfig.bigpcfg",
+    "property": "BigPEmuConfig.Video.ForceGPUSync",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  }
+]

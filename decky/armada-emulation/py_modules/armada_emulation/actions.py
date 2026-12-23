@@ -8,9 +8,10 @@ import threading
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
-from . import configs, defs, home, layers, migrate, migrations, prefs, retroarch, setup, useros
+from . import configs, defs, home, layers, migrate, migrations, prefs, retroarch, saves, setup, useros
 from .report import ProgressCallback
 
 # Each takes the panel's options and a progress callback; all run as the user.
@@ -21,6 +22,11 @@ ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], dict[str,
     "createFolder": lambda o, p: home.create_emulation_folder(
         emulation_root=o.get("emulationRoot"), dry_run=o["dryRun"], installed=o["installed"], progress=p),
     "migrateData": lambda o, p: migrate.run(o["emulators"], o["keep"], dry_run=o["dryRun"], progress=p),
+    "backupSaves": lambda o, p: saves.backup(emulators=o["emulators"], own=o["own"], states=o["states"],
+                                             backup_dir=o["backupDir"], progress=p),
+    "restoreSaves": lambda o, p: saves.restore(backup_path=_required(o, "archivePath"), emulators=o["emulators"], own=o["own"],
+                                               replace=o["replace"], backup_dir=o["backupDir"], progress=p),
+    "deleteBackup": lambda o, p: _delete_backup(_required(o, "archivePath"), o["backupDir"]),
     "removeEmulationHomeLink": lambda o, p: home.remove_emulation_home_link(dry_run=o["dryRun"], progress=p),
     "updateRetroArchAssets": lambda o, p: retroarch.update_retroarch_assets(dry_run=o["dryRun"], progress=p),
     "updateRetroArchCores": lambda o, p: retroarch.update_retroarch_cores(dry_run=o["dryRun"], progress=p),
@@ -35,6 +41,12 @@ PLUGIN_ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], di
 
 # Finished jobs kept for the panel to read back.
 KEEP_FINISHED = 20
+
+
+def _delete_backup(path: str, backup_dir: str | None) -> dict[str, Any]:
+    if Path(path).match(configs.BACKUP_GLOB):
+        return configs.delete_emulator_config_backup(archive_path=path, backup_dir=backup_dir)
+    return saves.delete(backup_path=path, backup_dir=backup_dir)
 
 
 def _required(options: dict[str, Any], key: str) -> str:
@@ -67,6 +79,9 @@ def _normalize(options: Any) -> dict[str, Any]:
         "archivePath": archive if isinstance(archive, str) and archive else None,
         "backupDir": backup_dir if isinstance(backup_dir, str) and backup_dir else None,
         "installed": names("installed"),
+        "own": names("own"),
+        "states": options.get("states") is True,
+        "replace": options.get("replace") is True,
     }
 
 
@@ -83,6 +98,11 @@ def run(options: Any, progress: ProgressCallback | None = None) -> dict[str, Any
         return PLUGIN_ACTIONS[options["action"]](options, progress)
     if options["action"] == "restoreEmulatorConfigs" and not options["dryRun"]:
         layers.require_closed([emulator["id"] for emulator in defs.emulators()])
+    if options["action"] in ("backupSaves", "restoreSaves"):
+        # Where each emulator's saves are follows from its config.
+        options["own"] = setup.on_own_folders()
+        if options["action"] == "restoreSaves" and not options["dryRun"]:
+            layers.require_closed(options["emulators"])
     if options["action"] == "createFolder":
         # Its ROM folders are those of the emulators installed.
         options["installed"] = setup.installed()
@@ -173,7 +193,7 @@ def _execute(job: Job) -> None:
             # A backup can hold configs from any def version.
             migrations.run(rerun_all=True)
         if job.options["action"] == "createFolder" and not job.options["dryRun"]:
-            setup.reorganize()
+            setup.refresh_sync_patterns()
             setup.apply_pending()
         with _lock:
             job.status, job.result = "ok", result

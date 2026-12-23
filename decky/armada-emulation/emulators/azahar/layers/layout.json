@@ -1,5 +1,5 @@
 [
-  { "path": "sdmc", "by": "setting", "holds": "data", "sync": true },
+  { "path": "sdmc", "by": "setting", "holds": "data", "sync": true, "saves": ["Nintendo 3DS/*/*/title/*/*/data", "Nintendo 3DS/*/*/extdata"] },
   { "path": "nand", "by": "setting", "holds": "data" },
   { "path": "states", "by": "link", "holds": "states" },
   { "path": "load", "by": "link", "holds": "data", "sync": true },

@@ -9,14 +9,14 @@ Counts are config keys, plus whole files:
 |---|---|---|---|---|
 | [ARMSX2](armsx2/README.md) | 24 | 4 | 9 | 32 |
 | [Azahar](azahar/README.md) | 11 | 8 | 6 | 21 |
-| [BigPEmu](bigpemu/README.md) | 7 | 1 | 6 | - |
+| [BigPEmu](bigpemu/README.md) | 8 | 1 | 6 | - |
 | [Cemu](cemu/README.md) | 9 | 2 | 1 | 1 file |
 | [Dolphin](dolphin/README.md) | 15 | 4 | 8 | 99 |
 | [DuckStation](duckstation/README.md) | 20 | 4 | 16 | 34 |
 | [Flycast](flycast/README.md) | 9 | 5 | 5 | 1 file |
 | [MAME](mame/README.md) | 1 | 38 | 5 | - |
 | [melonDS](melonds/README.md) | 5 | 11 | 4 | 14 |
-| [mGBA](mgba/README.md) | 6 | 2 | 1 | 36 |
+| [mGBA](mgba/README.md) | 7 | 2 | 1 | 36 |
 | [PPSSPP](ppsspp/README.md) | 6 | 2 | 11 | 10 |
 | [PrimeHack](primehack/README.md) | 12 | 5 | 2 | 88 |
 | [RetroArch](retroarch/README.md) | 41 | 4 | 4 | 13 + 1 file |
@@ -48,7 +48,7 @@ Dual-screen devices (the device profile names a second screen, `ARMADA_SECONDARY
 
 A layer file is `{config file: {section: {key: value}}}`. The config file is a name; the emulator's def gives its path. `{emulation}` and `{home}` in a value become `~/Emulation` and the user's home.
 
-`layout.json` lists the emulator's folders in `~/Emulation/data/<folder>`, laid out like its own data folder. Each entry has its `path`, `by` (`setting`, where `home.json` points the emulator there, or `link`, where its own folder becomes a link), and `holds` (`saves`, `states` or `data`). Optional: `from`, the own folder's path when it differs (`null` for none); `file` for a single file; `files`, `saves` and `states`, globs for what counts as data in a shared folder; and `sync`, `true` or the paths under it to sync. [EmulationFolder.md](../EmulationFolder.md) shows the result.
+`layout.json` lists the emulator's folders in `~/Emulation/data/<folder>`, laid out like its own data folder. Each entry has its `path`, `by` (`setting`, where `home.json` points the emulator there, or `link`, where its own folder becomes a link), and `holds` (`saves`, `states` or `data`). Optional: `from`, the own folder's path when it differs (`null` for none); `file` for a single file; `files`, `saves` and `states`, globs for what counts as data in a shared folder; on any other entry, `saves` globs for the save files under it, which save backups take instead of all of a `saves` entry or none of a `data` one; `sync`, `true` or the paths under it to sync; and `nosync`, paths under a synced entry to leave out, such as caches. [EmulationFolder.md](../EmulationFolder.md) shows the result.
 
 Files under a folder named after the layer (`home/`, `controls/steamos-handheld/`) are written whole, at the same path under the user's home. They are for files the emulator does not create itself.
 
@@ -58,7 +58,7 @@ A JSON config needs values of the right type (numbers and booleans, not text): B
 
 - After an install or update, only with "Set up emulators automatically" on.
 - The home layer, also after data is moved into the Emulation home, whatever the preference: moved and not pointed at, the data would look lost.
-- The home layer first moves the emulator's data left in the earlier layout (`saves`, `storage`), then makes its `data` folders (some emulators ignore a folder that does not exist), then the links, then the settings.
+- The home layer leaves data in the earlier layout (`saves`, `storage`) for the user to move in, then makes its `data` folders (some emulators ignore a folder that does not exist), then the links, then the settings.
 - An entry whose data is still only in the emulator's own folder or in the earlier layout keeps its path until the data is moved (`layout.waiting`).
 - An emulator whose data the user chose not to move keeps its own folders; its BIOS and ROM paths still apply.
 - An open emulator, or the home layer without its folder, stays pending. It is retried when the plugin starts, when the catalog loads and after the Emulation home is created. Turning the preference off drops it.

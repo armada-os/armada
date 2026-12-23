@@ -5,6 +5,7 @@
       "BigPEmuConfig.System.PerGameSlots": 1,
       "BigPEmuConfig.Video.ForceGPUSync": 0,
       "BigPEmuConfig.Video.ForceHorizontalOverscan": 1,
+      "BigPEmuConfig.Video.LockAspect": 1,
       "BigPEmuConfig.Video.ScreenScaling": 5,
       "BigPEmuConfig.Input.AutoAssign": 1,
       "BigPEmuConfig.Input.AnalDeadMice": 0.25

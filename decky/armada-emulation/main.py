@@ -2,7 +2,7 @@ import asyncio
 
 import armada_emulation  # configures the shared engine before anything uses it
 from armada_apps import art, catalog, installers, jobs, proc, session, records, shortcuts, updates, userfs
-from armada_emulation import actions, configs, defs, esde, migrations, prefs, settings, setup, takeover, useros
+from armada_emulation import actions, configs, defs, esde, migrations, prefs, saves, settings, setup, takeover, useros
 
 # Shown instead of the list on an image that doesn't ship Emulation: its Store
 # manages emulators there.
@@ -46,7 +46,7 @@ class Plugin:
         proc.exit_on_sigterm(useros.stop_all)
         await asyncio.to_thread(userfs.sweep_staging)
         await asyncio.to_thread(migrations.run)
-        await asyncio.to_thread(setup.reorganize)
+        await asyncio.to_thread(setup.refresh_sync_patterns)
         await asyncio.to_thread(esde.at_start)
         await asyncio.to_thread(setup.apply_pending)
 
@@ -197,6 +197,15 @@ class Plugin:
 
     async def remove_emulation_home_link(self):
         return await asyncio.to_thread(_remove_home_link)
+
+    async def get_data_overview(self):
+        return await asyncio.to_thread(setup.data_overview)
+
+    async def get_data_sizes(self, emulators, own=None):
+        return await asyncio.to_thread(setup.data_sizes, list(emulators), None if own is None else list(own))
+
+    async def get_save_backups(self):
+        return await asyncio.to_thread(lambda: saves.backups(str(prefs.backup_dir())))
 
     async def get_emulator_config_backups(self):
         return await asyncio.to_thread(lambda: configs.get_emulator_config_backups(str(prefs.backup_dir())))

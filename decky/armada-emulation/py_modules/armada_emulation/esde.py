@@ -75,7 +75,7 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
         from . import setup  # setup imports this module
         outcome = useros.call("es_de", {"appimage": str(path), "record": record, "reset": reset, "force": force,
                                         "settings": settings, "touched": isinstance(earlier, list) and bool(earlier),
-                                        "installed": setup.installed()})
+                                        "installed": setup.installed_apps()})
         if outcome.get("record") is None:
             return outcome
         if settings != wanted:

@@ -1,9 +1,9 @@
 """Emulator definitions, one folder each: emulators/<id>/ in the plugin and,
 laid out the same, ~/.local/share/armada/emulation/<id>/ for one a user adds.
-A folder holds emulator.json, layers/ (layout.json among them) and stock/. A
-user's folder with a shipped emulator's id replaces it. One that fails its
-check, or claims an id, name, data folder, ES-DE name or ES-DE command another
-emulator has, is skipped and logged."""
+A folder holds emulator.json, settings.json, layers/ (layout.json among them)
+and stock/. A user's folder with a shipped emulator's id replaces it. One that
+fails its check, or claims an id, name, data folder, ES-DE name or ES-DE
+command another emulator has, is skipped and logged."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import stat
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Container
 
 from armada_apps import user_catalogs
 from armada_apps.paths import plugin_dir, user_home
@@ -20,6 +20,8 @@ from armada_apps.paths import plugin_dir, user_home
 from . import validate
 
 EMULATOR_FILE = "emulator.json"
+# The settings its page offers, beside emulator.json.
+SETTINGS_FILE = "settings.json"
 USER_FOLDER = "emulation"
 # A user's folders are read as root: bounded so one cannot stall the plugin.
 MAX_FOLDERS = 256
@@ -70,7 +72,7 @@ setting_parts = validate.setting_parts
 setting_key = validate.setting_key
 
 
-def common_values() -> dict[str, set[str]]:
+def common_values() -> dict[str, dict[str, Any]]:
     return validate.common_values(validate.read_json(data_dir() / "common.json"))
 
 
@@ -111,8 +113,9 @@ def _snapshot(folder: Path) -> tuple[Any, ...]:
     return tuple(found)
 
 
-def _load(folder: Path, common: dict[str, set[str]], user: bool) -> dict[str, Any]:
-    """The folder's emulator, home folders from its layout.json; Problem if unusable."""
+def _load(folder: Path, common: dict[str, dict[str, Any]], user: bool) -> dict[str, Any]:
+    """The folder's emulator, home folders from its layout.json and settings from
+    its settings.json; Problem if unusable."""
     if user:
         _snapshot(folder)
         if (folder / "layers" / "cores.json").exists():
@@ -128,6 +131,11 @@ def _load(folder: Path, common: dict[str, set[str]], user: bool) -> dict[str, An
     if home and "folders" in home:
         raise validate.Problem("home folders belong in layers/layout.json")
     emulator["home"] = {**(home or {}), "folders": validate.read_json(folder / "layers" / "layout.json")}
+    if "settings" in emulator:
+        raise validate.Problem(f"settings belong in {SETTINGS_FILE}")
+    if (folder / SETTINGS_FILE).exists():
+        emulator["settings"] = validate.read_json(folder / SETTINGS_FILE)
+    validate.name_common(emulator.get("settings"), common)
     validate.emulator_problem(emulator, common)
     validate.layers_problem(folder / "layers")
     for index, setting in enumerate(emulator.get("settings") or []):
@@ -146,11 +154,12 @@ def _load(folder: Path, common: dict[str, set[str]], user: bool) -> dict[str, An
 def _claims(emulator: dict[str, Any]) -> dict[str, set[Any]]:
     """What an emulator takes for itself. Emulator and app ids share one
     namespace, as an app id names the emulator it sets up."""
-    esde = emulator.get("esde") or {}
+    blocks = [esde for esde, _ in esde_blocks(emulator)]
     return {"id": {emulator["id"], *(app["id"] for app in apps(emulator))}, "name": {emulator["name"]},
             "folder": {emulator["home"].get("folder") or emulator["id"]},
-            "ES-DE name": {esde.get("emulator")} - {None},
-            "ES-DE command": {(system, label) for system, commands in (esde.get("commands") or {}).items() for label in commands}}
+            "ES-DE name": {esde.get("emulator") for esde in blocks} - {None},
+            "ES-DE command": {(system, label) for esde in blocks for system, commands in (esde.get("commands") or {}).items()
+                              for label in commands}}
 
 
 def _reserved() -> dict[str, set[Any]]:
@@ -164,7 +173,7 @@ def _reserved() -> dict[str, set[Any]]:
     return found
 
 
-def _collect(groups: list[tuple[list[Path], bool]], common: dict[str, set[str]],
+def _collect(groups: list[tuple[list[Path], bool]], common: dict[str, dict[str, Any]],
              problem: Callable[[Path, bool, Exception], None]) -> dict[str, Any]:
     """The emulators of (folders, from a user) groups in order, each claiming what
     it uses so a later one cannot take it. A user's folder with a shipped
@@ -307,14 +316,23 @@ def shipped(app_id: str) -> bool:
 
 def apps(emulator: dict[str, Any]) -> list[dict[str, Any]]:
     """The emulator's catalog entries, with what they take from it filled in.
-    A null field drops the one it would inherit."""
+    A null field drops the one it would inherit; an app's own esde is not the
+    catalog's."""
     found = []
     for entry in emulator.get("apps") or []:
         app = {"id": emulator["id"], "category": CATEGORY,
                **({"desktopCategory": "Game"} if (entry.get("install") or {}).get("type") == "appimage" else {}),
                **{key: emulator[key] for key in INHERITED if key in emulator}, **entry}
-        found.append({key: value for key, value in app.items() if value is not None})
+        found.append({key: value for key, value in app.items() if value is not None and key != "esde"})
     return found
+
+
+def esde_blocks(emulator: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """Each esde block with the id of what it runs: the emulator's own, and
+    those of apps that are an emulator of their own to ES-DE."""
+    found = [(emulator["esde"], emulator["id"])] if isinstance(emulator.get("esde"), dict) else []
+    return found + [(entry["esde"], entry["id"]) for entry in emulator.get("apps") or []
+                    if isinstance(entry, dict) and isinstance(entry.get("esde"), dict) and isinstance(entry.get("id"), str)]
 
 
 def app_ids(emulator: dict[str, Any]) -> list[str]:
@@ -333,6 +351,18 @@ def find_emulator(name: str) -> dict[str, Any] | None:
 
 def settings_of(emulator: dict[str, Any]) -> list[dict[str, Any]]:
     return [setting for setting in emulator.get("settings") or [] if isinstance(setting, dict)]
+
+
+def offered_settings(emulator: dict[str, Any], installed: Container[str]) -> list[dict[str, Any]]:
+    """The settings and options for the emulator's apps that are installed: one
+    with apps is shown only while one of them is."""
+    mine = {app_id for app_id in app_ids(emulator) if app_id in installed}
+
+    def offered(item: dict[str, Any]) -> bool:
+        return "apps" not in item or bool(mine & set(item["apps"]))
+
+    return [{**setting, "options": [option for option in setting["options"] if offered(option)]} if "options" in setting else setting
+            for setting in settings_of(emulator) if offered(setting)]
 
 
 def config_type(emulator: dict[str, Any], setting: dict[str, Any] | None = None) -> str:

@@ -29,7 +29,7 @@ Whole files:
 
 | Key | Setting | Stock | Screen | SM8250 | SM7750 | SM8550 | SM8650 | SM8750 |
 |---|---|---|---|---|---|---|---|---|
-| `Video Resolution Scale` | Internal Resolution | 100 (100% (Native)) | any | 100 (100% (Native)) | 100 (100% (Native)) | 100 (100% (Native)) | 100 (100% (Native)) | 150 (150%) |
+| `Video Resolution Scale` | Internal Resolution | 100 (1x (Native)) | any | 100 (1x (Native)) | 100 (1x (Native)) | 100 (1x (Native)) | 100 (1x (Native)) | 150 (1.5x) |
 
 ## Optimize Quality
 

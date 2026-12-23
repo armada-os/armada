@@ -1,6 +1,6 @@
 [
   { "path": "GC", "by": "link", "holds": "saves", "sync": ["MemoryCard*.raw", "*/Card A", "*/Card B"] },
-  { "path": "Wii", "by": "setting", "holds": "data", "sync": ["title/00010000", "title/00010004", "title/00010001/*/data"] },
+  { "path": "Wii", "by": "setting", "holds": "data", "sync": ["title/00010000", "title/00010004", "title/00010001/*/data"], "saves": ["title/00010000/*/data", "title/00010004/*/data", "title/00010001/*/data"] },
   { "path": "StateSaves", "by": "link", "holds": "states" },
   { "path": "GameSettings", "by": "link", "holds": "data", "sync": true },
   { "path": "Load/Textures", "by": "link", "holds": "data" }

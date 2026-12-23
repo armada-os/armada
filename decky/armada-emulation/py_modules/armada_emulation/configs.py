@@ -38,21 +38,49 @@ def _iter_files(path: Path):
         yield from (child for child in sorted(path.rglob("*")) if child.is_file())
 
 
+def _home_backup_dir() -> Path:
+    return user_home() / "Emulation" / "backup"
+
+
+def _documents_backup_dir() -> Path:
+    return user_home() / "Documents" / "backup"
+
+
+def default_backup_dir() -> Path:
+    """In the Emulation home once it is set up, else in Documents."""
+    from . import home
+    return _home_backup_dir() if home.is_set_up() else _documents_backup_dir()
+
+
 def _backup_dirs(backup_dir: str | None) -> list[Path]:
-    # Backups made before a folder was chosen stay in the home and stay restorable.
-    dirs = [Path(backup_dir)] if backup_dir else []
-    if user_home() not in dirs:
-        dirs.append(user_home())
+    # Backups made in another default folder, or in the home before there were
+    # defaults, stay listed and restorable.
+    dirs = [Path(backup_dir) if backup_dir else default_backup_dir()]
+    for folder in (_home_backup_dir(), _documents_backup_dir(), user_home()):
+        if folder.resolve() not in {known.resolve() for known in dirs}:
+            dirs.append(folder)
     return dirs
+
+
+def backup_folder(backup_dir: str | None) -> Path:
+    """Where a new backup goes. A default folder is made on first use; a chosen
+    one that is missing (a removed card) is an error."""
+    folder = _backup_dirs(backup_dir)[0]
+    if not folder.is_dir():
+        if folder == _documents_backup_dir():
+            folder.mkdir(parents=True, exist_ok=True)
+        elif folder == _home_backup_dir() and folder.parent.is_dir():
+            folder.mkdir(exist_ok=True)
+        else:
+            raise RuntimeError(f"Backup folder not found: {display_path(folder)}")
+    return folder
 
 
 def backup_emulator_configs(*, backup_dir: str | None = None, dry_run: bool = False,
                             progress: ProgressCallback | None = None) -> dict[str, Any]:
     home = user_home()
     stamp = timestamp()
-    archive = _backup_dirs(backup_dir)[0] / f"emu-configs_{stamp}.tar.gz"
-    if not archive.parent.is_dir():
-        raise RuntimeError(f"Backup folder not found: {display_path(archive.parent)}")
+    archive = backup_folder(backup_dir) / f"emu-configs_{stamp}.tar.gz"
     # Everything a reset would overwrite, so a reset can always be undone.
     files = set().union(*(layers.files(emulator) for emulator in defs.emulators()))
     patterns = sorted(map(glob.escape, files)) + backup_globs()
@@ -137,15 +165,26 @@ def get_emulator_config_backups(backup_dir: str | None = None) -> list[dict[str,
     return entries
 
 
-def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None, dry_run: bool = False,
-                             progress: ProgressCallback | None = None) -> dict[str, Any]:
-    home = user_home()
+def _config_backup(archive_path: str, backup_dir: str | None) -> Path:
     archive = Path(archive_path)
     allowed = {folder.resolve() for folder in _backup_dirs(backup_dir)}
-    if archive.parent.resolve() not in allowed or not archive.match(BACKUP_GLOB):
+    if archive.parent.resolve() not in allowed or not archive.match(BACKUP_GLOB) or archive.is_symlink():
         raise ValueError(f"Not an emulator config backup: {archive_path}")
     if not archive.is_file():
         raise FileNotFoundError(f"Backup archive not found: {archive_path}")
+    return archive
+
+
+def delete_emulator_config_backup(*, archive_path: str, backup_dir: str | None = None) -> dict[str, Any]:
+    archive = _config_backup(archive_path, backup_dir)
+    archive.unlink()
+    return {"status": "ok", "summary": f"Deleted {archive.name}"}
+
+
+def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None, dry_run: bool = False,
+                             progress: ProgressCallback | None = None) -> dict[str, Any]:
+    home = user_home()
+    archive = _config_backup(archive_path, backup_dir)
 
     report = SetupReport("restore_emulator_configs", progress=progress)
     report.add(f"Restoring archive: {archive.name}", percent=10)

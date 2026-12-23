@@ -18,7 +18,7 @@ from typing import Any, Container, Iterable
 
 from armada_apps.paths import state_root, user_home
 
-from . import cores, defs, downloads, home, layout, memcards, migrate, optimize, running, settings, useros
+from . import cores, defs, downloads, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
 from .stock import names as stock_names, relative as _relative, text as _stock
 
 STATE_FILE = "layers.json"
@@ -83,6 +83,7 @@ def _apply(state: dict[str, Any], emulators: list[str], layers: tuple[str, ...],
     outcome = useros.call("apply_layers", {
         "emulators": emulators, "layers": list(layers), "overwrite": overwrite, "reset": reset,
         "optimize": optimize.context(emulators, switches if OPTIMIZE in layers or CORES in layers else {}), "dual": optimize.dual_screen(),
+        "syncIgnore": prefs.get()["syncIgnore"],
         "kept": [app_id for app_id in emulators if app_id in state["kept"]],
         "owned": {app_id: state["owned"][app_id] for app_id in emulators if app_id in state["owned"]}})
     state["owned"].update(outcome["owned"])
@@ -494,15 +495,7 @@ def _park(relative: str, owned: dict[str, Any]) -> dict[str, Any]:
 def _apply_one(emulator: dict[str, Any], layers: list[str], record: dict[str, Any], files: dict[str, Any],
                overwrite: bool, reset: bool, kept: bool, switched: dict[str, Any] | None, dual: bool) -> None:
     app_id = emulator["id"]
-    if "home" in layers and not kept:
-        # The earlier layout's data first, or the new paths would hide it.
-        try:
-            found = migrate.reorganize(emulator)
-            if found["moved"] or found["failed"]:
-                files["earlier layout"] = {"created": False, "changed": bool(found["moved"]), "kept": len(found["failed"]),
-                                           **({"left": found["failed"]} if found["failed"] else {})}
-        except OSError as error:
-            files["earlier layout"] = {"error": str(error)}
+    # Data still in the earlier layout keeps its paths until the user moves it in (migrate.run).
     kept_folders = layout.waiting(emulator, kept) if "home" in layers else set()
     if "home" in layers and migrate.has_old(emulator):
         kept_folders.add(f"{layout.DATA}/{layout.folder(emulator)}")
@@ -553,7 +546,8 @@ def _apply_one(emulator: dict[str, Any], layers: list[str], record: dict[str, An
 
 
 def apply(emulators: list[str], layers: list[str], owned: dict[str, Any], overwrite: bool, reset: bool = False,
-          kept: Container[str] = (), switched: dict[str, Any] | None = None, dual: bool = False) -> dict[str, Any]:
+          kept: Container[str] = (), switched: dict[str, Any] | None = None, dual: bool = False,
+          sync_ignore: str | None = None) -> dict[str, Any]:
     """In the user's process. One file failing does not stop the rest."""
     results: dict[str, Any] = {}
     records: dict[str, Any] = {}
@@ -572,7 +566,7 @@ def apply(emulators: list[str], layers: list[str], owned: dict[str, Any], overwr
     if "home" in layers:
         from . import sync
         try:
-            sync.write()
+            sync.write(sync_ignore or sync.DEFAULT)
         except Exception as error:  # noqa: BLE001 - the files are written; only the patterns are not
             print(f"armada-emulation: sync patterns: {error}", flush=True)
     return {"results": results, "owned": records}

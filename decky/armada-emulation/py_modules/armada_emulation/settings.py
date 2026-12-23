@@ -118,11 +118,11 @@ def read_emulator_settings(emulator_name: str) -> dict[str, Any]:
 
 
 def _editable(emulator: dict[str, Any], installed: Container[str]) -> bool:
-    return defs.config_exists(emulator) or emulator.get("id") in installed
+    return emulator.get("id") in installed
 
 
 def read_all_settings(installed: Container[str] = ()) -> dict[str, dict[str, Any]]:
-    """Every emulator installed or with a config, by name: what the settings page shows."""
+    """Every emulator installed, by name: what the settings page shows."""
     return {emulator["name"]: read_emulator_settings(emulator["name"])
             for emulator in defs.emulators() if _editable(emulator, installed)}
 
@@ -142,21 +142,43 @@ def write_emulator_setting(emulator_name: str, key: str, value: Any) -> dict[str
     return {key: value}
 
 
-def _versions(emulators: list[dict[str, Any]]) -> list[str | None]:
-    """Flatpaks report theirs; an AppImage's comes from inside it, else its release tag."""
+def _appimage_files(app_ids: set[str]) -> dict[str, str]:
+    """The installed AppImage of each, by the Store's record, else the catalog's file name."""
+    state = records.load_state()
+    recorded = state.get("appimages") or {}
+    files = {}
+    for app in catalog.all_apps(None, state):
+        install = app.get("install") or {}
+        if app.get("id") in app_ids and install.get("type") == "appimage":
+            filename = (recorded.get(app["id"]) or {}).get("filename") or install.get("filename")
+            if filename:
+                files[app["id"]] = str(apps_dir() / filename)
+    return files
+
+
+def _versions(emulators: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The version and date the Store shows, from the first of the emulator's
+    apps installed with one; without one, the version inside its AppImage."""
     try:
         installed = catalog.installed_map()
-        recorded = records.load_state().get("appimages") or {}
-        files = {app_id: str(apps_dir() / record["filename"]) for app_id, record in recorded.items()
-                 if isinstance(record, dict) and record.get("filename") and (installed.get(app_id) or {}).get("installed")}
-        embedded = useros.call("appimage_versions", {"paths": files}) if files else {}
     except Exception:  # noqa: BLE001 - versions are a nicety; the page works without them
-        return [None] * len(emulators)
-    found = []
+        return [{}] * len(emulators)
+    found, unknown = [], {}
     for emulator in emulators:
         ids = [app_id for app_id in defs.app_ids(emulator) if (installed.get(app_id) or {}).get("installed")]
-        found.append(next((embedded[app_id] for app_id in ids if embedded.get(app_id)), None)
-                     or next((installed[app_id]["version"] for app_id in ids if installed[app_id].get("version")), None))
+        info = next((installed[app_id] for app_id in ids if installed[app_id].get("version")), {})
+        found.append({"version": info.get("version"), "date": info.get("date")})
+        if not info:
+            unknown[emulator["id"]] = ids
+    if unknown:
+        try:
+            files = _appimage_files({app_id for ids in unknown.values() for app_id in ids})
+            embedded = useros.call("appimage_versions", {"paths": files}) if files else {}
+        except Exception:  # noqa: BLE001 - as above
+            embedded = {}
+        for entry, emulator in zip(found, emulators):
+            entry["version"] = entry["version"] or next(
+                (embedded[app_id] for app_id in unknown.get(emulator["id"], []) if embedded.get(app_id)), None)
     return found
 
 
@@ -175,9 +197,10 @@ def emulator_catalog() -> dict[str, Any]:
     emulators = defs.emulators()
     installed = _installed()
     from . import optimize
-    emulators = [{**{key: value for key, value in emulator.items() if key not in defs.INTERNAL}, "configFound": defs.config_exists(emulator), "installed": emulator.get("id") in installed, "installType": defs.emulator_variant(emulator)[0],
+    emulators = [{**{key: value for key, value in emulator.items() if key not in defs.INTERNAL},
+                  "settings": defs.offered_settings(emulator, installed), "configFound": defs.config_exists(emulator), "installed": emulator.get("id") in installed, "installType": defs.emulator_variant(emulator)[0],
                   "optimize": [switch for switch in optimize.SWITCHES if switch in optimize.table(emulator["id"])],
-                  "version": version} for emulator, version in zip(emulators, _versions(emulators))]
+                  **version} for emulator, version in zip(emulators, _versions(emulators))]
     return {"emulators": emulators, "common": defs.load_defs()["common"]}
 
 
@@ -192,7 +215,7 @@ def _common_values(option: dict[str, Any]) -> list[Any]:
 
 
 def common_settings_plan(choices: dict[str, Any], installed: Container[str] = ()) -> list[dict[str, Any]]:
-    """What the General page's choices would change, per emulator installed or with a config."""
+    """What the General page's choices would change, per emulator installed."""
     plan: list[dict[str, Any]] = []
     for emulator in defs.emulators():
         if not _editable(emulator, installed):

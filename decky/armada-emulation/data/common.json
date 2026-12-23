@@ -1,6 +1,48 @@
 [
   {
-    "id": "aspectRatio",
+    "id": "render_scale",
+    "label": "Internal Resolution",
+    "options": [
+      { "label": "0.25x", "value": "0.25" },
+      { "label": "0.5x", "value": "0.5" },
+      { "label": "0.75x", "value": "0.75" },
+      { "label": "1x (Native)", "value": "1" },
+      { "label": "1.25x", "value": "1.25" },
+      { "label": "1.5x", "value": "1.5" },
+      { "label": "1.75x", "value": "1.75" },
+      { "label": "2x", "value": "2" },
+      { "label": "2.25x", "value": "2.25" },
+      { "label": "2.5x", "value": "2.5" },
+      { "label": "2.75x", "value": "2.75" },
+      { "label": "3x", "value": "3" },
+      { "label": "3.25x", "value": "3.25" },
+      { "label": "3.5x", "value": "3.5" },
+      { "label": "3.75x", "value": "3.75" },
+      { "label": "4x", "value": "4" },
+      { "label": "4.25x", "value": "4.25" },
+      { "label": "4.5x", "value": "4.5" },
+      { "label": "4.75x", "value": "4.75" },
+      { "label": "5x", "value": "5" },
+      { "label": "5.25x", "value": "5.25" },
+      { "label": "5.5x", "value": "5.5" },
+      { "label": "5.75x", "value": "5.75" },
+      { "label": "6x", "value": "6" },
+      { "label": "7x", "value": "7" },
+      { "label": "8x", "value": "8" },
+      { "label": "9x", "value": "9" },
+      { "label": "10x", "value": "10" },
+      { "label": "11x", "value": "11" },
+      { "label": "12x", "value": "12" },
+      { "label": "13x", "value": "13" },
+      { "label": "14x", "value": "14" },
+      { "label": "15x", "value": "15" },
+      { "label": "16x", "value": "16" },
+      { "label": "17x", "value": "17" },
+      { "label": "18x", "value": "18" }
+    ]
+  },
+  {
+    "id": "aspect_ratio",
     "label": "Aspect Ratio",
     "options": [
       { "label": "Auto", "value": "auto" },
@@ -10,7 +52,7 @@
     ]
   },
   {
-    "id": "integerScaling",
+    "id": "integer_scaling",
     "label": "Integer Scaling",
     "options": [
       { "label": "Off", "value": "off" },
@@ -26,8 +68,16 @@
     ]
   },
   {
-    "id": "widescreenHacks",
-    "label": "Widescreen Hacks",
+    "id": "widescreen",
+    "label": "Widescreen",
+    "options": [
+      { "label": "Off", "value": "off" },
+      { "label": "On", "value": "on" }
+    ]
+  },
+  {
+    "id": "skip_duplicate_frames",
+    "label": "Skip Duplicate Frames",
     "options": [
       { "label": "Off", "value": "off" },
       { "label": "On", "value": "on" }

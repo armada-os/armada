@@ -1,10 +1,11 @@
 import os
+import shutil
 
 from armada_apps import catalog, installers, userfs
 from armada_apps.paths import user_home
 
-from . import defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, settings, useros
-from .report import ProgressCallback, SetupReport
+from . import defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, settings, useros
+from .report import ProgressCallback, SetupReport, display_path
 
 # Setup each emulator gets after every install or update. Updates reinstall,
 # so every step must be idempotent and never clobber a user edit.
@@ -119,6 +120,8 @@ def save_prefs(changes):
     present = _present()
     old = prefs.get()
     saved = prefs.update(changes)
+    if saved["syncIgnore"] != old["syncIgnore"] and home.is_set_up():
+        write_sync_patterns()
     if not saved["autoApplyConfigs"]:
         layers.drop_pending()
     else:
@@ -158,8 +161,8 @@ def optimize_now(app_id, switch):
 
 
 def optimize_all():
-    """The General page: every switch's values in every emulator installed or
-    with a config, as each page's All does."""
+    """The General page: every switch's values in every installed emulator, as
+    each page's All does."""
     switches = {app_id: found for app_id in _present()
                 if (found := [name for name in optimize.SWITCHES if name in optimize.table(app_id)])}
     layers.require_closed(list(switches))
@@ -197,15 +200,67 @@ def use_home_paths():
     }
 
 
-def home_state():
+def home_state(saves=None):
     """The Emulation home, with the emulators the user chose to keep on their
     own folders apart from those still to decide on."""
-    state = home.get_emulation_home_state()
+    state = home.get_emulation_home_state(saves)
     kept = layers.kept()
     names = {emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in kept}
     state["keptSaves"] = [name for name in state["saves"] if name in names]
     state["saves"] = [name for name in state["saves"] if name not in names]
     return state
+
+
+def on_own_folders():
+    """Emulators whose config does not point at the Emulation home."""
+    in_home = set(layers.home_in_use()) if home.is_set_up() else set()
+    return [emulator["id"] for emulator in defs.emulators() if emulator["id"] not in in_home]
+
+
+def data_overview():
+    """The Emulation home and, for each emulator installed, using the Emulation
+    home or with data to move in, where its folders are and whether it uses the
+    Emulation home."""
+    # home_in_use goes through the user worker and offered scans the data folders: each runs once.
+    found = home.is_set_up()
+    in_home = set(layers.home_in_use()) if found else set()
+    offered = migrate.offered(in_home) if found else None
+    state = home_state(None if offered is None else migrate.pending(offered))
+    set_up = bool(state["setUp"])
+    if not set_up:
+        in_home = set()
+    waiting = {plan.id for plan in offered or []} if set_up else set()
+    installed = _installed()
+    space = None
+    if set_up and state.get("physicalPath"):
+        try:
+            usage = shutil.disk_usage(state["physicalPath"])
+            space = {"free": usage.free, "total": usage.total}
+        except OSError:
+            pass
+    emulators = []
+    for emulator in defs.emulators():
+        app_id = emulator["id"]
+        folders = layout.entries(emulator)
+        if not folders or app_id not in installed | waiting | in_home:
+            continue
+        mode = "none" if not set_up else "waiting" if app_id in waiting else "home" if app_id in in_home else "own"
+        emulators.append({
+            "id": app_id,
+            "name": emulator.get("name") or app_id,
+            "installed": app_id in installed,
+            "mode": mode,
+            "toMove": app_id in waiting,
+            "saves": [display_path(path) for path in saves.folders(emulator, app_id not in in_home)],
+        })
+    emulators.sort(key=lambda entry: entry["name"].lower())
+    own = [emulator["id"] for emulator in defs.emulators() if emulator["id"] not in in_home]
+    return {"home": state, "space": space, "emulators": emulators, "own": own}
+
+
+def data_sizes(emulators, own=None):
+    """own: data_overview's, so the configs are not read again."""
+    return useros.call("save_sizes", {"emulators": emulators, "own": on_own_folders() if own is None else own}, timeout=None)
 
 
 def _waiting():
@@ -218,20 +273,19 @@ def keep_saves():
     layers.keep_saves(_waiting())
 
 
-def reorganize():
-    """Data left in the earlier layout moves in on its own, for every emulator,
-    installed or not, except those the user keeps on their own folders."""
+def refresh_sync_patterns():
+    """At start and after the Emulation home is created. Data in the earlier
+    layout is not moved here: the Data tab offers it, like the emulators' own folders."""
     if not home.is_set_up():
         return
-    kept = layers.kept()
-    ids = [app_id for app_id in useros.call("old_data", {}) if app_id not in kept and any(e["id"] == app_id for e in defs.emulators())]
-    failed = layers.failures(layers.run(ids, layers=("home",))) if ids else []
     try:
-        useros.call("sync_patterns", {})
+        write_sync_patterns()
     except (OSError, RuntimeError) as error:
-        failed.append(f"sync patterns: {error}")
-    for failure in failed:
-        print("armada-emulation: " + failure, flush=True)
+        print(f"armada-emulation: sync patterns: {error}", flush=True)
+
+
+def write_sync_patterns():
+    return useros.call("sync_patterns", {"mode": prefs.get()["syncIgnore"]})
 
 
 def data_moved(chosen):
@@ -260,6 +314,11 @@ def apply_pending():
 
 def installed():
     return sorted(_installed())
+
+
+def installed_apps():
+    """Installed apps by their own ids only: Azahar RF does not make Azahar installed."""
+    return sorted(app_id for app_id, info in catalog.installed_map().items() if info.get("installed"))
 
 
 def _installed():
@@ -300,10 +359,10 @@ def _run_all(action, app_ids, dry_run, progress, work):
 
 
 def _present():
-    """Emulators with layers that are installed or have a config."""
+    """Emulators with layers that an app installs: a config left behind by an
+    uninstall does not count."""
     installed = _installed()
-    return [emulator["id"] for emulator in defs.emulators()
-            if layers.covers(emulator["id"]) and (emulator["id"] in installed or defs.config_exists(emulator))]
+    return [emulator["id"] for emulator in defs.emulators() if layers.covers(emulator["id"]) and emulator["id"] in installed]
 
 
 def reset_all(*, dry_run: bool = False, progress: ProgressCallback | None = None):

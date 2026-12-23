@@ -1,4 +1,4 @@
-"""Checks an emulator folder: emulator.json, its layers and stock files. The
+"""Checks an emulator folder: emulator.json, settings.json, its layers and stock files. The
 plugin runs it on every folder it loads, a user's included, and skips one that
 fails; scripts/validate-emulators.py reports the problems of given folders."""
 
@@ -20,7 +20,7 @@ EMULATOR_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 ROM_FOLDER = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 ESDE_NAME = re.compile(r"[A-Z0-9_.!-]+")
 ESDE_SYSTEM = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-LAYOUT_KEYS = {"path", "by", "holds", "from", "file", "files", "saves", "states", "sync"}
+LAYOUT_KEYS = {"path", "by", "holds", "from", "file", "files", "saves", "states", "sync", "nosync"}
 RULE_KINDS = ("systempath", "staticpath")
 SYSTEM_FIELDS = ("from", "default", "commands", "fullname", "path", "extension", "platform", "theme")
 LAYER_FILE = re.compile(r"(base|home|optimize|controls/[a-z0-9-]+)(-dual)?\.json")
@@ -88,14 +88,32 @@ def setting_key(setting: dict[str, Any], index: int) -> str:
     return "::".join(named) if named else f"setting::{index}"
 
 
-def _common_tags(setting: dict[str, Any], label: str, common: dict[str, set[str]], seen: set[str]) -> None:
+def name_common(settings: Any, common: dict[str, dict[str, Any]]) -> None:
+    """Names tagged settings as common.json does, and their tagged options that have
+    no label of their own. An option for several values takes the last one's name."""
+    for setting in settings if isinstance(settings, list) else []:
+        tag = setting.get("common") if isinstance(setting, dict) else None
+        shared = common.get(tag) if isinstance(tag, str) else None
+        if shared is None:
+            continue
+        setting["label"] = shared["label"]
+        options = setting.get("options")
+        for option in options if isinstance(options, list) else []:
+            tags = option.get("common") if isinstance(option, dict) else None
+            value = tags[-1] if isinstance(tags, list) and tags else tags
+            if isinstance(value, str) and value in shared["options"] and "label" not in option:
+                option["label"] = shared["options"][value]
+
+
+def _common_tags(setting: dict[str, Any], label: str, common: dict[str, dict[str, Any]], seen: set[str]) -> None:
     """A setting tagged common is one the General page sets for every emulator;
     its tagged options name which common value each stands for."""
     if "common" not in setting:
         return
-    values = common.get(setting["common"])
-    if values is None:
+    shared = common.get(setting["common"]) if isinstance(setting["common"], str) else None
+    if shared is None:
         _fail(f"{label} common must be one of: {', '.join(common)}")
+    values = shared["options"]
     if setting["common"] in seen:
         _fail(f"{label} maps common setting '{setting['common']}' a second time")
     seen.add(setting["common"])
@@ -194,7 +212,7 @@ def _home(emulator: dict[str, Any]) -> None:
             _fail(f"{where} file must be true when present")
         if entry.get("sync") is not True:
             _list(entry.get("sync"), f"{where} sync")
-        for key in ("files", "saves", "states"):
+        for key in ("files", "saves", "states", "nosync"):
             _list(entry.get(key), f"{where} {key}")
         unknown = set(entry) - LAYOUT_KEYS
         if unknown:
@@ -215,12 +233,29 @@ def _options(options: Any, label: str) -> None:
             _fail(f"{label} option {option['label']!r} value must be text, a number or true/false")
 
 
-def _settings(emulator: dict[str, Any], names: set[str], common: dict[str, set[str]]) -> None:
+def _app_ids(emulator: dict[str, Any]) -> set[str]:
+    apps = emulator.get("apps") if isinstance(emulator.get("apps"), list) else []
+    return {emulator["id"], *(app.get("id", emulator["id"]) for app in apps if isinstance(app, dict))}
+
+
+def _for_apps(item: dict[str, Any], label: str, app_ids: set[str]) -> None:
+    """apps: the emulator's apps an entry or option is only for."""
+    if "apps" not in item:
+        return
+    wanted = item["apps"]
+    if not (isinstance(wanted, list) and wanted and all(isinstance(app, str) for app in wanted)):
+        _fail(f"{label} apps must be a non-empty array of app ids")
+    unknown = set(wanted) - app_ids
+    if unknown:
+        _fail(f"{label} apps names {sorted(unknown)[0]!r}, not one of the emulator's apps")
+
+
+def _settings(emulator: dict[str, Any], names: set[str], common: dict[str, dict[str, Any]]) -> None:
     settings = emulator.get("settings")
     if settings is None:
         return
     if not isinstance(settings, list):
-        _fail("settings must be an array when present")
+        _fail("settings.json must be an array")
     keys, seen_common, owners = set(), set(), {}
     for index, setting in enumerate(settings):
         _object(setting, "each setting entry")
@@ -236,6 +271,9 @@ def _settings(emulator: dict[str, Any], names: set[str], common: dict[str, set[s
             _options(setting["options"], label)
         if "properties" in setting:
             _properties(setting, label)
+        _for_apps(setting, label, _app_ids(emulator))
+        for option in setting.get("options") or []:
+            _for_apps(option, f"{label} option {option.get('label')!r}", _app_ids(emulator))
         for part in setting_parts(setting):
             owned = setting_key(part, index)
             if owned in owners:
@@ -341,14 +379,23 @@ def _apps(emulator: dict[str, Any]) -> None:
         return
     if not isinstance(apps, list) or not apps:
         _fail("apps must be a non-empty array when present")
+    names = {(emulator.get("esde") or {}).get("emulator")} - {None}
     for index, app in enumerate(apps):
         _object(app, f"apps[{index}]")
         if "id" in app:
             _string(app["id"], f"apps[{index}] id")
         _object(app.get("install"), f"apps[{index}] install")
+        if "esde" in app:
+            # One of the emulator's apps that ES-DE knows as an emulator of its own.
+            if app.get("id") in (None, emulator["id"]):
+                _fail(f"apps[{index}] esde needs the app's own id")
+            _esde(app["esde"])
+            if app["esde"]["emulator"] in names:
+                _fail(f"apps[{index}] esde emulator {app['esde']['emulator']!r} is used twice")
+            names.add(app["esde"]["emulator"])
 
 
-def emulator_problem(emulator: Any, common: dict[str, set[str]]) -> None:
+def emulator_problem(emulator: Any, common: dict[str, dict[str, Any]]) -> None:
     """Raises Problem for a definition the plugin cannot use: home.folders
     already read from layers/layout.json."""
     _object(emulator, "emulator.json")
@@ -418,7 +465,8 @@ def read_json(path: Path) -> Any:
         raise Problem(f"{path.name}: {error}") from None
 
 
-def common_values(common: Any) -> dict[str, set[str]]:
+def common_values(common: Any) -> dict[str, dict[str, Any]]:
+    """Each common setting's label, and its options' labels by value."""
     if not isinstance(common, list):
         _fail("common.json must be an array")
     found = {}
@@ -426,7 +474,8 @@ def common_values(common: Any) -> dict[str, set[str]]:
         _object(entry, "common setting")
         _string(entry.get("id"), "common setting id")
         _string(entry.get("label"), f"common setting '{entry['id']}' label")
-        found[entry["id"]] = {option.get("value") for option in entry.get("options") or [] if isinstance(option, dict)}
+        found[entry["id"]] = {"label": entry["label"], "options": {
+            option.get("value"): option.get("label") for option in entry.get("options") or [] if isinstance(option, dict)}}
     return found
 
 

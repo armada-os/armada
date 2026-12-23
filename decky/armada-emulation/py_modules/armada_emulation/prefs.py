@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from armada_apps.paths import state_root, user_home
+from armada_apps.paths import state_root
 
 PREFS_FILE = "prefs.json"
 
@@ -21,9 +21,11 @@ DEFAULTS: dict[str, Any] = {
     # The guided setup was finished once.
     "onboarded": False,
     # The Optimize switches.
-    "optimizeResolution": True,
-    "optimizeQuality": True,
-    "optimizeLatency": True,
+    "optimizeResolution": False,
+    "optimizeQuality": False,
+    "optimizeLatency": False,
+    # Where the Syncthing ignore files go: sync.MODES.
+    "syncIgnore": "off",
 }
 SWITCH_KEYS = {"resolution": "optimizeResolution", "quality": "optimizeQuality", "latency": "optimizeLatency"}
 
@@ -54,6 +56,9 @@ def _check(key: str, value: Any, *, saving: bool = False) -> Any:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("The collection needs a name")
         value = value.strip()
+    elif key == "syncIgnore":
+        if value not in ("off", "data", "emulator"):
+            raise ValueError("syncIgnore must be off, data or emulator")
     elif key == "listBy":
         if value not in ("name", "system"):
             raise ValueError("listBy must be name or system")
@@ -94,10 +99,15 @@ def backup_dir() -> Path:
     """The chosen folder even while it is missing (a removed card): backing up
     to the home instead would hide the backups from the next restore."""
     configured = get()["backupDir"]
-    return Path(configured) if configured else user_home()
+    if configured:
+        return Path(configured)
+    from .configs import default_backup_dir
+    return default_backup_dir()
 
 
 def snapshot() -> dict[str, Any]:
-    """The settings plus the backup folder they resolve to, for the panel."""
+    """The settings plus the backup folder they resolve to, for the panel. The
+    default folder is made by the first backup, so it is never missing."""
+    current = get()
     path = backup_dir()
-    return {**get(), "backupPath": str(path), "backupMissing": not path.is_dir()}
+    return {**current, "backupPath": str(path), "backupMissing": bool(current["backupDir"]) and not path.is_dir()}

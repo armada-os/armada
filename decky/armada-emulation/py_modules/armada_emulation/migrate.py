@@ -100,6 +100,8 @@ class Move:
 class Plan:
     emulator: dict[str, Any]
     moves: list[Move] = field(default_factory=list)
+    # Data left in the earlier layout, which reorganize moves.
+    earlier: bool = False
 
     @property
     def id(self) -> str:
@@ -222,17 +224,31 @@ def plans(only: Iterable[str] | None = None) -> list[Plan]:
     for emulator in emulators():
         if chosen is not None and emulator["id"] not in chosen:
             continue
-        plan = Plan(emulator, [*old.get(emulator["id"], []), *_own(emulator)])
+        gci = emulator["id"] in GCI_SETTINGS and _gci_left(emulator, emulation)
+        plan = Plan(emulator, [*old.get(emulator["id"], []), *_own(emulator)], emulator["id"] in old or gci)
         if emulator["id"] == "mgba":
             plan.moves += _mgba(emulation)
-        if plan.moves:
+        if plan.moves or plan.earlier:
             found.append(plan)
     return found
 
 
-def pending() -> list[str]:
-    """Names of the emulators with data to move, cheaply: no sizes."""
-    return sorted((plan.emulator.get("name") or plan.id for plan in plans()), key=str.lower)
+def offered(in_home: Iterable[str] | None = None) -> list[Plan]:
+    """The plans to offer: not for an emulator already on the Emulation home's
+    paths, unless the home layer left some of its entries for data still to move
+    or there is data in the earlier layout."""
+    found = plans()
+    if found and in_home is None:
+        from . import layers  # Imports this module.
+        in_home = layers.home_in_use()
+    mapped = set(in_home or ())
+    return [plan for plan in found if plan.id not in mapped or plan.earlier or layout.waiting(plan.emulator)]
+
+
+def pending(found: Iterable[Plan] | None = None) -> list[str]:
+    """Names of the emulators with data to move, cheaply: no sizes. found is
+    what offered already returned."""
+    return sorted((plan.emulator.get("name") or plan.id for plan in (offered() if found is None else found)), key=str.lower)
 
 
 def _device(path: Path) -> int:
@@ -261,7 +277,7 @@ def summary(plan: Plan) -> dict[str, Any]:
 
 
 def preview() -> list[dict[str, Any]]:
-    return sorted((summary(plan) for plan in plans()), key=lambda item: item["name"].lower())
+    return sorted((summary(plan) for plan in offered()), key=lambda item: item["name"].lower())
 
 
 def _same(left: Path, right: Path) -> bool:
@@ -429,7 +445,13 @@ def run(chosen: list[str], keep: list[str], *, dry_run: bool = False, progress: 
     for plan in work:
         plan_keep = plan.id in keep
         kept = []
+        earlier = _old(emulation).get(plan.id, []) if plan.earlier else []
+        if plan.earlier:
+            found = reorganize(plan.emulator)
+            moved, conflicts, problems = moved + found["moved"], conflicts + found["conflicts"], problems + found["failed"]
         for move in plan.moves:
+            if move in earlier:
+                continue
             crosses = _crosses(move)
             count, clashes, failed = _move(plan, move, plan_keep, emulation, step)
             moved, conflicts, problems = moved + count, conflicts + clashes, problems + failed

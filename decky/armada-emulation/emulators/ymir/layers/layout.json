@@ -1,5 +1,5 @@
 [
   { "path": "backup", "by": "setting", "holds": "saves" },
   { "path": "savestates", "by": "setting", "holds": "states" },
-  { "path": "state", "by": "setting", "holds": "data", "sync": ["bup-int.bin", "bup-ext-*.bin"] }
+  { "path": "state", "by": "setting", "holds": "data", "sync": ["bup-int.bin", "bup-ext-*.bin"], "saves": ["bup-int.bin", "bup-ext-*.bin"] }
 ]

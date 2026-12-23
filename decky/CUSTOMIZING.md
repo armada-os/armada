@@ -97,6 +97,7 @@ Armada Emulation also reads emulator folders, laid out like the shipped ones in 
 ~/.local/share/armada/emulation/
   myemu/
     emulator.json
+    settings.json
     layers/
       base.json
       home.json
@@ -108,7 +109,8 @@ Armada Emulation also reads emulator folders, laid out like the shipped ones in 
 ```
 
 - The folder's name is the emulator's id, and `emulator.json` gives the same `id`.
-- `emulator.json` has what the shipped ones have: the config paths per install variant, the settings on its page, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary, icon and `art` unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
+- `emulator.json` has what the shipped ones have: the config paths per install variant, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary and icon unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
+- `settings.json`, optional, is the array of settings its page shows, as in the shipped folders. A setting tagged `common` is named by Armada, and so are its options tagged with a shared value that have no `label`; the rest need a `label`. A setting or one of its options with `apps` (a list of the emulator's app ids) shows only while one of those apps is installed, for an app that adds settings or values the others lack.
 - `layers/` holds the setup layers, described in `decky/armada-emulation/emulators/README.md`.
 - `stock/` holds each config file as the emulator first writes it, at its path under the home.
 - A folder may hold up to 4096 files and folders, 32 levels deep, and 64 MiB, with no file over 8 MiB. Up to 256 emulator folders are read.
@@ -132,4 +134,5 @@ To check a folder before sharing it, including its apps and clashes with what sh
 - `emulator` is the name in `%EMULATOR_MYEMU%`, and `findRules` say where ES-DE looks for it, as in ES-DE's `es_find_rules.xml`.
 - `commands` adds launch commands to ES-DE systems, by system name and then label. Each command runs `%EMULATOR_<emulator>%` and no other emulator. Labels must be new: one Armada or another folder already adds to the same system is a clash. A system ES-DE does not have needs a full system entry, which only Armada's shared data can give, so its commands are dropped.
 - Added commands come after the shipped emulators' for the system and ahead of ES-DE's. Where Armada sets no default for the system, the first of these added commands whose emulator is installed leads it.
+- An app in `apps` with its own `id` can carry an `esde` of its own, laid out the same, for a build ES-DE should list as a separate emulator (as Azahar RF is beside Azahar). Its commands count as installed only while that app is.
 - ES-DE's files are rewritten when Armada Emulation starts, and while its panel is open, a few seconds after a folder is added, changed or removed.

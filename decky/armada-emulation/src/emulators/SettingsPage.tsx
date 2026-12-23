@@ -1,4 +1,4 @@
-import { findModuleExport, Focusable, GamepadButton, Navigation, SidebarNavigation, SteamSpinner, ToggleField, useParams, type SidebarNavigationPage } from "@decky/ui";
+import { findModuleExport, Focusable, GamepadButton, Navigation, SidebarNavigation, SteamSpinner, ToggleField, type SidebarNavigationPage } from "@decky/ui";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { useLocale } from "../armada-apps/hooks/useLocale";
 import { localeStyle, t } from "../i18n";
@@ -31,7 +31,8 @@ export interface PagedSettingsProps {
 // SidebarNavigation minus its router wrapper, which switches pages by replacing
 // the route; every route change drops the footer for a few frames.
 export const PagedSettings: FC<PagedSettingsProps> | undefined =
-  findModuleExport((e) => typeof e === "function" && String(e).includes('"PagedSettings"'));
+  // Newer clients name it in a template literal (`PagedSettings`), older ones in quotes.
+  findModuleExport((e) => typeof e === "function" && /[`"]PagedSettings[`"]/.test(String(e)));
 
 const styles = `
   .armada-emulation-settings-page {
@@ -56,6 +57,10 @@ const styles = `
     margin-bottom: 4px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
+  .armada-emulation-settings-page .armada-emulation-settings-header + .DialogControlsSection,
+  .armada-emulation-settings-page .armada-emulation-settings-notice + .DialogControlsSection {
+    margin-top: 8px;
+  }
   .armada-emulation-settings-heading {
     flex: 1;
     min-width: 0;
@@ -72,10 +77,15 @@ const styles = `
   .armada-emulation-settings-install {
     flex: none;
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
   }
   .armada-emulation-settings-version {
+    max-width: 240px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 13px;
     opacity: 0.7;
   }
@@ -97,6 +107,11 @@ const styles = `
   .armada-emulation-optimize-row .armada-emulation-optimize-button {
     flex: 0 1 150px;
     width: auto;
+  }
+  .armada-emulation-optimize-row .armada-emulation-reset-button {
+    flex-basis: 220px;
+  }
+  .armada-emulation-optimize-row .armada-emulation-optimize-button {
     min-width: 0;
     padding-left: 8px;
     padding-right: 8px;
@@ -147,11 +162,12 @@ function listTitles(emulators: EmulatorEntry[], listBy: ListBy): Map<string, str
 const byTitle = (titles: Map<string, string>) => (a: EmulatorEntry, b: EmulatorEntry) =>
   (titles.get(a.id) ?? "").localeCompare(titles.get(b.id) ?? "", undefined, { sensitivity: "base" });
 
-export function SettingsPage() {
+// The Settings page's Emulators tab. That page owns B and L1/R1 (its tabs), so
+// the emulator list moves with L2/R2.
+export function SettingsPage({ id }: { id?: string }) {
   const locale = useLocale();
   // Once per visit, before any pane reads the cache.
   useState(() => void reloadAllSettings().catch(() => {}));
-  const { id } = useParams<{ id?: string }>();
   const { emulators, error } = useEmulatorCatalog();
   const prefs = usePrefs();
   const listBy: ListBy = prefs?.listBy ?? "name";
@@ -161,7 +177,7 @@ export function SettingsPage() {
   const toggleNav = useRef<{ TakeFocus?: () => void } | null>(null);
   const refocusToggle = useRef(false);
   const [mount, setMount] = useState({ key: 0, start: id ?? GENERAL });
-  // The pages in sidebar order, for L1 and R1.
+  // The pages in sidebar order, for L2 and R2.
   const order = useRef<string[]>([]);
 
   useEffect(() => {
@@ -175,7 +191,7 @@ export function SettingsPage() {
     window.requestAnimationFrame(() => toggleNav.current?.TakeFocus?.());
   }, [mount.key]);
 
-  // From Y, focus stays with the page as L1 and R1 leave it.
+  // From Y, focus stays with the page as L2 and R2 leave it.
   const toggleList = (refocus = true) => {
     savePrefs({ listBy: listBy === "system" ? "name" : "system" })
       .then(() => {
@@ -192,6 +208,9 @@ export function SettingsPage() {
     if (PagedSettings) setMount((current) => ({ key: current.key + 1, start: next }));
     else Navigation.Navigate(emulatorRoute(next));
   };
+
+  const previous = GamepadButton.TRIGGER_LEFT;
+  const next = GamepadButton.TRIGGER_RIGHT;
 
   let body;
   if (emulators === null) {
@@ -243,7 +262,7 @@ export function SettingsPage() {
           <PagedSettings
             key={mount.key}
             title={t("editor.title")}
-            showTitle
+            showTitle={false}
             pages={pages}
             startingPage={mount.start}
             onPageRequested={(page) => {
@@ -253,7 +272,7 @@ export function SettingsPage() {
           />
         </>
       )
-      : <SidebarNavigation title={t("editor.title")} showTitle pages={pages} />;
+      : <SidebarNavigation title={t("editor.title")} showTitle={false} pages={pages} />;
   }
 
   return (
@@ -268,13 +287,13 @@ export function SettingsPage() {
           if (emulators?.length) toggleList(false);
           return;
         }
-        if (button !== GamepadButton.BUMPER_LEFT && button !== GamepadButton.BUMPER_RIGHT) return;
+        if (button !== previous && button !== next) return;
         event.stopPropagation();
-        step(button === GamepadButton.BUMPER_LEFT ? -1 : 1);
+        step(button === previous ? -1 : 1);
       }}
       actionDescriptionMap={{
-        [GamepadButton.BUMPER_LEFT]: t("setup.previous"),
-        [GamepadButton.BUMPER_RIGHT]: t("setup.next"),
+        [previous]: t("setup.previous"),
+        [next]: t("setup.next"),
         [GamepadButton.OPTIONS]: t(listBy === "system" ? "editor.showNames" : "editor.showSystems"),
       }}
     >

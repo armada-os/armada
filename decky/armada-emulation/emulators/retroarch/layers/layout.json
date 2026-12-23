@@ -1,4 +1,18 @@
 [
-  { "path": "saves", "by": "setting", "holds": "saves" },
+  {
+    "path": "saves", "by": "setting", "holds": "saves",
+    "saves": [
+      "*.*", "*/*.*",
+      "Cemu/mlc01/usr/save",
+      "Citra/Citra/sdmc/Nintendo 3DS/*/*/title/*/*/data", "Citra/Citra/sdmc/Nintendo 3DS/*/*/extdata",
+      "dolphin-emu/User/GC", "dolphin-emu/User/Wii/title/*/*/data",
+      "FinalBurn Neo/fbneo",
+      "Flycast/reicast/*vmu_save_*.bin", "Flycast/reicast/*.nvmem", "Flycast/reicast/*.nvmem2", "Flycast/reicast/*.eeprom",
+      "hakuX/hdd", "hakuX-lr/hdd",
+      "MAME/mame/nvram", "MAME/mame/hi", "MAME/mame/hiscore",
+      "PPSSPP/PSP/SAVEDATA"
+    ],
+    "nosync": ["hakuX/cache", "hakuX-lr/cache", "SwanStation/duckstation_cache", "dolphin-emu/User/Cache"]
+  },
   { "path": "states", "by": "setting", "holds": "states" }
 ]

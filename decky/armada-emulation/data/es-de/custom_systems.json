@@ -16,6 +16,12 @@
     "mastersystem": {
       "default": "Gearsystem"
     },
+    "n3ds": {
+      "default": [
+        "Azahar (Standalone)",
+        "Azahar RF (Standalone)"
+      ]
+    },
     "nds": {
       "default": [
         "melonDS (Standalone)",

@@ -1,0 +1,285 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "graphics_api",
+    "options": [
+      { "label": "Software", "value": "0" },
+      { "label": "OpenGL", "value": "1", "disabled": true },
+      { "label": "Vulkan", "value": "2" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "resolution_factor",
+    "options": [
+      { "label": "Native (400x240)", "value": "1", "common": "1" },
+      { "label": "1.25x Native (500x300)", "value": "1.25", "apps": ["azahar-rf"], "common": "1.25" },
+      { "label": "1.5x Native (600x360)", "value": "1.5", "apps": ["azahar-rf"], "common": "1.5" },
+      { "label": "1.75x Native (700x420)", "value": "1.75", "apps": ["azahar-rf"], "common": "1.75" },
+      { "label": "2x Native (800x480)", "value": "2", "common": "2" },
+      { "label": "2.25x Native (900x540)", "value": "2.25", "apps": ["azahar-rf"], "common": "2.25" },
+      { "label": "2.5x Native (1000x600)", "value": "2.5", "apps": ["azahar-rf"], "common": "2.5" },
+      { "label": "2.75x Native (1100x660)", "value": "2.75", "apps": ["azahar-rf"], "common": "2.75" },
+      { "label": "3x Native (1200x720)", "value": "3", "common": "3" },
+      { "label": "3.25x Native (1300x780)", "value": "3.25", "apps": ["azahar-rf"], "common": "3.25" },
+      { "label": "3.5x Native (1400x840)", "value": "3.5", "apps": ["azahar-rf"], "common": "3.5" },
+      { "label": "3.75x Native (1500x900)", "value": "3.75", "apps": ["azahar-rf"], "common": "3.75" },
+      { "label": "4x Native (1600x960)", "value": "4", "common": "4" },
+      { "label": "4.25x Native (1700x1020)", "value": "4.25", "apps": ["azahar-rf"], "common": "4.25" },
+      { "label": "4.5x Native (1800x1080)", "value": "4.5", "apps": ["azahar-rf"], "common": "4.5" },
+      { "label": "4.75x Native (1900x1140)", "value": "4.75", "apps": ["azahar-rf"], "common": "4.75" },
+      { "label": "5x Native (2000x1200)", "value": "5", "common": "5" },
+      { "label": "5.25x Native (2100x1260)", "value": "5.25", "apps": ["azahar-rf"], "common": "5.25" },
+      { "label": "5.5x Native (2200x1320)", "value": "5.5", "apps": ["azahar-rf"], "common": "5.5" },
+      { "label": "5.75x Native (2300x1380)", "value": "5.75", "apps": ["azahar-rf"], "common": "5.75" },
+      { "label": "6x Native (2400x1440)", "value": "6", "common": "6" },
+      { "label": "7x Native (2800x1680)", "value": "7", "common": "7" },
+      { "label": "8x Native (3200x1920)", "value": "8", "common": "8" },
+      { "label": "9x Native (3600x2160)", "value": "9", "common": "9" },
+      { "label": "10x Native (4000x2400)", "value": "10", "common": "10" }
+    ]
+  },
+  {
+    "label": "Bottom Screen Resolution",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "bottom_resolution_factor",
+    "options": [
+      { "label": "Same as Top Screen", "value": "0" },
+      { "label": "Native (320x240)", "value": "1" },
+      { "label": "1.25x Native (400x300)", "value": "1.25" },
+      { "label": "1.5x Native (480x360)", "value": "1.5" },
+      { "label": "1.75x Native (560x420)", "value": "1.75" },
+      { "label": "2x Native (640x480)", "value": "2" },
+      { "label": "2.25x Native (720x540)", "value": "2.25" },
+      { "label": "2.5x Native (800x600)", "value": "2.5" },
+      { "label": "2.75x Native (880x660)", "value": "2.75" },
+      { "label": "3x Native (960x720)", "value": "3" },
+      { "label": "3.25x Native (1040x780)", "value": "3.25" },
+      { "label": "3.5x Native (1120x840)", "value": "3.5" },
+      { "label": "3.75x Native (1200x900)", "value": "3.75" },
+      { "label": "4x Native (1280x960)", "value": "4" },
+      { "label": "4.25x Native (1360x1020)", "value": "4.25" },
+      { "label": "4.5x Native (1440x1080)", "value": "4.5" },
+      { "label": "4.75x Native (1520x1140)", "value": "4.75" },
+      { "label": "5x Native (1600x1200)", "value": "5" },
+      { "label": "5.25x Native (1680x1260)", "value": "5.25" },
+      { "label": "5.5x Native (1760x1320)", "value": "5.5" },
+      { "label": "5.75x Native (1840x1380)", "value": "5.75" },
+      { "label": "6x Native (1920x1440)", "value": "6" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "use_integer_scaling",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Screen Filter",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "filter_mode",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Screen Upscaling",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "screen_upscaling",
+    "options": [
+      { "label": "None", "value": "0" },
+      { "label": "Light", "value": "3" },
+      { "label": "Cubic", "value": "4" },
+      { "label": "SGSR 1", "value": "1" },
+      { "label": "SGSR 1 Edge", "value": "2" }
+    ]
+  },
+  {
+    "label": "Upscale the Bottom Screen",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "screen_upscaling_bottom",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Supersampling",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "screen_supersampling",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Texture Filtering",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "texture_sampling",
+    "options": [
+      { "label": "Game Controlled", "value": "0" },
+      { "label": "Nearest", "value": "1" },
+      { "label": "Linear", "value": "2" }
+    ]
+  },
+  {
+    "label": "Texture Upscaling",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "texture_filter",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "Anime4K", "value": "1" },
+      { "label": "Bicubic", "value": "2" },
+      { "label": "ScaleForce", "value": "3" },
+      { "label": "xBRZ", "value": "4" },
+      { "label": "MMPX", "value": "5" }
+    ]
+  },
+  {
+    "label": "Latency Mode",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "latency_mode",
+    "options": [
+      { "label": "Standard", "value": "0" },
+      { "label": "Low Latency", "value": "1" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "use_vsync",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Async Presentation",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "async_presentation",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "skip_duplicate_frames",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "use_skip_duplicate_frames",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Async Shader Compilation",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "async_shader_compilation",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Shader Cache",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "use_disk_shader_cache",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Accurate Multiplication",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "shaders_accurate_mul",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Disable Right Eye Rendering",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Renderer]",
+    "property": "disable_right_eye_render",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Screen Layout",
+    "category": "Graphics",
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "layout_option",
+    "options": [
+      { "label": "Default", "value": "0" },
+      { "label": "Single Screen", "value": "1" },
+      { "label": "Large Screen", "value": "2" },
+      { "label": "Side by Side", "value": "3" },
+      { "label": "Separate Windows", "value": "4" },
+      { "label": "Hybrid Screen", "value": "5" },
+      { "label": "Custom Layout", "value": "6" }
+    ]
+  },
+  {
+    "label": "16:9 Top Screen",
+    "category": "Graphics",
+    "apps": ["azahar-rf"],
+    "file": "qt-config.ini",
+    "section": "[Layout]",
+    "property": "wide_top_screen",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

@@ -1,10 +1,8 @@
 import { toaster } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow, TextField, ToggleField } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { errorText } from "../armada-apps/lib/errors";
 import * as backend from "../backend";
 import { choose, confirm, moveData, showResult, toastDone } from "../dialogs";
-import { openGuidedSetup } from "../emulators/routes";
 import { t } from "../i18n";
 import { savePrefs, SWITCHES, usePrefs } from "../prefs";
 
@@ -34,16 +32,16 @@ export const turnOnAutoApply = async () => {
 };
 
 // Turning one on writes its settings now, so it asks first.
-const setSwitch = async (switchInfo: (typeof SWITCHES)[number], on: boolean) => {
+export const setSwitch = async (switchInfo: (typeof SWITCHES)[number], on: boolean) => {
   if (on && !(await confirm(t("settings.optimizeOnTitle", { name: t(switchInfo.label) }), t("settings.optimizeOnAll"), t("settings.optimizeOn")))) return;
   await savePrefs({ [switchInfo.pref]: on });
 };
 
-const report = (error: unknown) =>
+export const report = (error: unknown) =>
   toaster.toast({ title: t("settings.notSaved"), body: errorText(error), duration: 4000 });
 
-export function SettingsTab() {
-  const prefs = usePrefs();
+// The collection name as typed.
+export function useCollectionName(prefs: ReturnType<typeof usePrefs>) {
   const [collectionName, setCollectionName] = useState(prefs?.collectionName ?? "");
 
   useEffect(() => {
@@ -58,65 +56,5 @@ export function SettingsTab() {
     return () => window.clearTimeout(timer);
   }, [collectionName]);
 
-  if (!prefs) {
-    return (
-      <PanelSection title={t("settings.title")}>
-        <PanelSectionRow>
-          <div>{t("common.loading")}</div>
-        </PanelSectionRow>
-      </PanelSection>
-    );
-  }
-
-  const save = (changes: Partial<backend.Prefs>) => savePrefs(changes).catch(report);
-
-  return (
-    <>
-      <PanelSection title={t("settings.title")}>
-        <PanelSectionRow>
-          <ToggleField
-            label={t("settings.useCollection")}
-            description={t("settings.useCollectionDescription")}
-            checked={prefs.addToCollection}
-            onChange={(checked) => save({ addToCollection: checked })}
-          />
-        </PanelSectionRow>
-        {prefs.addToCollection ? (
-          <PanelSectionRow>
-            <TextField
-              label={t("settings.collectionName")}
-              value={collectionName}
-              onChange={(event) => setCollectionName(event.target.value)}
-            />
-          </PanelSectionRow>
-        ) : null}
-        <PanelSectionRow>
-          <ToggleField
-            label={t("settings.autoApply")}
-            description={t("settings.autoApplyDescription")}
-            checked={prefs.autoApplyConfigs}
-            onChange={(checked) => (checked ? turnOnAutoApply() : turnOffAutoApply()).catch(report)}
-          />
-        </PanelSectionRow>
-        {SWITCHES.map((switchInfo) => (
-          <PanelSectionRow key={switchInfo.name}>
-            <ToggleField
-              label={t(switchInfo.label)}
-              description={t(switchInfo.description)}
-              checked={prefs[switchInfo.pref]}
-              disabled={!prefs.autoApplyConfigs}
-              onChange={(checked) => setSwitch(switchInfo, checked).catch(report)}
-            />
-          </PanelSectionRow>
-        ))}
-      </PanelSection>
-      <PanelSection title={t("setup.title")}>
-        <PanelSectionRow>
-          <ButtonItem layout="below" description={t("setup.startDescription")} onClick={openGuidedSetup}>
-            {t("setup.start")}
-          </ButtonItem>
-        </PanelSectionRow>
-      </PanelSection>
-    </>
-  );
+  return [collectionName, setCollectionName] as const;
 }

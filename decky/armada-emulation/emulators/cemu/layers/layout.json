@@ -1,3 +1,3 @@
 [
-  { "path": "mlc01", "by": "setting", "holds": "data", "sync": ["usr/save", "usr/title"] }
+  { "path": "mlc01", "by": "setting", "holds": "data", "sync": ["usr/save", "usr/title"], "saves": ["usr/save"] }
 ]

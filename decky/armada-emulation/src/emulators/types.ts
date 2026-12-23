@@ -49,10 +49,13 @@ export interface EmulatorEntry extends EmulatorMetadata {
   installed?: boolean;
   installType?: string | null;
   version?: string | null;
+  // The release's date, shown with a version that has no number in it, as the Store does.
+  date?: string | null;
 }
 
 // Installed but never started has no config yet; changing a setting creates it.
-export const isEditable = (emulator: EmulatorEntry) => emulator.configFound || !!emulator.installed;
+// Only while an app installs it: a config left behind by an uninstall does not count.
+export const isEditable = (emulator: EmulatorEntry) => !!emulator.installed;
 
 export const toSettingEntries = (settings: EmulatorSettingDefinition[] | undefined): Array<[string, EmulatorSettingDefinition]> =>
   (settings ?? []).map((setting) => [setting.key, setting]);

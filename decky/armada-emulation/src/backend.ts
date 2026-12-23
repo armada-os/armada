@@ -4,6 +4,9 @@ export type SettingValue = string | number | boolean;
 
 export type SetupAction =
   | "backup"
+  | "backupSaves"
+  | "restoreSaves"
+  | "deleteBackup"
   | "createFolder"
   | "migrateData"
   | "removeEmulationHomeLink"
@@ -21,6 +24,44 @@ export interface SetupActionOptions {
   emulators?: string[];
   keep?: string[];
   archivePath?: string;
+  // backupSaves: save states too.
+  states?: boolean;
+  // restoreSaves: the current saves the backup lacks go too.
+  replace?: boolean;
+}
+
+export interface DataEmulator {
+  id: string;
+  name: string;
+  installed: boolean;
+  // none: no Emulation home; home: its config has the Emulation home's paths; waiting: data still to move in.
+  mode: "home" | "own" | "waiting" | "none";
+  // Has data in its own folders that the Emulation home lacks.
+  toMove: boolean;
+  // The folders its save backups come from.
+  saves: string[];
+}
+
+export interface DataOverview {
+  home: EmulationHomeState;
+  space: { free: number; total: number } | null;
+  emulators: DataEmulator[];
+  // Emulators whose config does not point at the Emulation home, for getDataSizes.
+  own: string[];
+}
+
+export interface DataSizes {
+  saves: number;
+  savesBytes: number;
+}
+
+export interface SaveBackup {
+  name: string;
+  path: string;
+  created: string;
+  states: boolean;
+  emulators: Array<{ id: string; name: string; files: number; bytes: number }>;
+  bytes: number;
 }
 
 export interface EmulatorConfigBackupArchive {
@@ -114,6 +155,7 @@ export interface Prefs {
   collectionName: string;
   listBy: "name" | "system";
   onboarded: boolean;
+  syncIgnore: "off" | "data" | "emulator";
 }
 
 export interface CommonSettingsResult {
@@ -144,6 +186,9 @@ export const getEmulationHomeState = () =>
   call<[], EmulationHomeState>("get_emulation_home_state");
 export const getEmulatorConfigBackups = () =>
   call<[], EmulatorConfigBackupArchive[]>("get_emulator_config_backups");
+export const getDataOverview = () => call<[], DataOverview>("get_data_overview");
+export const getDataSizes = (emulators: string[], own: string[]) => call<[string[], string[]], Record<string, DataSizes>>("get_data_sizes", emulators, own);
+export const getSaveBackups = () => call<[], SaveBackup[]>("get_save_backups");
 export const getMigrationPlan = () => call<[], MigrationPlanItem[]>("get_migration_plan");
 export const homePathsInUse = () => call<[], string[]>("home_paths_in_use");
 export const keepSaves = () => call<[], void>("keep_saves");

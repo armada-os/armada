@@ -27,15 +27,15 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
         return migrations.migrate(kwargs["versions"])
     if op == "apply_layers":
         return layers.apply(kwargs["emulators"], kwargs["layers"], kwargs["owned"], kwargs["overwrite"], kwargs["reset"], kwargs["kept"],
-                            kwargs.get("optimize"), bool(kwargs.get("dual")))
+                            kwargs.get("optimize"), bool(kwargs.get("dual")), kwargs.get("syncIgnore"))
     if op == "restore_paths":
         return layers.restore(kwargs["emulators"], kwargs["owned"], kwargs["dryRun"])
     if op == "sync_patterns":
         from . import sync
-        return sync.write()
-    if op == "old_data":
-        from . import migrate
-        return migrate.old_data()
+        return sync.write(kwargs.get("mode") or sync.DEFAULT)
+    if op == "save_sizes":
+        from . import saves
+        return saves.sizes(kwargs["emulators"], kwargs["own"])
     if op == "migration_plan":
         from . import migrate
         return migrate.preview()

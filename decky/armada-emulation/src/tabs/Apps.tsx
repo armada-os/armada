@@ -7,7 +7,8 @@ import type { CatalogApp } from "../armada-apps/types";
 import { startAppTask, type AppTask } from "../backend";
 import { UPDATES_VIEW, useAppManager } from "../armada-apps/useAppManager";
 import { useEmulatorIds } from "../emulators/catalog";
-import { openEmulatorSettings, openGuidedSetup } from "../emulators/routes";
+import { openEmulatorSettings, openGuidedSetup, openSettings } from "../emulators/routes";
+import { tabIcons } from "../icons";
 import { addToCollection } from "../lib/collections";
 import { loadPrefs, usePrefs } from "../prefs";
 
@@ -39,7 +40,7 @@ export function AppsTab() {
         ? [<MenuItem key="configure" onSelected={() => openEmulatorSettings(app.id)}>{menuText(t("apps.configure"))}</MenuItem>]
         : []),
       ...(installed && app.id === "retroarch"
-        ? RETROARCH_UPDATES.map(({ menu, label, action }) => (
+        ? RETROARCH_UPDATES.map(({ menu, action }) => (
           <MenuItem key={action} onSelected={() => manager.run(startAppTask(app.id, action))}>{menuText(t(menu))}</MenuItem>
         ))
         : []),
@@ -76,12 +77,24 @@ export function AppsTab() {
               {prefs && !prefs.onboarded ? (
                 <PanelSectionRow>
                   <ButtonItem layout="below" description={t("setup.startDescription")} onClick={openGuidedSetup}>
-                    {t("setup.start")}
+                    <div className="armada-store-row">
+                      {tabIcons.Guide}
+                      <div className="armada-store-row-text">
+                        <div className="armada-store-row-name">{t("setup.title")}</div>
+                      </div>
+                    </div>
                   </ButtonItem>
                 </PanelSectionRow>
               ) : null}
               <PanelSectionRow>
-                <ButtonItem layout="below" onClick={() => openEmulatorSettings()}>{t("editor.title")}</ButtonItem>
+                <ButtonItem layout="below" onClick={() => openSettings()}>
+                  <div className="armada-store-row">
+                    {tabIcons.Settings}
+                    <div className="armada-store-row-text">
+                      <div className="armada-store-row-name">{t("app.manage")}</div>
+                    </div>
+                  </div>
+                </ButtonItem>
               </PanelSectionRow>
             </PanelSection>
             <SectionMenu manager={manager} title={t("apps.title")}>

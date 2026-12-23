@@ -101,7 +101,7 @@ export const choose = (title: string, description: string, yesLabel: string, noL
     );
   });
 
-const size = (bytes: number) => {
+export const formatSize = (bytes: number) => {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unit = 0;
@@ -145,7 +145,7 @@ function MoveModal({ plan, kept, onDone, closeModal }: { plan: backend.Migration
             <div key={item.id}>
               <ToggleField
                 label={item.name}
-                description={item.copies ? `${size(item.bytes)}, ${t("files.moveCopies")}` : size(item.bytes)}
+                description={item.copies ? `${formatSize(item.bytes)}, ${t("files.moveCopies")}` : formatSize(item.bytes)}
                 checked={chosen.has(item.id)}
                 onChange={(on) => setChosen(toggle(chosen, item.id, on))}
                 bottomSeparator={asksKeep ? "none" : "thick"}
@@ -173,11 +173,14 @@ function MoveModal({ plan, kept, onDone, closeModal }: { plan: backend.Migration
 
 // Asks which emulators' data to move into the Emulation home, and moves it.
 // Resolves to the toast text; undefined when nothing moved, null when cancelled
-// or failed (the reason shown).
-export async function moveData(onProgress?: (percent: number) => void): Promise<string | null | undefined> {
-  const [plan, home] = await Promise.all([backend.getMigrationPlan(), backend.getEmulationHomeState()]);
+// or failed (the reason shown). only limits it to some emulators; with
+// cancelSkips, cancelling is Not Now.
+export async function moveData(onProgress?: (percent: number) => void, { only, cancelSkips = false }: { only?: string[]; cancelSkips?: boolean } = {}): Promise<string | null | undefined> {
+  const [all, home] = await Promise.all([backend.getMigrationPlan(), backend.getEmulationHomeState()]);
+  const plan = only ? all.filter((item) => only.includes(item.id)) : all;
   if (!plan.length) return undefined;
-  const choice = await new Promise<MoveChoice | null>((resolve) => showModal(<MoveModal plan={plan} kept={home.keptSaves} onDone={resolve} />));
+  const picked = await new Promise<MoveChoice | null>((resolve) => showModal(<MoveModal plan={plan} kept={only ? [] : home.keptSaves} onDone={resolve} />));
+  const choice = picked ?? (cancelSkips ? { emulators: [], keep: [] } : null);
   if (choice === null) return null;
   if (!choice.emulators.length) {
     await backend.keepSaves();
