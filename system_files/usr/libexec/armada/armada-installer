@@ -38,6 +38,7 @@ RECOVERY = ("To retry from SD, select SD as the boot source in ABL and re-run th
 UFS_STATE = Path("/run/armada-installer-ufs-governors.json")
 _restore_active = False
 _pending_interrupt = None
+_install_completed = False
 
 
 class Error(Exception):
@@ -56,10 +57,15 @@ class Interrupted(Error):
 
 def _interrupt(signum, _frame):
     global _pending_interrupt
-    if _restore_active:
+    if _restore_active or _install_completed:
         _pending_interrupt = signum
         return
     raise Interrupted(signum)
+
+
+def _mark_install_completed():
+    global _install_completed
+    _install_completed = True
 
 
 def run(*args, capture=False, check=True, input=None, **kwargs):
@@ -663,8 +669,9 @@ def _write_ufs_state(path, state):
 @contextmanager
 def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
-    global _restore_active, _pending_interrupt
+    global _restore_active, _pending_interrupt, _install_completed
     _restore_active = True
+    _install_completed = False
     try:
         loaded = _read_ufs_state(state_path)
     except (OSError, ValueError) as error:
@@ -843,6 +850,7 @@ def execute(args):
                     job.partition()
                     job.deploy(source, kargs)
                     os.sync()
+                    _mark_install_completed()
         print("Install complete. Power off, remove the SD card, then power on.", flush=True)
 
 

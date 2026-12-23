@@ -716,6 +716,21 @@ class ExecutionTests(unittest.TestCase):
         finally:
             i._restore_active, i._pending_interrupt = saved_active, saved_pending
 
+    def test_interrupt_handler_defers_after_install_completed(self):
+        saved_active = i._restore_active
+        saved_completed = i._install_completed
+        saved_pending = i._pending_interrupt
+        try:
+            i._restore_active = False
+            i._install_completed = True
+            i._pending_interrupt = None
+            i._interrupt(signal.SIGTERM, None)
+            self.assertEqual(i._pending_interrupt, signal.SIGTERM)
+        finally:
+            i._restore_active = saved_active
+            i._install_completed = saved_completed
+            i._pending_interrupt = saved_pending
+
     def test_ufs_governor_pending_startup_does_not_rewrite_policy(self):
         with tempfile.TemporaryDirectory() as work:
             devfreq = Path(work) / "devfreq"
