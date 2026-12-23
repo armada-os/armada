@@ -1,4 +1,4 @@
-From 4303164f2590f1c5f43b8f1959e6b1cfd9df5526 Mon Sep 17 00:00:00 2001
+From ddfe70532813d73cc4bc821dfe04ae39f36d089f Mon Sep 17 00:00:00 2001
 From: NePalimsa <slacker.rus@gmail.com>
 Date: Wed, 23 Dec 2026 03:55:00 +0300
 Subject: [PATCH] Input: qcom-hv-haptics: add vibration strength levels
@@ -12,14 +12,16 @@ Each level scales configured VMAX before playback, including prepared
 effects, and scales direct-play amplitude for externally powered devices.
 Preset updates preserve the uploaded effect magnitude, apply immediately
 under the play lock, and keep an explicit FF_GAIN setting. Negative FF
-levels use their absolute magnitude clamped to 0x7fff. The default is
-medium. Drain the gain work during driver removal.
+levels use their absolute magnitude clamped to 0x7fff. Propagate VMAX
+update errors and arm the constant-effect stop timer only after a
+successful load. The default is medium. Drain the gain work during driver
+removal.
 ---
- drivers/input/misc/qcom-hv-haptics.c | 168 ++++++++++++++++++++++-----
- 1 file changed, 136 insertions(+), 32 deletions(-)
+ drivers/input/misc/qcom-hv-haptics.c | 200 ++++++++++++++++++++++-----
+ 1 file changed, 163 insertions(+), 37 deletions(-)
 
 diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
-index da5fb2f..00851df 100644
+index da5fb2f..ada3a5e 100644
 --- a/drivers/input/misc/qcom-hv-haptics.c
 +++ b/drivers/input/misc/qcom-hv-haptics.c
 @@ -25,6 +25,7 @@
@@ -88,7 +90,7 @@ index da5fb2f..00851df 100644
 +}
 +
 +static u8 get_direct_play_max_amplitude(struct haptics_chip *chip);
-+static void haptics_apply_gain_locked(struct haptics_chip *chip);
++static int haptics_apply_gain_locked(struct haptics_chip *chip);
 +
  static int haptics_read(struct haptics_chip *chip,
  		u16 base, u8 offset, u8 *val, u32 length)
@@ -178,7 +180,7 @@ index da5fb2f..00851df 100644
  	int rc = 0;
  
  	rc = haptics_runtime_resume_get(chip);
-@@ -3249,19 +3292,22 @@ static int haptics_upload_effect(struct input_dev *dev,
+@@ -3249,44 +3292,47 @@ static int haptics_upload_effect(struct input_dev *dev,
  	}
  
  	if (chip->chip_is_playing && effect->type == FF_CONSTANT) {
@@ -201,12 +203,21 @@ index da5fb2f..00851df 100644
 -			dev->ff->set_gain(dev, gain);
 +			mutex_lock(&chip->play.lock);
 +			chip->play.magnitude = haptics_effect_magnitude(level);
-+			haptics_apply_gain_locked(chip);
++			rc = haptics_apply_gain_locked(chip);
 +			mutex_unlock(&chip->play.lock);
++			if (rc < 0)
++				dev_err(chip->dev, "set magnitude failed, rc=%d\n", rc);
  
  			//Also, reschedule the stop_work timer
  			schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(effect->replay.length));
-@@ -3275,13 +3321,11 @@ static int haptics_upload_effect(struct input_dev *dev,
+ 		}
+ 
+ 		haptics_runtime_autosuspend_put(chip);
+-		return 0;
++		return rc;
+ 	}
+ 
+ 	switch (effect->type) {
  	case FF_CONSTANT:
  		length_ms = effect->replay.length;
  		level = effect->u.constant.level;
@@ -215,32 +226,44 @@ index da5fb2f..00851df 100644
 -		amplitude = tmp / 0x7fff;
 -		dev_dbg(chip->dev, "upload constant effect, length = %dms, amplitude = %#x\n",
 -				length_ms, amplitude);
+-		schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(length_ms));
+-		haptics_load_constant_effect(chip, amplitude);
 +		magnitude = haptics_effect_magnitude(level);
 +		dev_dbg(chip->dev, "upload constant effect, length = %dms, magnitude = %#x\n",
 +				length_ms, magnitude);
- 		schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(length_ms));
--		haptics_load_constant_effect(chip, amplitude);
 +		rc = haptics_load_constant_effect(chip, magnitude);
  		if (rc < 0) {
  			dev_err(chip->dev, "set direct play failed, rc=%d\n",
  					rc);
-@@ -3354,7 +3398,10 @@ static int haptics_upload_effect(struct input_dev *dev,
+ 			goto restore;
+ 		}
++		schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(length_ms));
+ 
+ 		break;
+ 	case FF_PERIODIC:
+@@ -3354,7 +3400,16 @@ static int haptics_upload_effect(struct input_dev *dev,
  		goto restore;
  	}
  
 +	mutex_lock(&chip->play.lock);
  	chip->chip_effect_loaded = true;
-+	haptics_apply_gain_locked(chip);
++	rc = haptics_apply_gain_locked(chip);
++	if (rc < 0) {
++		chip->chip_effect_loaded = false;
++		mutex_unlock(&chip->play.lock);
++		dev_err(chip->dev, "apply gain failed, rc=%d\n", rc);
++		goto restore;
++	}
 +	mutex_unlock(&chip->play.lock);
  
  	return 0;
  
-@@ -3523,26 +3570,27 @@ restore:
+@@ -3523,40 +3578,58 @@ restore:
  	return rc;
  }
  
 -static void haptics_set_gain_work(struct work_struct *work)
-+static void haptics_apply_gain_locked(struct haptics_chip *chip)
++static int haptics_apply_gain_locked(struct haptics_chip *chip)
  {
 -	struct haptics_chip *chip =
 -		container_of(work, struct haptics_chip, set_gain_work);
@@ -249,6 +272,7 @@ index da5fb2f..00851df 100644
 -	u32 vmax_mv, amplitude;
 +	u32 vmax_mv, amplitude, magnitude;
  	u16 gain;
++	int rc;
  
 -	mutex_lock(&play->lock);
  	gain = atomic_read(&play->gain);
@@ -256,9 +280,12 @@ index da5fb2f..00851df 100644
  	/* scale amplitude when playing in DIRECT_PLAY mode */
 -	if (chip->play.pattern_src == DIRECT_PLAY) {
 +	if (play->pattern_src == DIRECT_PLAY) {
-+		if (chip->chip_effect_loaded && !is_haptics_external_powered(chip))
-+			haptics_set_vmax_mv(chip,
++		if (chip->chip_effect_loaded && !is_haptics_external_powered(chip)) {
++			rc = haptics_set_vmax_mv(chip,
 +				haptics_vibration_vmax(chip, config->vmax_mv));
++			if (rc < 0)
++				return rc;
++		}
 +
  		amplitude = get_direct_play_max_amplitude(chip);
 -		amplitude *= gain;
@@ -267,12 +294,13 @@ index da5fb2f..00851df 100644
 +		amplitude = (u32)(((u64)amplitude * gain) / 0x7fff);
  
  		dev_dbg(chip->dev, "Set amplitude: %#x\n", amplitude);
- 		haptics_set_direct_play(chip, (u8)amplitude);
+-		haptics_set_direct_play(chip, (u8)amplitude);
 -		mutex_unlock(&play->lock);
- 		return;
+-		return;
++		return haptics_set_direct_play(chip, (u8)amplitude);
  	}
  
-@@ -3550,13 +3598,24 @@ static void haptics_set_gain_work(struct work_struct *work)
+ 	/* scale Vmax when playing in other modes */
  	vmax_mv = config->vmax_mv;
  	if (play->effect)
  		vmax_mv = play->effect->vmax_mv;
@@ -283,23 +311,27 @@ index da5fb2f..00851df 100644
  		vmax_mv = CLAMPED_VMAX_MV;
  
 -	play->vmax_mv = ((u32)(gain * vmax_mv)) / 0x7fff;
-+	play->vmax_mv = (u32)(((u64)gain * vmax_mv) / 0x7fff);
- 	haptics_set_vmax_mv(chip, play->vmax_mv);
+-	haptics_set_vmax_mv(chip, play->vmax_mv);
 -	mutex_unlock(&play->lock);
++	play->vmax_mv = (u32)(((u64)gain * vmax_mv) / 0x7fff);
++	return haptics_set_vmax_mv(chip, play->vmax_mv);
 +}
 +
 +static void haptics_set_gain_work(struct work_struct *work)
 +{
 +	struct haptics_chip *chip =
 +		container_of(work, struct haptics_chip, set_gain_work);
++	int rc;
 +
 +	mutex_lock(&chip->play.lock);
-+	haptics_apply_gain_locked(chip);
++	rc = haptics_apply_gain_locked(chip);
++	if (rc < 0)
++		dev_err(chip->dev, "set gain failed, rc=%d\n", rc);
 +	mutex_unlock(&chip->play.lock);
  }
  
  static void haptics_set_gain(struct input_dev *dev, u16 gain)
-@@ -4054,7 +4113,7 @@ static int haptics_init_vmax_config(struct haptics_chip *chip)
+@@ -4054,7 +4127,7 @@ static int haptics_init_vmax_config(struct haptics_chip *chip)
  	/* Set the initial clamped vmax value when hBoost is used by charger firmware */
  	chip->clamped_vmax_mv = MAX_HV_VMAX_MV;
  	/* Config VMAX */
@@ -308,7 +340,7 @@ index da5fb2f..00851df 100644
  }
  
  static int haptics_config_wa(struct haptics_chip *chip)
-@@ -6208,6 +6267,45 @@ static ssize_t primitive_duration_store(const struct class *c,
+@@ -6208,6 +6281,53 @@ static ssize_t primitive_duration_store(const struct class *c,
  
  static CLASS_ATTR_RW(primitive_duration);
  
@@ -327,7 +359,8 @@ index da5fb2f..00851df 100644
 +{
 +	struct haptics_chip *chip = container_of(c,
 +			struct haptics_chip, hap_class);
-+	int level;
++	int level, rc;
++	u8 prev;
 +
 +	if (sysfs_streq(buf, "low"))
 +		level = 0;
@@ -341,9 +374,16 @@ index da5fb2f..00851df 100644
 +		return -EINVAL;
 +
 +	mutex_lock(&chip->play.lock);
++	prev = READ_ONCE(chip->vibration_level);
 +	WRITE_ONCE(chip->vibration_level, (u8)level);
-+	if (chip->chip_effect_loaded)
-+		haptics_apply_gain_locked(chip);
++	if (chip->chip_effect_loaded) {
++		rc = haptics_apply_gain_locked(chip);
++		if (rc < 0) {
++			WRITE_ONCE(chip->vibration_level, prev);
++			mutex_unlock(&chip->play.lock);
++			return rc;
++		}
++	}
 +	mutex_unlock(&chip->play.lock);
 +
 +	return count;
@@ -354,7 +394,7 @@ index da5fb2f..00851df 100644
  static ssize_t visense_enabled_show(const struct class *c,
  		const struct class_attribute *attr, char *buf)
  {
-@@ -6257,6 +6355,7 @@ static struct attribute *hap_class_attrs[] = {
+@@ -6257,6 +6377,7 @@ static struct attribute *hap_class_attrs[] = {
  	&class_attr_lra_frequency_hz.attr,
  	&class_attr_lra_impedance.attr,
  	&class_attr_primitive_duration.attr,
@@ -362,7 +402,7 @@ index da5fb2f..00851df 100644
  	&class_attr_visense_enabled.attr,
  	NULL,
  };
-@@ -6378,6 +6477,8 @@ static int haptics_probe(struct platform_device *pdev)
+@@ -6378,6 +6499,8 @@ static int haptics_probe(struct platform_device *pdev)
  	if (!chip)
  		return -ENOMEM;
  
@@ -371,7 +411,7 @@ index da5fb2f..00851df 100644
  	input_dev = devm_input_allocate_device(&pdev->dev);
  	if (!input_dev)
  		return -ENOMEM;
-@@ -6442,6 +6543,8 @@ static int haptics_probe(struct platform_device *pdev)
+@@ -6442,6 +6565,8 @@ static int haptics_probe(struct platform_device *pdev)
  	INIT_DELAYED_WORK(&chip->stop_work, haptics_stop_constant_effect_play);
  	INIT_WORK(&chip->set_gain_work, haptics_set_gain_work);
  
@@ -380,7 +420,7 @@ index da5fb2f..00851df 100644
  	atomic_set(&chip->play.fifo_status.is_busy, 0);
  	atomic_set(&chip->play.fifo_status.written_done, 0);
  	atomic_set(&chip->play.fifo_status.cancelled, 0);
-@@ -6562,6 +6665,7 @@ static void haptics_remove(struct platform_device *pdev)
+@@ -6562,6 +6687,7 @@ static void haptics_remove(struct platform_device *pdev)
  	class_unregister(&chip->hap_class);
  	//haptics_remove_debugfs(chip);
  	input_unregister_device(chip->input_dev);
