@@ -39,6 +39,7 @@ SETUP_LOCK_TIMEOUT_SECONDS = 5.0
 RESET_SUFFIX = ".armada-reset"
 STAGE_SUFFIX = ".armada-stage"
 SWAP_SUFFIX = ".armada-swap"
+EXPOSED_SUFFIX = ".armada-exposed"
 
 
 def _read_at(dir_fd, name):
@@ -288,6 +289,10 @@ def _reset_state_name(name):
     return name + RESET_SUFFIX
 
 
+def _exposed_name(name):
+    return "." + name + EXPOSED_SUFFIX
+
+
 def _matches_template(dir_fd, name, info, template):
     if not stat.S_ISREG(info.st_mode) or info.st_size != len(template):
         return False
@@ -406,21 +411,27 @@ def _recover_stage(dir_fd, name, template):
     stage = _stage_name(name)
     info = _lstat(dir_fd, stage)
     if info is None:
+        _unlink_quiet(dir_fd, _exposed_name(name))
         return
     if not stat.S_ISREG(info.st_mode):
         raise RuntimeError("Not a regular file: " + stage)
-    if _matches_template(dir_fd, stage, info, template):
+    exposed = _lstat(dir_fd, _exposed_name(name)) is not None
+    if not exposed and _matches_template(dir_fd, stage, info, template):
         _unlink_quiet(dir_fd, stage)
         return
     _publish_backup(dir_fd, name, stage)
+    _unlink_quiet(dir_fd, _exposed_name(name))
 
 
 def _cleanup_stage(dir_fd, name, template):
     stage = _stage_name(name)
-    info = _lstat(dir_fd, stage)
-    if info is None:
-        return
     try:
+        info = _lstat(dir_fd, stage)
+        if info is None:
+            _unlink_quiet(dir_fd, _exposed_name(name))
+            return
+        if _lstat(dir_fd, _exposed_name(name)) is not None:
+            return
         if stat.S_ISREG(info.st_mode) and _matches_template(
                 dir_fd, stage, info, template):
             _unlink_quiet(dir_fd, stage)
@@ -430,17 +441,32 @@ def _cleanup_stage(dir_fd, name, template):
 
 def _exchange_publish(dir_fd, name, stage):
     _backup_target(dir_fd, name)
+    with userfs.create_file(dir_fd, _exposed_name(name)):
+        pass
     try:
         userfs.exchange(dir_fd, stage, dir_fd, name)
     except NotImplementedError:
+        _unlink_quiet(dir_fd, _exposed_name(name))
         raise RuntimeError(
             "Filesystem does not support atomic config exchange") from None
+    except Exception:
+        _unlink_quiet(dir_fd, _exposed_name(name))
+        raise
     try:
         _publish_backup(dir_fd, name, stage)
     except Exception:
         try:
             userfs.exchange(dir_fd, stage, dir_fd, name)
         except Exception:
+            pass
+        else:
+            try:
+                _publish_backup(dir_fd, name, stage)
+            except Exception:
+                pass
+            else:
+                _unlink_quiet(dir_fd, _exposed_name(name))
+        if _lstat(dir_fd, stage) is not None:
             try:
                 _write_reset_state(dir_fd, name, True, True)
             except OSError:
@@ -452,7 +478,10 @@ def _exchange_publish(dir_fd, name, stage):
                     userfs.rename(dir_fd, stage, dir_fd, swap)
                 except OSError:
                     pass
+                else:
+                    _unlink_quiet(dir_fd, _exposed_name(name))
         raise
+    _unlink_quiet(dir_fd, _exposed_name(name))
 
 
 def _recover_swap(dir_fd, name, template, reset_state=False):

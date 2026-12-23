@@ -928,9 +928,16 @@ assert rpcs3_cfg.read_text() == "<edited before publish failure>\n"
 assert not stage_file.exists()
 
 # A save made during failed publication survives in stage and is recovered later.
+swap_file.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+stage_file.unlink(missing_ok=True)
+stage_file.with_name("." + "Default.yml" + setup.EXPOSED_SUFFIX).unlink(missing_ok=True)
 rpcs3_cfg.write_text("<before editor save>\n")
+editor_saved = [False]
 def fail_publish_after_editor(*args, **kwargs):
-    rpcs3_cfg.write_text("<new editor save>\n")
+    if not editor_saved[0]:
+        editor_saved[0] = True
+        rpcs3_cfg.write_text("<new editor save>\n")
     raise OSError("publish failed after editor save")
 setup._publish_backup = fail_publish_after_editor
 try:
@@ -943,10 +950,22 @@ try:
 finally:
     setup._publish_backup = saved_publish_backup
 assert rpcs3_cfg.read_text() == "<before editor save>\n"
-assert stage_file.read_text() == "<new editor save>\n"
+assert swap_file.read_text() == "<new editor save>\n"
 setup.reset_config("rpcs3")
 assert any(path.read_text() == "<new editor save>\n"
            for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
+
+# An exposed template inode left after a failed exchange is retained as backup.
+exposed_stage = stage_file.with_name("." + "Default.yml" + setup.EXPOSED_SUFFIX)
+rpcs3_cfg.write_bytes(template_bytes)
+stage_file.write_bytes(template_bytes)
+exposed_stage.write_text("")
+existing_backups = set(rpcs3_cfg.parent.glob("Default.yml.bak.*"))
+setup.reset_config("rpcs3")
+assert not stage_file.exists() and not exposed_stage.exists()
+assert any(path.read_bytes() == template_bytes
+           for path in rpcs3_cfg.parent.glob("Default.yml.bak.*")
+           if path not in existing_backups)
 
 # Failed recovery-intent write leaves the displaced config in stage for recovery.
 rpcs3_cfg.write_text("<recovery intent failure config>\n")
