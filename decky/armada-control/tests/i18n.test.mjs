@@ -15,7 +15,7 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
+  ["en", "ru", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
     `./locales/${locale}`,
     await compileModule(`../src/locales/${locale}.ts`),
   ]),
@@ -34,7 +34,7 @@ const {
   translateLabelForLocale,
 } = await import(moduleUrl);
 
-for (const locale of ["zh-CN", "pt-BR", "pt-PT"]) {
+for (const locale of ["ru", "zh-CN", "pt-BR", "pt-PT"]) {
   assert.deepEqual(Object.keys(localeStrings[locale]), Object.keys(localeStrings.en));
 }
 
@@ -42,6 +42,9 @@ assert.equal(localeFromLanguage("english"), "en");
 assert.equal(localeFromLanguage("schinese"), "zh-CN");
 assert.equal(localeFromLanguage("SteamChina_SChinese"), "zh-CN");
 assert.equal(localeFromLanguage("zh_Hans"), "zh-CN");
+assert.equal(localeFromLanguage("russian"), "ru");
+assert.equal(localeFromLanguage("ru_RU"), "ru");
+assert.equal(localeFromLanguage("ru-BY"), "ru");
 assert.equal(localeFromLanguage("pt_BR"), "pt-BR");
 assert.equal(localeFromLanguage("brazilian"), "pt-BR");
 assert.equal(localeFromLanguage("pt"), "pt-PT");
@@ -53,6 +56,7 @@ assert.equal(resolveLocale({ steamLanguage: "english", deckyLocales: ["zh-cn"] }
 assert.equal(resolveLocale({ steamLanguage: "schinese", deckyLocales: ["en-us"] }), "zh-CN");
 assert.equal(resolveLocale({ deckyLocales: ["zh-cn"], browserLanguages: ["en-US"] }), "zh-CN");
 assert.equal(resolveLocale({ browserLanguages: ["zh-CN", "en-US"] }), "zh-CN");
+assert.equal(resolveLocale({ steamLanguage: "russian", deckyLocales: ["en-us"] }), "ru");
 assert.equal(resolveLocale({ steamLanguage: "brazilian", deckyLocales: ["pt-PT"] }), "pt-BR");
 assert.equal(resolveLocale({ browserLanguages: ["pt-PT", "en-US"] }), "pt-PT");
 assert.equal(resolveLocale({}), "en");
@@ -66,11 +70,16 @@ assert.equal(translate("en", "power.clockValue", { mhz: 1804, percent: "75%" }),
 assert.equal(translate("zh-CN", "cpu.bigN", { n: 2 }), "大核 2");
 assert.equal(translate("pt-BR", "common.loading"), "Carregando");
 assert.equal(translate("pt-PT", "common.loading"), "A carregar");
+assert.equal(translate("ru", "common.loading"), "Загрузка");
+assert.equal(translate("ru", "power.cpuGovernor"), "Управление частотой CPU");
+assert.equal(translate("ru", "cpu.bigN", { n: 2 }), "Большие 2");
 assert.equal(translateLabelForLocale("en", "Balanced"), "Balanced");
 assert.equal(translateLabelForLocale("zh-CN", "Balanced"), "均衡");
 assert.equal(translateLabelForLocale("zh-CN", "Big Cores (4-7)"), "大核心 (4-7)");
 assert.equal(translateLabelForLocale("pt-BR", "Balanced"), "Equilibrado");
 assert.equal(translateLabelForLocale("pt-PT", "Balanced"), "Equilibrado");
+assert.equal(translateLabelForLocale("ru", "Balanced"), "Сбалансированный");
+assert.equal(translateLabelForLocale("ru", "Big Cores (4-7)"), "Большие ядра (4-7)");
 assert.equal(translateLabelForLocale("zh-CN", "Untranslated runtime label"), "Untranslated runtime label");
 
 console.log("i18n tests passed: locale parity, translations, precedence, interpolation, and runtime labels");

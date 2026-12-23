@@ -15,7 +15,7 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
+  ["en", "ru", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
     `./locales/${locale}`,
     await compileModule(`../src/armada-apps/locales/${locale}.ts`),
   ]),
@@ -39,7 +39,7 @@ const {
 
 // Dictionary parity: identical keys and identical {placeholders} in every locale.
 const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
-for (const locale of ["zh-CN", "pt-BR", "pt-PT"]) {
+for (const locale of ["ru", "zh-CN", "pt-BR", "pt-PT"]) {
   assert.deepEqual(Object.keys(localeStrings[locale]), Object.keys(localeStrings.en), `key mismatch for ${locale}`);
   for (const key of Object.keys(localeStrings.en)) {
     assert.deepEqual(
@@ -60,15 +60,24 @@ assert.equal(localeFromLanguage("zh-CN"), "zh-CN");
 assert.equal(localeFromLanguage("zh-Hans"), "zh-CN");
 assert.equal(localeFromLanguage("zh_SG"), "zh-CN");
 assert.equal(localeFromLanguage("ZH-cn"), "zh-CN");
+// Russian: Steam name and BCP 47 tags.
+assert.equal(localeFromLanguage("russian"), "ru");
+assert.equal(localeFromLanguage("ru"), "ru");
+assert.equal(localeFromLanguage("ru_RU"), "ru");
+assert.equal(localeFromLanguage("ru-BY"), "ru");
 // Portuguese: Steam's brazilian and portuguese plus BCP 47 tags.
 assert.equal(localeFromLanguage("brazilian"), "pt-BR");
 assert.equal(localeFromLanguage("pt_BR"), "pt-BR");
 assert.equal(localeFromLanguage("portuguese"), "pt-PT");
 assert.equal(localeFromLanguage("pt"), "pt-PT");
 assert.equal(localeFromLanguage("pt-PT"), "pt-PT");
+assert.equal(resolveLocale({ steamLanguage: "russian", browserLanguages: ["en-US"] }), "ru");
 assert.equal(resolveLocale({ steamLanguage: "brazilian", browserLanguages: ["en-US"] }), "pt-BR");
 assert.equal(translate("pt-BR", "android.page", { page: 2 }), "Página 2");
 assert.equal(translate("pt-PT", "jobs.downloading"), "A transferir");
+assert.equal(translate("ru", "common.failed"), "Ошибка");
+assert.equal(translate("ru", "actions.replaceVersion", { kind: "Flatpak" }), "Заменить версию Flatpak");
+assert.equal(translate("ru", "android.page", { page: 2 }), "Страница 2");
 // Traditional Chinese and unknown languages fall back to English.
 assert.equal(localeFromLanguage("tchinese"), "en");
 assert.equal(localeFromLanguage("klingon"), "en");

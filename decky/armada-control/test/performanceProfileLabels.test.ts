@@ -27,7 +27,7 @@ const dataUrl = (output: string) =>
 
 // i18n.ts uses extensionless imports, which node's type stripping cannot resolve.
 const localeUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
+  ["en", "ru", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
     `./locales/${locale}`,
     dataUrl(await transpile(`../src/locales/${locale}.ts`)),
   ]),
@@ -72,6 +72,14 @@ test("translates labels and keeps native data, order, and metadata", () => {
   assert.equal(localized[0].onSelect, onSelect);
   assert.notEqual(localized, options);
   assert.notEqual(localized[0], options[0]);
+});
+
+test("translates labels to Russian", () => {
+  const options = nativeOptions();
+  const localized = localizePerformanceProfileOptions(options, "ru");
+  assert.ok(localized);
+  assert.deepEqual(localized.map((option) => option.label), ["Эко", "Сбалансированный", "Производительность"]);
+  assert.deepEqual(localized.map((option) => option.data), ["Eco", "Balanced", "Performance"]);
 });
 
 test("does not mutate the original options", () => {
