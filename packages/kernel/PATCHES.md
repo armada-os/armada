@@ -318,7 +318,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1009-input-haptics-add-vibration-strength-levels.patch`
   source: armada
   upstream: local
-  notes: Adds a writable `vibration_level` class attribute with low, medium, high and strong gain steps. The level scales every effect path before upload and updates the active effect without overriding FF_GAIN.
 - `patches/1005-input-rsinput-quiesce-the-mcu-across-system-sleep.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/d2544c1481b55e9dec18ff74a8751d4a67b351f8/kernel/sm8550/patches/20-sm8550/1004-input-rsinput-suspend-resume-gamepad-mcu.patch
   upstream: local
