@@ -901,6 +901,17 @@
 	vdd3-supply = <&vreg_l17b>;
 };
 
+&pmk8550_rtc {
+	nvmem-cells = <&rtc_offset>;
+	nvmem-cell-names = "offset";
+};
+
+&pmk8550_sdam_2 {
+	rtc_offset: rtc-offset@bc {
+		reg = <0xbc 0x4>;
+	};
+};
+
 &pon_pwrkey {
 	/* Ignore presses while suspended with the lid closed. */
 	lid-switch = <&lid_switch>;
