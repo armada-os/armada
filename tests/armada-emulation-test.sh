@@ -289,10 +289,10 @@ try:
     wrap_cfg.write_text(text)
     managed.unlink()
     saved_atomic_write = rpcs3_launch._write_atomic
-    def fail_config_write(path, value):
+    def fail_config_write(path, value, mode=None):
         if path == wrap_cfg:
             raise OSError("disk full")
-        return saved_atomic_write(path, value)
+        return saved_atomic_write(path, value, mode)
     rpcs3_launch._write_atomic = fail_config_write
     try:
         try:
@@ -630,10 +630,16 @@ state_file.unlink(missing_ok=True)
 swap_file.unlink(missing_ok=True)
 stage_file.unlink(missing_ok=True)
 saved_matches = setup._matches_template
+exchange_failed = [False]
 def fail_compare(*args, **kwargs):
-    raise RuntimeError("compare failed")
+    if exchange_failed[0]:
+        raise RuntimeError("compare failed")
+    return saved_matches(*args, **kwargs)
+def fail_exchange_after_compare(dir_fd, src, dst_fd, dst):
+    exchange_failed[0] = True
+    raise RuntimeError("exchange failed")
 setup._matches_template = fail_compare
-setup.userfs.exchange = fail_exchange
+setup.userfs.exchange = fail_exchange_after_compare
 try:
     try:
         setup.reset_config("rpcs3")
@@ -752,19 +758,32 @@ finally:
     setup._read_fd_bytes = saved_read_fd_bytes
 state_file.unlink(missing_ok=True)
 
-# Non-boolean reset-state fields fail closed rather than coercing to flags.
-state_file.write_text('{"backup": "false", "swap": false}\n')
+# Non-boolean or missing reset-state fields fail closed independently.
 dir_fd = setup._open_user_dir(str(rpcs3_cfg.parent))
 try:
-    try:
-        setup._read_reset_state(dir_fd, "Default.yml")
-    except RuntimeError as error:
-        assert "Invalid RPCS3 reset state" in str(error)
-    else:
-        raise AssertionError("non-boolean reset state was accepted")
+    for invalid in ('{"backup": "false", "swap": false}',
+                    '{"backup": true, "swap": "false"}',
+                    '{"backup": true}', '{"swap": false}'):
+        state_file.write_text(invalid + "\n")
+        try:
+            setup._read_reset_state(dir_fd, "Default.yml")
+        except RuntimeError as error:
+            assert "Invalid RPCS3 reset state" in str(error)
+        else:
+            raise AssertionError("invalid reset state was accepted: " + invalid)
 finally:
     os.close(dir_fd)
 state_file.unlink(missing_ok=True)
+
+# Retrying a completed reset keeps the original backup when live is the template.
+rpcs3_cfg.write_text("<retry backup original>\n")
+bak.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<retry backup original>\n"
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<retry backup original>\n"
+assert not state_file.exists()
 
 # Finalization stops when the reset state cannot be read.
 rpcs3_cfg.write_text("<finalization custom>\n")
@@ -890,6 +909,13 @@ setup.reset_config("es-de")
 assert rules_bak.read_text() == original
 assert rules.read_bytes() == es_template
 assert not rules_stage.exists() and not rules_state.exists()
+
+rules.write_text("<es retry original/>\n")
+rules_bak.unlink(missing_ok=True)
+setup.reset_config("es-de")
+assert rules_bak.read_text() == "<es retry original/>\n"
+setup.reset_config("es-de")
+assert rules_bak.read_text() == "<es retry original/>\n"
 
 rules.write_text("<keep live/>\n")
 rules_bak.write_text("<keep backup/>\n")

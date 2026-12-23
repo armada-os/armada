@@ -387,6 +387,11 @@ def _seed_files(dir_fd, files, overwrite=False):
                 if overwrite:
                     _unlink_quiet(dir_fd, _reset_state_name(name))
                 continue
+            if _matches_template(dir_fd, name, info, template) and _lstat(
+                    dir_fd, name + ".bak") is not None:
+                if overwrite:
+                    _unlink_quiet(dir_fd, _reset_state_name(name))
+                continue
             userfs.rename(dir_fd, stage, dir_fd, swap)
             try:
                 userfs.exchange(dir_fd, swap, dir_fd, name)
@@ -526,6 +531,12 @@ def _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device):
             if info is not None and not stat.S_ISREG(info.st_mode):
                 raise RuntimeError("Not a regular file: " + name)
             if info is None and not state["backup"]:
+                _write_reset_state(dir_fd, name, True, False)
+                state = {"backup": True, "swap": False}
+
+            if (not state["backup"] and info is not None
+                    and _matches_template(dir_fd, name, info, template)
+                    and _lstat(dir_fd, name + ".bak") is not None):
                 _write_reset_state(dir_fd, name, True, False)
                 state = {"backup": True, "swap": False}
 

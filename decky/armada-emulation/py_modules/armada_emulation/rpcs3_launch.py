@@ -41,11 +41,11 @@ class ReadError(Exception):
     pass
 
 
-def read_regular_text(path, limit=MAX_READ_BYTES):
+def read_regular_text(path, limit=MAX_READ_BYTES, include_mode=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
-        return None
+        return (None, None) if include_mode else None
     except (OSError, ValueError) as exc:
         raise ReadError(str(exc)) from exc
     try:
@@ -56,7 +56,10 @@ def read_regular_text(path, limit=MAX_READ_BYTES):
             raise ReadError("file too large")
         with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
             fd = None
-            return stream.read(limit)
+            text = stream.read(limit)
+            if include_mode:
+                return text, stat.S_IMODE(info.st_mode)
+            return text
     except OSError as exc:
         raise ReadError(str(exc)) from exc
     finally:
@@ -255,15 +258,16 @@ def config_lock(path):
         os.close(fd)
 
 
-def _write_atomic(path, text):
+def _write_atomic(path, text, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    mode = 0o644
-    try:
-        info = os.stat(path)
-        if stat.S_ISREG(info.st_mode):
-            mode = stat.S_IMODE(info.st_mode)
-    except OSError:
-        pass
+    if mode is None:
+        mode = 0o644
+        try:
+            info = os.stat(path)
+            if stat.S_ISREG(info.st_mode):
+                mode = stat.S_IMODE(info.st_mode)
+        except OSError:
+            pass
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         stream = os.fdopen(fd, "w", encoding="utf-8")
@@ -339,7 +343,7 @@ def render_template(device):
 def _update_config_locked(device, path):
     previous = read_managed(path)
     try:
-        text = read_regular_text(path)
+        text, mode = read_regular_text(path, include_mode=True)
     except ReadError as exc:
         print(f"armada-emulation: RPCS3 input config unreadable: {exc}", file=sys.stderr)
         return
@@ -381,7 +385,7 @@ def _update_config_locked(device, path):
         raise ValueError("RPCS3 input config too large")
     write_pending(path, current, device)
     try:
-        _write_atomic(path, updated)
+        _write_atomic(path, updated, mode)
     except Exception:
         installed = False
         try:
