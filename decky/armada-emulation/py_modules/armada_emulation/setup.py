@@ -146,6 +146,42 @@ def _rpcs3_config_path():
         env=env, command=command, game={}, writable=_user_writable_dir)
 
 
+def _rpcs3_config_paths():
+    paths = [_rpcs3_config_path()]
+    try:
+        import armada_game_tweaks
+        tweaks = armada_game_tweaks.load()
+    except Exception:
+        return paths
+    games = tweaks.get("games")
+    if not isinstance(games, dict):
+        return paths
+    from . import rpcs3_launch
+    env = dict(os.environ)
+    env["HOME"] = str(user_home())
+    command = os.path.join(str(apps_dir()), "rpcs3.AppImage")
+    for appid in sorted(games):
+        try:
+            settings = armada_game_tweaks.merged_settings(tweaks, appid)
+        except Exception:
+            continue
+        extra = settings.get("env")
+        if not isinstance(extra, dict):
+            continue
+        game = {key: str(value) for key, value in extra.items()
+                if key in ("HOME", "XDG_CONFIG_HOME") and value is not None}
+        if not game:
+            continue
+        try:
+            path = rpcs3_launch.config_path(
+                env=env, command=command, game=game, writable=_user_writable_dir)
+        except Exception:
+            continue
+        if path not in paths:
+            paths.append(path)
+    return paths
+
+
 def _open_user_dir(path, create=True):
     home = os.path.realpath(str(user_home()))
     target = os.path.realpath(path)
@@ -293,11 +329,12 @@ def _recover_swap(dir_fd, name, template, reset_state=False):
     return True
 
 
-def _seed_files(dir_fd, files, overwrite=False, reset_state=False):
+def _seed_files(dir_fd, files, overwrite=False):
     for name in sorted(files):
         template = files[name]
         _unlink_quiet(dir_fd, _stage_name(name))
-        recovered = _recover_swap(dir_fd, name, template, reset_state)
+        recovered = _recover_swap(dir_fd, name, template, reset_state=True)
+        state = _read_reset_state(dir_fd, name)
         info = _lstat(dir_fd, name)
         # Never open what the user put there: a FIFO would block here.
         if info is not None and not stat.S_ISREG(info.st_mode):
@@ -314,20 +351,36 @@ def _seed_files(dir_fd, files, overwrite=False, reset_state=False):
             if recovered:
                 if present:
                     if _matches_template(dir_fd, name, info, template):
+                        if overwrite:
+                            _unlink_quiet(dir_fd, _reset_state_name(name))
                         continue
-                    userfs.rename(dir_fd, stage, dir_fd, swap)
                     try:
-                        userfs.exchange(dir_fd, swap, dir_fd, name)
+                        userfs.exchange(dir_fd, stage, dir_fd, name)
                     except NotImplementedError:
                         raise RuntimeError(
                             "Filesystem does not support atomic config exchange") from None
                     exchanged = True
-                    _unlink_quiet(dir_fd, swap)
+                    _unlink_quiet(dir_fd, stage)
                 else:
                     userfs.rename(dir_fd, stage, dir_fd, name)
+                if overwrite:
+                    _unlink_quiet(dir_fd, _reset_state_name(name))
                 continue
             if not present:
                 userfs.rename(dir_fd, stage, dir_fd, name)
+                if overwrite:
+                    _unlink_quiet(dir_fd, _reset_state_name(name))
+                continue
+            if state["backup"]:
+                try:
+                    userfs.exchange(dir_fd, stage, dir_fd, name)
+                except NotImplementedError:
+                    raise RuntimeError(
+                        "Filesystem does not support atomic config exchange") from None
+                exchanged = True
+                _unlink_quiet(dir_fd, stage)
+                if overwrite:
+                    _unlink_quiet(dir_fd, _reset_state_name(name))
                 continue
             userfs.rename(dir_fd, stage, dir_fd, swap)
             try:
@@ -336,15 +389,11 @@ def _seed_files(dir_fd, files, overwrite=False, reset_state=False):
                 raise RuntimeError(
                     "Filesystem does not support atomic config exchange") from None
             exchanged = True
-            state = _read_reset_state(dir_fd, name) if reset_state else {"backup": False, "swap": False}
-            if reset_state and state["backup"]:
-                _unlink_quiet(dir_fd, swap)
-            elif reset_state:
-                _write_reset_state(dir_fd, name, True, True)
-                userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
-                _write_reset_state(dir_fd, name, True, False)
-            else:
-                userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+            _write_reset_state(dir_fd, name, True, True)
+            userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+            _write_reset_state(dir_fd, name, True, False)
+            if overwrite:
+                _unlink_quiet(dir_fd, _reset_state_name(name))
         finally:
             _unlink_quiet(dir_fd, stage)
             if not exchanged:
@@ -362,7 +411,7 @@ def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
             lock_fd = _acquire_lock(dir_fd, sorted(files)[0], rpcs3_launch.LOCK_SUFFIX)
             try:
                 with _seed_lock:
-                    _seed_files(dir_fd, files, overwrite, reset_state=app_id == "rpcs3")
+                    _seed_files(dir_fd, files, overwrite)
             finally:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
                 os.close(lock_fd)
@@ -372,7 +421,7 @@ def _seed_templates(files, dest_parts, overwrite=False, app_id=None):
     with _seed_lock:
         dir_fd = _template_dir(app_id, dest_parts)
         try:
-            _seed_files(dir_fd, files, overwrite, reset_state=app_id == "rpcs3")
+            _seed_files(dir_fd, files, overwrite)
         finally:
             os.close(dir_fd)
 
@@ -445,6 +494,105 @@ def _write_reset_state(dir_fd, name, backup, swap):
         (json.dumps(data) + "\n").encode("utf-8"))
 
 
+def _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device):
+    from . import rpcs3_launch
+    lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
+    try:
+        with _seed_lock:
+            stage = _stage_name(name)
+            swap = _swap_name(name)
+            _unlink_quiet(dir_fd, stage)
+            swap_info = _lstat(dir_fd, swap)
+            if swap_info is not None and not stat.S_ISREG(swap_info.st_mode):
+                raise RuntimeError("Not a regular file: " + swap)
+            _recover_swap(dir_fd, name, template, reset_state=True)
+            state = _read_reset_state(dir_fd, name)
+            info = _lstat(dir_fd, name)
+            if info is not None and not stat.S_ISREG(info.st_mode):
+                raise RuntimeError("Not a regular file: " + name)
+            if info is None and not state["backup"]:
+                _write_reset_state(dir_fd, name, True, False)
+                state = {"backup": True, "swap": False}
+
+            marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
+            old_marker = rpcs3_launch.parse_managed(marker_raw)
+            config_text = _read_fd_text(dir_fd, name)
+            current = rpcs3_launch.config_device(config_text) if config_text else ""
+            marker = {"pending": template_device}
+            if current and rpcs3_launch.is_managed(current, old_marker):
+                marker["device"] = current
+            _write_fd_atomic(
+                dir_fd, marker_name,
+                (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
+            try:
+                if not state["backup"]:
+                    with userfs.create_file(dir_fd, stage) as fh:
+                        fh.write(template)
+                    userfs.rename(dir_fd, stage, dir_fd, swap)
+                    try:
+                        userfs.exchange(dir_fd, swap, dir_fd, name)
+                    except NotImplementedError:
+                        _unlink_quiet(dir_fd, swap)
+                        raise RuntimeError(
+                            "Filesystem does not support atomic config exchange") from None
+                    _write_reset_state(dir_fd, name, True, True)
+                    userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
+                    _write_reset_state(dir_fd, name, True, False)
+                    state = {"backup": True, "swap": False}
+                elif info is None or not _matches_template(dir_fd, name, info, template):
+                    with userfs.create_file(dir_fd, stage) as fh:
+                        fh.write(template)
+                    if info is not None:
+                        try:
+                            userfs.exchange(dir_fd, stage, dir_fd, name)
+                        except NotImplementedError:
+                            _unlink_quiet(dir_fd, stage)
+                            raise RuntimeError(
+                                "Filesystem does not support atomic config exchange") from None
+                        _unlink_quiet(dir_fd, stage)
+                    else:
+                        userfs.rename(dir_fd, stage, dir_fd, name)
+                try:
+                    userfs.unlink(dir_fd, marker_name)
+                except OSError:
+                    try:
+                        _write_fd_atomic(
+                            dir_fd, marker_name,
+                            (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                    except OSError:
+                        pass
+                _unlink_quiet(dir_fd, stage)
+                _unlink_quiet(dir_fd, swap)
+                _unlink_quiet(dir_fd, _reset_state_name(name))
+            except Exception:
+                installed = None
+                try:
+                    live_info = _lstat(dir_fd, name)
+                    if live_info is None:
+                        installed = False
+                    elif stat.S_ISREG(live_info.st_mode):
+                        installed = _matches_template(dir_fd, name, live_info, template)
+                except (OSError, RuntimeError):
+                    installed = None
+                try:
+                    if installed is True:
+                        _write_fd_atomic(
+                            dir_fd, marker_name,
+                            (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
+                    elif installed is False:
+                        if marker_raw is None:
+                            userfs.unlink(dir_fd, marker_name)
+                        else:
+                            _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
+                except OSError:
+                    pass
+                _unlink_quiet(dir_fd, stage)
+                raise
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
 def _reset_rpcs3():
     from . import rpcs3_launch
     folder, dest, names = TEMPLATES["rpcs3"]
@@ -454,100 +602,12 @@ def _reset_rpcs3():
              for item in names}
     template = files[name]
     template_device = rpcs3_launch.config_device(template.decode("utf-8")) or ""
-    dir_fd = _template_dir("rpcs3", dest)
-    try:
-        lock_fd = _acquire_lock(dir_fd, name, rpcs3_launch.LOCK_SUFFIX)
+    for path in _rpcs3_config_paths():
+        dir_fd = _open_user_dir(str(path.parent))
         try:
-            with _seed_lock:
-                stage = _stage_name(name)
-                swap = _swap_name(name)
-                _unlink_quiet(dir_fd, stage)
-                swap_info = _lstat(dir_fd, swap)
-                if swap_info is not None and not stat.S_ISREG(swap_info.st_mode):
-                    raise RuntimeError("Not a regular file: " + swap)
-                _recover_swap(dir_fd, name, template, reset_state=True)
-                state = _read_reset_state(dir_fd, name)
-                info = _lstat(dir_fd, name)
-                if info is not None and not stat.S_ISREG(info.st_mode):
-                    raise RuntimeError("Not a regular file: " + name)
-                if info is None and not state["backup"]:
-                    _write_reset_state(dir_fd, name, True, False)
-                    state = {"backup": True, "swap": False}
-
-                marker_raw = _read_fd_text(dir_fd, marker_name, 64 * 1024)
-                old_marker = rpcs3_launch.parse_managed(marker_raw)
-                config_text = _read_fd_text(dir_fd, name)
-                current = rpcs3_launch.config_device(config_text) if config_text else ""
-                marker = {"pending": template_device}
-                if current and rpcs3_launch.is_managed(current, old_marker):
-                    marker["device"] = current
-                _write_fd_atomic(
-                    dir_fd, marker_name,
-                    (json.dumps(marker, ensure_ascii=False) + "\n").encode("utf-8"))
-                try:
-                    if not state["backup"]:
-                        with userfs.create_file(dir_fd, stage) as fh:
-                            fh.write(template)
-                        userfs.rename(dir_fd, stage, dir_fd, swap)
-                        try:
-                            userfs.exchange(dir_fd, swap, dir_fd, name)
-                        except NotImplementedError:
-                            _unlink_quiet(dir_fd, swap)
-                            raise RuntimeError(
-                                "Filesystem does not support atomic config exchange") from None
-                        _write_reset_state(dir_fd, name, True, True)
-                        userfs.rename(dir_fd, swap, dir_fd, name + ".bak")
-                        _write_reset_state(dir_fd, name, True, False)
-                        state = {"backup": True, "swap": False}
-                    elif info is None or not _matches_template(dir_fd, name, info, template):
-                        with userfs.create_file(dir_fd, stage) as fh:
-                            fh.write(template)
-                        if info is not None:
-                            userfs.rename(dir_fd, stage, dir_fd, swap)
-                            try:
-                                userfs.exchange(dir_fd, swap, dir_fd, name)
-                            except NotImplementedError:
-                                _unlink_quiet(dir_fd, swap)
-                                raise RuntimeError(
-                                    "Filesystem does not support atomic config exchange") from None
-                            _unlink_quiet(dir_fd, swap)
-                        else:
-                            userfs.rename(dir_fd, stage, dir_fd, name)
-                    try:
-                        userfs.unlink(dir_fd, marker_name)
-                    except OSError:
-                        try:
-                            _write_fd_atomic(
-                                dir_fd, marker_name,
-                                (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
-                        except OSError:
-                            pass
-                    _unlink_quiet(dir_fd, stage)
-                    _unlink_quiet(dir_fd, swap)
-                    _unlink_quiet(dir_fd, _reset_state_name(name))
-                except Exception:
-                    live_info = _lstat(dir_fd, name)
-                    installed = False
-                    if live_info is not None and stat.S_ISREG(live_info.st_mode):
-                        installed = _matches_template(dir_fd, name, live_info, template)
-                    try:
-                        if installed:
-                            _write_fd_atomic(
-                                dir_fd, marker_name,
-                                (json.dumps({"device": template_device}, ensure_ascii=False) + "\n").encode("utf-8"))
-                        elif marker_raw is None:
-                            userfs.unlink(dir_fd, marker_name)
-                        else:
-                            _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
-                    except OSError:
-                        pass
-                    _unlink_quiet(dir_fd, stage)
-                    raise
+            _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device)
         finally:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            os.close(lock_fd)
-    finally:
-        os.close(dir_fd)
+            os.close(dir_fd)
 
 def reset_config(app_id):
     if app_id == "rpcs3":

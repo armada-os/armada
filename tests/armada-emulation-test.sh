@@ -529,6 +529,7 @@ assert not rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX).exists()
 template_bytes = (setup.plugin_dir() / "templates/rpcs3/Default.yml").read_bytes()
 state_file = rpcs3_cfg.with_name("Default.yml" + setup.RESET_SUFFIX)
 swap_file = rpcs3_cfg.with_name("." + "Default.yml" + setup.SWAP_SUFFIX)
+stage_file = rpcs3_cfg.with_name("." + "Default.yml" + setup.STAGE_SUFFIX)
 
 # A recovery swap larger than the comparison limit is published by size.
 big_original = b"<original>\n" + b"x" * (1024 * 1024 + 64)
@@ -596,6 +597,63 @@ assert rpcs3_cfg.read_text() == "<custom live>\n"
 assert bak.read_text() == "<backup keep>\n"
 assert not swap_file.exists() and not state_file.exists()
 
+# An interrupted disposable exchange leaves a stage, not a backup swap.
+rpcs3_cfg.write_text("<custom live>\n")
+bak.write_text("<backup keep>\n")
+state_file.write_text('{"backup": true, "swap": false}\n')
+stage_file.write_text("<intervening save>\n")
+setup.reset_config("rpcs3")
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert bak.read_text() == "<backup keep>\n"
+assert not stage_file.exists() and not state_file.exists()
+
+# Comparison failures during cleanup keep the original error and remove the stage.
+rpcs3_cfg.write_text("<custom live>\n")
+bak.write_text("<backup keep>\n")
+state_file.unlink(missing_ok=True)
+swap_file.unlink(missing_ok=True)
+stage_file.unlink(missing_ok=True)
+saved_matches = setup._matches_template
+def fail_compare(*args, **kwargs):
+    raise RuntimeError("compare failed")
+setup._matches_template = fail_compare
+setup.userfs.exchange = fail_exchange
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except RuntimeError as error:
+        assert "exchange failed" in str(error), error
+    else:
+        raise AssertionError("exchange failure was accepted")
+finally:
+    setup._matches_template = saved_matches
+    setup.userfs.exchange = portable_exchange
+assert not stage_file.exists()
+rpcs3_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+assert rpcs3_marker.exists() and json.loads(rpcs3_marker.read_text())["pending"] == "SteamOS Handheld Controller 1"
+
+# Reset covers the default root and per-game absolute config roots.
+game_config_root = home / "rpcs3-game-config"
+game_cfg = game_config_root / "rpcs3/input_configs/global/Default.yml"
+game_cfg.parent.mkdir(parents=True)
+game_cfg.write_text("<game custom>\n")
+game_marker = game_cfg.with_name(game_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+game_marker.write_text('{"device": "Xbox 360 Controller 1"}\n')
+rpcs3_cfg.write_text("<default custom>\n")
+import armada_game_tweaks
+saved_tweaks_load = armada_game_tweaks.load
+armada_game_tweaks.load = lambda *args, **kwargs: {
+    "global": {},
+    "games": {"2554053337": {"env": {"XDG_CONFIG_HOME": str(game_config_root)}}},
+}
+try:
+    setup.reset_config("rpcs3")
+finally:
+    armada_game_tweaks.load = saved_tweaks_load
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert game_cfg.read_bytes() == template_bytes
+assert not game_marker.exists()
+
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)
 else:
@@ -636,6 +694,17 @@ rules_swap.write_text(original)
 setup.reset_config("es-de")
 assert rules_bak.read_text() == original
 assert rules.read_bytes() == es_template
+
+rules.write_bytes(es_template)
+rules_bak.write_text(original)
+rules_stage = rules.with_name("." + rules.name + setup.STAGE_SUFFIX)
+rules_stage.write_text("<intervening save>\n")
+rules_state = rules.with_name(rules.name + setup.RESET_SUFFIX)
+rules_state.write_text('{"backup": true, "swap": false}\n')
+setup.reset_config("es-de")
+assert rules_bak.read_text() == original
+assert rules.read_bytes() == es_template
+assert not rules_stage.exists() and not rules_state.exists()
 
 rules.write_text("<keep live/>\n")
 rules_bak.write_text("<keep backup/>\n")
