@@ -612,18 +612,30 @@ def _reset_rpcs3():
         for path in _rpcs3_config_paths():
             try:
                 dir_fd = _open_user_dir(str(path.parent))
-            except userfs.UnsafePathError:
-                skipped.append(str(path))
+            except (userfs.UnsafePathError, OSError) as error:
+                skipped.append(f"{path} ({error})")
                 continue
             opened.append((path, dir_fd))
         for path, dir_fd in opened:
             _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device)
         if skipped:
             raise userfs.UnsafePathError(
-                "Refusing to reset RPCS3 configuration outside the user home: "
-                + ", ".join(skipped))
-        for path, dir_fd in opened:
-            _unlink_quiet(dir_fd, _reset_state_name(name))
+                "Could not reset RPCS3 configuration roots: " + ", ".join(skipped))
+        state_name = _reset_state_name(name)
+        deleted = []
+        try:
+            for path, dir_fd in opened:
+                data = _read_fd_bytes(dir_fd, state_name, 4096)
+                _unlink_quiet(dir_fd, state_name)
+                deleted.append((dir_fd, data))
+        except OSError:
+            for dir_fd, data in deleted:
+                if data is not None:
+                    try:
+                        _write_fd_atomic(dir_fd, state_name, data)
+                    except OSError:
+                        pass
+            raise
     finally:
         for path, dir_fd in opened:
             os.close(dir_fd)

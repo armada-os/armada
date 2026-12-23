@@ -259,7 +259,7 @@ def _write_atomic(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = 0o644
     try:
-        info = os.stat(path, follow_symlinks=False)
+        info = os.stat(path)
         if stat.S_ISREG(info.st_mode):
             mode = stat.S_IMODE(info.st_mode)
     except OSError:

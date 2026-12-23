@@ -214,6 +214,19 @@ try:
     text = wrap_cfg.read_text()
     assert 'Device: "SteamOS Handheld Controller 1"' in text and "Cross: North" in text
     assert stat.S_IMODE(wrap_cfg.stat().st_mode) == 0o600
+    # a private YAML reached through a symlink keeps its restrictive mode
+    symlink_dir = work / "rpcs3-symlink/rpcs3/input_configs/global"
+    symlink_dir.mkdir(parents=True)
+    symlink_cfg = symlink_dir / "Default.yml"
+    private_target = work / "private-rpcs3.yml"
+    private_target.write_text(wrap_cfg.read_text())
+    private_target.chmod(0o600)
+    symlink_cfg.symlink_to(private_target)
+    os.environ["XDG_CONFIG_HOME"] = str(work / "rpcs3-symlink")
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert stat.S_IMODE(symlink_cfg.stat().st_mode) == 0o600
+    assert 'Device: "Xbox Series X Controller 1"' in symlink_cfg.read_text()
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     # an explicit external device choice is left alone
     wrap_cfg.write_text(text.replace(
         'Device: "SteamOS Handheld Controller 1"', 'Device: "8BitDo Controller 1"'))
@@ -688,6 +701,77 @@ assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
 setup.reset_config("rpcs3")
 assert bak.read_text() == "<default backup source>\n"
 assert not state_file.exists()
+
+# An unreadable root is reported while the default root still resets.
+locked_root = home / "rpcs3-locked-config"
+locked_cfg = locked_root / "rpcs3/input_configs/global/Default.yml"
+rpcs3_cfg.write_text("<default locked test>\n")
+bak.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+saved_open_user_dir = setup._open_user_dir
+def fail_locked(path, *args, **kwargs):
+    if str(path) == str(locked_cfg.parent):
+        raise PermissionError("read-only parent")
+    return saved_open_user_dir(path, *args, **kwargs)
+setup._open_user_dir = fail_locked
+armada_game_tweaks.load = lambda *args, **kwargs: {
+    "global": {},
+    "games": {"2554053337": {"env": {"XDG_CONFIG_HOME": str(locked_root)}}},
+}
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except userfs.UnsafePathError as error:
+        assert str(locked_cfg) in str(error) and "read-only parent" in str(error)
+    else:
+        raise AssertionError("unreadable RPCS3 root was accepted")
+finally:
+    setup._open_user_dir = saved_open_user_dir
+    armada_game_tweaks.load = lambda *args, **kwargs: {}
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert json.loads(state_file.read_text()) == {"backup": True, "swap": False}
+setup.reset_config("rpcs3")
+assert not state_file.exists()
+
+# A failed state cleanup restores earlier state files and preserves backups.
+global_cfg.write_text("<global backup source>\n")
+rpcs3_cfg.write_text("<default cleanup source>\n")
+bak.unlink(missing_ok=True)
+state_file.unlink(missing_ok=True)
+global_state = global_cfg.with_name(global_cfg.name + setup.RESET_SUFFIX)
+global_state.unlink(missing_ok=True)
+global_bak = global_cfg.with_name(global_cfg.name + ".bak")
+global_bak.unlink(missing_ok=True)
+armada_game_tweaks.load = lambda *args, **kwargs: {
+    "global": {"env": {"XDG_CONFIG_HOME": str(global_config_root)}},
+    "games": {},
+}
+real_unlink_quiet = setup._unlink_quiet
+state_deletions = [0]
+def fail_second_state(dir_fd, name):
+    if name.endswith(setup.RESET_SUFFIX):
+        state_deletions[0] += 1
+        if state_deletions[0] == 2:
+            raise PermissionError("state cleanup failed")
+    return real_unlink_quiet(dir_fd, name)
+setup._unlink_quiet = fail_second_state
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except PermissionError as error:
+        assert "state cleanup failed" in str(error)
+    else:
+        raise AssertionError("state cleanup failure was accepted")
+finally:
+    setup._unlink_quiet = real_unlink_quiet
+assert rpcs3_cfg.read_bytes() == template_bytes
+assert global_cfg.read_bytes() == template_bytes
+assert state_file.exists() and global_state.exists()
+setup.reset_config("rpcs3")
+assert bak.read_text() == "<default cleanup source>\n"
+assert global_bak.read_text() == "<global backup source>\n"
+assert not state_file.exists() and not global_state.exists()
+armada_game_tweaks.load = lambda *args, **kwargs: {}
 
 if saved_xdg is None:
     os.environ.pop("XDG_CONFIG_HOME", None)
