@@ -12,6 +12,13 @@
         "releases": "https://api.github.com/repos/Vita3K/Vita3K/releases?per_page=10",
         "asset": "^Vita3K-aarch64\\.AppImage$",
         "filename": "Vita3K.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/vita3k/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/vita3k/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/vita3k/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/vita3k/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/vita3k/icon.png"
       }
     }
   ],

@@ -13,6 +13,13 @@
         "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",
         "asset": "^ARMSX2-.*-Linux-arm64(-4K-pages)?\\.AppImage$",
         "filename": "ARMSX2.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/armsx2/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/armsx2/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/armsx2/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/armsx2/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/armsx2/icon.png"
       }
     }
   ],

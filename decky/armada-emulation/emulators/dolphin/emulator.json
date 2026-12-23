@@ -10,6 +10,13 @@
       "install": {
         "type": "flatpak",
         "ref": "org.DolphinEmu.dolphin-emu"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/dolphin/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/dolphin/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/dolphin/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/dolphin/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/dolphin/icon.png"
       }
     }
   ],

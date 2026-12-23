@@ -12,6 +12,13 @@
         "asset": "^melonDS-[0-9]{8}-[0-9a-f]+-aarch64\\.AppImage$",
         "filename": "melonDS.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/melonds/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/melonds/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/melonds/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/melonds/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/melonds/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",

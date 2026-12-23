@@ -13,6 +13,13 @@
         "asset": "^DuckStation-arm64\\.AppImage$",
         "filename": "DuckStation.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/duckstation/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/duckstation/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/duckstation/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/duckstation/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/duckstation/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",

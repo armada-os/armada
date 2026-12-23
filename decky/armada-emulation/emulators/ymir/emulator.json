@@ -9,6 +9,13 @@
       "install": {
         "type": "flatpak",
         "ref": "io.github.strikerx3.ymir"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/ymir/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/ymir/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/ymir/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/ymir/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/ymir/icon.png"
       }
     }
   ],

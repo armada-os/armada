@@ -10,6 +10,13 @@
       "install": {
         "type": "flatpak",
         "ref": "org.mamedev.MAME"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/mame/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/mame/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/mame/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/mame/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/mame/icon.png"
       }
     }
   ],

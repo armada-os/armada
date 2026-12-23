@@ -10,6 +10,13 @@
       "install": {
         "type": "flatpak",
         "ref": "io.github.shiiion.primehack"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/primehack/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/primehack/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/primehack/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/primehack/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/primehack/icon.png"
       }
     }
   ],

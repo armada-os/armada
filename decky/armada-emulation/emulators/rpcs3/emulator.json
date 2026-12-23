@@ -13,6 +13,13 @@
         "asset": "^rpcs3-v[0-9].*_linux_aarch64\\.AppImage$",
         "filename": "rpcs3.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/rpcs3/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/rpcs3/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/rpcs3/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/rpcs3/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/rpcs3/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",

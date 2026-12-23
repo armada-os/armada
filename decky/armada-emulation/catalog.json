@@ -45,6 +45,13 @@
         "releases": "https://git.es-de.org/api/v1/repos/application/es-de-frontend/releases?limit=2",
         "asset": "^ES-DE_aarch64\\.AppImage$",
         "filename": "ES-DE.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/es-de/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/es-de/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/es-de/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/es-de/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/es-de/icon.png"
       }
     },
     {
@@ -60,6 +67,13 @@
         "releases": "https://api.github.com/repos/SteamGridDB/steam-rom-manager/releases?per_page=20",
         "asset": "^Steam-ROM-Manager-[0-9][0-9.]*-arm64\\.AppImage$",
         "filename": "Steam-ROM-Manager.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/steam-rom-manager/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/steam-rom-manager/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/steam-rom-manager/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/steam-rom-manager/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/steam-rom-manager/icon.png"
       }
     }
   ]

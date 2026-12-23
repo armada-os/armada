@@ -11,6 +11,13 @@
         "url": "https://s3.amazonaws.com/mgba/mGBA-build-latest-appimage-arm64.appimage",
         "filename": "mGBA.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/mgba/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/mgba/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/mgba/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/mgba/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/mgba/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",

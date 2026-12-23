@@ -10,6 +10,13 @@
       "install": {
         "type": "flatpak",
         "ref": "org.flycast.Flycast"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/flycast/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/flycast/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/flycast/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/flycast/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/flycast/icon.png"
       }
     }
   ],

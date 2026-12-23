@@ -10,6 +10,13 @@
       "install": {
         "type": "flatpak",
         "ref": "org.ppsspp.PPSSPP"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/ppsspp/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/ppsspp/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/ppsspp/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/ppsspp/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/ppsspp/icon.png"
       }
     }
   ],

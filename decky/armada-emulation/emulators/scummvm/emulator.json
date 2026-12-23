@@ -9,6 +9,13 @@
       "install": {
         "type": "flatpak",
         "ref": "org.scummvm.ScummVM"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/scummvm/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/scummvm/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/scummvm/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/scummvm/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/scummvm/icon.png"
       }
     }
   ],

@@ -9,6 +9,13 @@
       "install": {
         "type": "flatpak",
         "ref": "com.richwhitehouse.BigPEmu"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/bigpemu/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/bigpemu/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/bigpemu/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/bigpemu/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/bigpemu/icon.png"
       }
     }
   ],

@@ -12,6 +12,13 @@
         "releases": "https://api.github.com/repos/pkgforge-dev/Cemu-AppImage-Enhanced/releases?per_page=20",
         "asset": "^Cemu_Nightly-.*-anylinux-aarch64\\.AppImage$",
         "filename": "Cemu.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/cemu/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/cemu/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/cemu/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/cemu/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/cemu/icon.png"
       }
     }
   ],

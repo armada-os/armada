@@ -12,6 +12,13 @@
         "asset": "^Azahar-[0-9][0-9.]*-anylinux-aarch64\\.AppImage$",
         "filename": "Azahar-Enhanced.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/azahar/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/azahar/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/azahar/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/azahar/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/azahar/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",
@@ -27,6 +34,13 @@
         "releases": "https://api.github.com/repos/FeralAI/azahar-rf-drm-lease-appimage/releases?per_page=1",
         "asset": "^Azahar-RF-[0-9a-f]{6,}(?:-rc)?-anylinux-aarch64\\.AppImage$",
         "filename": "Azahar-RF.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/azahar-rf/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/azahar-rf/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/azahar-rf/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/azahar-rf/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/azahar-rf/icon.png"
       },
       "conflicts": [
         {

@@ -11,6 +11,13 @@
         "type": "flatpak",
         "ref": "org.libretro.RetroArch"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/retroarch/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/retroarch/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/retroarch/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/retroarch/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/retroarch/icon.png"
+      },
       "note": null
     }
   ],

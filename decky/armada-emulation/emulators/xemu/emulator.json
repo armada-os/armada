@@ -13,6 +13,13 @@
         "asset": "^xemu-[0-9][0-9.]*-[0-9]+-g[0-9a-f]+-aarch64\\.AppImage$",
         "filename": "xemu.AppImage"
       },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/xemu/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/xemu/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/xemu/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/xemu/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/xemu/icon.png"
+      },
       "conflicts": [
         {
           "type": "flatpak",
