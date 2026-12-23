@@ -35,6 +35,7 @@ ICON = "armada-installer"
 EFIUPDATE = "/usr/libexec/armada/armada-efi-update"
 RECOVERY = ("To retry from SD, select SD as the boot source in ABL and re-run the installer. "
             "To abandon the internal installation, select UNINSTALL CFW in ABL.")
+UFS_STATE = Path("/run/armada-installer-ufs-governors.json")
 
 
 class Error(Exception):
@@ -602,16 +603,54 @@ def operation(plan):
                 print("ERROR: " + job.recovery(), file=sys.stderr)
 
 
+def _read_ufs_state(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: value for key, value in data.items()
+            if isinstance(key, str) and isinstance(value, str) and value}
+
+
+def _write_ufs_state(path, state):
+    if not state:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            print(f"WARNING: could not remove UFS governor state: {error}", file=sys.stderr)
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as error:
+        print(f"WARNING: could not save UFS governor state: {error}", file=sys.stderr)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 @contextmanager
-def ufs_performance(directory=Path("/sys/class/devfreq")):
+def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     # UFS simple_ondemand can stay at the minimum clock during large writes.
     governors = []
+    saved = _read_ufs_state(state_path)
     try:
-        paths = [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]
-        for path in sorted(paths):
+        paths = {str(path): path for path in
+                 [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
+        for key in saved:
+            paths.setdefault(key, Path(key))
+        for key, path in sorted(paths.items()):
             try:
-                previous = path.read_text().strip()
+                previous = saved[key] if key in saved else path.read_text().strip()
                 governors.append((path, previous))
+                saved[key] = previous
+                _write_ufs_state(state_path, saved)
                 path.write_text("performance\n")
             except OSError as error:
                 print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
@@ -621,10 +660,15 @@ def ufs_performance(directory=Path("/sys/class/devfreq")):
         previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
         try:
             for path, previous in governors:
+                key = str(path)
                 try:
                     path.write_text(previous + "\n")
                 except OSError as error:
                     print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+                else:
+                    if saved.get(key) == previous:
+                        saved.pop(key, None)
+                        _write_ufs_state(state_path, saved)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
@@ -808,6 +852,19 @@ class Gui:
                 recent = "\n".join(log.read().decode(errors="replace").splitlines()[-12:])
             raise Error(f"Operation failed.\n\n{recent}\n\nFull log (available until reboot): {name}\n\n"
                         "If internal storage was modified: " + RECOVERY)
+        warnings = []
+        try:
+            with open(name, "rb") as log:
+                log.seek(max(0, os.fstat(log.fileno()).st_size - 16384))
+                warnings = [line.strip() for line in log.read().decode(errors="replace").splitlines()
+                            if "WARNING: could not restore UFS governor" in line]
+        except OSError:
+            pass
+        if warnings:
+            return ("Armada was installed, but a live UFS governor could not be restored:\n\n"
+                    + "\n".join(warnings)
+                    + f"\n\nFull log (available until reboot): {name}")
+        return None
 
     def start(self):
         info = json.loads(output(*self.command, "detect", "--json"))
@@ -830,7 +887,9 @@ class Gui:
             command = ["install"]
         else:
             raise Error("Unknown internal storage layout")
-        self.progress([*command, "--expect-table", info["table_fingerprint"]])
+        warning = self.progress([*command, "--expect-table", info["table_fingerprint"]])
+        if warning:
+            self.dialog("warning", warning)
         if self.dialog("question", "Operation complete. Power off and remove the SD card before booting internal storage.",
                        "--ok-label=Power off", "--cancel-label=Close").returncode == 0:
             run("sudo", "systemctl", "poweroff")

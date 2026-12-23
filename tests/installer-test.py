@@ -370,7 +370,7 @@ class ExecutionTests(unittest.TestCase):
             ufsphy = devfreq / "1d84000.ufsphy/governor"
             other = devfreq / "1c00000.other/governor"
             with self.assertRaisesRegex(RuntimeError, "failed"):
-                with i.ufs_performance(devfreq):
+                with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                     self.assertEqual(ufs.read_text(), "performance\n")
                     self.assertEqual(ufshc.read_text(), "performance\n")
                     self.assertEqual(ufsphy.read_text(), "simple_ondemand\n")
@@ -387,7 +387,7 @@ class ExecutionTests(unittest.TestCase):
             (devfreq / "1d84000.ufs").mkdir()
             ufs = devfreq / "1d84000.ufs/governor"
             ufs.write_text("simple_ondemand\n")
-            with i.ufs_performance(devfreq):
+            with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                 self.assertEqual(ufs.read_text(), "performance\n")
             self.assertEqual(ufs.read_text(), "simple_ondemand\n")
 
@@ -407,7 +407,7 @@ class ExecutionTests(unittest.TestCase):
                 return real_write(path, text, *args, **kwargs)
             with patch.object(Path, "write_text", write):
                 with self.assertRaises(i.Interrupted):
-                    with i.ufs_performance(devfreq):
+                    with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                         self.fail("context body ran after interruption")
             self.assertEqual(written, ["1d84000.ufs", "1d84000.ufshc"])
             self.assertEqual((devfreq / "1d84000.ufs/governor").read_text(), "simple_ondemand\n")
@@ -431,7 +431,7 @@ class ExecutionTests(unittest.TestCase):
             try:
                 with patch.object(Path, "write_text", write):
                     with self.assertRaises(i.Interrupted):
-                        with i.ufs_performance(devfreq):
+                        with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                             pass
             finally:
                 signal.signal(signal.SIGTERM, previous_handler)
@@ -444,7 +444,7 @@ class ExecutionTests(unittest.TestCase):
             (devfreq / "1d84000.ufs").mkdir()
             (devfreq / "1d84000.ufs/governor").mkdir()
             with patch("sys.stderr", new_callable=io.StringIO) as err:
-                with i.ufs_performance(devfreq):
+                with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                     pass
             self.assertIn("could not set UFS governor", err.getvalue())
 
@@ -456,11 +456,35 @@ class ExecutionTests(unittest.TestCase):
             governor.write_text("simple_ondemand\n")
             ran = False
             with patch.object(Path, "write_text", side_effect=PermissionError("read-only governor")), patch("sys.stderr", new_callable=io.StringIO) as err:
-                with i.ufs_performance(devfreq):
+                with i.ufs_performance(devfreq, state_path=Path(work) / "ufs-state.json"):
                     ran = True
             self.assertTrue(ran)
             self.assertIn("could not set UFS governor to performance: read-only governor", err.getvalue())
             self.assertEqual(governor.read_text(), "simple_ondemand\n")
+
+    def test_ufs_governor_restore_failure_resumes_on_next_run(self):
+        with tempfile.TemporaryDirectory() as work:
+            devfreq = Path(work) / "devfreq"
+            devfreq.mkdir()
+            (devfreq / "1d84000.ufs").mkdir()
+            governor = devfreq / "1d84000.ufs/governor"
+            governor.write_text("simple_ondemand\n")
+            state = Path(work) / "ufs-state.json"
+            real_write = Path.write_text
+            def write(path, text, *args, **kwargs):
+                if path == governor and text == "simple_ondemand\n":
+                    raise PermissionError("read-only governor")
+                return real_write(path, text, *args, **kwargs)
+            with patch.object(Path, "write_text", write), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with i.ufs_performance(devfreq, state_path=state):
+                    self.assertEqual(governor.read_text(), "performance\n")
+            self.assertIn("could not restore UFS governor", err.getvalue())
+            self.assertEqual(governor.read_text(), "performance\n")
+            self.assertEqual(json.loads(state.read_text()), {str(governor): "simple_ondemand"})
+            with i.ufs_performance(devfreq, state_path=state):
+                self.assertEqual(governor.read_text(), "performance\n")
+            self.assertEqual(governor.read_text(), "simple_ondemand\n")
+            self.assertFalse(state.exists())
 
     def test_boot_image_scratch_ignores_sd_tmpdir(self):
         job = i.Installation(i.Plan.make(table(), 16))
@@ -583,6 +607,22 @@ class ExecutionTests(unittest.TestCase):
             self.assertIn("select SD as the boot source in ABL", message)
             self.assertIn("available until reboot", message)
             self.assertLess(len(message), 5000)
+
+    def test_gui_surfaces_governor_restore_warning(self):
+        gui = i.Gui(None)
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "install.log"
+            fd = os.open(log, os.O_CREAT | os.O_WRONLY, 0o600)
+            def command(*args, **kwargs):
+                kwargs["stdout"].write(
+                    "WARNING: could not restore UFS governor to simple_ondemand: read-only governor\n"
+                    "Install complete. Power off, remove the SD card, then power on.\n")
+                return Mock(returncode=0)
+            with patch.object(i.tempfile, "mkstemp", return_value=(fd, str(log))), patch.object(i.subprocess, "Popen"), patch.object(i, "run", side_effect=command):
+                warning = gui.progress(["install"])
+            self.assertIn("could not restore UFS governor", warning)
+            self.assertIn("available until reboot", warning)
+            self.assertIn(str(log), warning)
 
     def test_reset_is_not_a_command(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "reset", "-y"], capture_output=True, text=True)
