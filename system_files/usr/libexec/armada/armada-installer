@@ -55,16 +55,46 @@ class Interrupted(Error):
         super().__init__(f"operation interrupted by signal {signum}")
 
 
+def _warn(message):
+    text = message + "\n"
+    stream = sys.stderr
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        try:
+            stream.write(text)
+        except (OSError, ValueError):
+            pass
+        return
+    if fd != 2:
+        try:
+            stream.write(text)
+        except (OSError, ValueError):
+            pass
+        return
+    blocking = None
+    try:
+        blocking = os.get_blocking(2)
+        if blocking:
+            os.set_blocking(2, False)
+        os.write(2, text.encode())
+    except (OSError, ValueError):
+        pass
+    finally:
+        if blocking:
+            try:
+                os.set_blocking(2, True)
+            except OSError:
+                pass
+
+
 def _interrupt(signum, _frame):
     global _pending_interrupt
     if _restore_active:
         _pending_interrupt = signum
         return
     if _install_completed:
-        try:
-            os.write(2, f"WARNING: deferred termination signal {signum} ignored after installation completed\n".encode())
-        except OSError:
-            pass
+        _warn(f"WARNING: deferred termination signal {signum} ignored after installation completed")
         return
     raise Interrupted(signum)
 
@@ -669,7 +699,7 @@ def _write_ufs_state(path, state):
         except FileNotFoundError:
             return True
         except OSError as error:
-            print(f"WARNING: could not remove UFS governor state: {error}", file=sys.stderr)
+            _warn(f"WARNING: could not remove UFS governor state: {error}")
             return False
         return True
     tmp = path.with_name(path.name + ".tmp")
@@ -678,7 +708,7 @@ def _write_ufs_state(path, state):
         os.replace(tmp, path)
         return True
     except OSError as error:
-        print(f"WARNING: could not save UFS governor state: {error}", file=sys.stderr)
+        _warn(f"WARNING: could not save UFS governor state: {error}")
         try:
             tmp.unlink()
         except OSError:
@@ -695,7 +725,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
     try:
         loaded = _read_ufs_state(state_path)
     except (OSError, ValueError) as error:
-        print(f"WARNING: could not restore UFS governor: could not read state: {error}", file=sys.stderr)
+        _warn(f"WARNING: could not restore UFS governor: could not read state: {error}")
         _restore_active = False
         _take_pending_interrupt()
         yield
@@ -711,7 +741,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
             if current != "performance":
                 saved.pop(key, None)
         if saved != loaded and not _write_ufs_state(state_path, saved):
-            print("WARNING: could not restore UFS governor state", file=sys.stderr)
+            _warn("WARNING: could not restore UFS governor state")
         paths = {str(path): path for path in
                  [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
         for key in saved:
@@ -721,7 +751,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 try:
                     path.read_text()
                 except OSError as error:
-                    print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
+                    _warn(f"WARNING: could not set UFS governor to performance: {error}")
                 continue
             try:
                 current = path.read_text().strip()
@@ -730,14 +760,14 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 previous = current
                 next_saved = {**saved, key: previous}
                 if not _write_ufs_state(state_path, next_saved):
-                    print(f"WARNING: could not save UFS governor baseline for {path}", file=sys.stderr)
+                    _warn(f"WARNING: could not save UFS governor baseline for {path}")
                     continue
                 saved = next_saved
                 try:
                     if path.read_text().strip() != "simple_ondemand":
                         saved.pop(key, None)
                         if not _write_ufs_state(state_path, saved):
-                            print("WARNING: could not restore UFS governor state", file=sys.stderr)
+                            _warn("WARNING: could not restore UFS governor state")
                         continue
                     path.write_text("performance\n")
                 except OSError:
@@ -748,10 +778,10 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                     if not applied:
                         saved.pop(key, None)
                         if not _write_ufs_state(state_path, saved):
-                            print("WARNING: could not restore UFS governor state", file=sys.stderr)
+                            _warn("WARNING: could not restore UFS governor state")
                     raise
             except OSError as error:
-                print(f"WARNING: could not set UFS governor to performance: {error}", file=sys.stderr)
+                _warn(f"WARNING: could not set UFS governor to performance: {error}")
         _restore_active = False
         _take_pending_interrupt()
         yield
@@ -766,22 +796,22 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 try:
                     current = path.read_text().strip()
                 except OSError as error:
-                    print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+                    _warn(f"WARNING: could not restore UFS governor to {previous}: {error}")
                     continue
                 if current != "performance":
                     saved.pop(key, None)
                     if not _write_ufs_state(state_path, saved):
-                        print(f"WARNING: could not restore UFS governor state for {key}", file=sys.stderr)
+                        _warn(f"WARNING: could not restore UFS governor state for {key}")
                     continue
                 try:
                     # sysfs has no compare-and-swap; a writer between read and write can still be overwritten.
                     path.write_text(previous + "\n")
                 except OSError as error:
-                    print(f"WARNING: could not restore UFS governor to {previous}: {error}", file=sys.stderr)
+                    _warn(f"WARNING: could not restore UFS governor to {previous}: {error}")
                     continue
                 saved.pop(key, None)
                 if not _write_ufs_state(state_path, saved):
-                    print(f"WARNING: could not restore UFS governor state for {key}", file=sys.stderr)
+                    _warn(f"WARNING: could not restore UFS governor state for {key}")
         finally:
             try:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
@@ -791,7 +821,7 @@ def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
                 _pending_interrupt = None
                 if pending is not None:
                     if body_completed:
-                        print(f"WARNING: deferred termination signal {pending} ignored after installation completed", file=sys.stderr)
+                        _warn(f"WARNING: deferred termination signal {pending} ignored after installation completed")
                     else:
                         raise Interrupted(pending)
 

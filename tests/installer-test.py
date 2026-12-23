@@ -737,6 +737,49 @@ class ExecutionTests(unittest.TestCase):
             i._install_completed = saved_completed
             i._pending_interrupt = saved_pending
 
+    def test_operation_close_blocks_termination_after_completion(self):
+        plan = i.Plan.make(table(), 16)
+        job = Mock()
+        job.changed = False
+        seen = []
+        def close():
+            seen.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+        job.close = close
+        saved_completed = i._install_completed
+        try:
+            i._install_completed = True
+            with patch.object(i, "Installation", return_value=job):
+                with i.operation(plan):
+                    pass
+        finally:
+            i._install_completed = saved_completed
+        self.assertTrue(seen)
+        self.assertIn(signal.SIGTERM, seen[0])
+        self.assertIn(signal.SIGINT, seen[0])
+
+    def test_locked_source_umount_blocks_termination_after_completion(self):
+        api = Mock()
+        sysroot = api.Sysroot.new_default.return_value
+        repo = Mock()
+        repo.get_path.return_value.get_path.return_value = "/sysroot/ostree/repo"
+        sysroot.get_repo.return_value = (True, repo)
+        seen = []
+        def command(*args):
+            if args[0] == "umount":
+                seen.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+            return Mock()
+        saved_completed = i._install_completed
+        try:
+            i._install_completed = True
+            with patch.object(i, "ostree_api", return_value=(Mock(), api)), patch.object(i, "repo_path", return_value="/sysroot/ostree/repo"), patch.object(i, "run", side_effect=command), patch.object(i.SourceImage, "read", return_value="validated"):
+                with i.locked_source():
+                    pass
+        finally:
+            i._install_completed = saved_completed
+        self.assertTrue(seen)
+        self.assertIn(signal.SIGTERM, seen[0])
+        self.assertIn(signal.SIGINT, seen[0])
+
     def test_signals_deferred_blocks_termination_after_completion(self):
         saved_completed = i._install_completed
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
