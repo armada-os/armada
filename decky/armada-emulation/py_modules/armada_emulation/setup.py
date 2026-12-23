@@ -156,6 +156,18 @@ def after_install(app):
 def reset_config(app_id):
     if not seed_config(app_id, overwrite=True):
         raise RuntimeError("No configuration template for " + str(app_id))
+    if app_id == "rpcs3":
+        from .rpcs3_launch import MANAGED_SUFFIX
+        _, dest, names = TEMPLATES[app_id]
+        dir_fd = userfs.open_user_path(list(dest), create=True)
+        try:
+            for name in names:
+                try:
+                    os.unlink(name + MANAGED_SUFFIX, dir_fd=dir_fd)
+                except OSError:
+                    pass
+        finally:
+            os.close(dir_fd)
 
 
 def payload_extra(app):

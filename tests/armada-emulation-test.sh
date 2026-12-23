@@ -8,7 +8,7 @@ SHARED="$ROOT/decky/shared/armada-apps/py_modules"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # The shared engine is copied into each plugin at build time; tests use it in place.
-export PYTHONPATH="$SHARED:$EMU/py_modules${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$SHARED:$EMU/py_modules:$ROOT/system_files/usr/lib/armada${PYTHONPATH:+:$PYTHONPATH}"
 export DECKY_PLUGIN_DIR="$EMU"
 
 python3 -m compileall -q "$EMU/main.py" "$EMU/py_modules/armada_emulation"
@@ -130,6 +130,7 @@ wrapper = emu / "py_modules/armada_emulation/rpcs3_launch.py"
 manifest = json.loads((emu / "plugin.json").read_text())
 assert manifest["armada"]["launch"]["wrapper"] == "py_modules/armada_emulation/rpcs3_launch.py"
 assert os.access(wrapper, os.X_OK)
+(bundled / "armada-emulation").mkdir()
 rpcs3_config_home = work / "rpcs3-config-home"
 info = work / "virtualgamepadinfo.txt"
 info.write_text("[slot 0]\nname=Xbox Series X Controller\nVID=0x045e\nPID=0x0b12\n")
@@ -139,33 +140,118 @@ try:
     os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
     os.environ["SteamVirtualGamepadInfo"] = str(info)
     assert rpcs3_launch.virtual_gamepad_name() == "Xbox Series X Controller"
+    assert rpcs3_launch.parse_scalar(' "A # B" # comment') == "A # B"
+    assert rpcs3_launch.parse_scalar(" 'It''s'") == "It's"
+    assert rpcs3_launch.parse_scalar(" SDL # comment") == "SDL"
     rpcs3_launch.update_config("Xbox Series X Controller 1")
     wrap_cfg = rpcs3_config_home / "rpcs3/input_configs/global/Default.yml"
-    assert "Device: Xbox Series X Controller 1" in wrap_cfg.read_text()
+    managed = wrap_cfg.with_name(wrap_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+    assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
+    assert managed.read_text().strip() == "Xbox Series X Controller 1"
     # user mappings survive controller-type switches
     wrap_cfg.write_text(wrap_cfg.read_text().replace(
         "    Product ID: 616", "    Product ID: 616\n    Cross: North"))
     rpcs3_launch.update_config("SteamOS Handheld Controller 1")
     text = wrap_cfg.read_text()
-    assert "Device: SteamOS Handheld Controller 1" in text and "Cross: North" in text
+    assert 'Device: "SteamOS Handheld Controller 1"' in text and "Cross: North" in text
     # an explicit external device choice is left alone
     wrap_cfg.write_text(text.replace(
-        "Device: SteamOS Handheld Controller 1", "Device: 8BitDo Controller 1"))
+        'Device: "SteamOS Handheld Controller 1"', 'Device: "8BitDo Controller 1"'))
     rpcs3_launch.update_config("Xbox 360 Controller 1")
-    assert "Device: 8BitDo Controller 1" in wrap_cfg.read_text()
-    # the wrapper execs the next command unchanged and creates a missing config
+    assert "8BitDo Controller 1" in wrap_cfg.read_text()
+    # quoted scalar values are parsed for ownership checks
+    managed.unlink()
+    wrap_cfg.write_text(text.replace("  Handler: SDL", '  Handler: "SDL"'))
+    rpcs3_launch.update_config("Xbox 360 Controller 1")
+    assert 'Device: "Xbox 360 Controller 1"' in wrap_cfg.read_text()
+    # a deliberate choice of a default-like name is kept after managed state exists
+    wrap_cfg.write_text(wrap_cfg.read_text().replace(
+        'Device: "Xbox 360 Controller 1"', 'Device: "DualSense Wireless Controller 1"'))
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert 'Device: "DualSense Wireless Controller 1"' in wrap_cfg.read_text()
+    # an auto-written name outside the legacy allowlist stays managed and quoted
+    managed.unlink()
+    rpcs3_launch.update_config("#SettingsController_SteamController 1")
+    assert 'Device: "#SettingsController_SteamController 1"' in wrap_cfg.read_text()
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    assert 'Device: "Xbox Series X Controller 1"' in wrap_cfg.read_text()
+    # the effective config root includes per-game env and portable folders
+    import armada_game_tweaks
+    saved_load, saved_merged = armada_game_tweaks.load, armada_game_tweaks.merged_settings
+    try:
+        armada_game_tweaks.load = lambda *args, **kwargs: {}
+        armada_game_tweaks.merged_settings = lambda tweaks, appid: {
+            "env": {"XDG_CONFIG_HOME": "/from-game", "HOME": "/game-home"}}
+        assert rpcs3_launch.config_path(
+            env={"HOME": "/home", "SteamAppId": "2554053337"}) == pathlib.Path(
+                "/from-game/rpcs3/input_configs/global/Default.yml")
+    finally:
+        armada_game_tweaks.load, armada_game_tweaks.merged_settings = saved_load, saved_merged
+    portable_app = work / "PortableApps/rpcs3.AppImage"
+    portable_app.parent.mkdir()
+    portable_app.write_text("")
+    real_portable_app = pathlib.Path(os.path.realpath(portable_app))
+    portable_config = pathlib.Path(str(real_portable_app) + ".config")
+    portable_config.mkdir()
+    assert rpcs3_launch.config_path(
+        env={"HOME": "/home", "XDG_CONFIG_HOME": "/inherited"},
+        command=str(portable_app), game={"XDG_CONFIG_HOME": "/from-game"}) == (
+            portable_config / "rpcs3/input_configs/global/Default.yml")
+    portable_config.rmdir()
+    portable_home = pathlib.Path(str(real_portable_app) + ".home")
+    portable_home.mkdir()
+    assert rpcs3_launch.config_path(
+        env={"HOME": "/home"}, command=str(portable_app), game={}) == (
+            portable_home / ".config/rpcs3/input_configs/global/Default.yml")
+    # the wrapper updates only the real RPCS3 command and creates a missing config
     true_cmd = shutil.which("true")
     assert true_cmd
-    run_dir = work / "rpcs3-wrapper-run"
-    env = {**os.environ, "XDG_CONFIG_HOME": str(run_dir)}
-    result = subprocess.run([str(wrapper), true_cmd, "rpcs3.AppImage"], env=env)
-    assert result.returncode == 0
-    assert "Device: Xbox Series X Controller 1" in (
-        run_dir / "rpcs3/input_configs/global/Default.yml").read_text()
+    rpcs3_cmd = work / "Applications/rpcs3.AppImage"
+    rpcs3_cmd.parent.mkdir()
+    rpcs3_cmd.write_text("#!/bin/sh\nexit 0\n")
+    rpcs3_cmd.chmod(0o755)
     passthrough = work / "rpcs3-wrapper-pass"
-    result = subprocess.run([str(wrapper), true_cmd, "other.AppImage"],
+    result = subprocess.run([str(wrapper), true_cmd, str(rpcs3_cmd)],
                             env={**os.environ, "XDG_CONFIG_HOME": str(passthrough)})
     assert result.returncode == 0 and not (passthrough / "rpcs3").exists()
+    run_dir = work / "rpcs3-wrapper-run"
+    result = subprocess.run([str(wrapper), str(rpcs3_cmd)],
+                            env={**os.environ, "XDG_CONFIG_HOME": str(run_dir)})
+    assert result.returncode == 0
+    assert 'Device: "Xbox Series X Controller 1"' in (
+        run_dir / "rpcs3/input_configs/global/Default.yml").read_text()
+    fake_launcher = work / "bin/armada-game-launch"
+    fake_launcher.parent.mkdir()
+    fake_launcher.write_text("#!/bin/sh\nexit 0\n")
+    fake_launcher.chmod(0o755)
+    chain_dir = work / "rpcs3-wrapper-chain"
+    result = subprocess.run([
+        str(wrapper), str(fake_launcher),
+        "/path/steam-launch-wrapper", "--oom-score-adjust", "900", "--",
+        "/path/reaper", "SteamLaunch", "AppId=2554053337", "--", str(rpcs3_cmd),
+    ], env={**os.environ, "XDG_CONFIG_HOME": str(chain_dir)})
+    assert result.returncode == 0
+    assert 'Device: "Xbox Series X Controller 1"' in (
+        chain_dir / "rpcs3/input_configs/global/Default.yml").read_text()
+    portable_run = work / "PortableRun/rpcs3.AppImage"
+    portable_run.parent.mkdir()
+    portable_run.write_text("#!/bin/sh\nexit 0\n")
+    portable_run.chmod(0o755)
+    real_portable_run = pathlib.Path(os.path.realpath(portable_run))
+    portable_run_config = pathlib.Path(str(real_portable_run) + ".config")
+    portable_run_config.mkdir()
+    result = subprocess.run([str(wrapper), str(portable_run)],
+                            env={**os.environ, "XDG_CONFIG_HOME": str(work / "ignored")})
+    assert result.returncode == 0
+    assert 'Device: "Xbox Series X Controller 1"' in (
+        portable_run_config / "rpcs3/input_configs/global/Default.yml").read_text()
+    # without bundled Emulation ownership the wrapper leaves RPCS3 alone
+    shutil.rmtree(bundled / "armada-emulation")
+    blocked = work / "rpcs3-wrapper-blocked"
+    result = subprocess.run([str(wrapper), str(rpcs3_cmd)],
+                            env={**os.environ, "XDG_CONFIG_HOME": str(blocked)})
+    assert result.returncode == 0 and not (blocked / "rpcs3").exists()
+    (bundled / "armada-emulation").mkdir()
 finally:
     if saved_xdg is None:
         os.environ.pop("XDG_CONFIG_HOME", None)
@@ -175,6 +261,11 @@ finally:
         os.environ.pop("SteamVirtualGamepadInfo", None)
     else:
         os.environ["SteamVirtualGamepadInfo"] = saved_info
+home_managed = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
+home_managed.write_text("Xbox 360 Controller 1\n")
+setup.reset_config("rpcs3")
+assert not home_managed.exists()
+assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
 
 # ES-DE templates land once and are then left alone; Reset rewrites them and
 # keeps the old file.
@@ -263,6 +354,7 @@ store_state.unlink()
 takeover.run([])
 
 # The rollback guard: on an image that doesn't ship Emulation, it does nothing.
+shutil.rmtree(bundled / "armada-emulation")
 sys.path.insert(0, str(emu))
 import main
 plugin = main.Plugin()
