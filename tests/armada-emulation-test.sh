@@ -86,7 +86,7 @@ PY
 
 # Setup, overrides, takeover from the Store and the rollback guard.
 python3 - "$EMU" "$WORK" <<'PY'
-import asyncio, json, os, pathlib, sys, threading
+import asyncio, json, os, pathlib, shutil, subprocess, sys, threading
 emu, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 home, state, bundled = work / "home", work / "state", work / "bundled"
 for path in (home / "Applications", state, bundled):
@@ -117,6 +117,64 @@ assert "example.invalid" in cfg.read_text(), "clobbered a user-chosen URL"
 cfg.write_text('%s = ""\n' % setup.CORES_URL_KEY)
 setup.after_install(retroarch)
 assert setup.CORES_URL in cfg.read_text(), "empty value was not seeded"
+
+# RPCS3 gets a pad template; its launch wrapper follows the active controller name.
+rpcs3 = catalog.find_app("rpcs3")
+setup.after_install(rpcs3)
+rpcs3_cfg = home / ".config/rpcs3/input_configs/global/Default.yml"
+assert "Handler: SDL" in rpcs3_cfg.read_text()
+assert "Device: SteamOS Handheld Controller 1" in rpcs3_cfg.read_text()
+
+from armada_emulation import rpcs3_launch
+wrapper = emu / "py_modules/armada_emulation/rpcs3_launch.py"
+manifest = json.loads((emu / "plugin.json").read_text())
+assert manifest["armada"]["launch"]["wrapper"] == "py_modules/armada_emulation/rpcs3_launch.py"
+assert os.access(wrapper, os.X_OK)
+rpcs3_config_home = work / "rpcs3-config-home"
+info = work / "virtualgamepadinfo.txt"
+info.write_text("[slot 0]\nname=Xbox Series X Controller\nVID=0x045e\nPID=0x0b12\n")
+saved_xdg = os.environ.get("XDG_CONFIG_HOME")
+saved_info = os.environ.get("SteamVirtualGamepadInfo")
+try:
+    os.environ["XDG_CONFIG_HOME"] = str(rpcs3_config_home)
+    os.environ["SteamVirtualGamepadInfo"] = str(info)
+    assert rpcs3_launch.virtual_gamepad_name() == "Xbox Series X Controller"
+    rpcs3_launch.update_config("Xbox Series X Controller 1")
+    wrap_cfg = rpcs3_config_home / "rpcs3/input_configs/global/Default.yml"
+    assert "Device: Xbox Series X Controller 1" in wrap_cfg.read_text()
+    # user mappings survive controller-type switches
+    wrap_cfg.write_text(wrap_cfg.read_text().replace(
+        "    Product ID: 616", "    Product ID: 616\n    Cross: North"))
+    rpcs3_launch.update_config("SteamOS Handheld Controller 1")
+    text = wrap_cfg.read_text()
+    assert "Device: SteamOS Handheld Controller 1" in text and "Cross: North" in text
+    # an explicit external device choice is left alone
+    wrap_cfg.write_text(text.replace(
+        "Device: SteamOS Handheld Controller 1", "Device: 8BitDo Controller 1"))
+    rpcs3_launch.update_config("Xbox 360 Controller 1")
+    assert "Device: 8BitDo Controller 1" in wrap_cfg.read_text()
+    # the wrapper execs the next command unchanged and creates a missing config
+    true_cmd = shutil.which("true")
+    assert true_cmd
+    run_dir = work / "rpcs3-wrapper-run"
+    env = {**os.environ, "XDG_CONFIG_HOME": str(run_dir)}
+    result = subprocess.run([str(wrapper), true_cmd, "rpcs3.AppImage"], env=env)
+    assert result.returncode == 0
+    assert "Device: Xbox Series X Controller 1" in (
+        run_dir / "rpcs3/input_configs/global/Default.yml").read_text()
+    passthrough = work / "rpcs3-wrapper-pass"
+    result = subprocess.run([str(wrapper), true_cmd, "other.AppImage"],
+                            env={**os.environ, "XDG_CONFIG_HOME": str(passthrough)})
+    assert result.returncode == 0 and not (passthrough / "rpcs3").exists()
+finally:
+    if saved_xdg is None:
+        os.environ.pop("XDG_CONFIG_HOME", None)
+    else:
+        os.environ["XDG_CONFIG_HOME"] = saved_xdg
+    if saved_info is None:
+        os.environ.pop("SteamVirtualGamepadInfo", None)
+    else:
+        os.environ["SteamVirtualGamepadInfo"] = saved_info
 
 # ES-DE templates land once and are then left alone; Reset rewrites them and
 # keeps the old file.

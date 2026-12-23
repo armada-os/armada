@@ -15,6 +15,7 @@ TEMPLATES = {
     "azahar": ("azahar", (".config", "azahar-emu"), ("qt-config.ini",)),
     "azahar-rf": ("azahar-rf", (".config", "azahar-emu"), ("qt-config.ini",)),
     "es-de": ("es-de", ("ES-DE", "custom_systems"), ("es_find_rules.xml", "es_systems.xml")),
+    "rpcs3": ("rpcs3", (".config", "rpcs3", "input_configs", "global"), ("Default.yml",)),
 }
 
 # Emulator manifests rarely grant removable media, and DuckStation's grants no

@@ -1,0 +1,8 @@
+Player 1 Input:
+  Handler: SDL
+  Device: SteamOS Handheld Controller 1
+  Config:
+    Device Class Type: 0
+    Vendor ID: 1356
+    Product ID: 616
+  Buddy Device: ""
