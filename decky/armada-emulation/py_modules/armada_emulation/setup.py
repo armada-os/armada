@@ -415,6 +415,19 @@ def _recover_stage(dir_fd, name, template):
     _publish_backup(dir_fd, name, stage)
 
 
+def _cleanup_stage(dir_fd, name, template):
+    stage = _stage_name(name)
+    info = _lstat(dir_fd, stage)
+    if info is None:
+        return
+    try:
+        if stat.S_ISREG(info.st_mode) and _matches_template(
+                dir_fd, stage, info, template):
+            _unlink_quiet(dir_fd, stage)
+    except (OSError, RuntimeError):
+        pass
+
+
 def _exchange_publish(dir_fd, name, stage):
     _backup_target(dir_fd, name)
     try:
@@ -538,7 +551,7 @@ def _seed_files(dir_fd, files, overwrite=False):
             if overwrite:
                 _unlink_quiet(dir_fd, _reset_state_name(name))
         finally:
-            _unlink_quiet(dir_fd, stage)
+            _cleanup_stage(dir_fd, name, template)
             if not exchanged:
                 _unlink_quiet(dir_fd, swap)
 
@@ -726,7 +739,7 @@ def _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device):
                                 (json.dumps({"device": result_device}, ensure_ascii=False) + "\n").encode("utf-8"))
                         except OSError:
                             pass
-                _unlink_quiet(dir_fd, stage)
+                _cleanup_stage(dir_fd, name, template)
                 _unlink_quiet(dir_fd, swap)
             except Exception:
                 installed = None
@@ -753,7 +766,7 @@ def _reset_rpcs3_at(dir_fd, name, marker_name, template, template_device):
                             _write_fd_atomic(dir_fd, marker_name, marker_raw.encode("utf-8"))
                 except OSError:
                     pass
-                _unlink_quiet(dir_fd, stage)
+                _cleanup_stage(dir_fd, name, template)
                 raise
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)

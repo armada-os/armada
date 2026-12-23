@@ -678,7 +678,7 @@ assert any(path.read_text() == "<intervening save>\n"
            for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
 assert not stage_file.exists() and not state_file.exists()
 
-# Comparison failures during cleanup keep the original error and remove the stage.
+# Comparison failures during cleanup keep the original error and stage contents.
 rpcs3_cfg.write_text("<custom live>\n")
 bak.write_text("<backup keep>\n")
 state_file.unlink(missing_ok=True)
@@ -705,7 +705,7 @@ try:
 finally:
     setup._matches_template = saved_matches
     setup.userfs.exchange = portable_exchange
-assert not stage_file.exists()
+assert stage_file.read_bytes() == template_bytes
 rpcs3_marker = rpcs3_cfg.with_name(rpcs3_cfg.name + rpcs3_launch.MANAGED_SUFFIX)
 assert rpcs3_marker.exists() and json.loads(rpcs3_marker.read_text())["pending"] == "SteamOS Handheld Controller 1"
 
@@ -919,6 +919,27 @@ finally:
     setup._publish_backup = saved_publish_backup
 assert rpcs3_cfg.read_text() == "<edited before publish failure>\n"
 assert not stage_file.exists()
+
+# A save made during failed publication survives in stage and is recovered later.
+rpcs3_cfg.write_text("<before editor save>\n")
+def fail_publish_after_editor(*args, **kwargs):
+    rpcs3_cfg.write_text("<new editor save>\n")
+    raise OSError("publish failed after editor save")
+setup._publish_backup = fail_publish_after_editor
+try:
+    try:
+        setup.reset_config("rpcs3")
+    except OSError as error:
+        assert "publish failed" in str(error)
+    else:
+        raise AssertionError("publication failure was accepted")
+finally:
+    setup._publish_backup = saved_publish_backup
+assert rpcs3_cfg.read_text() == "<before editor save>\n"
+assert stage_file.read_text() == "<new editor save>\n"
+setup.reset_config("rpcs3")
+assert any(path.read_text() == "<new editor save>\n"
+           for path in rpcs3_cfg.parent.glob("Default.yml.bak.*"))
 
 # If rollback also fails, the displaced config survives in swap for recovery.
 rpcs3_cfg.write_text("<rollback failure config>\n")
