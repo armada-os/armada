@@ -57,8 +57,14 @@ class Interrupted(Error):
 
 def _interrupt(signum, _frame):
     global _pending_interrupt
-    if _restore_active or _install_completed:
+    if _restore_active:
         _pending_interrupt = signum
+        return
+    if _install_completed:
+        try:
+            os.write(2, f"WARNING: deferred termination signal {signum} ignored after installation completed\n".encode())
+        except OSError:
+            pass
         return
     raise Interrupted(signum)
 
@@ -66,6 +72,18 @@ def _interrupt(signum, _frame):
 def _mark_install_completed():
     global _install_completed
     _install_completed = True
+
+
+@contextmanager
+def _signals_deferred():
+    if not _install_completed:
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def run(*args, capture=False, check=True, input=None, **kwargs):
@@ -445,7 +463,8 @@ def locked_source():
             run("mount", "-o", "remount,bind,ro", path)
             yield SourceImage.read(repo, sysroot.get_booted_deployment())
         finally:
-            run("umount", path)
+            with _signals_deferred():
+                run("umount", path)
     finally:
         sysroot.unlock()
 
@@ -609,7 +628,8 @@ def operation(plan):
         raise
     finally:
         try:
-            job.close()
+            with _signals_deferred():
+                job.close()
         except (Error, OSError) as error:
             if failure is None:
                 failure = error

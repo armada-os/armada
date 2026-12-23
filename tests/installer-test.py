@@ -724,12 +724,33 @@ class ExecutionTests(unittest.TestCase):
             i._restore_active = False
             i._install_completed = True
             i._pending_interrupt = None
-            i._interrupt(signal.SIGTERM, None)
-            self.assertEqual(i._pending_interrupt, signal.SIGTERM)
+            with patch.object(i.os, "write") as write:
+                i._interrupt(signal.SIGTERM, None)
+            self.assertIsNone(i._pending_interrupt)
+            self.assertEqual(write.call_args.args[0], 2)
+            self.assertIn("deferred termination signal", write.call_args.args[1].decode())
+            with patch.object(i.os, "write", side_effect=OSError("stderr closed")):
+                i._interrupt(signal.SIGTERM, None)
+            self.assertIsNone(i._pending_interrupt)
         finally:
             i._restore_active = saved_active
             i._install_completed = saved_completed
             i._pending_interrupt = saved_pending
+
+    def test_signals_deferred_blocks_termination_after_completion(self):
+        saved_completed = i._install_completed
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+        try:
+            i._install_completed = True
+            with i._signals_deferred():
+                blocked = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+                self.assertIn(signal.SIGTERM, blocked)
+                self.assertIn(signal.SIGINT, blocked)
+            restored = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+            self.assertEqual(restored, previous)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            i._install_completed = saved_completed
 
     def test_ufs_governor_pending_startup_does_not_rewrite_policy(self):
         with tempfile.TemporaryDirectory() as work:
