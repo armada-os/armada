@@ -296,7 +296,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1000-input-misc-qcom-hv-haptics-sm8750.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1000-input-misc-qcom-hv-haptics-sm8750.patch
   upstream: unknown
-  notes: Armada fixes error cleanup in haptics_set_vmax_mv() and haptics_detect_lra_frequency() so control bits are restored and operation errors survive cleanup.
+  notes: Armada fixes error cleanup in haptics_set_vmax_mv() and haptics_detect_lra_frequency() so control bits are restored and operation errors survive cleanup, and haptics_set_vmax_mv() reports whether it reached the VMAX write.
 - `patches/1001-input-qcom-haptics-update-assign-str.patch`
   source: armada
   upstream: local

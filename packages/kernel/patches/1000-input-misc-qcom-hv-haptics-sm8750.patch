@@ -1,7 +1,7 @@
 diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
 --- /dev/null
 +++ b/drivers/input/misc/qcom-hv-haptics.c
-@@ -0,0 +1,6768 @@
+@@ -0,0 +1,6772 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
@@ -1596,13 +1596,17 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	return rc;
 +}
 +
-+static int haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv)
++static int haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv,
++		bool *touched)
 +{
 +	int rc = 0, saved_rc;
 +	u32 nominal_ohm, vmax_hdrm_mv;
 +	u8 cl_vdrv_ctl = 0;
 +	bool zx_enabled = false;
 +	bool cl_disabled = false;
++
++	if (touched)
++		*touched = false;
 +
 +	mutex_lock(&chip->vmax_lock);
 +	if (vmax_mv > chip->clamped_vmax_mv)
@@ -1664,6 +1668,8 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +			goto restore_ctrl;
 +	}
 +
++	if (touched)
++		*touched = true;
 +	rc = __haptics_set_vmax_mv(chip, vmax_mv);
 +	if (rc < 0)
 +		goto restore_ctrl;
@@ -1709,8 +1715,6 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +unlock:
 +	mutex_unlock(&chip->vmax_lock);
 +	return rc;
-+}
-+
 +}
 +
 +static int haptics_enable_autores(struct haptics_chip *chip, bool en)
@@ -2667,7 +2671,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	/* configure VMAX in case it was changed in previous effect playing */
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +	if (rc < 0)
 +		goto unlock;
 +
@@ -2708,7 +2712,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +
 +	play->effect = effect;
 +	/* Clamp VMAX for different vibration strength */
-+	rc = haptics_set_vmax_mv(chip, play->vmax_mv);
++	rc = haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	if (rc < 0)
 +		return rc;
 +
@@ -2951,7 +2955,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	play->effect = chip->custom_effect;
 +	play->brake = NULL;
 +	play->vmax_mv = (magnitude * chip->custom_effect->vmax_mv) / 0x7fff;
-+	rc = haptics_set_vmax_mv(chip, play->vmax_mv);
++	rc = haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	if (rc < 0)
 +		goto cleanup;
 +
@@ -3510,7 +3514,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +		vmax_mv = CLAMPED_VMAX_MV;
 +
 +	play->vmax_mv = ((u32)(gain * vmax_mv)) / 0x7fff;
-+	haptics_set_vmax_mv(chip, play->vmax_mv);
++	haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	mutex_unlock(&play->lock);
 +}
 +
@@ -4009,7 +4013,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	/* Set the initial clamped vmax value when hBoost is used by charger firmware */
 +	chip->clamped_vmax_mv = MAX_HV_VMAX_MV;
 +	/* Config VMAX */
-+	return haptics_set_vmax_mv(chip, chip->config.vmax_mv);
++	return haptics_set_vmax_mv(chip, chip->config.vmax_mv, NULL);
 +}
 +
 +static int haptics_config_wa(struct haptics_chip *chip)
@@ -5237,7 +5241,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	dev_dbg(chip->dev, "Set %u mV Vmax for impedance detection\n", vmax_mv);
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +	if (rc < 0)
 +		return rc;
 +
@@ -5620,7 +5624,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	if (is_haptics_external_powered(chip))
 +		vmax_mv = chip->hpwr_voltage_mv - LRA_CALIBRATION_VMAX_HDRM_MV;
 +
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +
 +	if (rc < 0)
 +		goto restore;
