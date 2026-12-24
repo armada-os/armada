@@ -901,7 +901,7 @@ def execute(args):
                     job.deploy(source, kargs)
                     os.sync()
                     _mark_install_completed()
-        print("Install complete. Power off, remove the SD card, then power on.", flush=True)
+    print("Install complete. Power off, remove the SD card, then power on.", flush=True)
 
 
 
