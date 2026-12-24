@@ -1,0 +1,99 @@
+From d84e52a17ec3e73b63c76544744b36a3d6814242 Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Wed, 9 Dec 2026 21:31:35 -0500
+Subject: [PATCH] drm/syncobj: set grace-period fence deadline on blocking
+ waits without one
+
+OpenGL wait paths in drivers such as msm (msm_ioctl_wait_fence and
+msm_gem_cpu_prep) call dma_fence_set_deadline() so GPU devfreq boosts
+clocks when a CPU thread stalls on unfinished GPU work.
+
+Vulkan wait paths (vkWaitForFences and vkWaitSemaphores) use
+DRM_IOCTL_SYNCOBJ_WAIT and DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT, which only
+forward a deadline when DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE is set.
+Mesa's Vulkan syncobj runtime does not pass that flag, leaving
+serialized CPU-GPU Vulkan workloads without deadline boosts and prone
+to getting trapped at low GPU clocks under simple_ondemand.
+
+Setting an immediate ktime_get() deadline on every blocking syncobj
+wait fixes stalled workloads but boosts light 60 Hz workloads on every
+frame, pinning GPU clocks at maximum. Use a configurable grace period
+(drm.syncobj_wait_grace_ms, default 7 ms; -1 disables) so fast frames
+finish and cancel the driver deadline timer before a boost triggers,
+while genuine stalls still boost. On msm, where deadline_timer fires
+3 ms before the deadline, 7 ms gives a 4 ms effective grace window.
+Explicit caller-supplied deadlines keep precedence and are also
+propagated to fences attached late via WAIT_FOR_SUBMIT.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ drivers/gpu/drm/drm_syncobj.c | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/drivers/gpu/drm/drm_syncobj.c b/drivers/gpu/drm/drm_syncobj.c
+index c9dbf64c0..cd162f7ed 100644
+--- a/drivers/gpu/drm/drm_syncobj.c
++++ b/drivers/gpu/drm/drm_syncobj.c
+@@ -198,6 +198,7 @@
+ #include <linux/export.h>
+ #include <linux/file.h>
+ #include <linux/fs.h>
++#include <linux/moduleparam.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sync_file.h>
+ #include <linux/uaccess.h>
+@@ -212,12 +213,18 @@
+ 
+ #include "drm_internal.h"
+ 
++static int syncobj_wait_grace_ms = 7;
++module_param(syncobj_wait_grace_ms, int, 0644);
++MODULE_PARM_DESC(syncobj_wait_grace_ms,
++		 "Grace period in ms for fence deadline on blocking syncobj waits (-1 disable, 0 immediate)");
++
+ struct syncobj_wait_entry {
+ 	struct list_head node;
+ 	struct task_struct *task;
+ 	struct dma_fence *fence;
+ 	struct dma_fence_cb fence_cb;
+ 	u64    point;
++	bool   deadline_set;
+ };
+ 
+ static void syncobj_wait_syncobj_func(struct drm_syncobj *syncobj,
+@@ -1128,6 +1135,7 @@ static signed long drm_syncobj_array_wait_timeout(struct drm_syncobj **syncobjs,
+ 			fence = entries[i].fence;
+ 			if (!fence)
+ 				continue;
++			entries[i].deadline_set = true;
+ 			dma_fence_set_deadline(fence, *deadline);
+ 		}
+ 	}
+@@ -1171,6 +1179,24 @@ static signed long drm_syncobj_array_wait_timeout(struct drm_syncobj **syncobjs,
+ 			goto done_waiting;
+ 		}
+ 
++		if (!(flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE)) {
++			int grace_ms = READ_ONCE(syncobj_wait_grace_ms);
++
++			if (deadline || grace_ms >= 0) {
++				ktime_t wait_deadline = deadline ? *deadline :
++					ktime_add_ms(ktime_get(), grace_ms);
++
++				for (i = 0; i < count; ++i) {
++					if (!entries[i].fence_cb.func ||
++					    entries[i].deadline_set)
++						continue;
++					entries[i].deadline_set = true;
++					dma_fence_set_deadline(entries[i].fence,
++							       wait_deadline);
++				}
++			}
++		}
++
+ 		timeout = schedule_timeout(timeout);
+ 	} while (1);
+ 
+-- 
+2.56.1
+
