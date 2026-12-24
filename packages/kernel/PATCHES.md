@@ -360,6 +360,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0505-msm_gem-lock-before-put_iova_spaces.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0505-msm_gem-lock-before-put_iova_spaces.patch
   upstream: unknown
+- `patches/0505b-drm-msm-gem-deal-with-partial-mmaps-in-fault-path.patch`
+  source: https://github.com/torvalds/linux/commit/417c66eeebc96421b0001542c5b8bb21f51860e9
+  upstream: https://github.com/torvalds/linux/commit/417c66eeebc96421b0001542c5b8bb21f51860e9
+  notes: Rebased onto Linux 7.4, which still has the older lock and unlock code around the changed lines.
 - `patches/0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch`
   source: armada
   upstream: local
