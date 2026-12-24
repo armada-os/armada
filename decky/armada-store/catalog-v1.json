@@ -56,7 +56,7 @@
     {
       "id": "moonlight",
       "name": "Moonlight",
-      "summary": "PC game streaming",
+      "summary": "Game streaming from your PC",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/moonlight_stream/Moonlight/f8be001ec73b9d6ffd16ff8382a82de3/icons/128x128/com.moonlight_stream.Moonlight.png",
       "install": {
@@ -73,7 +73,7 @@
     {
       "id": "chiaki",
       "name": "chiaki-ng",
-      "summary": "PlayStation remote play",
+      "summary": "Remote Play for PS4 and PS5",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/io/github/streetpea.Chiaki4deck/2fe7226c5e12e88e3292b17832669572/icons/128x128/io.github.streetpea.Chiaki4deck.png",
       "install": {
@@ -107,7 +107,7 @@
     {
       "id": "prism-launcher",
       "name": "Prism Launcher",
-      "summary": "Minecraft",
+      "summary": "Minecraft launcher with mod support",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/org/prismlauncher/PrismLauncher/2cc36c7257fc4073cbc74a5e312caee1/icons/128x128/org.prismlauncher.PrismLauncher.png",
       "install": {
@@ -124,7 +124,7 @@
     {
       "id": "protonplus",
       "name": "ProtonPlus",
-      "summary": "Install and manage Proton and Wine runners",
+      "summary": "Manager for Proton and similar tools",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/vysp3r/ProtonPlus/c09f1de1cb1a40acdd89eee078699f2d/icons/128x128/com.vysp3r.ProtonPlus.png",
       "note": "Run it from desktop mode",
@@ -143,7 +143,7 @@
     {
       "id": "heroic",
       "name": "Heroic Games Launcher",
-      "summary": "Play Epic, GOG and Amazon games",
+      "summary": "Launcher for Epic, GOG and Amazon games",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/heroicgameslauncher/hgl/7c9401fb986461cf52a549d0514c83b9/icons/128x128/com.heroicgameslauncher.hgl.png",
       "note": "Ships with Armada",
@@ -168,7 +168,7 @@
     {
       "id": "nested-desktop",
       "name": "Nested Desktop",
-      "summary": "Plasma Desktop in Game Mode",
+      "summary": "Plasma desktop inside Game Mode",
       "category": "applications",
       "icon": "https://kde.org/stuff/clipart/logo/plasma-logo-colorful.svg",
       "note": "Ships with Armada",
@@ -181,7 +181,7 @@
     {
       "id": "flatseal",
       "name": "Flatseal",
-      "summary": "Manage Flatpak permissions",
+      "summary": "Permissions manager for Flatpak apps",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/github/tchx84.Flatseal/462bde383c024a52b3132ae3df79704a/icons/128x128/com.github.tchx84.Flatseal.png",
       "note": "Run it from desktop mode",
@@ -200,7 +200,7 @@
     {
       "id": "distroshelf",
       "name": "DistroShelf",
-      "summary": "Graphical interface for managing Distrobox containers",
+      "summary": "Manager for Distrobox containers",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/ranfdev/DistroShelf/a795d9521e32f6b32b6e226d368a25c1/icons/128x128/com.ranfdev.DistroShelf.png",
       "note": "Run it from desktop mode",
@@ -219,7 +219,7 @@
     {
       "id": "plezy",
       "name": "Plezy",
-      "summary": "Stream movies and TV from Plex and Jellyfin",
+      "summary": "Media player for Plex, Jellyfin and Emby",
       "category": "applications",
       "icon": "https://raw.githubusercontent.com/edde746/plezy/671a0d7b7bf7dacf37dc4a6086b6a9c0734904f7/assets/plezy.png",
       "note": "Gaming Mode playback requires an Armada image with Gamescope video support. On older images, use Desktop Mode.",
@@ -234,7 +234,7 @@
     {
       "id": "quiver-launcher",
       "name": "Quiver Launcher",
-      "summary": "App manager and launcher",
+      "summary": "Installer for GitHub and GitLab apps",
       "category": "applications",
       "icon": "https://raw.githubusercontent.com/tgeorgiadis/quiver-launcher/main/apps/launcher/src-tauri/icons/128x128.png",
       "note": "v3.5.1 and later supported",
@@ -248,7 +248,7 @@
     {
       "id": "respec-forever",
       "name": "Respec: Forever",
-      "summary": "Launcher and dual-screen companion for World of Warcraft: Forever",
+      "summary": "Launcher and companion for WoW Forever",
       "category": "applications",
       "icon": "https://raw.githubusercontent.com/JPyke3/Respec-Forever/df01bc00ec22078c34eb251b4a650b253d6f2fb3/armada/io.github.JPyke3.Respec.png",
       "note": "Preview. Set up and play WoW from Steam Gaming Mode. Requires Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
@@ -263,7 +263,7 @@
     {
       "id": "decky-lsfg-vk",
       "name": "Decky LSFG-VK",
-      "summary": "Lossless Scaling frame generation",
+      "summary": "Frame generation with Lossless Scaling",
       "category": "plugins",
       "icon": "https://raw.githubusercontent.com/xXJSONDeruloXx/decky-lsfg-vk/main/assets/decky-lossless-logo.png",
       "install": {
@@ -275,7 +275,7 @@
     {
       "id": "vela",
       "name": "Vela",
-      "summary": "Game upscaling and frame generation for Snapdragon devices",
+      "summary": "FSR 4 upscaling and frame generation",
       "category": "plugins",
       "icon": "https://raw.githubusercontent.com/zrprod9-cmyk/vela/v0.27.3/docs/icon.png",
       "install": {
@@ -287,9 +287,22 @@
       }
     },
     {
+      "id": "aparejo",
+      "name": "Aparejo",
+      "summary": "Per-game power tuning for handhelds",
+      "category": "plugins",
+      "icon": "https://raw.githubusercontent.com/HugareBR/aparejo/9db5ecd6fdda049be3ccf403bcc934966a88ff03/docs/icon.png",
+      "install": {
+        "type": "deckyplugin",
+        "releases": "https://api.github.com/repos/HugareBR/aparejo/releases/latest",
+        "asset": "^Aparejo-v[0-9.]+\\.zip$",
+        "dir": "Aparejo"
+      }
+    },
+    {
       "id": "armada-emulation",
       "name": "Armada Emulation",
-      "summary": "Emulator installs, updates and setup",
+      "summary": "Emulator installation, updates and setup",
       "category": "plugins",
       "icon": "",
       "install": {
@@ -302,7 +315,7 @@
     {
       "id": "armada-proton",
       "name": "Armada Proton",
-      "summary": "Proton Experimental with Armada's ARM64 fixes",
+      "summary": "Proton Experimental with Armada's fixes",
       "category": "compattools",
       "icon": "",
       "install": {
@@ -318,7 +331,7 @@
     {
       "id": "droiddeck-proton",
       "name": "DroidDeck Proton 11",
-      "summary": "GE-Proton for ARM64 with Valve bleeding-edge Wine and DroidDeck fixes",
+      "summary": "GE-Proton with DroidDeck's fixes",
       "category": "compattools",
       "icon": "https://avatars.githubusercontent.com/u/333418672?v=4",
       "install": {
@@ -333,7 +346,7 @@
     {
       "id": "ge-proton",
       "name": "GE-Proton 11",
-      "summary": "Proton with extra game fixes and media codecs",
+      "summary": "Proton with game and video fixes",
       "category": "compattools",
       "icon": "https://avatars.githubusercontent.com/u/11287837?v=4",
       "install": {
@@ -348,7 +361,7 @@
     {
       "id": "proton-cachyos-11.0-arm64",
       "name": "Proton CachyOS 11",
-      "summary": "Proton 11 with CachyOS's game fixes and a newer DXVK",
+      "summary": "Proton with game fixes and newer DXVK",
       "category": "compattools",
       "icon": "https://avatars.githubusercontent.com/u/85452089?v=4",
       "install": {
@@ -363,7 +376,7 @@
     {
       "id": "machlator",
       "name": "Machlator",
-      "summary": "Runs a game's macOS arm64 build",
+      "summary": "Compatibility layer for ARM64 Mac games",
       "note": "Choose it under a game's Properties > Compatibility; Steam then installs the game's macOS version.",
       "category": "compattools",
       "icon": "https://raw.githubusercontent.com/K1rAQu/Machlator/544576e65184f849aa0ec4dc647a6f59ee016e36/android-app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
@@ -381,7 +394,7 @@
     {
       "id": "armada-turnip",
       "name": "Armada Experimental Turnip",
-      "summary": "Turnip from Mesa main with Armada's experimental patches",
+      "summary": "Turnip with experimental patches",
       "category": "turnip",
       "icon": "",
       "install": {
@@ -396,7 +409,7 @@
     {
       "id": "droiddeck-turnip",
       "name": "DroidDeck Turnip",
-      "summary": "Turnip Vulkan driver built weekly from Mesa main",
+      "summary": "Weekly Turnip with DroidDeck patches",
       "category": "turnip",
       "icon": "https://avatars.githubusercontent.com/u/333418672?v=4",
       "install": {
@@ -411,7 +424,7 @@
     {
       "id": "banners-turnip",
       "name": "Banners Turnip",
-      "summary": "Turnip Vulkan driver for every Adreno, built from Mesa main several times a day",
+      "summary": "Automated builds of the latest Turnip",
       "category": "turnip",
       "icon": "https://avatars.githubusercontent.com/u/205237651?v=4",
       "install": {
