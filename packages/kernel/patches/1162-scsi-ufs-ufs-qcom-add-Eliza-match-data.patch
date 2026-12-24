@@ -11,14 +11,19 @@ powers the link off instead.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain its existing SM8750 match.
+Backport to Armada's kernel; retain its existing SM8750 match.
 Source: https://github.com/RetroidPocket/linux/commit/1213eb175774de1f4ba6577a4329bba58729840d
+
 ---
+ drivers/ufs/host/ufs-qcom.c | 1 +
+ 1 file changed, 1 insertion(+)
+
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index 9777f3aafc2c..6080b9519a9e 100644
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
-@@ -3041,6 +3041,7 @@
- 	{ .compatible = "qcom,ufshc" },
+@@ -3063,6 +3063,7 @@ static const struct of_device_id ufs_qcom_of_match[] __maybe_unused = {
+ 	{ .compatible = "qcom,milos-ufshc", .data = &ufs_qcom_milos_drvdata },
  	{ .compatible = "qcom,sm8550-ufshc", .data = &ufs_qcom_sm8550_drvdata },
  	{ .compatible = "qcom,sm8650-ufshc", .data = &ufs_qcom_sm8550_drvdata },
 +	{ .compatible = "qcom,eliza-ufshc", .data = &ufs_qcom_sm8550_drvdata },

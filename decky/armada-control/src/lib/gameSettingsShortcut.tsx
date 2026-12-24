@@ -26,7 +26,18 @@ export function openGameSettings(game: LibraryGame) {
   Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
 }
 
+function isLibraryMenu(value: any): boolean {
+  return typeof value === "function" && !!value.prototype?.BuildManageSubmenu;
+}
+
 function libraryContextMenu() {
+  // Decky 4 only reaches the menu class through findVar, which Decky 3 and its types lack.
+  const findVar = (window as any).DFL?.findVar;
+  return findVar ? findVar(isLibraryMenu) : exportedLibraryMenu();
+}
+
+// Decky 3: the class is private, but Steam exports a component that renders it.
+function exportedLibraryMenu() {
   const owner = findModuleChild((module: any) => {
     if (!module || typeof module !== "object") return undefined;
     for (const key in module) {
@@ -45,7 +56,7 @@ function libraryContextMenu() {
     }
   });
   const menu = wrapper && fakeRenderComponent(wrapper as any)?.type;
-  return menu?.prototype?.BuildManageSubmenu ? menu : null;
+  return isLibraryMenu(menu) ? menu : null;
 }
 
 // Steam's library menu is internal and unversioned: if any lookup fails, the item is simply missing.

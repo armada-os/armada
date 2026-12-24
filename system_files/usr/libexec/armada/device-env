@@ -69,11 +69,7 @@ fi
 
 # Proton defaults are tried in order and must match Steam compatibility
 # tool IDs.
-if [[ "${ARMADA_SOC_CLASS:-}" == SM8250 ]]; then
-    ARMADA_PROTON_DEFAULTS=proton-cachyos-11.0-arm64
-else
-    ARMADA_PROTON_DEFAULTS=proton_11-arm64:proton-experimental-arm64:proton-cachyos-11.0-arm64
-fi
+ARMADA_PROTON_DEFAULTS=proton_11-arm64:proton-experimental-arm64
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.
@@ -148,6 +144,7 @@ vars=(
     ARMADA_BACKLIGHT_MAX
     ARMADA_SECONDARY_CONNECTOR
     ARMADA_SECONDARY_BACKLIGHT
+    ARMADA_SECONDARY_BACKLIGHT_SYNC_RATIO
     ARMADA_VIRTUAL_KEYBOARD_CONNECTOR
     ARMADA_PRIMARY_TOUCHSCREEN
     ARMADA_SECONDARY_TOUCHSCREEN

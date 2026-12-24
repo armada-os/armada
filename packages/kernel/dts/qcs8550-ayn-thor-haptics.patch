@@ -1,0 +1,16 @@
+Subject: [PATCH] arm64: dts: qcom: thor: configure the rumble actuator as an LRA at 1300 mV
+
+--- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
+@@ -165,6 +165,11 @@
+ 	};
+ };
+ 
++&pm8550b_hv_haptics {
++	/delete-property/ qcom,use-erm;
++	qcom,vmax-mv = <1300>;
++};
++
+ &display_panel {
+ 	compatible = "chipone,icna3520";
+ 

@@ -1,0 +1,25 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] arm64: dts: qcom: sm8250: drop the PCIe0 WAKE# GPIO
+
+Since Linux 7.3 the PCI core turns a root port's wake-gpios into a
+wakeup interrupt that is enabled by default. PCIe0 is the Wi-Fi card on
+the Armada boards, which don't use wake on WLAN, so the line can only
+end a suspend by mistake.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ arch/arm64/boot/dts/qcom/sm8250.dtsi | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250.dtsi b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+index f8d61fd0b370..97056873e27c 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+@@ -2238,7 +2238,6 @@ pcieport0: pcie@0 {
+ 
+ 				phys = <&pcie0_phy>;
+ 				reset-gpios = <&tlmm 79 GPIO_ACTIVE_LOW>;
+-				wake-gpios = <&tlmm 81 GPIO_ACTIVE_LOW>;
+ 
+ 				#address-cells = <3>;
+ 				#size-cells = <2>;

@@ -17,19 +17,23 @@ Add an optional "qcom,rx-dma-len" property (bytes, 4..2048, multiple of
 allocated at DMA_RX_BUF_SIZE, so only the programmed transfer length
 changes. Ports without the property behave exactly as before.
 
+---
+ drivers/tty/serial/qcom_geni_serial.c | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
-index 510071f..6c7ee23 100644
+index 9a68892a59a4..80b765187ee0 100644
 --- a/drivers/tty/serial/qcom_geni_serial.c
 +++ b/drivers/tty/serial/qcom_geni_serial.c
-@@ -100,6 +100,7 @@
+@@ -106,6 +106,7 @@
  #define BYTES_PER_FIFO_WORD		4U
  
  #define DMA_RX_BUF_SIZE		2048
 +#define DMA_RX_LEN_MIN		4
  
  static DEFINE_IDA(port_ida);
- #define DOMAIN_IDX_POWER	0
-@@ -138,6 +139,7 @@ struct qcom_geni_serial_port {
+ 
+@@ -142,6 +143,7 @@ struct qcom_geni_serial_port {
  	unsigned long poll_timeout_us;
  	unsigned long clk_rate;
  	void *rx_buf;
@@ -37,43 +41,25 @@ index 510071f..6c7ee23 100644
  	u32 loopback;
  	bool brk;
  
-@@ -867,7 +869,7 @@ static void qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
+@@ -1030,7 +1032,7 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
  
- 	if (port->rx_dma_addr) {
- 		geni_se_rx_dma_unprep(&port->se, port->rx_dma_addr,
--				      DMA_RX_BUF_SIZE);
-+				      port->rx_dma_len);
- 		port->rx_dma_addr = 0;
- 	}
+ 	dma_sync_single_for_device(uport->dev->parent, port->rx_dma_addr,
+ 				   DMA_RX_BUF_SIZE, DMA_FROM_DEVICE);
+-	geni_se_rx_init_dma(&port->se, port->rx_dma_addr, DMA_RX_BUF_SIZE);
++	geni_se_rx_init_dma(&port->se, port->rx_dma_addr, port->rx_dma_len);
  }
-@@ -883,7 +885,7 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
- 	geni_se_setup_s_cmd(&port->se, UART_START_READ, UART_PARAM_RFR_OPEN);
  
- 	ret = geni_se_rx_dma_prep(&port->se, port->rx_buf,
--				  DMA_RX_BUF_SIZE,
-+				  port->rx_dma_len,
- 				  &port->rx_dma_addr);
- 	if (ret) {
- 		dev_err(uport->dev, "unable to start RX SE DMA: %d\n", ret);
-@@ -903,7 +905,7 @@ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
- 	if (!port->rx_dma_addr)
- 		return;
+ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
+@@ -1057,7 +1059,7 @@ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
  
--	geni_se_rx_dma_unprep(&port->se, port->rx_dma_addr, DMA_RX_BUF_SIZE);
-+	geni_se_rx_dma_unprep(&port->se, port->rx_dma_addr, port->rx_dma_len);
- 	port->rx_dma_addr = 0;
+ 	dma_sync_single_for_device(uport->dev->parent, port->rx_dma_addr,
+ 				   DMA_RX_BUF_SIZE, DMA_FROM_DEVICE);
+-	geni_se_rx_init_dma(&port->se, port->rx_dma_addr, DMA_RX_BUF_SIZE);
++	geni_se_rx_init_dma(&port->se, port->rx_dma_addr, port->rx_dma_len);
+ }
  
- 	rx_in = readl(uport->membase + SE_DMA_RX_LEN_IN);
-@@ -913,7 +915,7 @@ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
- 		handle_rx_uart(uport, rx_in);
- 
- 	ret = geni_se_rx_dma_prep(&port->se, port->rx_buf,
--				  DMA_RX_BUF_SIZE,
-+				  port->rx_dma_len,
- 				  &port->rx_dma_addr);
- 	if (ret) {
- 		dev_err(uport->dev, "unable to start RX SE DMA: %d\n", ret);
-@@ -1901,6 +1903,30 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
+ static void qcom_geni_serial_start_rx(struct uart_port *uport)
+@@ -1969,6 +1971,30 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
  	if (of_property_read_bool(pdev->dev.of_node, "cts-rts-swap"))
  		port->cts_rts_swap = true;
  
@@ -103,4 +89,4 @@ index 510071f..6c7ee23 100644
 +
  	port->private_data.drv = drv;
  	uport->private_data = &port->private_data;
- 	platform_set_drvdata(pdev, port);
+ 	init_irq_work(&port->tx_kick, qcom_geni_serial_restart_tx);

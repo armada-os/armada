@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 17 Dec 2026 12:16:21 -0500
+Subject: [PATCH] drm: present a rotated partial overlay without waiting on its
+ composite
+
+The commit for a rotated partial overlay waited for the overlay
+composite to finish. On an Adreno 650 every job runs on one ring
+without preemption, so a composite queued while the game is still
+rendering waits out the rest of the game's job, and the commit can
+land after vblank. A cheap composite is queued earlier in the frame,
+so it hits this more often.
+
+A new overlay composite now stays pending while the commit goes ahead
+with the last finished image, and shows once the GPU is done with it. A
+repaint is requested while one is pending, so the newest overlay shows
+even when nothing else commits. With the HUD updating every game frame,
+that brings a game running below the refresh rate up to one commit per
+refresh. The repaint is a sync flip, which would matter only with VRR,
+and msm offers none. Commit waits for its flip, so with one composite in
+flight the ring never writes the image on screen. The first image after
+a full composite or direct scanout is still waited for, as there is
+nothing else to show.
+
+On a Retroid Pocket 5 with the HUD shown, Hollow Knight on the
+balanced profile holds 60 fps instead of 58.3 to 58.5, and Ori and the
+Will of the Wisps at 1080p runs at 47 fps instead of 45.
+---
+ src/Backends/DRMBackend.cpp | 59 ++++++++++++++++++++++++++++---------
+ src/rendervulkan.cpp        |  5 ++++
+ src/rendervulkan.hpp        |  1 +
+ 3 files changed, 51 insertions(+), 14 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 5e45a23..522f653 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -5499,11 +5499,16 @@ namespace gamescope
+ 				bCompositeOutputLuts == m_bLastCompositeOutputLuts;
+ 
+ 			// Overlays unchanged since the last rotated partial composite show its image again.
++			// A newer composite still on the GPU leaves the last finished image on screen.
++			const bool bPartialOverlay = bRotatedPartial && !bNeedsFullComposite;
+ 			PartialOverlayKey_t partialKey;
+-			if ( bRotatedPartial && !bNeedsFullComposite )
++			if ( bPartialOverlay )
++			{
+ 				partialKey = PartialOverlayKey_t( compositeFrameInfo );
+-			const bool bReusePartial = bRotatedPartial && !bNeedsFullComposite &&
+-				m_bWasPartialCompositing && m_pLastPartialOverlay != nullptr && partialKey == m_LastPartialOverlayKey;
++				ShowFinishedPartialOverlay();
++			}
++			const bool bReusePartial = bPartialOverlay && m_bWasPartialCompositing && m_LastPartialOverlay.pImage != nullptr &&
++				( m_PendingPartialOverlay.pImage != nullptr || partialKey == m_LastPartialOverlay.key );
+ 
+ 			if ( !bReuseLastComposite && !bReusePartial )
+ 			{
+@@ -5521,12 +5526,20 @@ namespace gamescope
+ 				// Reuse is only valid under the same output LUT state.
+ 				m_bLastCompositeOutputLuts = bCompositeOutputLuts;
+ 
+-				vulkan_wait( *oCompositeResult, true );
+-
+-				if ( bRotatedPartial && !bNeedsFullComposite )
++				if ( bPartialOverlay )
+ 				{
+-					m_pLastPartialOverlay = vulkan_get_last_output_image( true, false );
+-					m_LastPartialOverlayKey = std::move( partialKey );
++					// The GPU runs one queue, so a composite can wait behind the game's frame;
++					// the commit goes ahead with the last finished image instead.
++					m_PendingPartialOverlay = { std::move( partialKey ), vulkan_get_last_output_image( true, false ), *oCompositeResult };
++					if ( !m_bWasPartialCompositing || m_LastPartialOverlay.pImage == nullptr )
++					{
++						vulkan_wait( m_PendingPartialOverlay.ulSeqNo, true );
++						ShowFinishedPartialOverlay();
++					}
++				}
++				else
++				{
++					vulkan_wait( *oCompositeResult, true );
+ 				}
+ 			}
+ 
+@@ -5553,7 +5566,7 @@ namespace gamescope
+ 				if ( m_bWasPartialCompositing || !bDefer )
+ 				{
+ 					PresentPartialComposite( &presentCompFrameInfo,
+-						bRotatedPartial ? m_pLastPartialOverlay : vulkan_get_last_output_image( true, bDefer ) );
++						bRotatedPartial ? m_LastPartialOverlay.pImage : vulkan_get_last_output_image( true, bDefer ) );
+ 				}
+ 				else
+ 				{
+@@ -5655,6 +5668,10 @@ namespace gamescope
+ 				}
+ 			}
+ 
++			// Nothing else may ask for the frame that shows the pending image.
++			if ( m_PendingPartialOverlay.pImage != nullptr )
++				force_repaint();
++
+ 			return Commit( &compositeFrameInfo );
+ 		}
+ 
+@@ -5880,14 +5897,28 @@ namespace gamescope
+ 
+ 			bool operator==( const PartialOverlayKey_t &o ) const = default;
+ 		};
+-		PartialOverlayKey_t m_LastPartialOverlayKey;
+-		gamescope::Rc<CVulkanTexture> m_pLastPartialOverlay;
++		struct PartialOverlay_t
++		{
++			PartialOverlayKey_t key;
++			gamescope::Rc<CVulkanTexture> pImage;
++			uint64_t ulSeqNo = 0;
++		};
++		// Commit waits for its flip, so with one composite in flight the three images are the
++		// one on screen, the one finished and the one being drawn.
++		PartialOverlay_t m_LastPartialOverlay;
++		PartialOverlay_t m_PendingPartialOverlay;
++
++		void ShowFinishedPartialOverlay()
++		{
++			if ( m_PendingPartialOverlay.pImage != nullptr && vulkan_is_done( m_PendingPartialOverlay.ulSeqNo ) )
++				m_LastPartialOverlay = std::exchange( m_PendingPartialOverlay, {} );
++		}
+ 
+-		// Also lets go of the overlay textures the key holds.
++		// Also lets go of the overlay textures the keys hold.
+ 		void DropLastPartialOverlay()
+ 		{
+-			m_pLastPartialOverlay = nullptr;
+-			m_LastPartialOverlayKey = {};
++			m_LastPartialOverlay = {};
++			m_PendingPartialOverlay = {};
+ 		}
+ 
+ 		uint32_t m_uNextPresentCtx = 0;
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 94fcdf1..9578965 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -4812,6 +4812,11 @@ void vulkan_wait( uint64_t ulSeqNo, bool bReset )
+ 	return g_device.wait( ulSeqNo, bReset );
+ }
+ 
++bool vulkan_is_done( uint64_t ulSeqNo )
++{
++	return g_device.completedSeqNo() >= ulSeqNo;
++}
++
+ bool vulkan_has_drm_props()
+ {
+ 	for (const auto& ext : g_device.supportedExtensions()) {
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index d0893b6..2dd5be2 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -480,6 +480,7 @@ gamescope::OwningRc<CVulkanTexture> vulkan_create_texture_from_wlr_buffer( struc
+ 
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pScreenshotTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride = nullptr, bool increment = true, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer = nullptr );
+ void vulkan_wait( uint64_t ulSeqNo, bool bReset );
++bool vulkan_is_done( uint64_t ulSeqNo );
+ gamescope::Rc<CVulkanTexture> vulkan_get_last_output_image( bool partial, bool defer );
+ gamescope::Rc<CVulkanTexture> vulkan_acquire_screenshot_texture(uint32_t width, uint32_t height, bool exportable, uint32_t drmFormat, EStreamColorspace colorspace = k_EStreamColorspace_Unknown);
+ gamescope::Rc<CVulkanTexture> vulkan_acquire_capture_texture(uint32_t width, uint32_t height, bool exportable, uint32_t drmFormat, EStreamColorspace colorspace = k_EStreamColorspace_Unknown);
+-- 
+2.56.0
+

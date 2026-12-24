@@ -10,7 +10,8 @@ the same state and reuse that code. No functional change.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support. Move the existing WCN7860 MSI reference as well.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
+Move the existing WCN7860 MSI reference as well.
 Source: https://github.com/RetroidPocket/linux/commit/be7f234a62cd0a47ce043fa9329faaef509eb030
 ---
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h

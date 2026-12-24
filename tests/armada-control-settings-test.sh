@@ -9,7 +9,9 @@ trap 'rm -rf "$WORK"' EXIT
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
+import subprocess
 import sys
 
 root = pathlib.Path(sys.argv[1])
@@ -29,7 +31,9 @@ control.NM_IGNORE_SLEEP = work / "ignore-sleep"
 control.MEM_SLEEP_PATH = work / "mem_sleep"
 control.MEM_SLEEP_PATH.write_text("[s2idle] deep\n")
 control.BOTTOM_SCREEN_BRIGHTNESS_PATH = work / "bottom-screen-brightness"
+control.BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH = work / "bottom-screen-brightness-sync"
 control.BACKLIGHT_ROOT = work / "backlight"
+control.is_gamescope_running = lambda: True
 control.DRM_ROOT = work / "drm"
 secondary_connector = control.DRM_ROOT / "card0-DSI-1"
 secondary_connector.mkdir(parents=True)
@@ -100,6 +104,7 @@ assert control.action_get_bottom_screen_brightness({}) == {
     "supported": True,
     "brightness": 50,
     "active": False,
+    "sync": True,
 }
 (secondary_connector / "enabled").write_text("enabled\n")
 assert control.action_get_bottom_screen_brightness({})["active"] is True
@@ -107,6 +112,38 @@ assert control.action_get_bottom_screen_brightness({})["active"] is True
 assert control.action_set_bottom_screen_brightness({"brightness": 40}) == {"brightness": 40}
 assert (secondary_backlight / "brightness").read_text() == "102\n"
 assert control.BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text() == "40\n"
+
+# Sync defaults to on and leaves the panel to the Steam helper.
+(secondary_backlight / "brightness").write_text("255\n")
+control.restore_bottom_screen_brightness()
+assert (secondary_backlight / "brightness").read_text() == "255\n"
+
+helper_calls = []
+control.run = lambda command, timeout=20: helper_calls.append(command)
+control.session_user_command = lambda *command: list(command)
+# Turning sync off restores the saved level; turning it on replays Steam's last request.
+assert control.action_set_bottom_screen_brightness_sync({"enabled": False}) == {"enabled": False}
+assert (secondary_backlight / "brightness").read_text() == "102\n"
+assert helper_calls == []
+(secondary_backlight / "brightness").write_text("255\n")
+assert control.action_set_bottom_screen_brightness_sync({"enabled": True}) == {"enabled": True}
+assert control.action_get_bottom_screen_brightness({})["brightness"] == 40
+[replay] = helper_calls
+control.is_gamescope_running = lambda: False
+control.action_set_bottom_screen_brightness_sync({"enabled": True})
+assert helper_calls == [replay]
+control.is_gamescope_running = lambda: True
+(work / "armada-backlight-request").write_text("ae94000.dsi.0 128\n")
+script = replay[-1].replace(control.STEAM_BACKLIGHT_HELPER, "echo")
+assert subprocess.check_output(["bash", "-c", script], text=True, env=dict(os.environ, XDG_RUNTIME_DIR=str(work))) == (
+    "/sys/class/backlight/ae94000.dsi.0/brightness 128\n")
+try:
+    control.action_set_bottom_screen_brightness_sync({"enabled": 1})
+except ValueError:
+    pass
+else:
+    raise AssertionError("invalid brightness sync state was accepted")
+control.action_set_bottom_screen_brightness_sync({"enabled": False})
 
 # Driver and session changes can reset the backlight; the saved preference wins.
 (secondary_backlight / "brightness").write_text("255\n")
@@ -144,6 +181,7 @@ assert control.action_get_bottom_screen_brightness({}) == {
     "supported": False,
     "brightness": 0,
     "active": False,
+    "sync": False,
 }
 try:
     control.action_set_bottom_screen_brightness({"brightness": 50})
@@ -170,6 +208,7 @@ assert plugin_system.set_bottom_screen_enabled(True)
 assert plugin_system.bottom_screen_brightness() == 50
 assert plugin_system.bottom_screen_active()
 assert plugin_system.set_bottom_screen_brightness(40) == 40
+assert plugin_system.set_bottom_screen_brightness_sync(True)
 
 plugin_system.MEM_SLEEP_PATH = control.MEM_SLEEP_PATH
 assert plugin_system.sleep_modes() == [

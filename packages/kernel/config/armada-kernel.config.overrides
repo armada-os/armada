@@ -118,11 +118,13 @@ CONFIG_DRM_PANEL_AR06_4INCH=y               # AYANEO Pocket ACE
 CONFIG_DRM_PANEL_AR02_3INCH=y               # AYANEO Pocket DMG
 CONFIG_DRM_PANEL_SITRONIX_ST7703=y          # AYANEO Pocket DS lower panel
 CONFIG_DRM_PANEL_CHIPONE_ICNA35XX=y         # Pocket EVO + Odin 2 Portal + MANGMI Pocket Max
-CONFIG_DRM_PANEL_DDIC_CH13726A=y            # AYANEO Pocket S2K
+CONFIG_DRM_PANEL_DDIC_CH13726A=y            # AYN Thor bottom panel, Retroid Pocket 5 and Mini
 CONFIG_DRM_PANEL_VISIONOX_VTDR6130_COG=y    # Pocket 6, Duo top panel and Odin 3 Portal
 CONFIG_DRM_PANEL_SYNAPTICS_TD4328=y         # AYN Odin 2
 CONFIG_DRM_PANEL_BOE_XM91080G=y             # AYN Odin 2 Mini
-CONFIG_DRM_PANEL_AYANEO_WT0600_2K=y         # AYN Thor
+CONFIG_DRM_PANEL_AYANEO_WT0600_2K=y         # AYANEO Pocket S 2K and Pocket S2
+# Upstream driver for the same 2K panels
+# CONFIG_DRM_PANEL_RENESAS_R63419 is not set
 CONFIG_DRM_PANEL_AYANEO_WT0600_1K=y         # AYANEO Pocket S 1K
 CONFIG_DRM_PANEL_MANGMI_AIR_Y_PRO=y         # MANGMI Air Y Pro
 CONFIG_DRM_PANEL_AYANEO_AR18=y              # AYANEO Pocket MICRO 2
@@ -360,8 +362,8 @@ CONFIG_BT_LE=y
 CONFIG_BT_RFCOMM=m
 
 # ============== Waydroid ==============
-CONFIG_ANDROID_BINDER_IPC=y
-CONFIG_ANDROID_BINDERFS=y
+CONFIG_RUST=y                                # the only binder driver is in Rust
+CONFIG_ANDROID_BINDER_IPC_RUST=y
 CONFIG_IPV6=y
 CONFIG_IPV6_MULTIPLE_TABLES=y
 CONFIG_NET_KEY=y

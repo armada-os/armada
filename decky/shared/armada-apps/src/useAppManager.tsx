@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, isActive, isCompatTool, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, Job, Status } from "./types";
 import { t, type TranslationKey } from "./i18n";
+import { forgetMenuFocus, type PageFocus } from "./lib/focus";
 import { useLocale } from "./hooks/useLocale";
 
 // Catalog, status and job handling shared by every Armada app panel: polling,
@@ -23,6 +24,15 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
 let rememberedView: string | null = null;
+// Set by a view change and taken by the page it shows; going back targets
+// the row of the view just left.
+let pageFocus: PageFocus | null = null;
+
+function takePageFocus() {
+  const pending = pageFocus;
+  pageFocus = null;
+  return pending;
+}
 let catalogInFlight: Promise<void> | null = null;
 let cachedCatalog: Catalog | null = null;
 let cachedStatus: Status | null = null;
@@ -38,6 +48,9 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+
+// Steam's minimum menu width; CSS cannot follow the menu, a sibling of the title.
+const MENU_WIDTH = "280px";
 
 export function useAppManager(title: string) {
   const locale = useLocale();
@@ -60,6 +73,10 @@ export function useAppManager(title: string) {
     setCatalogState(next);
   }, []);
   const setView = useCallback((next: string | null) => {
+    if (next !== rememberedView) {
+      pageFocus = { target: next === null ? rememberedView : null };
+      forgetMenuFocus();
+    }
     rememberedView = next;
     keptUpdates.clear();
     setViewState(next);
@@ -159,7 +176,7 @@ export function useAppManager(title: string) {
         finished = true;
         if (job.action !== "uninstall") {
           // Steam lists compatibility tools only at startup.
-          toast(app.name, app.installType === "proton" ? t("notifications.restartSteamToUse") : t("common.installed"));
+          toast(app.name, isCompatTool(app) ? t("notifications.restartSteamToUse") : t("common.installed"));
         } else {
           toast(app.name, t("common.uninstalled"));
         }
@@ -397,7 +414,14 @@ export function useAppManager(title: string) {
         );
       }
     }
-    showContextMenu(<Menu label={app.name}>{items}</Menu>);
+    const label = app.summary ? (
+      <>
+        {app.name}
+        <div style={{ fontSize: "0.75em", lineHeight: 1.3, opacity: 0.7, maxWidth: MENU_WIDTH, margin: "4px auto 0" }}>{menuText(app.summary)}</div>
+      </>
+    ) : app.name;
+    // Steam renders any node here, but Decky types the label as a string.
+    showContextMenu(<Menu label={label as string}>{items}</Menu>);
   };
 
   // Apps of one section, alphabetically.
@@ -422,7 +446,7 @@ export function useAppManager(title: string) {
   };
 
   return {
-    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView,
+    locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView, takePageFocus,
     run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
     pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };

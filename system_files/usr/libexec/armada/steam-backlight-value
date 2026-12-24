@@ -26,8 +26,8 @@ function read_max(directory,    path, value) {
 }
 
 BEGIN {
-    if (ARGC < 4 || ARGC > 8)
-        fail("expected value, source directory, target directory, optional gamma, minima and maximum")
+    if (ARGC < 4 || ARGC > 9)
+        fail("expected value, source directory, target directory, optional gamma, minima, maximum and gain")
     if (ARGV[1] !~ /^[0-9]+$/)
         fail("invalid backlight value")
     value = number(ARGV[1])
@@ -37,9 +37,12 @@ BEGIN {
     input_min = ARGC >= 6 ? number(ARGV[5]) : 0
     output_min = ARGC >= 7 ? number(ARGV[6]) : 0
     output_max = ARGC >= 8 ? number(ARGV[7]) : 1
+    gain = ARGC >= 9 ? number(ARGV[8]) : 1
     if (value > source_max || gamma <= 0 || input_min < 0 || input_min >= 1 ||
-        output_min < 0 || output_max <= 0 || output_max > 1 || output_min > output_max)
-        fail("invalid backlight value, gamma, minimum or maximum")
+        output_min < 0 || output_max <= 0 || output_max > 1 || output_min > output_max || gain <= 0)
+        fail("invalid backlight value, gamma, minimum, maximum or gain")
+    value *= gain
+    if (value > source_max) value = source_max
     minimum = int(output_min * target_max)
     if (minimum < output_min * target_max) minimum++
     # Panels whose light stops rising below their raw maximum end the range early.

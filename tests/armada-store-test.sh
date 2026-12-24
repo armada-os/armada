@@ -34,10 +34,23 @@ ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
 
-# Categories: every one shown here, names only in the UI's languages.
+# Categories: every one shown here. A name in a language the UI lacks is
+# ignored, but English is required and no name may be empty.
 categories = doc["categories"]
 for category in categories:
     assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+# name is English only: older Stores hide a section named in a language they
+# lack, so every other language goes in nameTranslations.
+for category in categories:
+    assert isinstance(category["name"], str), (category["id"], "name other languages in nameTranslations")
+merged = catalog._with_translations({"id": "x", "name": {"en": "X", "zh-CN": "Z"},
+                                     "nameTranslations": {"pt-BR": "P", "en": "Wrong", "pt-PT": ""}})
+assert merged["name"] == {"pt-BR": "P", "en": "X", "zh-CN": "Z"}, merged
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": {"pt-BR": "P"}})["name"] == {"en": "X", "pt-BR": "P"}
+assert catalog._with_translations({"id": "x", "name": "X", "nameTranslations": ["bad"]})["name"] == "X"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:
@@ -302,7 +315,7 @@ installers.remove_desktop_entry("quiver")
 print("installers: plugin, fixed plugin folder, desktop entry OK")
 PY
 
-# Proton builds and Turnip drivers: checksums, archive layouts, the fixed
+# Compatibility tools and Turnip drivers: checksums, archive layouts, the fixed
 # folder name, and refusals that must leave nothing behind.
 python3 - "$STORE" "$WORK" <<'PY'
 import hashlib, io, json, os, sys, pathlib, tarfile, threading, zipfile
@@ -413,20 +426,28 @@ assert catalog.launch_spec(app) is None, "a driver is not something Steam launch
 assert catalog.removable(app)
 
 
-# Proton: the tool folder is renamed to the app id and re-registered under it,
-# so Steam's per-game pick survives updates whose folder and name carry the
-# version. Its display name stays.
-def proton(path, folder, extra=()):
+# A compatibility tool: the tool folder is renamed to the app id and
+# re-registered under it, so Steam's per-game pick survives updates whose
+# folder and name carry the version. Its display name stays; its platforms
+# are checked against the catalog's.
+def proton(path, folder, extra=(), program="proton", mode=0o755, oslist="windows", target="linux",
+           manifest=True, display="Foo Proton 1.2"):
     with tarfile.open(path, "w:gz") as tar:
         def add(name, data, mode=0o644):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), mode
             tar.addfile(info, io.BytesIO(data))
-        add(folder + "/proton", b"#!/usr/bin/env python3\n", 0o755)
+        if program:
+            add(folder + "/" + program, b"#!/bin/sh\n", mode)
+        if manifest:
+            add(folder + "/toolmanifest.vdf", ('"manifest"\n{\n  "version" "2"\n  "commandline" "/%s %%verb%%"\n}\n'
+                                               % (program or "proton")).encode())
+        platforms = "".join('      "%s"  "%s"\n' % (key, value)
+                            for key, value in (("from_oslist", oslist), ("to_oslist", target)) if value)
         add(folder + "/compatibilitytool.vdf",
-            b'"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
-            b'    {\n      "install_path" "."\n      "display_name" "Foo Proton 1.2"\n'
-            b'      "from_oslist"  "windows"\n      "to_oslist"    "linux"\n    }\n  }\n}\n')
+            ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
+             '    {\n      "install_path" "."\n      "display_name" "%s"\n%s    }\n  }\n}\n'
+             % (display, platforms)).encode())
         add(folder + "/files/lib/libx.so", b"x")
         link = tarfile.TarInfo(folder + "/files/lib/liby.so")
         link.type, link.linkname = tarfile.SYMTYPE, "libx.so"
@@ -438,13 +459,84 @@ def proton(path, folder, extra=()):
 tool = work / "Foo-Proton-1.2-aarch64.tar.gz"
 proton(tool, "Foo Proton 1.2")
 serve(tool)
-pinstall = {"type": "proton", "releases": "x", "asset": "y"}
+pinstall = {"type": "compattool", "from": "windows", "releases": "x", "asset": "y"}
 installers.install_component("foo-proton", pinstall, cancel, noop, noop)
 dest = home / ".local/share/Steam/compatibilitytools.d/foo-proton"
 vdf = (dest / "compatibilitytool.vdf").read_text()
 assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
+assert '"from_oslist" "windows"' in vdf and '"to_oslist" "linux"' in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+
+# A macOS tool keeps its platform, so Steam installs the game's macOS depot.
+mac = work / "machlator.tar.gz"
+proton(mac, "machlator", program="machlator-tool", oslist="macos")
+serve(mac)
+installers.install_component("mac-tool", dict(pinstall, **{"from": "macos"}), cancel, noop, noop)
+vdf = (dest.parent / "mac-tool/compatibilitytool.vdf").read_text()
+assert '"mac-tool"' in vdf and '"from_oslist" "macos"' in vdf and "windows" not in vdf, vdf
+
+# A display name can't escape its quotes in the rewritten manifest.
+odd = work / "odd.tar.gz"
+proton(odd, "Odd", display="Odd Tool \\")
+serve(odd)
+installers.install_component("odd-tool", pinstall, cancel, noop, noop)
+vdf = (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
+assert '"display_name" "Odd Tool "\n' in vdf, vdf
+
+# The catalog's name replaces the release's versioned one, which Steam would
+# keep showing after an update until it restarts.
+installers.install_component("named-tool", pinstall, cancel, noop, noop, "Foo Proton")
+vdf = (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert '"named-tool"' in vdf and '"display_name" "Foo Proton"\n' in vdf, vdf
+installers.install_component("quoted-tool", pinstall, cancel, noop, noop, 'Foo "Proton"')
+assert '"display_name" "Odd Tool "\n' in (dest.parent / "quoted-tool/compatibilitytool.vdf").read_text()
+
+# Installed tools are renamed in place, unless their manifest is not the one
+# an install wrote or the name cannot be written.
+(dest.parent / "odd-tool/compatibilitytool.vdf").write_text(
+    (dest.parent / "odd-tool/compatibilitytool.vdf").read_text() + "// edited\n")
+os.symlink(dest, dest.parent / "linked-tool")
+installers.rename_compat_tools({"foo-proton": "Foo Proton", "odd-tool": "Odd", "mac-tool": "Mac\nTool",
+                                "named-tool": "\ud800",
+                                "linked-tool": "Linked", "missing-tool": "Missing", "../x": "X"})
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert vdf == installers.COMPAT_TOOL_MANIFEST.format(name="foo-proton", display="Foo Proton", source="windows"), vdf
+assert '"Odd Tool "' in (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
+assert "Mac" not in (dest.parent / "mac-tool/compatibilitytool.vdf").read_text()
+assert '"Foo Proton"' in (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert not any(name.startswith(".") for name in os.listdir(dest)), os.listdir(dest)
+os.unlink(dest.parent / "linked-tool")
+
+# Refused, leaving nothing: a tool for another platform than the catalog
+# names (Steam would swap a game's depot for that platform's) or one not
+# running games on Linux, and a release that is no tool: no manifest, or
+# a command line naming no executable program.
+single = work / "single.tar.gz"
+with tarfile.open(single, "w:gz") as tar:
+    tar.addfile(tarfile.TarInfo("proton"), io.BytesIO(b""))
+platform = "Release is a tool from {} to {}, not from {} to linux"
+for app_id, install, build, message in (
+        ("mac-as-windows", pinstall, dict(oslist="macos"), platform.format("macos", "linux", "windows")),
+        ("windows-as-mac", dict(pinstall, **{"from": "macos"}), {}, platform.format("windows", "linux", "macos")),
+        ("no-from", pinstall, dict(oslist=None), platform.format("no platform", "linux", "windows")),
+        ("no-to", pinstall, dict(target=None), platform.format("windows", "no platform", "windows")),
+        ("to-windows", pinstall, dict(target="windows"), platform.format("windows", "windows", "windows")),
+        ("no-program", pinstall, dict(program=None), "Release has no tool program"),
+        ("not-executable", pinstall, dict(mode=0o644), "Release has no tool program"),
+        ("no-manifest", pinstall, dict(manifest=False), "Release is not a compatibility tool"),
+        ("single-file", pinstall, None, "Release is not a compatibility tool")):
+    archive = single
+    if build is not None:
+        archive = work / (app_id + ".tar.gz")
+        proton(archive, **dict({"folder": "Foo Proton 1.2"}, **build))
+    serve(archive)
+    try:
+        installers.install_component(app_id, install, cancel, noop, noop)
+        raise AssertionError(app_id + " was accepted")
+    except RuntimeError as error:
+        assert str(error) == message, (app_id, error)
+    assert not (dest.parent / app_id).exists(), app_id
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"
@@ -552,19 +644,58 @@ assert catalog.version_label(labeled, "GE-Proton11-14") == "11-14"
 assert catalog.version_label(labeled, "nightly") == "nightly"
 assert catalog.version_label({"install": {}}, "v1.0") == "v1.0"
 for bad in ("^GE-Proton.+$", "(", ""):
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "",
-             "install": {"type": "proton", "releases": "https://x", "asset": "y", "version": bad}}
-    assert catalog.entry_problem(entry) == "bad install for proton", (bad, catalog.entry_problem(entry))
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "",
+             "install": {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y", "version": bad}}
+    assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
+# A compatibility tool names the one platform it runs games for.
+for bad in (None, "", "Windows", "windows,macos", 1):
+    install = {"type": "compattool", "releases": "https://x", "asset": "y"}
+    if bad is not None:
+        install["from"] = bad
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
+    assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
 (home / ".local/share/armada/turnip/droiddeck-turnip").mkdir(parents=True)
 records.record_component("droiddeck-turnip", "DD-Turnip-v1.0.0", "2026-11-26T04:08:30Z")
 assert catalog.installed_map()["droiddeck-turnip"]["version"] == "1.0.0"
+
+# A Proton entry an earlier Store recorded (type "proton") reads as a Windows
+# compatibility tool, so it stays listed, updatable and removable after the
+# catalog drops it; the upgrade is saved with the next write.
+old = home / ".local/share/Steam/compatibilitytools.d/old-proton"
+old.mkdir()
+records.record_component("old-proton", "v1", "2026-11-26T04:08:30Z")
+state_file = work / "state/state.json"
+saved = json.loads(state_file.read_text())
+saved.setdefault("entries", {})["old-proton"] = {
+    "id": "old-proton", "name": "Old Proton", "category": "proton", "icon": "",
+    "install": {"type": "proton", "releases": "https://x", "asset": "y"}}
+state_file.write_text(json.dumps(saved))
+entry = records.load_state()["entries"]["old-proton"]
+assert entry["install"] == {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y"}, entry
+retired = {app["id"]: app for app in catalog.retired_apps([])}
+assert "old-proton" in retired and catalog.removable(retired["old-proton"]), retired.keys()
+assert catalog.installed_map()["old-proton"]["installed"]
+records.record_component("old-proton", "v2", "2026-11-27T04:08:30Z")
+assert json.loads(state_file.read_text())["entries"]["old-proton"]["install"]["type"] == "compattool"
+job = jobs.Job("old-proton", "uninstall", retired["old-proton"])
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert not old.exists()
+
+# A Turnip driver has no platform, and this Store has no "proton" type.
+for install, problem in (({"type": "turnip", "releases": "https://x", "asset": "y", "from": "windows"},
+                          "unsupported install field from"),
+                         ({"type": "proton", "releases": "https://x", "asset": "y"},
+                          "unsupported install type proton")):
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
+    assert catalog.entry_problem(entry) == problem, (install, catalog.entry_problem(entry))
 
 # Uninstall through the job runner removes exactly the app's folder.
 job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinstall})
 jobs._execute(job)
 assert job.phase == "done", job.error
 assert not dest.exists() and dest.parent.is_dir()
-print("components: checksums, Turnip and Proton layouts, fixed names, refusals, plugin reload, staging sweep OK")
+print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
 # Launch commands and conflict detection.
@@ -743,7 +874,7 @@ assert rc.source() == rc.DEFAULT_SOURCE, "followed a symlinked override"
 override.unlink()
 os.environ["ARMADA_STORE_CATALOG_BASE"] = str(remote)
 
-APPS = {"id": "applications", "name": {"en": "Applications", "zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
+APPS = {"id": "applications", "name": "Applications", "nameTranslations": {"zh-CN": "应用程序"}, "icon": "layout-grid.svg"}
 ANDROID = {"id": "android", "name": "Android Apps", "icon": "android.svg"}
 def entry(app_id, **extra):
     app = {"id": app_id, "name": app_id.title(), "summary": "", "category": "applications", "icon": "",
@@ -767,7 +898,7 @@ assert "moonlight" in shown()
 store_version = ".".join(map(str, catalog.store_version()))
 publish([
     entry("demo"),
-    entry("future-type", install={"type": "proton", "releases": "https://x"}),
+    entry("future-type", install={"type": "snap", "name": "x"}),
     entry("future-field", install={"type": "system", "exec": "/bin/sh", "sandbox": "strict"}),
     entry("future-conflict", conflicts=[{"type": "snap", "name": "x"}]),
     entry("conflict-field", conflicts=[{"type": "flatpak", "ref": "org.example.A", "keep": True}]),
@@ -1049,7 +1180,7 @@ updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}
 assert updates.available() == {"app-a": {"latest": "2.0.0"}}, updates.available()
 assert jobs.status_payload()["updates"] == {"app-a": {"latest": "2.0.0"}}
 real_known, real_find, real_thread = updates.known, catalog.find_app, jobs.threading.Thread
-batch = {"p": {"type": "proton"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
+batch = {"p": {"type": "compattool"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
          "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
 updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
 catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
@@ -1418,6 +1549,15 @@ assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
 assert check(entry("none", ["SM8250", "SM8750"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+def check_name(name, **extra):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": name, **extra}], "apps": []}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path)
+assert check_name({"en": "Applications", "zh-CN": "Z"}) == []
+assert check_name("Applications", nameTranslations={"pt-BR": "P"}) == []
+assert check_name({"en": "Applications", "pt-BR": "P"}) == [
+    "category applications: name has languages older Stores lack, use nameTranslations: pt-BR"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
 PY
 

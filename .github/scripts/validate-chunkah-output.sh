@@ -4,12 +4,10 @@ set -euxo pipefail
 CHUNKAH_LOG_FILE="${RUNNER_TEMP}/chunkah.log"
 CHUNKAH_MANIFEST_FILE="${RUNNER_TEMP}/chunkah-manifest.json"
 CHUNKAH_IMAGE_CONFIG_FILE="${RUNNER_TEMP}/chunkah-image-config.json"
-for component in steam proton; do
-if ! grep -Eq "creating tar layer .*\"xattr/${component}\"" "${CHUNKAH_LOG_FILE}"; then
-    echo "::error::Chunkah did not emit an xattr/${component} component layer"
+if ! grep -Eq 'creating tar layer .*"xattr/steam"' "${CHUNKAH_LOG_FILE}"; then
+    echo "::error::Chunkah did not emit an xattr/steam component layer"
     exit 1
 fi
-done
 
 CHUNKED_REF="oci:${RUNNER_TEMP}/chunked"
 skopeo inspect --raw "${CHUNKED_REF}" > "${CHUNKAH_MANIFEST_FILE}"

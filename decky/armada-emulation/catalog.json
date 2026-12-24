@@ -3,25 +3,31 @@
   "categories": [
     {
       "id": "emulators",
-      "name": {
-        "en": "Emulators",
-        "zh-CN": "模拟器"
+      "name": "Emulators",
+      "nameTranslations": {
+        "zh-CN": "模拟器",
+        "pt-BR": "Emuladores",
+        "pt-PT": "Emuladores"
       },
       "icon": "gamepad-2.svg"
     },
     {
       "id": "frontends",
-      "name": {
-        "en": "Frontends",
-        "zh-CN": "前端"
+      "name": "Frontends",
+      "nameTranslations": {
+        "zh-CN": "前端",
+        "pt-BR": "Frontends",
+        "pt-PT": "Frontends"
       },
       "icon": "library.svg"
     },
     {
       "id": "tools",
-      "name": {
-        "en": "Tools",
-        "zh-CN": "工具"
+      "name": "Tools",
+      "nameTranslations": {
+        "zh-CN": "工具",
+        "pt-BR": "Ferramentas",
+        "pt-PT": "Ferramentas"
       },
       "icon": "wrench.svg"
     }
@@ -30,7 +36,7 @@
     {
       "id": "retroarch",
       "name": "RetroArch",
-      "summary": "Multi-system (libretro cores)",
+      "summary": "Multiple systems through libretro cores",
       "category": "emulators",
       "icon": "https://dl.flathub.org/media/org/libretro/RetroArch/608ad8984f80cbcf61daf07ab00ee716/icons/128x128/org.libretro.RetroArch.png",
       "install": {
@@ -250,7 +256,7 @@
     {
       "id": "mame",
       "name": "MAME",
-      "summary": "Multiple Arcade Machine Emulator",
+      "summary": "Arcade games",
       "category": "emulators",
       "icon": "https://dl.flathub.org/media/org/mamedev/MAME/2f148eb3399537f36adeb744dddcb778/icons/128x128/org.mamedev.MAME.png",
       "install": {
@@ -296,7 +302,7 @@
     {
       "id": "steam-rom-manager",
       "name": "Steam ROM Manager",
-      "summary": "Add ROMs to your Steam library with artwork",
+      "summary": "ROM importer and artwork manager",
       "category": "tools",
       "icon": "https://github.com/SteamGridDB.png",
       "note": "Needs Steam closed; run it from desktop mode",

@@ -5,18 +5,23 @@ Rebase the current ROCKNIX SM8750 MI2S clock fix after the SM8550 Primary
 I2S support patch. Keep the earlier Primary MI2S codec format setup while
 adding the ROCKNIX refcount and coverage for every MI2S backend.
 
+---
+ sound/soc/qcom/sc8280xp.c | 23 +++++++++++++++++++----
+ 1 file changed, 19 insertions(+), 4 deletions(-)
+
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index bd2515075dd2..b79b68fbddc5 100644
 --- a/sound/soc/qcom/sc8280xp.c
 +++ b/sound/soc/qcom/sc8280xp.c
-@@ -22,7 +22,8 @@
- 	struct snd_soc_jack jack;
+@@ -109,6 +109,7 @@ struct sc8280xp_snd_data {
  	struct snd_soc_jack dp_jack[8];
+ 	const struct qcom_snd_soc_common *priv;
  	struct clk *i2s_clk;
 +	int mi2s_clk_count;
  	bool jack_setup;
- 	bool wsa2_only;
  };
  
-@@ -77,10 +78,22 @@
+@@ -299,10 +300,22 @@ static int sc8280xp_snd_startup(struct snd_pcm_substream *substream)
  	struct sc8280xp_snd_data *pdata = snd_soc_card_get_drvdata(rtd->card);
  	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
  	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
@@ -41,7 +46,7 @@ adding the ROCKNIX refcount and coverage for every MI2S backend.
  		snd_soc_dai_set_fmt(cpu_dai, fmt);
  		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
  		break;
-@@ -98,8 +111,10 @@
+@@ -320,8 +333,10 @@ static void sc8280xp_snd_shutdown(struct snd_pcm_substream *substream)
  	struct sc8280xp_snd_data *pdata = snd_soc_card_get_drvdata(rtd->card);
  
  	switch (cpu_dai->id) {
