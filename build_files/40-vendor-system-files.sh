@@ -89,7 +89,6 @@ systemctl enable armada-fixups.service
 systemctl enable armada-update-reserve.service
 systemctl enable armada-installer-visibility.service
 systemctl enable armada-steamapps.service
-systemctl enable armada-steam-oobe-marker.service
 systemctl enable armada-powerd.service
 systemctl enable armada-control.service
 systemctl enable steamos-manager.service
