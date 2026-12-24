@@ -41,8 +41,14 @@ if [[ "$(armada_plasma_shell "${STEAMOS_MANAGER_STATE}")" == mobile ]]; then
     desktop_session=armada-plasma-mobile.desktop
 fi
 
+conf=zz-holo-autologin.conf
 case "${1:-}" in
-    switch-desktop|default-desktop)   session=$desktop_session ;;
+    # steamos-manager removes this file once a session starts, so only the next
+    # session is a desktop.
+    switch-desktop|temporary-desktop)
+        session=$desktop_session
+        conf=zzt-holo-temp-login.conf
+        ;;
     switch-gamemode|default-gamemode) session=gamescope-session-steam.desktop ;;
     # Per-boot reset: honour Steam's "Switch to Desktop Mode on startup"
     # (steamos-manager default_login_mode) instead of always forcing gamemode.
@@ -52,16 +58,14 @@ case "${1:-}" in
             session=$desktop_session
         fi
         ;;
-    *) echo "usage: $0 {switch-desktop|switch-gamemode|default-gamemode|default-desktop|default-boot}" >&2; exit 1 ;;
+    *) echo "usage: $0 {switch-desktop|switch-gamemode|default-gamemode|temporary-desktop|default-boot}" >&2; exit 1 ;;
 esac
 
-printf '[Autologin]\nSession=%s\n' "${session}" > "${SDDM_CONF_DIR}/zz-holo-autologin.conf"
-rm -f "${SDDM_CONF_DIR}/zz-steamos-autologin.conf"
+rm -f "${SDDM_CONF_DIR}"/{zz-steamos-autologin,zzt-steamos-temp-login,zzt-holo-temp-login}.conf
+printf '[Autologin]\nSession=%s\n' "${session}" > "${SDDM_CONF_DIR}/${conf}"
 systemctl reset-failed sddm.service 2>/dev/null || true
 
-if [[ "${1}" == default-* ]]; then
-    exit 0
-fi
+[[ "${1}" == switch-* ]] || exit 0
 
 if [[ "${1}" == "switch-gamemode" ]] && logout_plasma; then
     exit 0
