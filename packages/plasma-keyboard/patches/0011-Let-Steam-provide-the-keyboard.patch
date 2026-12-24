@@ -1,0 +1,339 @@
+From ad63b3b9f750275d3de547312087cb5068a53390 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 12:12:37 -0500
+Subject: [PATCH 11/12] Let Steam provide the keyboard
+
+While Steam runs in a desktop session it controls the gamepad, and its
+desktop layout opens Steam's own on-screen keyboard. Text fields would
+open the panel over it. Open and close Steam's keyboard with text fields
+instead while Steam is running. The panel still shows while the screen
+is locked, and when Steam is not running or does not open its keyboard.
+
+KWin does not tell an input method whether the panel is shown, so follow
+its D-Bus property. Steam does not tell when its keyboard opens, or when
+its own hide key closes it, so accept both over D-Bus from the
+compositor side.
+---
+ src/CMakeLists.txt    |   2 +
+ src/qml/main.qml      |  13 +++-
+ src/steamkeyboard.cpp | 165 ++++++++++++++++++++++++++++++++++++++++++
+ src/steamkeyboard.h   |  75 +++++++++++++++++++
+ 4 files changed, 253 insertions(+), 2 deletions(-)
+ create mode 100644 src/steamkeyboard.cpp
+ create mode 100644 src/steamkeyboard.h
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a24e1b0..5b48b44 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -37,6 +37,8 @@ target_sources(plasma-keyboard PRIVATE
+     inputpanelwindow.h
+     inputplugin.cpp
+     inputplugin.h
++    steamkeyboard.cpp
++    steamkeyboard.h
+     vkbdwaylandinputbackend.cpp
+     vkbdwaylandinputbackend.h
+     qwaylandinputpanelshellintegration.cpp
+diff --git a/src/qml/main.qml b/src/qml/main.qml
+index e8f3420..4089b27 100644
+--- a/src/qml/main.qml
++++ b/src/qml/main.qml
+@@ -17,7 +17,9 @@ InputPanelWindow {
+     width: Screen.width
+     color: 'transparent'
+ 
+-    interactiveRegion: Qt.rect(keyboardPanel.x,
++    // KWin only treats the panel as shown while it accepts input somewhere
++    interactiveRegion: steamKeyboard.active ? Qt.rect(0, 0, 1, 1)
++                     : Qt.rect(keyboardPanel.x,
+                                keyboardPanel.y,
+                                keyboardPanel.width,
+                                keyboardPanel.height)
+@@ -37,6 +39,7 @@ InputPanelWindow {
+             keyboardPanel.emojiController.close();
+         }
+         if (visible) {
++            steamKeyboard.refresh();
+             keyboardPanel.keyboardController.symbolMode = false;
+         } else {
+             if (keyboardPanel.languagePopup) {
+@@ -48,7 +51,7 @@ InputPanelWindow {
+     InputMethodConnection {
+         id: inputMethodConnection
+         window: root
+-        keyboardNavigationAvailable: keyboardPanel.inputPanel.navigationAvailable
++        keyboardNavigationAvailable: !steamKeyboard.active && keyboardPanel.inputPanel.navigationAvailable
+         keyboardNavigationActive: keyboardPanel.inputPanel.navigationModeActive
+     }
+ 
+@@ -72,8 +75,14 @@ InputPanelWindow {
+         }
+     }
+ 
++    SteamKeyboard {
++        id: steamKeyboard
++        onHidden: root.inputMethodConnection.hide()
++    }
++
+     KeyboardPanel {
+         id: keyboardPanel
++        visible: !steamKeyboard.active
+         hostWindow: root
+         virtualKeyboardContext: root.virtualKeyboardContext
+         onShowSettingsRequested: root.showSettings();
+diff --git a/src/steamkeyboard.cpp b/src/steamkeyboard.cpp
+new file mode 100644
+index 0000000..7c9bb90
+--- /dev/null
++++ b/src/steamkeyboard.cpp
+@@ -0,0 +1,165 @@
++/*
++    SPDX-FileCopyrightText: 2026 Armada contributors
++
++    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++#include "steamkeyboard.h"
++
++#include <QDBusConnection>
++#include <QDBusMessage>
++#include <QDBusPendingCallWatcher>
++#include <QDBusPendingReply>
++#include <QDBusVariant>
++#include <QDir>
++#include <QFile>
++#include <QProcess>
++
++#include <utility>
++
++using namespace Qt::StringLiterals;
++
++static bool isSteamRunning()
++{
++    QFile pidFile(QDir::homePath() + u"/.steam/steam.pid"_s);
++    if (!pidFile.open(QIODevice::ReadOnly)) {
++        return false;
++    }
++    QFile comm(u"/proc/%1/comm"_s.arg(pidFile.readAll().trimmed().toInt()));
++    return comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "steam";
++}
++
++static void openSteamUrl(const QString &url)
++{
++    QProcess::startDetached(u"steam"_s, {u"-ifrunning"_s, url});
++}
++
++SteamKeyboard::SteamKeyboard(QObject *parent)
++    : QObject(parent)
++    // Steam in Game Mode cannot type into a session nested in it
++    , m_enabled(qEnvironmentVariable("ARMADA_STEAM_KEYBOARD") != u"0"_s)
++{
++    if (!m_enabled) {
++        return;
++    }
++
++    // Moving between text fields hides the panel for a moment
++    m_closeTimer.setSingleShot(true);
++    m_closeTimer.setInterval(300);
++    connect(&m_closeTimer, &QTimer::timeout, this, &SteamKeyboard::close);
++
++    // Steam can be running without being able to open its keyboard
++    m_openTimer.setSingleShot(true);
++    m_openTimer.setInterval(3000);
++    connect(&m_openTimer, &QTimer::timeout, this, [this] {
++        // Its window can have closed without a report
++        m_shown = false;
++        close();
++        setActive(false);
++    });
++
++    auto bus = QDBusConnection::sessionBus();
++    bus.registerObject(u"/SteamKeyboard"_s, this, QDBusConnection::ExportScriptableSlots);
++    bus.registerService(u"org.kde.plasma.keyboard"_s);
++    bus.connect(u"org.kde.KWin"_s, u"/VirtualKeyboard"_s, u"org.kde.kwin.VirtualKeyboard"_s, u"visibleChanged"_s, this, SLOT(updateVisible()));
++    bus.connect(u"org.freedesktop.ScreenSaver"_s, u"/ScreenSaver"_s, u"org.freedesktop.ScreenSaver"_s, u"ActiveChanged"_s, this, SLOT(setLocked(bool)));
++    bus.callWithCallback(QDBusMessage::createMethodCall(u"org.freedesktop.ScreenSaver"_s, u"/ScreenSaver"_s, u"org.freedesktop.ScreenSaver"_s, u"GetActive"_s),
++                         this,
++                         SLOT(setLocked(bool)));
++}
++
++bool SteamKeyboard::isActive() const
++{
++    return m_active;
++}
++
++void SteamKeyboard::refresh()
++{
++    // The lock screen does not show Steam's window
++    setActive(m_enabled && !m_locked && isSteamRunning());
++}
++
++void SteamKeyboard::setActive(bool active)
++{
++    if (m_active != active) {
++        m_active = active;
++        Q_EMIT activeChanged();
++        setVisible(m_visible);
++    }
++}
++
++void SteamKeyboard::setLocked(bool locked)
++{
++    m_locked = locked;
++    refresh();
++}
++
++void SteamKeyboard::updateVisible()
++{
++    auto message = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/VirtualKeyboard"_s, u"org.freedesktop.DBus.Properties"_s, u"Get"_s);
++    message << u"org.kde.kwin.VirtualKeyboard"_s << u"visible"_s;
++    auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
++    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
++        const QDBusPendingReply<QDBusVariant> reply = *watcher;
++        setVisible(reply.isValid() && reply.value().variant().toBool());
++        watcher->deleteLater();
++    });
++}
++
++void SteamKeyboard::setVisible(bool visible)
++{
++    m_visible = visible;
++    if (visible && m_active) {
++        m_closeTimer.stop();
++        if (!m_open) {
++            m_open = true;
++            m_openTimer.start();
++            // Steam can lose a request to open while it closes the window
++            if (!m_closing) {
++                openSteamUrl(u"steam://open/keyboard"_s);
++            }
++        }
++    } else if (m_open) {
++        m_closeTimer.start();
++    }
++}
++
++void SteamKeyboard::close()
++{
++    m_openTimer.stop();
++    m_closeTimer.stop();
++    m_open = false;
++    m_closing = m_shown;
++    openSteamUrl(u"steam://close/keyboard"_s);
++}
++
++void SteamKeyboard::windowOpened()
++{
++    m_openTimer.stop();
++    m_shown = true;
++    m_closing = false;
++    // Steam also opens it with a controller button, over a visible panel
++    m_open = true;
++    if (!m_locked && !m_active) {
++        m_active = true;
++        Q_EMIT activeChanged();
++    }
++}
++
++void SteamKeyboard::windowClosed()
++{
++    m_openTimer.stop();
++    m_closeTimer.stop();
++    const bool requested = std::exchange(m_closing, false);
++    if (!requested && m_open && m_visible && m_active) {
++        Q_EMIT hidden();
++    }
++    m_shown = false;
++    m_open = false;
++    if (requested) {
++        // A text field can be waiting for the keyboard again
++        setVisible(m_visible);
++    }
++}
++
++#include "moc_steamkeyboard.cpp"
+diff --git a/src/steamkeyboard.h b/src/steamkeyboard.h
+new file mode 100644
+index 0000000..86c365a
+--- /dev/null
++++ b/src/steamkeyboard.h
+@@ -0,0 +1,75 @@
++/*
++    SPDX-FileCopyrightText: 2026 Armada contributors
++
++    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++#pragma once
++
++#include <QObject>
++#include <QTimer>
++#include <qqmlintegration.h>
++
++/**
++ * Opens Steam's keyboard in place of the panel while Steam is running.
++ */
++class SteamKeyboard : public QObject
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.plasma.keyboard.Steam")
++    QML_ELEMENT
++
++    /**
++     * Whether Steam provides the keyboard. False while Steam is not running or
++     * does not open it, and while the screen is locked.
++     */
++    Q_PROPERTY(bool active READ isActive NOTIFY activeChanged)
++
++public:
++    explicit SteamKeyboard(QObject *parent = nullptr);
++
++    bool isActive() const;
++
++    /**
++     * Checks again whether Steam is running.
++     */
++    Q_INVOKABLE void refresh();
++
++public Q_SLOTS:
++    /**
++     * Reports that Steam's keyboard appeared.
++     */
++    Q_SCRIPTABLE void windowOpened();
++
++    /**
++     * Reports that Steam's keyboard closed.
++     */
++    Q_SCRIPTABLE void windowClosed();
++
++Q_SIGNALS:
++    void activeChanged();
++
++    /**
++     * Emitted when the user hides Steam's keyboard with its own key.
++     */
++    void hidden();
++
++private Q_SLOTS:
++    void updateVisible();
++    void setLocked(bool locked);
++
++private:
++    void setActive(bool active);
++    void setVisible(bool visible);
++    void close();
++
++    QTimer m_openTimer;
++    QTimer m_closeTimer;
++    bool m_enabled = false;
++    bool m_active = false;
++    bool m_open = false;
++    bool m_shown = false;
++    bool m_closing = false;
++    bool m_visible = false;
++    bool m_locked = false;
++};
+-- 
+2.56.1
+

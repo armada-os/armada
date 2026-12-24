@@ -31,9 +31,11 @@ grep -qx 'exec /usr/libexec/armada/armada-plasma-session nested' "$ROOT/system_f
 [[ "$(<"$ROOT/system_files/usr/share/armada/plasma/nested/kwinrc")" == $'[Wayland]\nVirtualKeyboardMode=2' ]]
 keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
-[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/wheekboard.desktop\nVirtualKeyboardEnabled=true' ]]
+[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam' ]]
 
-mkdir "$tmp/bin" "$tmp/run"
+mkdir -p "$tmp/bin" "$tmp/run" "$tmp/drm"/card1-DSI-{1,2}
+echo 1080x1920 >"$tmp/drm/card1-DSI-1/modes"
+echo 1280x960 >"$tmp/drm/card1-DSI-2/modes"
 log="$tmp/log"
 printf '%s\n' \
     '#!/usr/bin/env bash' \
@@ -67,6 +69,7 @@ printf '%s\n' \
     'printf '\''%s\n'\'' "$(readlink "$XDG_CONFIG_HOME/plasmashellrc")" "$DESKTOP_SESSION" "$XDG_SESSION_TYPE" "${TEST_UNTOUCHED-unset}" >"$ARMADA_TEST_ARGS"' \
     'env | sort >"$ARMADA_TEST_ENV"' \
     >"$tmp/bin/startplasma"
+printf '%s\n' '#!/usr/bin/env bash' 'echo ARMADA_PRIMARY_CONNECTOR=DSI-1' 'echo ARMADA_SECONDARY_CONNECTOR=DSI-2' >"$tmp/bin/device-env"
 chmod +x "$tmp/bin"/*
 
 session() {
@@ -84,9 +87,10 @@ session() {
         ARMADA_SYSTEMCTL="$tmp/bin/systemctl" ARMADA_SYSTEMD_RUN="$tmp/bin/systemd-run" \
         ARMADA_DBUS_RUN_SESSION="$tmp/bin/dbus-run-session" ARMADA_KWIN_WAYLAND=/test/kwin \
         ARMADA_PLASMA_MOBILE_ENVMANAGER="$tmp/bin/envmanager" ARMADA_STARTPLASMA="$tmp/bin/startplasma" \
-        ARMADA_LOGGER=/usr/bin/true ARMADA_PLASMA_SESSION_LIB="$LIB" \
+        ARMADA_LOGGER=/usr/bin/true ARMADA_PLASMA_SESSION_LIB="$LIB" ARMADA_DRM_PATH="$tmp/drm" \
         ARMADA_TEST_LOG="$log" ARMADA_TEST_ARGS="$tmp/args" ARMADA_TEST_ENV="$tmp/env" \
         ARMADA_TEST_ENVMANAGER="$tmp/envmanager" ARMADA_DEVICE_ID=test-device \
+        ARMADA_DEVICE_ENV="$tmp/bin/device-env" \
         "${extra[@]}" \
         "$SESSION" "$@"
 }
@@ -134,7 +138,9 @@ expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$home/armada/plasma/bottom" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/bottom" /test/kwin \
     --x11-display :7 --socket armada-plasma-bottom --fullscreen --no-lockscreen --xwayland \
     --exit-with-session "$child_env /usr/bin/plasmashell -p org.kde.plasma.mobileshell" \
-    "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1"
+    "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
+    "/usr/bin/sh -c '/usr/bin/kscreen-doctor output.X11-0.scale.1.33 && echo 1.33 >\"\$XDG_CONFIG_HOME/scale.done\"'"
+echo 1.33 >"$home/armada/plasma/bottom/scale.done"
 [[ ! -s "$log" ]] || fail "bottom touched other units: $(<"$log")"
 [[ "$(readlink "$home/plasmashellrc")" == plasmashellrc.mobile ]]
 mobile_config_dirs=/usr/share/armada/plasma/keyboard:/test/home/.config/plasma-mobile:/etc/xdg
@@ -143,6 +149,7 @@ mobile_config_dirs=/usr/share/armada/plasma/keyboard:/test/home/.config/plasma-m
 [[ "$(envval PATH)" == /test/home/.local/bin:/test/home/bin:/usr/local/bin:/usr/bin ]]
 [[ "$(envval XDG_CURRENT_DESKTOP)" == KDE && "$(envval XDG_SESSION_TYPE)" == wayland ]]
 [[ "$(envval PLASMA_PLATFORM)" == phone:handset && "$(envval DISABLE_GAMESCOPE_WSI)" == 1 ]]
+[[ "$(envval ARMADA_STEAM_KEYBOARD)" == 0 ]]
 [[ "$(envval DISPLAY)" == :7 && "$(envval XDG_DATA_DIRS)" == /usr/share/armada/plasma/bus:/test/share && "$(envval XDG_SESSION_ID)" == 9 ]]
 [[ "$(envval ARMADA_DEVICE_ID)" == test-device && "$(envval LANG)" == C.UTF-8 ]]
 [[ "$(envval LANGUAGE)" == de && "$(envval LC_TIME)" == de_DE.UTF-8 ]]
@@ -155,7 +162,7 @@ done
 kwin="$home/armada/plasma/bottom"
 [[ "$(stat -c %a "$tmp/cache/armada/plasma/bottom")" == 700 ]]
 [[ "$(<"$kwin/kwinoutputconfig.json")" == 'shared outputs' && ! -L "$kwin/kwinoutputconfig.json" ]]
-for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc; do
+for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     [[ "$(readlink "$kwin/$file")" == "../../../$file" ]]
 done
 [[ "$(<"$kwin/kwinrc")" == 'shared kwin settings' ]]
@@ -164,6 +171,13 @@ printf 'bottom scale\n' >"$kwin/kwinoutputconfig.json"
 printf 'changed later\n' >"$home/kwinoutputconfig.json"
 session "$home" bottom
 [[ "$(<"$kwin/kwinoutputconfig.json")" == 'bottom scale' ]]
+args
+[[ "${actual[-1]}" == *polkit* ]] || fail 'the bottom scale was set again'
+echo 1.5 >"$kwin/scale.done"
+session "$home" bottom
+args
+[[ "${actual[-1]}" == *scale.1.33* ]] || fail 'a changed default scale was not set'
+echo 1.33 >"$kwin/scale.done"
 rm "$kwin/kwinoutputconfig.json"
 printf 'garbage\n' >"$kwin/kwinoutputconfig.json.new"
 session "$home" bottom
@@ -201,7 +215,8 @@ expect_args \
     --x11-display :7 --socket armada-plasma-nested --fullscreen --no-lockscreen --xwayland \
     --exit-with-session "$child_env /usr/bin/plasmashell" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
-    '/usr/bin/kscreen-doctor output.X11-0.scale.1.5'
+    "/usr/bin/sh -c '/usr/bin/kscreen-doctor output.X11-0.scale.1.5 && echo 1.5 >\"\$XDG_CONFIG_HOME/scale.done\"'"
+echo 1.5 >"$home/armada/plasma/nested/scale.done"
 nested_id="$(envval ARMADA_PLASMA_NESTED)"
 [[ "$nested_id" =~ ^[0-9]+$ ]]
 [[ "$(<"$log")" == "systemctl --user is-active --quiet armada-plasma-nested-*.service
@@ -209,7 +224,7 @@ systemd-run --user --quiet --collect --unit=armada-plasma-nested-$nested_id $SES
 systemctl --user stop armada-bottom-screen.service" ]] || fail "unexpected handoff: $(<"$log")"
 [[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg ]]
 ! grep -q '^QT_QPA_PLATFORM=\|^SteamAppId=' "$tmp/env"
-for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc; do
+for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     [[ "$(readlink "$kwin/$file")" == "../../../$file" ]]
 done
 
@@ -219,10 +234,8 @@ expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$kwin" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/nested" /test/kwin \
     --x11-display :7 --socket armada-plasma-nested --fullscreen --no-lockscreen --xwayland \
     --exit-with-session "$child_env /usr/bin/plasmashell -p org.kde.plasma.mobileshell" \
-    "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
-    '/usr/bin/kscreen-doctor output.X11-0.scale.1.5'
+    "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1"
 [[ "$(envval XDG_CONFIG_DIRS)" == "/usr/share/armada/plasma/nested:$mobile_config_dirs" ]]
-printf 'saved layout\n' >"$kwin/kwinoutputconfig.json"
 session "$home" nested desktop
 args
 [[ "${#actual[@]}" == 14 && "${actual[12]}" == "$child_env /usr/bin/plasmashell" ]]

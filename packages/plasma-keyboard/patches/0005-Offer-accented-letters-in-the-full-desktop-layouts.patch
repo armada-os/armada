@@ -1,0 +1,75 @@
+From 690120e693910f203862604a4652c8e3dcb73c49 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 11:15:25 -0500
+Subject: [PATCH 05/12] Offer accented letters in the full desktop layouts
+
+The phone and compact desktop layouts offer accented letters on press
+and hold, but the full ones do not. Languages without a desktop layout
+of their own need them to type on the full layout. Offer the same
+letters.
+---
+ layouts/defaultplugin/FullDesktop.qml | 30 +++++++++++++--------------
+ 1 file changed, 15 insertions(+), 15 deletions(-)
+
+diff --git a/layouts/defaultplugin/FullDesktop.qml b/layouts/defaultplugin/FullDesktop.qml
+index 5cb6e8d..f802a3c 100644
+--- a/layouts/defaultplugin/FullDesktop.qml
++++ b/layouts/defaultplugin/FullDesktop.qml
+@@ -122,13 +122,13 @@ KeyboardLayout {
+         KeysymKey { key: Qt.Key_Tab; displayText: "Tab"; weight: root.defaultKeyWeight * 1.5 }
+         Key { key: Qt.Key_Q; text: root.keyText("q") }
+         Key { key: Qt.Key_W; text: root.keyText("w") }
+-        Key { key: Qt.Key_E; text: root.keyText("e") }
+-        Key { key: Qt.Key_R; text: root.keyText("r") }
+-        Key { key: Qt.Key_T; text: root.keyText("t") }
+-        Key { key: Qt.Key_Y; text: root.keyText("y") }
+-        Key { key: Qt.Key_U; text: root.keyText("u") }
+-        Key { key: Qt.Key_I; text: root.keyText("i") }
+-        Key { key: Qt.Key_O; text: root.keyText("o") }
++        Key { key: Qt.Key_E; text: root.keyText("e"); alternativeKeys: "êeëèé" }
++        Key { key: Qt.Key_R; text: root.keyText("r"); alternativeKeys: "ŕrř" }
++        Key { key: Qt.Key_T; text: root.keyText("t"); alternativeKeys: "ţtŧť" }
++        Key { key: Qt.Key_Y; text: root.keyText("y"); alternativeKeys: "ÿyýŷ" }
++        Key { key: Qt.Key_U; text: root.keyText("u"); alternativeKeys: "űūũûüuùú" }
++        Key { key: Qt.Key_I; text: root.keyText("i"); alternativeKeys: "îïīĩiìí" }
++        Key { key: Qt.Key_O; text: root.keyText("o"); alternativeKeys: "œøõôöòóo" }
+         Key { key: Qt.Key_P; text: root.keyText("p") }
+         Key { key: Qt.Key_BracketLeft; text: "["; alternativeKeys: "[{"; smallText: "{" }
+         Key { key: Qt.Key_BracketRight; text: "]"; alternativeKeys: "]}"; smallText: "}" }
+@@ -150,15 +150,15 @@ KeyboardLayout {
+                 inputEngine.shiftActive = false;
+             }
+         }
+-        Key { key: Qt.Key_A; text: root.keyText("a") }
+-        Key { key: Qt.Key_S; text: root.keyText("s") }
+-        Key { key: Qt.Key_D; text: root.keyText("d") }
++        Key { key: Qt.Key_A; text: root.keyText("a"); alternativeKeys: "aäåãâàá" }
++        Key { key: Qt.Key_S; text: root.keyText("s"); alternativeKeys: "šsşś" }
++        Key { key: Qt.Key_D; text: root.keyText("d"); alternativeKeys: "dđď" }
+         Key { key: Qt.Key_F; text: root.keyText("f") }
+-        Key { key: Qt.Key_G; text: root.keyText("g") }
++        Key { key: Qt.Key_G; text: root.keyText("g"); alternativeKeys: "ġgģĝğ" }
+         Key { key: Qt.Key_H; text: root.keyText("h") }
+         Key { key: Qt.Key_J; text: root.keyText("j") }
+         Key { key: Qt.Key_K; text: root.keyText("k") }
+-        Key { key: Qt.Key_L; text: root.keyText("l") }
++        Key { key: Qt.Key_L; text: root.keyText("l"); alternativeKeys: "ĺŀłļľl" }
+         Key { key: Qt.Key_Semicolon; text: root.keyText(";"); alternativeKeys: ";:"; smallText: ":" }
+         Key { key: Qt.Key_Apostrophe; text: root.keyText("'"); alternativeKeys: "'\""; smallText: "\"" }
+         EnterKey { weight: root.defaultKeyWeight * 2.75 }
+@@ -166,12 +166,12 @@ KeyboardLayout {
+ 
+     KeyboardRow {
+         ShiftKey { weight: root.defaultKeyWeight * 2.5; sendDirectKeyEvents: root.sendShiftDirectKeyEvents }
+-        Key { key: Qt.Key_Z; text: root.keyText("z") }
++        Key { key: Qt.Key_Z; text: root.keyText("z"); alternativeKeys: "zžż" }
+         Key { key: Qt.Key_X; text: root.keyText("x") }
+-        Key { key: Qt.Key_C; text: root.keyText("c") }
++        Key { key: Qt.Key_C; text: root.keyText("c"); alternativeKeys: "çcċčć" }
+         Key { key: Qt.Key_V; text: root.keyText("v") }
+         Key { key: Qt.Key_B; text: root.keyText("b") }
+-        Key { key: Qt.Key_N; text: root.keyText("n") }
++        Key { key: Qt.Key_N; text: root.keyText("n"); alternativeKeys: "ņńnň" }
+         Key { key: Qt.Key_M; text: root.keyText("m") }
+         Key { key: Qt.Key_Comma; text: root.keyText(","); alternativeKeys: ",<"; smallText: "<" }
+         Key { key: Qt.Key_Period; text: root.keyText("."); alternativeKeys: ".>"; smallText: ">" }
