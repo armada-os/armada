@@ -14,13 +14,16 @@ Subject: [PATCH] arm64: dts: qcom: pocket-fit: dedicated sound card and controll
  &mdss_dsi0 {
  	status = "okay";
  	vdda-supply = <&vreg_l3i_1p2>;
-@@ -86,3 +90,46 @@
+@@ -86,3 +90,49 @@
  		status = "okay";
  	};
  };
 +
-+&fan_pwr {
-+	regulator-always-on;
++&pcie1_port0 {
++	/* The gamepad runs off the fan supply; power it with its controller */
++	usb-controller@0 {
++		vbus-supply = <&fan_pwr>;
++	};
 +};
 +
 +&remoteproc_adsp {

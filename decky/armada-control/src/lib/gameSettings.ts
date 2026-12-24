@@ -6,8 +6,12 @@ export function gameCompatSelection(settings: GameTweak, state: CompatState | nu
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
 }
 
-export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string): string {
+// installed answers undefined while the tool lists are unknown.
+export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string, installed?: (tool: string) => boolean | undefined): string {
   const saved = settings.steamCompatTool;
+  // A game whose tool is not installed runs on the default, or reads as unset, until it is.
+  if (saved && saved !== USE_DEFAULT_COMPAT && saved !== FOLLOW_STEAM_COMPAT && installed && installed(saved) !== true
+      && (state.priority < 250 || !state.tool || state.tool === defaultTool)) return saved;
   if (state.priority >= 250 && state.tool) {
     if (saved === state.tool) return saved;
     if ((!saved || saved === USE_DEFAULT_COMPAT) && state.tool === defaultTool) return USE_DEFAULT_COMPAT;

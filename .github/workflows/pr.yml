@@ -15,7 +15,7 @@ permissions:
   packages: read
 
 env:
-  BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
+  BASE_IMAGE: "quay.io/fedora/fedora-bootc:45"
   IMAGE_DESC: "Armada: a gaming-focused, SteamOS-like Fedora bootc image for ARM64 handhelds"
   IMAGE_NAME: "${{ github.event.repository.name }}"
   UPSTREAM_PKG: "ghcr.io/armada-os/armada/pkg"

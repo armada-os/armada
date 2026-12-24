@@ -8,13 +8,11 @@ STEAM_APPS_DIR = STEAM_ROOT / "steamapps"
 CONFIG_VDF = STEAM_ROOT / "config/config.vdf"
 
 
-def compat_mapped_appids(tool_name):
-    # Steam reports an unresolvable tool as unset, so this is the only record of those pins.
-    if not tool_name:
-        return []
+def compat_mappings(include_default=False):
+    # Steam reports a pin to a tool it no longer has as unset, so this is the only record of those pins.
     # A read failure must reach the caller: an empty result reads as "nothing is pinned".
     lines = CONFIG_VDF.read_text(encoding="utf-8", errors="replace").splitlines()
-    appids = []
+    mappings = {}
     stack = []
     pending = None
     for line in lines:
@@ -30,14 +28,20 @@ def compat_mapped_appids(tool_name):
         parts = text.split('"')
         if len(parts) >= 5:
             appid = stack[-1] if stack else None
-            # "0" is the wildcard mapping, not a game.
-            if (parts[1] == "name" and parts[3] == tool_name and len(stack) >= 2
+            # "0" is Steam's default for unpinned games, not a game.
+            if (parts[1] == "name" and parts[3] and len(stack) >= 2
                     and stack[-2] == "CompatToolMapping"
-                    and appid and appid.isdigit() and appid != "0"):
-                appids.append(appid)
+                    and appid and appid.isdigit() and (include_default or appid != "0")):
+                mappings[appid] = parts[3]
         elif len(parts) >= 3:
             pending = parts[1]
-    return appids
+    return mappings
+
+
+def compat_mapped_appids(tool_name):
+    if not tool_name:
+        return []
+    return [appid for appid, tool in compat_mappings().items() if tool == tool_name]
 
 
 def steamapps_dirs():

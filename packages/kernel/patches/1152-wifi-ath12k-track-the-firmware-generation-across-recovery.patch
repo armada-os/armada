@@ -11,7 +11,7 @@ FW_READY can retry through ath12k_ce_init_pipes().
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
 Source: https://github.com/RetroidPocket/linux/commit/f23d44355701c909ab63a3253644af114eb0427c
 ---
 diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/ath12k/core.c

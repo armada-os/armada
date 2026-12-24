@@ -17,32 +17,39 @@ apt-get install -y --no-install-recommends ca-certificates git
 
 git clone --depth 1 --branch "${LEPTON_TAG}" "${LEPTON_REPO}" /tmp/lepton
 [ "$(git -C /tmp/lepton rev-parse HEAD)" = "${LEPTON_COMMIT}" ]
+# Valve's server rejects clone URLs without .git, which the submodules and the manifest use.
+for repo in android_hardware_waydroid android-vulkan-headers; do
+    url="https://gitlab.steamos.cloud/frame-public/${repo}"
+    git config --global "url.${url}.git.insteadOf" "${url}"
+done
 git -C /tmp/lepton submodule update --init --depth 1 \
-    image/android_device_waydroid_waydroid image/android_hardware_waydroid image/android_vendor_waydroid
+    image-11/android_hardware_waydroid image-11/android_vendor_waydroid
 
 # Valve's builder image is this base plus this script.
-/tmp/lepton/.ci_scripts/install-build-rootfs-dependencies.sh
+/tmp/lepton/.ci_scripts/install-build-rootfs-11-dependencies.sh
 
-image=/tmp/lepton/image
+export IMAGE_DIR=/tmp/lepton/image-11
+scripts=/tmp/lepton/buildscripts
 run() {
-    bash -lc "source ~/.bashrc; set -eo pipefail; cd ${image}; $1"
+    bash -lc "source ~/.bashrc; set -eo pipefail; cd ${IMAGE_DIR}; $1"
 }
 
-run "./.buildscripts/update_repositories.sh --ci"
-run "cd output && ../.buildscripts/copy_vendored_projects.sh >/dev/null &&
+run "${scripts}/update_repositories.sh --ci"
+run "cd output && ${scripts}/copy_vendored_projects.sh >/dev/null &&
      source build/envsetup.sh && apply-waydroid-patches"
 
-git -C "${image}/android_hardware_waydroid" apply /work/patches/android-0001-*.patch
-git -C "${image}/output/hardware/interfaces" apply /work/patches/android-0002-*.patch
-git -C "${image}/output/packages/apps/DocumentsUI" apply /work/patches/android-0003-*.patch
-cp -r /work/rro "${image}/output/vendor/armada-lepton-overlay"
+git -C "${IMAGE_DIR}/android_hardware_waydroid" apply \
+    /work/patches/android-0001-*.patch /work/patches/android-0004-*.patch
+git -C "${IMAGE_DIR}/output/hardware/interfaces" apply /work/patches/android-0002-*.patch
+git -C "${IMAGE_DIR}/output/packages/apps/DocumentsUI" apply /work/patches/android-0003-*.patch
+cp -r /work/rro "${IMAGE_DIR}/output/vendor/armada-lepton-overlay"
 
-run "cd output && ../.buildscripts/copy_vendored_projects.sh >/dev/null &&
+run "cd output && ${scripts}/copy_vendored_projects.sh >/dev/null &&
      source build/envsetup.sh &&
      lunch lineage_lepton_arm64_only-userdebug &&
      make hwcomposer.waydroid libhwc2on1adapter DocumentsUI ExternalStorageProvider ArmadaLeptonFrameworkOverlay LatinIME -j\$(nproc)"
 
-product="${image}/output/out/target/product/lepton_arm64_only"
+product="${IMAGE_DIR}/output/out/target/product/lepton_arm64_only"
 install -Dm0644 "${product}/vendor/lib64/hw/hwcomposer.waydroid.so" -t prebuilt/vendor/lib64/hw
 install -Dm0644 "${product}/vendor/lib64/libhwc2on1adapter.so" -t prebuilt/vendor/lib64
 # The file picker, which Valve's image leaves out.

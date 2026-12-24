@@ -3,6 +3,9 @@ set -euxo pipefail
 
 cp -a /ctx/system_files/. /
 
+sed -i 's|^export XDG_CONFIG_DIRS="|&/usr/share/armada/plasma/keyboard:|' /usr/bin/startplasmamobile
+grep -q '^export XDG_CONFIG_DIRS="/usr/share/armada/plasma/keyboard:' /usr/bin/startplasmamobile
+
 # The SSC registry is only valid for the ADSP firmware it was captured with;
 # see packages/armada-ssc/README.md.
 for source in /usr/share/armada/ssc/*/SOURCE; do
@@ -37,6 +40,9 @@ python3 /usr/lib/armada/armada_fex_thunks.py /usr/share/fex-emu/ThunksDB.json
 # would not otherwise list them.
 update-desktop-database -q /usr/share/applications
 
+# Likewise, the icon cache would not list steam.png.
+gtk-update-icon-cache -q --force /usr/share/icons/hicolor
+
 # Status text font for armada-splash (falls back to its embedded bitmap font
 # if this link dangles). Static face: stb_truetype renders a VF's default
 # instance only. Exact name: condensed faces sort first.
@@ -58,9 +64,17 @@ chmod 0755 /usr/libexec/os-session-select
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 
+# plasma-mobile's task switcher does not load with Qt 6.12
+# (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).
+# Remove once plasma-mobile 6.8.5 ships.
+sed -i 's/function setTaskOffsetValue(value: int,/function setTaskOffsetValue(value,/' /usr/share/kwin/effects/mobiletaskswitcher/contents/ui/TaskList.qml
+
 find /etc/NetworkManager/system-connections -name '*.nmconnection' -exec chmod 0600 {} + -exec chown root:root {} + 2>/dev/null || true
 
-systemctl disable getty@tty1.service || true
+# Fedora's default VT console opens the display, which the splash and gamescope own.
+dnf5 -y remove --no-autoremove kmscon
+systemctl enable getty@.service
+systemctl disable getty@tty1.service
 systemctl disable sshd.service || true
 systemctl disable armada-mtp.service || true
 systemctl enable sddm.service

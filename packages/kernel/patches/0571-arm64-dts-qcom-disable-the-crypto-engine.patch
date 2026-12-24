@@ -1,0 +1,85 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] arm64: dts: qcom: disable the crypto engine
+
+Linux 7.3 made CRYPTO_DEV_QCE depend on BROKEN, so no driver binds to
+the crypto engine. Its interconnect path still counts as a consumer of
+the providers, so their sync_state never runs, the boot-time bandwidth
+votes stay in place, and DDR never leaves its maximum frequency or
+reaches self-refresh in s2idle.
+
+Disable the node on the SoCs Armada ships until a driver can bind to it.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ arch/arm64/boot/dts/qcom/eliza.dtsi  | 2 ++
+ arch/arm64/boot/dts/qcom/sm8250.dtsi | 2 ++
+ arch/arm64/boot/dts/qcom/sm8550.dtsi | 2 ++
+ arch/arm64/boot/dts/qcom/sm8650.dtsi | 2 ++
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 2 ++
+ 5 files changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
+index b59cd4e30f7e..b6fb86dd7fd3 100644
+--- a/arch/arm64/boot/dts/qcom/eliza.dtsi
++++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
+@@ -2716,6 +2716,8 @@ crypto: crypto@1dfa000 {
+ 
+ 			iommus = <&apps_smmu 0x480 0>,
+ 				 <&apps_smmu 0x481 0>;
++
++			status = "disabled";
+ 		};
+ 
+ 		tcsr_mutex: hwlock@1f40000 {
+diff --git a/arch/arm64/boot/dts/qcom/sm8250.dtsi b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+index 93184f93716c..f8d61fd0b370 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+@@ -2648,6 +2648,8 @@ crypto: crypto@1dfa000 {
+ 				 <&apps_smmu 0x596 0x0011>;
+ 			interconnects = <&aggre2_noc MASTER_CRYPTO_CORE_0 0 &mc_virt SLAVE_EBI_CH0 0>;
+ 			interconnect-names = "memory";
++
++			status = "disabled";
+ 		};
+ 
+ 		tcsr_mutex: hwlock@1f40000 {
+diff --git a/arch/arm64/boot/dts/qcom/sm8550.dtsi b/arch/arm64/boot/dts/qcom/sm8550.dtsi
+index 2a9afc780658..8af5aa0ee3d2 100644
+--- a/arch/arm64/boot/dts/qcom/sm8550.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8550.dtsi
+@@ -2746,6 +2746,8 @@ crypto: crypto@1dfa000 {
+ 			interconnects = <&aggre2_noc MASTER_CRYPTO QCOM_ICC_TAG_ALWAYS
+ 					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
+ 			interconnect-names = "memory";
++
++			status = "disabled";
+ 		};
+ 
+ 		ufs_mem_phy: phy@1d80000 {
+diff --git a/arch/arm64/boot/dts/qcom/sm8650.dtsi b/arch/arm64/boot/dts/qcom/sm8650.dtsi
+index 362752aabe5b..1696b9858715 100644
+--- a/arch/arm64/boot/dts/qcom/sm8650.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8650.dtsi
+@@ -4182,6 +4182,8 @@ crypto: crypto@1dfa000 {
+ 
+ 			iommus = <&apps_smmu 0x480 0>,
+ 				 <&apps_smmu 0x481 0>;
++
++			status = "disabled";
+ 		};
+ 
+ 		tcsr_mutex: hwlock@1f40000 {
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index 41219f4f1878..10115ab276b3 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -2243,6 +2243,8 @@ crypto: crypto@1dfa000 {
+ 
+ 			iommus = <&apps_smmu 0x480 0>,
+ 				 <&apps_smmu 0x481 0>;
++
++			status = "disabled";
+ 		};
+ 
+ 		tcsr_mutex: hwlock@1f40000 {

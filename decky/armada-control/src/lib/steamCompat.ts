@@ -298,10 +298,14 @@ const launcherWord = `(?:${LAUNCH_WRAPPER}|"${LAUNCH_WRAPPER}"|'${LAUNCH_WRAPPER
 const standaloneLauncher = new RegExp(`^${launcherWord}$`);
 
 let pluginLaunchWrappers = new Set<string>();
+let pluginWrapperRevision = 0;
 
 export function setPluginLaunchWrappers(plugins: LaunchPlugin[]): void {
-  pluginLaunchWrappers = new Set(plugins.flatMap(({ wrappers }) =>
+  const next = new Set(plugins.flatMap(({ wrappers }) =>
     wrappers.flatMap(path => [path, `"${path}"`, `'${path}'`])));
+  // Games already checked can still hold a newly declared wrapper.
+  if ([...next].some(token => !pluginLaunchWrappers.has(token))) pluginWrapperRevision++;
+  pluginLaunchWrappers = next;
 }
 
 // Only remove complete words in the command prefix. Quoted values and game arguments belong to the user.
@@ -598,7 +602,6 @@ export async function migrateWindowsCompatTool(
       if (explicitCompatAppids.has(appid)) { failedMigrations.delete(appid); continue; }
       const retry = failedMigrations.get(appid);
       if (oldTool === newTool && !retry) continue;
-      if (pinned && !pinned.has(appid) && !retry) continue;
       let state: CompatState | null = null;
       try {
         const type = await resolveOverviewType(appid);
@@ -611,9 +614,8 @@ export async function migrateWindowsCompatTool(
             failedMigrations.delete(appid);
             continue;
           }
-        } else if (pinned) {
-          // A pin the client can resolve means the stored record is stale.
-          if (state.priority >= 250) continue;
+        } else if (pinned?.has(appid) && state.priority < 250) {
+          // Pinned to the missing saved tool; one the client can resolve follows the rules below.
         } else if ((retry?.previousTool || oldTool) === FOLLOW_STEAM_COMPAT) {
           if (state.priority >= 250 || await resolveCompatRoute(state.tool) !== "windows") continue;
         } else if (state.priority < 250 || state.tool !== (retry?.previousTool || oldTool)) {
@@ -693,6 +695,60 @@ export async function sweepInstalledGames(games: { appid: string }[], active = (
   await Promise.all(Array.from({ length: Math.min(10, games.length) }, worker));
 }
 
+function profileTool(appid: string): string | undefined {
+  const tool = explicitCompatAppids.has(appid) ? gameCompatProfiles.get(appid)?.steamCompatTool : undefined;
+  return tool && tool !== FOLLOW_STEAM_COMPAT ? tool : undefined;
+}
+
+// Steam reports a pin to a removed tool as unset and cannot launch the game; a profile keeps its tool until it returns.
+export async function reconcileToolPins(loadPins: () => Promise<Record<string, string>>): Promise<boolean | "retry"> {
+  const [pins, tools] = await Promise.all([loadPins(), getProtonTools()]);
+  // Steam can list only some tools early in startup; a repin made then would stick.
+  if (!tools.length || windowsCompatDefaults.length && !tools.some((tool) => tool.id === windowsCompatDefaults[0])) return "retry";
+  const listed = (id: string) => tools.some((tool) => tool.id === id);
+  const runtime = (id: string | undefined) => !!id && /^steamlinuxruntime/i.test(id);
+  let changed = false;
+  // Steam runs unpinned games with its own default ("0"); one naming a removed tool cannot launch them.
+  const steamDefault = pins["0"];
+  const settings = window.SteamClient?.Settings;
+  const replacement = defaultWindowsCompatTool(tools, windowsCompatDefaults);
+  if (steamDefault && !runtime(steamDefault) && !listed(steamDefault) && replacement && settings?.SpecifyGlobalCompatTool) {
+    await runGameSettingsMutation(async () => {
+      await settings.SpecifyGlobalCompatTool(replacement);
+      changed = true;
+    }, "background").catch(() => {});
+  }
+  const queue = new Set([
+    ...Object.keys(pins).filter((appid) => appid !== "0" && !runtime(pins[appid]) && !listed(pins[appid])),
+    ...[...explicitCompatAppids].filter((appid) => profileTool(appid) && pins[appid] !== profileTool(appid)),
+  ]);
+  for (const appid of queue) {
+    // Runs after the library settles: no overview means the app is not this account's.
+    if (!isManagedType(window.appStore?.GetAppOverviewByAppID?.(Number(appid))?.app_type ?? null)) continue;
+    const appTools = await getAppCompatTools(appid);
+    const available = (id: string | undefined) => !!id && (listed(id) || appTools.some((tool) => tool.id === id));
+    // Settle before taking the queue so the waits do not serialize.
+    await resolveSettledCompatDetails(appid);
+    await runGameSettingsMutation(async () => {
+      const wanted = profileTool(appid);
+      const [state, fallback] = await Promise.all([resolveCompatState(appid), effectiveWindowsCompatTool()]);
+      if (!state || !fallback) return;
+      let target: string;
+      if (available(wanted)) {
+        // Only from a dangling pin or the default it was moved to; any other tool is a later choice.
+        if (state.priority >= 250 && (state.tool === wanted || state.tool !== fallback)) return;
+        target = wanted!;
+      } else {
+        if (state.priority >= 250 || !pins[appid] || runtime(pins[appid]) || available(pins[appid])) return;
+        target = fallback;
+      }
+      // A named default is pinned: left unset, Steam would send a game with a Linux build to a new download.
+      if (await repinToTool(appid, target === FOLLOW_STEAM_COMPAT ? "" : target)) changed = true;
+    }, "background").catch(() => {});
+  }
+  return changed;
+}
+
 export function registerLibraryWatcher(
   onStartup?: (games: InstalledGame[]) => Promise<void | "retry" | { oldTool: string }>,
   onHandledChange?: () => void,
@@ -703,10 +759,15 @@ export function registerLibraryWatcher(
   let running = false;
   let previous: Set<string> | undefined;
   let savedCount = handledAppids.size;
+  let wrapperRevision = pluginWrapperRevision;
   const reconcile = async () => {
     if (running || stopped) return;
     running = true;
     try {
+      if (wrapperRevision !== pluginWrapperRevision) {
+        wrapperRevision = pluginWrapperRevision;
+        wrapped.clear();
+      }
       const { games, complete, missingLocal } = readLibrary();
       const present = new Set(games.map(game => game.appid));
       if (complete) {

@@ -163,6 +163,7 @@ desktop_pkgs=(
     dbus-broker
     dbus-x11
     desktop-file-utils
+    gtk-update-icon-cache
     xdg-terminal-exec
     xdg-user-dirs
 
@@ -222,7 +223,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gstreamer1-plugin-libav \
     gstreamer1-plugins-ugly \
     libavcodec \
-    libfdk-aac
+    libfdk-aac \
+    libldac
 
 # Install the remaining plugins from Fedora; Negativo17's full -bad package
 # pulls a large soundfont payload that Armada does not need.

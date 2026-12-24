@@ -593,6 +593,20 @@
 	};
 };
 
+/* Nothing on this board uses these clocks */
+&cambistmclkcc {
+	status = "disabled";
+};
+
+&camcc {
+	status = "disabled";
+};
+
+&cpu_bwmon_opp_table {
+	/* Start at the vendor's lowest vote, 5.6 GB/s */
+	/delete-node/ opp-0;
+};
+
 &gpu {
 	status = "okay";
 };
@@ -887,6 +901,17 @@
 	vdd3-supply = <&vreg_l17b>;
 };
 
+&pmk8550_rtc {
+	nvmem-cells = <&rtc_offset>;
+	nvmem-cell-names = "offset";
+};
+
+&pmk8550_sdam_2 {
+	rtc_offset: rtc-offset@bc {
+		reg = <0xbc 0x4>;
+	};
+};
+
 &pon_pwrkey {
 	/* Ignore presses while suspended with the lid closed. */
 	lid-switch = <&lid_switch>;
@@ -970,6 +995,12 @@
 &remoteproc_adsp {
 	firmware-name = "qcom/sm7750/retroidpocket/duo/adsp.mbn",
 			"qcom/sm7750/retroidpocket/duo/adsp_dtb.mbn";
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	firmware-name = "qcom/sm7750/retroidpocket/duo/cdsp.mbn",
+			"qcom/sm7750/retroidpocket/duo/cdsp_dtb.mbn";
 	status = "okay";
 };
 
@@ -1403,4 +1434,9 @@
 	vdda12-supply = <&vreg_l4b>;
 	phys = <&pm7550ba_eusb2_repeater>;
 	status = "okay";
+};
+
+/* Nothing on this board uses these clocks */
+&videocc {
+	status = "disabled";
 };

@@ -1,0 +1,66 @@
+From 523843bca601c16964a3c273fa30a2cd0b4fecaf Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 20 Dec 2026 21:19:38 -0500
+Subject: [PATCH] media: iris: do not power up on open once initialized
+
+Every open of a video node resumes the hardware, although only the first
+one needs it, to boot the firmware. Later opens touch no registers, and
+commands to the firmware resume the hardware themselves. Programs that
+only query the node, such as udev's v4l_id, therefore keep the video
+hardware powered for the autosuspend delay.
+
+Resume the hardware on open only when the firmware has to be booted.
+---
+ drivers/media/platform/qcom/iris/iris_vidc.c | 25 +++++++++++++-------
+ 1 file changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index a195ee2..5aa9a27 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -135,6 +135,7 @@ int iris_open(struct file *filp)
+ 	struct iris_core *core = video_drvdata(filp);
+ 	struct video_device *vdev;
+ 	struct iris_inst *inst;
++	bool initialized;
+ 	u32 session_type;
+ 	int ret;
+ 
+@@ -146,19 +147,25 @@ int iris_open(struct file *filp)
+ 	else
+ 		return -EINVAL;
+ 
+-	ret = pm_runtime_resume_and_get(core->dev);
+-	if (ret < 0)
+-		return ret;
++	mutex_lock(&core->lock);
++	initialized = core->state == IRIS_CORE_INIT;
++	mutex_unlock(&core->lock);
++
++	if (!initialized) {
++		ret = pm_runtime_resume_and_get(core->dev);
++		if (ret < 0)
++			return ret;
++
++		ret = iris_core_init(core);
++		if (ret) {
++			dev_err(core->dev, "core init failed\n");
++			pm_runtime_put_sync(core->dev);
++			return ret;
++		}
+ 
+-	ret = iris_core_init(core);
+-	if (ret) {
+-		dev_err(core->dev, "core init failed\n");
+ 		pm_runtime_put_sync(core->dev);
+-		return ret;
+ 	}
+ 
+-	pm_runtime_put_sync(core->dev);
+-
+ 	inst = core->hfi_sys_ops->sys_get_instance();
+ 	if (!inst)
+ 		return -ENOMEM;
+-- 
+2.56.1
+

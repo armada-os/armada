@@ -19,27 +19,25 @@ Reference: OnePlusOSS/android_kernel_oneplus_sm8750,
   oneplus/sm8750_b_16.0.0_oneplus_13, drivers/remoteproc/qcom_q6v5_pas.c,
   kera_wpss_resource; verified against the Duo's Android FDT and boot log.
 
---- a/drivers/remoteproc/qcom_q6v5_pas.c
-+++ b/drivers/remoteproc/qcom_q6v5_pas.c
-@@ -1639,6 +1639,7 @@
- 
- static const struct of_device_id qcom_pas_of_match[] = {
- 	{ .compatible = "qcom,eliza-adsp-pas", .data = &sm8550_adsp_resource },
-+	{ .compatible = "qcom,eliza-wpss-pas", .data = &sc7280_wpss_resource },
- 	{ .compatible = "qcom,milos-adsp-pas", .data = &sm8550_adsp_resource },
- 	{ .compatible = "qcom,milos-cdsp-pas", .data = &milos_cdsp_resource },
- 	{ .compatible = "qcom,milos-mpss-pas", .data = &sm8450_mpss_resource },
+---
+ .../bindings/remoteproc/qcom,milos-pas.yaml        |  2 +
+ arch/arm64/boot/dts/qcom/eliza.dtsi                | 70 ++++++++++++++++++++++
+ drivers/remoteproc/qcom_q6v5_pas.c                 |  1 +
+ 3 files changed, 73 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml b/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
+index b24e6f6eaf37..d844f5b9c757 100644
 --- a/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
 +++ b/Documentation/devicetree/bindings/remoteproc/qcom,milos-pas.yaml
-@@ -17,6 +17,7 @@
+@@ -16,6 +16,7 @@ description:
+ properties:
    compatible:
      enum:
-       - qcom,eliza-adsp-pas
 +      - qcom,eliza-wpss-pas
        - qcom,milos-adsp-pas
        - qcom,milos-cdsp-pas
        - qcom,milos-mpss-pas
-@@ -108,6 +109,7 @@
+@@ -123,6 +124,7 @@ allOf:
        properties:
          compatible:
            enum:
@@ -47,9 +45,11 @@ Reference: OnePlusOSS/android_kernel_oneplus_sm8750,
              - qcom,milos-cdsp-pas
              - qcom,milos-wpss-pas
      then:
+diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
+index a8042291bd07..69cc57cf4f90 100644
 --- a/arch/arm64/boot/dts/qcom/eliza.dtsi
 +++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
-@@ -628,6 +628,30 @@
+@@ -665,6 +665,30 @@ smp2p_cdsp_in: slave-kernel {
  		};
  	};
  
@@ -80,13 +80,10 @@ Reference: OnePlusOSS/android_kernel_oneplus_sm8750,
  	soc: soc@0 {
  		compatible = "simple-bus";
  
-@@ -2153,6 +2177,52 @@
- 						remote-endpoint = <&mdss_dp0_out>;
- 					};
- 				};
-+			};
-+		};
-+
+@@ -2801,6 +2825,52 @@ usb_dp_qmpphy_dp_in: endpoint {
+ 			};
+ 		};
+ 
 +		remoteproc_wpss: remoteproc@97000000 {
 +			compatible = "qcom,eliza-wpss-pas";
 +			reg = <0x0 0x97000000 0x0 0x10000>;
@@ -130,6 +127,21 @@ Reference: OnePlusOSS/android_kernel_oneplus_sm8750,
 +
 +				label = "wpss";
 +				qcom,remote-pid = <13>;
- 			};
- 		};
- 
++			};
++		};
++
+ 		usb: usb@a600000 {
+ 			compatible = "qcom,eliza-dwc3", "qcom,snps-dwc3";
+ 			reg = <0x0 0x0a600000 0x0 0xfc100>;
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 8c8e9a8fbd84..81ccc7d694fc 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -2092,6 +2092,7 @@ static const struct qcom_pas_data eliza_cdsp_resource = {
+ static const struct of_device_id qcom_pas_of_match[] = {
+ 	{ .compatible = "qcom,eliza-adsp-pas", .data = &sm8550_adsp_resource },
+ 	{ .compatible = "qcom,eliza-cdsp-pas", .data = &eliza_cdsp_resource },
++	{ .compatible = "qcom,eliza-wpss-pas", .data = &sc7280_wpss_resource },
+ 	{ .compatible = "qcom,glymur-soccp-pas", .data = &glymur_soccp_resource },
+ 	{ .compatible = "qcom,hawi-cdsp-pas", .data = &hawi_cdsp_resource },
+ 	{ .compatible = "qcom,kaanapali-soccp-pas", .data = &kaanapali_soccp_resource },

@@ -26,6 +26,9 @@ from armada_apps import catalog, icons, target  # noqa: E402
 
 # A feature no profile exports yet still needs its name here.
 FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
+# Older Stores hide a category whose name map has any other language, so
+# other languages go in nameTranslations.
+NAME_LANGUAGES = ("en", "zh-CN")
 
 
 def models():
@@ -115,6 +118,10 @@ def problems(path, devices=None, vocabulary=()):
     found, shown = [], set()
     for category in doc["categories"]:
         problem = catalog.category_problem(category)
+        name = category.get("name") if isinstance(category, dict) else None
+        if not problem and isinstance(name, dict) and set(name) - set(NAME_LANGUAGES):
+            problem = "name has languages older Stores lack, use nameTranslations: " + ", ".join(
+                sorted(set(name) - set(NAME_LANGUAGES)))
         if not problem and category.get("icon"):
             try:
                 data = (STORE / icons.FOLDER / category["icon"]).read_bytes()
