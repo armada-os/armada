@@ -49,6 +49,9 @@ const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
 
+// Steam's minimum menu width; CSS cannot follow the menu, a sibling of the title.
+const MENU_WIDTH = "280px";
+
 export function useAppManager(title: string) {
   const locale = useLocale();
   const fontClass = locale === "zh-CN" ? "armada-store-zh-cn" : undefined;
@@ -411,7 +414,14 @@ export function useAppManager(title: string) {
         );
       }
     }
-    showContextMenu(<Menu label={app.name}>{items}</Menu>);
+    const label = app.summary ? (
+      <>
+        {app.name}
+        <div style={{ fontSize: "0.75em", lineHeight: 1.3, opacity: 0.7, maxWidth: MENU_WIDTH, margin: "4px auto 0" }}>{menuText(app.summary)}</div>
+      </>
+    ) : app.name;
+    // Steam renders any node here, but Decky types the label as a string.
+    showContextMenu(<Menu label={label as string}>{items}</Menu>);
   };
 
   // Apps of one section, alphabetically.
