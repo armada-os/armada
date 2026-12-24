@@ -13,20 +13,28 @@ device runs out of memory within a few seconds and resets.
 
 Release the buffers to the firmware after RELEASE_RESOURCES. The release
 waits for the firmware to acknowledge each buffer and then frees it.
+
 ---
+ drivers/media/platform/qcom/iris/iris_buffer.c           | 2 +-
+ drivers/media/platform/qcom/iris/iris_buffer.h           | 1 +
+ drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c | 7 +++++++
+ 3 files changed, 9 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/media/platform/qcom/iris/iris_buffer.c b/drivers/media/platform/qcom/iris/iris_buffer.c
+index eb8de60c1177..60b5a41fca98 100644
 --- a/drivers/media/platform/qcom/iris/iris_buffer.c
 +++ b/drivers/media/platform/qcom/iris/iris_buffer.c
-@@ -786,7 +786,7 @@ static int iris_release_internal_buffers(struct iris_inst *inst,
+@@ -729,7 +729,7 @@ static int iris_release_internal_buffers(struct iris_inst *inst,
  	return 0;
  }
  
 -static int iris_release_input_internal_buffers(struct iris_inst *inst)
 +int iris_release_input_internal_buffers(struct iris_inst *inst)
  {
- 	const struct iris_firmware_data *firmware_data = inst->core->iris_firmware_data;
  	const u32 *internal_buf_type;
+ 	u32 internal_buffer_count, i;
 diff --git a/drivers/media/platform/qcom/iris/iris_buffer.h b/drivers/media/platform/qcom/iris/iris_buffer.h
+index ab8e5d953101..27d10eb8a791 100644
 --- a/drivers/media/platform/qcom/iris/iris_buffer.h
 +++ b/drivers/media/platform/qcom/iris/iris_buffer.h
 @@ -117,6 +117,7 @@ int iris_destroy_all_internal_buffers(struct iris_inst *inst, u32 plane);
@@ -38,6 +46,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_buffer.h b/drivers/media/plat
  int iris_queue_deferred_buffers(struct iris_inst *inst, enum iris_buffer_type buf_type);
  int iris_vb2_buffer_done(struct iris_inst *inst, struct iris_buffer *buf);
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index 47e9147a9b6d..24959a96390e 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 @@ -226,6 +226,13 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)

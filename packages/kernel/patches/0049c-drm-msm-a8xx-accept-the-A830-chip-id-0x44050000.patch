@@ -5,10 +5,14 @@ Let the A830 entry match the 0x44050000 id the SM8750 devicetree keeps.
 adreno_is_a830() checks the entry's first id, so A830 handling is unchanged.
 
 ---
-diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
---- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-+++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-@@ -2715,7 +2715,7 @@
+ drivers/gpu/drm/msm/adreno/a8xx_catalog.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a8xx_catalog.c b/drivers/gpu/drm/msm/adreno/a8xx_catalog.c
+index eb805168e2d6..bbfe2b7be48a 100644
+--- a/drivers/gpu/drm/msm/adreno/a8xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a8xx_catalog.c
+@@ -1532,7 +1532,7 @@ DECLARE_ADRENO_REGLIST_PIPE_LIST(a850_dyn_pwrup_reglist);
  
  static const struct adreno_info a8xx_gpus[] = {
  	{

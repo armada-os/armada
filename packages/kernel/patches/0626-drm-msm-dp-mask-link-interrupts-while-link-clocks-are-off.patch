@@ -26,18 +26,19 @@ Keep a software copy of the STATUS2 mask. Set it, and ack anything
 stale, right after the link clocks are enabled. Clear it, and ack,
 right before they are disabled. Make the ISR write back that copy
 instead of the full mask, and drop the STATUS2 bits while masked.
+
 ---
- drivers/gpu/drm/msm/dp/dp_ctrl.c | 48 ++++++++++++++++++++++++++++++--
+ drivers/gpu/drm/msm/dp/dp_ctrl.c | 48 +++++++++++++++++++++++++++++++++++++---
  1 file changed, 45 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-index 9024abd..dbba5ae 100644
+index 47647fdec9de..7f02bb364dac 100644
 --- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
 +++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-@@ -140,6 +140,11 @@ struct msm_dp_ctrl_private {
+@@ -142,6 +142,11 @@ struct msm_dp_ctrl_private {
  	bool core_clks_on;
  	bool link_clks_on;
- 	bool stream_clks_on;
+ 	bool stream_clks_on[DP_STREAM_MAX];
 +
 +	/* serializes REG_DP_INTR_STATUS2 updates against the ISR */
 +	spinlock_t intr2_lock;
@@ -46,7 +47,7 @@ index 9024abd..dbba5ae 100644
  };
  
  static inline u32 msm_dp_read_ahb(const struct msm_dp_ctrl_private *ctrl, u32 offset)
-@@ -242,34 +247,68 @@ static u32 msm_dp_ctrl_get_interrupt(struct msm_dp_ctrl_private *ctrl)
+@@ -287,34 +292,68 @@ static u32 msm_dp_ctrl_get_interrupt(struct msm_dp_ctrl_private *ctrl)
  {
  	u32 intr, intr_ack;
  
@@ -118,7 +119,7 @@ index 9024abd..dbba5ae 100644
  }
  
  static u32 msm_dp_ctrl_get_psr_interrupt(struct msm_dp_ctrl_private *ctrl)
-@@ -1763,6 +1802,7 @@ static int msm_dp_ctrl_link_clk_enable(struct msm_dp_ctrl *msm_dp_ctrl)
+@@ -1844,6 +1883,7 @@ static int msm_dp_ctrl_link_clk_enable(struct msm_dp_ctrl *msm_dp_ctrl)
  		return ret;
  
  	ctrl->link_clks_on = true;
@@ -126,7 +127,7 @@ index 9024abd..dbba5ae 100644
  
  	drm_dbg_dp(ctrl->drm_dev, "enable link clocks\n");
  	drm_dbg_dp(ctrl->drm_dev, "stream_clks:%s link_clks:%s core_clks:%s\n",
-@@ -1779,6 +1819,7 @@ static void msm_dp_ctrl_link_clk_disable(struct msm_dp_ctrl *msm_dp_ctrl)
+@@ -1860,6 +1900,7 @@ static void msm_dp_ctrl_link_clk_disable(struct msm_dp_ctrl *msm_dp_ctrl)
  
  	ctrl = container_of(msm_dp_ctrl, struct msm_dp_ctrl_private, msm_dp_ctrl);
  
@@ -134,7 +135,7 @@ index 9024abd..dbba5ae 100644
  	clk_bulk_disable_unprepare(ctrl->num_link_clks, ctrl->link_clks);
  
  	ctrl->link_clks_on = false;
-@@ -2736,6 +2777,7 @@ struct msm_dp_ctrl *msm_dp_ctrl_get(struct device *dev, struct msm_dp_link *link
+@@ -2865,6 +2906,7 @@ struct msm_dp_ctrl *msm_dp_ctrl_get(struct device *dev, struct msm_dp_link *link
  	if (ret)
  		dev_err(dev, "failed to add DP OPP table\n");
  

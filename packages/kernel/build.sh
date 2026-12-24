@@ -14,7 +14,8 @@ mkdir -p out
 
 dnf -y install gcc binutils make bc bison flex openssl-devel \
     elfutils-libelf-devel dwarves zstd xz cpio patch curl perl-interpreter python3 \
-    findutils diffutils gawk grep sed coreutils hostname gzip tar ccache kmod
+    findutils diffutils gawk grep sed coreutils hostname gzip tar ccache kmod \
+    rust rust-src bindgen-cli
 # The install above can upgrade libzstd (pulled in by the -devel packages)
 # without upgrading the zstd binary, which then refuses to run.
 dnf -y upgrade zstd

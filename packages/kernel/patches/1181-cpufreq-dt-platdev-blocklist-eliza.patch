@@ -8,13 +8,18 @@ hardware driver already owns the policies. Blocklist Eliza like the
 other Qualcomm platforms using the hardware driver.
 
 ---
+ drivers/cpufreq/cpufreq-dt-platdev.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+index bce4c87573a1..2e678d9824df 100644
 --- a/drivers/cpufreq/cpufreq-dt-platdev.c
 +++ b/drivers/cpufreq/cpufreq-dt-platdev.c
-@@ -153,6 +153,7 @@
+@@ -155,6 +155,7 @@ static const struct of_device_id blocklist[] __initconst = {
  	{ .compatible = "nvidia,tegra234", },
  
  	{ .compatible = "qcom,apq8096", },
 +	{ .compatible = "qcom,eliza", },
+ 	{ .compatible = "qcom,milos", },
  	{ .compatible = "qcom,msm8909", },
  	{ .compatible = "qcom,msm8996", },
- 	{ .compatible = "qcom,msm8998", },

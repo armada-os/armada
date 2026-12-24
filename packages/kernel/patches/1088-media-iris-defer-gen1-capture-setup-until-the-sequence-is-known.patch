@@ -16,11 +16,21 @@ capture first returns the held buffers, and close disables the work
 before the queues are released.
 
 Gen2 firmware accepts the early setup and is unchanged.
+
 ---
+ drivers/media/platform/qcom/iris/iris_hfi_gen1.c   |  1 +
+ drivers/media/platform/qcom/iris/iris_instance.h   |  7 ++++
+ .../platform/qcom/iris/iris_platform_common.h      |  2 +
+ drivers/media/platform/qcom/iris/iris_vb2.c        |  8 ++++
+ drivers/media/platform/qcom/iris/iris_vdec.c       | 48 +++++++++++++++++++++-
+ drivers/media/platform/qcom/iris/iris_vidc.c       |  3 ++
+ 6 files changed, 68 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index 1f87cef986ef..cb8db7f13236 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
-@@ -413,6 +413,7 @@ static const u32 sm8250_enc_ip_int_buf_tbl[] = {
+@@ -423,6 +423,7 @@ static const u32 sm8250_enc_ip_int_buf_tbl[] = {
  
  const struct iris_firmware_data iris_hfi_gen1_data = {
  	.init_hfi_ops = &iris_hfi_gen1_sys_ops_init,
@@ -29,17 +39,18 @@ diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/pl
  	.inst_fw_caps_dec = inst_fw_cap_sm8250_dec,
  	.inst_fw_caps_dec_size = ARRAY_SIZE(inst_fw_cap_sm8250_dec),
 diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index 771269e705d9..6bd45179ca4c 100644
 --- a/drivers/media/platform/qcom/iris/iris_instance.h
 +++ b/drivers/media/platform/qcom/iris/iris_instance.h
-@@ -6,6 +6,7 @@
- #ifndef __IRIS_INSTANCE_H__
+@@ -7,6 +7,7 @@
  #define __IRIS_INSTANCE_H__
  
+ #include <linux/kref.h>
 +#include <linux/workqueue.h>
+ 
  #include <media/v4l2-ctrls.h>
  
- #include "iris_buffer.h"
-@@ -67,6 +68,9 @@ enum iris_fmt_type_cap {
+@@ -56,6 +57,9 @@ struct iris_hfi_session_ops;
   * @metadata_idx: index for metadata buffer
   * @codec: codec type
   * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
@@ -49,7 +60,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/pl
   * @last_buf_ns: start time of received input buffer for current one second FPS window
   * @frame_counter: input buffer counter for current one second FPS window
   * @frame_rate: frame rate of current instance
-@@ -114,6 +118,9 @@ struct iris_inst {
+@@ -104,6 +108,9 @@ struct iris_inst {
  	u32				metadata_idx;
  	u32				codec;
  	bool				last_buffer_dequeued;
@@ -60,9 +71,10 @@ diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/pl
  	u32				frame_counter;
  	u32				frame_rate;
 diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index d4d4c6fb1090..f2b27b405656 100644
 --- a/drivers/media/platform/qcom/iris/iris_platform_common.h
 +++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
-@@ -237,6 +237,8 @@ enum platform_pm_domain_type {
+@@ -268,6 +268,8 @@ enum platform_pm_domain_type {
  
  struct iris_firmware_data {
  	void (*init_hfi_ops)(struct iris_core *core);
@@ -72,9 +84,10 @@ diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/m
  	u32 core_arch;
  
 diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index e0ba78e0603c..48d34ccbd626 100644
 --- a/drivers/media/platform/qcom/iris/iris_vb2.c
 +++ b/drivers/media/platform/qcom/iris/iris_vb2.c
-@@ -231,6 +231,14 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
+@@ -235,6 +235,14 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
  
  	inst = vb2_get_drv_priv(q);
  
@@ -90,9 +103,10 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platfor
  		return;
  
 diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 6975e7af689b..64981d502b1e 100644
 --- a/drivers/media/platform/qcom/iris/iris_vdec.c
 +++ b/drivers/media/platform/qcom/iris/iris_vdec.c
-@@ -16,6 +16,32 @@
+@@ -17,6 +17,32 @@
  
  #define DEFAULT_CODEC_ALIGNMENT 16
  
@@ -125,7 +139,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  int iris_vdec_inst_init(struct iris_inst *inst)
  {
  	struct iris_core *core = inst->core;
-@@ -25,6 +51,7 @@ int iris_vdec_inst_init(struct iris_inst *inst)
+@@ -26,6 +52,7 @@ int iris_vdec_inst_init(struct iris_inst *inst)
  	inst->fmt_dst = kzalloc_obj(*inst->fmt_dst);
  
  	inst->fw_min_count = 0;
@@ -133,7 +147,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  
  	f = inst->fmt_src;
  	f->type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-@@ -349,6 +376,10 @@ void iris_vdec_src_change(struct iris_inst *inst)
+@@ -357,6 +384,10 @@ void iris_vdec_src_change(struct iris_inst *inst)
  	struct v4l2_event event = {0};
  	struct vb2_queue *src_q;
  
@@ -144,7 +158,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  	src_q = v4l2_m2m_get_src_vq(m2m_ctx);
  	if (!vb2_is_streaming(src_q))
  		return;
-@@ -362,6 +393,9 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+@@ -370,6 +401,9 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
  {
  	int ret;
  
@@ -154,7 +168,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
  	if (ret)
  		return ret;
-@@ -394,6 +428,18 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+@@ -402,6 +436,18 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
  	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
  	int ret;
  
@@ -173,7 +187,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  	ret = hfi_ops->session_set_config_params(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
  	if (ret)
  		return ret;
-@@ -440,7 +486,7 @@ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
+@@ -448,7 +494,7 @@ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
  		iris_set_ts_metadata(inst, vbuf);
  
  	q = v4l2_m2m_get_vq(inst->m2m_ctx, vb2->type);
@@ -183,9 +197,10 @@ diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platfo
  		return 0;
  	}
 diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index 05aab6e3005d..9ed853051b4e 100644
 --- a/drivers/media/platform/qcom/iris/iris_vidc.c
 +++ b/drivers/media/platform/qcom/iris/iris_vidc.c
-@@ -285,6 +285,9 @@ int iris_close(struct file *filp)
+@@ -310,6 +310,9 @@ int iris_close(struct file *filp)
  {
  	struct iris_inst *inst = iris_get_inst(filp);
  

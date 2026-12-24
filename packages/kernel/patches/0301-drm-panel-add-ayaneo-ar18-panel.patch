@@ -8,10 +8,16 @@ mipi_dsi_multi_context API. Timings and init sequence come from the
 vendor device tree.
 
 ---
+ drivers/gpu/drm/panel/Kconfig             |  13 ++
+ drivers/gpu/drm/panel/Makefile            |   1 +
+ drivers/gpu/drm/panel/panel-ayaneo-ar18.c | 283 ++++++++++++++++++++++++++++++
+ 3 files changed, 297 insertions(+)
+
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index a55a4ea0ff2d..d89d62665292 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -45,6 +45,19 @@
+@@ -89,6 +89,19 @@ config DRM_PANEL_AUO_A030JTN01
  	  Say Y here to enable support for the AUO A030JTN01 320x480 3.0" panel
  	  as found in the YLM RS-97 handheld gaming console.
  
@@ -32,9 +38,10 @@ diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
  	tristate "Boe BF060Y8M-AJ0 panel"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index e184416b850c..4f6461e3416b 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -3,6 +3,7 @@
+@@ -7,6 +7,7 @@ obj-$(CONFIG_DRM_PANEL_AR02_3INCH) += panel-ar02-3inch.o
  obj-$(CONFIG_DRM_PANEL_ARM_VERSATILE) += panel-arm-versatile.o
  obj-$(CONFIG_DRM_PANEL_ASUS_Z00T_TM5P5_NT35596) += panel-asus-z00t-tm5p5-n35596.o
  obj-$(CONFIG_DRM_PANEL_AUO_A030JTN01) += panel-auo-a030jtn01.o
@@ -44,9 +51,10 @@ diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
  obj-$(CONFIG_DRM_PANEL_BOE_TD4320) += panel-boe-td4320.o
 diff --git a/drivers/gpu/drm/panel/panel-ayaneo-ar18.c b/drivers/gpu/drm/panel/panel-ayaneo-ar18.c
 new file mode 100644
+index 000000000000..2dfb733c8f84
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-ayaneo-ar18.c
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,283 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2026 danyi (AYANEO Pocket S Mini AR16 panel)
@@ -61,6 +69,7 @@ new file mode 100644
 +
 +#include <drm/drm_mipi_dsi.h>
 +#include <drm/drm_modes.h>
++#include <drm/drm_of.h>
 +#include <drm/drm_panel.h>
 +#include <drm/drm_probe_helper.h>
 +
@@ -272,7 +281,7 @@ new file mode 100644
 +		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 +				     "failed to get reset GPIO\n");
 +
-+	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
++	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
 +	if (ret < 0 && ret != -ENODEV)
 +		return dev_err_probe(dev, ret, "failed to get orientation\n");
 +

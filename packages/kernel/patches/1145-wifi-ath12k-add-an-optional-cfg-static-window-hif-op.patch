@@ -9,26 +9,32 @@ known and before any register access. Add the hook; users follow.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
 Source: https://github.com/RetroidPocket/linux/commit/bdbf8cc0bb5a31a32251f9cdc8718fba2c500373
+
 ---
+ drivers/net/wireless/ath/ath12k/hif.h | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
 diff --git a/drivers/net/wireless/ath/ath12k/hif.h b/drivers/net/wireless/ath/ath12k/hif.h
+index aecdb0c5f285..afe3456f65bf 100644
 --- a/drivers/net/wireless/ath/ath12k/hif.h
 +++ b/drivers/net/wireless/ath/ath12k/hif.h
-@@ -32,7 +32,16 @@
+@@ -31,8 +31,17 @@ struct ath12k_hif_ops {
+ 	void (*ce_irq_disable)(struct ath12k_base *ab);
  	void (*get_ce_msi_idx)(struct ath12k_base *ab, u32 ce_id, u32 *msi_idx);
- 	int (*panic_handler)(struct ath12k_base *ab);
  	void (*coredump_download)(struct ath12k_base *ab);
 +
 +	/* Optional. Re-arm static windows once per bring-up (the target resets them). */
 +	void (*cfg_static_window)(struct ath12k_base *ab);
  };
-+
+ 
 +static inline void ath12k_hif_cfg_static_window(struct ath12k_base *ab)
 +{
 +	if (ab->hif.ops->cfg_static_window)
 +		ab->hif.ops->cfg_static_window(ab);
 +}
- 
++
  static inline int ath12k_hif_map_service_to_pipe(struct ath12k_base *ab, u16 service_id,
  						 u8 *ul_pipe, u8 *dl_pipe)
+ {

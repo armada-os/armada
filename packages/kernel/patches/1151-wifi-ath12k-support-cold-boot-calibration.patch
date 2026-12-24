@@ -11,13 +11,25 @@ mission-mode bring-up. Done once per driver load.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support. Use 7.2 QMI constants and reuse Armada 0040 for QDSS download.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
+Use the upstream QMI mode enum and reuse Armada 0040 for the QDSS
+download.
 Source: https://github.com/RetroidPocket/linux/commit/2f10dd06904a0af0897bdaa00dcb2e17cffe6b0d
+
 ---
+ drivers/net/wireless/ath/ath12k/ahb.c  |  3 ++
+ drivers/net/wireless/ath/ath12k/core.c | 33 ++++++++++++++++
+ drivers/net/wireless/ath/ath12k/core.h | 10 +++++
+ drivers/net/wireless/ath/ath12k/hw.h   |  1 +
+ drivers/net/wireless/ath/ath12k/qmi.c  | 70 ++++++++++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath12k/qmi.h  |  2 +
+ 6 files changed, 119 insertions(+)
+
 diff --git a/drivers/net/wireless/ath/ath12k/ahb.c b/drivers/net/wireless/ath/ath12k/ahb.c
+index e5bbfca2b2ac..e555fca48003 100644
 --- a/drivers/net/wireless/ath/ath12k/ahb.c
 +++ b/drivers/net/wireless/ath/ath12k/ahb.c
-@@ -1154,6 +1154,7 @@
+@@ -1435,6 +1435,7 @@ static void ath12k_ahb_remove_prepare(struct ath12k_base *ab)
  	set_bit(ATH12K_FLAG_UNREGISTERING, &ab->dev_flags);
  	cancel_work_sync(&ab->restart_work);
  	cancel_work_sync(&ab->qmi.event_work);
@@ -25,7 +37,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/ahb.c b/drivers/net/wireless/ath/at
  }
  
  static void ath12k_ahb_free_resources(struct ath12k_base *ab)
-@@ -1175,6 +1176,8 @@
+@@ -1459,6 +1460,8 @@ static void ath12k_ahb_remove(struct platform_device *pdev)
  	struct ath12k_base *ab = platform_get_drvdata(pdev);
  
  	if (test_bit(ATH12K_FLAG_QMI_FAIL, &ab->dev_flags)) {
@@ -35,6 +47,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/ahb.c b/drivers/net/wireless/ath/at
  		goto qmi_fail;
  	}
 diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/ath12k/core.c
+index 753398787dcd..100ac16948ff 100644
 --- a/drivers/net/wireless/ath/ath12k/core.c
 +++ b/drivers/net/wireless/ath/ath12k/core.c
 @@ -11,6 +11,7 @@
@@ -45,7 +58,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/a
  #include "ahb.h"
  #include "core.h"
  #include "dp_tx.h"
-@@ -787,6 +788,36 @@
+@@ -849,6 +850,36 @@ int ath12k_core_check_dt(struct ath12k_base *ab)
  	return 0;
  }
  
@@ -82,19 +95,20 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/a
  static int ath12k_core_soc_create(struct ath12k_base *ab)
  {
  	int ret;
-@@ -801,6 +832,8 @@
- 		ath12k_err(ab, "failed to initialize qmi :%d\n", ret);
+@@ -864,6 +895,8 @@ static int ath12k_core_soc_create(struct ath12k_base *ab)
  		return ret;
  	}
-+
-+	INIT_WORK(&ab->cal_restart_work, ath12k_core_cal_restart_work);
  
++	INIT_WORK(&ab->cal_restart_work, ath12k_core_cal_restart_work);
++
  	ath12k_debugfs_soc_create(ab);
  
+ 	ret = ath12k_hif_power_up(ab);
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index 7a31d18c70d5..72e46d17037f 100644
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
-@@ -61,6 +61,8 @@
+@@ -60,6 +60,8 @@
  
  #define ATH12K_MON_TIMER_INTERVAL  10
  #define ATH12K_RESET_TIMEOUT_HZ			(20 * HZ)
@@ -103,7 +117,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/a
  #define ATH12K_RESET_MAX_FAIL_COUNT_FIRST	3
  #define ATH12K_RESET_MAX_FAIL_COUNT_FINAL	5
  #define ATH12K_RESET_FAIL_TIMEOUT_HZ		(20 * HZ)
-@@ -1106,6 +1108,13 @@
+@@ -1089,6 +1091,13 @@ struct ath12k_base {
  	/* continuous recovery fail count */
  	atomic_t fail_cont_count;
  	unsigned long reset_fail_timeout;
@@ -117,7 +131,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/a
  	struct work_struct update_11d_work;
  	u8 new_alpha2[2];
  	struct {
-@@ -1303,6 +1312,7 @@
+@@ -1284,6 +1293,7 @@ void ath12k_core_hw_group_cleanup(struct ath12k_hw_group *ag);
  int ath12k_core_pre_init(struct ath12k_base *ab);
  int ath12k_core_init(struct ath12k_base *ath12k);
  void ath12k_core_deinit(struct ath12k_base *ath12k);
@@ -126,20 +140,22 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/a
  				      enum ath12k_bus bus);
  void ath12k_core_free(struct ath12k_base *ath12k);
 diff --git a/drivers/net/wireless/ath/ath12k/hw.h b/drivers/net/wireless/ath/ath12k/hw.h
+index 81c2f86529d3..56aed512a447 100644
 --- a/drivers/net/wireless/ath/ath12k/hw.h
 +++ b/drivers/net/wireless/ath/ath12k/hw.h
-@@ -195,6 +195,7 @@
+@@ -195,6 +195,7 @@ struct ath12k_hw_params {
  	bool tcl_ring_retry:1;
  	bool reoq_lut_support:1;
  	bool supports_shadow_regs:1;
 +	bool supports_coldboot_cal:1;
  	bool supports_aspm:1;
  	bool current_cc_support:1;
- 
+ 	bool supports_cong_ctrl_max_msdus:1;
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/ath12k/qmi.c
+index ca74e44c6740..ec402e520db2 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
-@@ -4246,6 +4246,44 @@
+@@ -4349,6 +4349,44 @@ int ath12k_qmi_event_load_bdf(struct ath12k_qmi *qmi)
  		}		
  	}
  
@@ -153,7 +169,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
 +		reinit_completion(&ab->cal_done);
 +
 +		ret = ath12k_qmi_wlanfw_mode_send(ab,
-+						  ATH12K_FIRMWARE_MODE_CALIBRATION);
++						  ATH12K_QMI_FIRMWARE_MODE_CALIBRATION);
 +		if (ret < 0) {
 +			ath12k_warn(ab, "qmi failed to request calibration: %d\n",
 +				    ret);
@@ -184,7 +200,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	return ret;
  }
  
-@@ -4318,7 +4356,27 @@
+@@ -4421,7 +4459,27 @@ static void ath12k_qmi_msg_fw_ready_cb(struct qmi_handle *qmi_hdl,
  	ath12k_qmi_driver_event_post(qmi, ATH12K_QMI_EVENT_FW_READY, NULL);
  }
  
@@ -212,15 +228,15 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	{
  		.type = QMI_INDICATION,
  		.msg_id = QMI_WLFW_REQUEST_MEM_IND_V01,
-@@ -4405,6 +4463,7 @@
- 			return ret;
+@@ -4509,6 +4567,7 @@ static int ath12k_qmi_event_host_cap(struct ath12k_qmi *qmi)
  		}
  	}
-+
  
++
  	return ret;
  }
-@@ -4448,6 +4507,15 @@
+ 
+@@ -4551,6 +4610,15 @@ static void ath12k_qmi_driver_event_work(struct work_struct *work)
  			break;
  		case ATH12K_QMI_EVENT_FW_READY:
  			clear_bit(ATH12K_FLAG_QMI_FAIL, &ab->dev_flags);
@@ -236,7 +252,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  			if (test_bit(ATH12K_FLAG_QMI_FW_READY_COMPLETE, &ab->dev_flags)) {
  				if (ab->is_reset)
  					ath12k_hal_dump_srng_stats(ab);
-@@ -4486,6 +4554,8 @@
+@@ -4589,6 +4657,8 @@ int ath12k_qmi_init_service(struct ath12k_base *ab)
  {
  	int ret;
  
@@ -246,14 +262,22 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	memset(&ab->qmi.target_mem, 0, sizeof(struct target_mem_chunk));
  	ab->qmi.ab = ab;
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.h b/drivers/net/wireless/ath/ath12k/qmi.h
+index 422a7756f917..39b658b1c258 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.h
 +++ b/drivers/net/wireless/ath/ath12k/qmi.h
-@@ -35,6 +35,8 @@
+@@ -32,6 +32,7 @@
  #define QMI_WLFW_FW_READY_IND_V01		0x0038
  
  #define QMI_WLANFW_MAX_DATA_SIZE_V01		6144
 +#define QMI_WLFW_CAL_DONE_IND_V01		0x003E
-+#define ATH12K_FIRMWARE_MODE_CALIBRATION	7
- #define ATH12K_FIRMWARE_MODE_OFF		4
  
  #define ATH12K_BOARD_ID_DEFAULT	0xFF
+ 
+@@ -660,6 +661,7 @@ enum ath12k_qmi_firmware_mode {
+ 
+ 	/* firmware offline; values 2-3 reserved by firmware ABI */
+ 	ATH12K_QMI_FIRMWARE_MODE_OFF = 4,
++	ATH12K_QMI_FIRMWARE_MODE_CALIBRATION = 7,
+ };
+ 
+ static inline void ath12k_qmi_set_event_block(struct ath12k_qmi *qmi, bool block)
