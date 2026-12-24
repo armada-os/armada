@@ -25,7 +25,7 @@ sudo podman cp "${container}:/usr/lib/openabl-updater" "${ABL_SRC}" || {
 }
 sudo podman rm "${container}" >/dev/null
 sudo chown -R "$(id -u):$(id -g)" "${ABL_SRC}"
-manifest_get() { sed -n "s/^$1=//p" "${ABL_SRC}/manifest" | head -1; }
+manifest_get() { sed -n "s/^$1=//p" "${ABL_SRC}/manifest-v2" | head -1; }
 ARMADA_ABL_NAME=$(manifest_get ARMADA_ABL_NAME)
 ARMADA_ABL_VERSION=$(manifest_get ARMADA_ABL_VERSION)
 
@@ -62,7 +62,7 @@ sudo mkdir -p "${WORK}/mnt/openabl"
 sudo cp "${ABL_KIT}/README" "${WORK}/mnt/openabl/README"
 for soc in SM7750 SM8250 SM8550 SM8650 SM8750; do
     payload_soc=${soc}
-    [[ "${soc}" != SM7750 ]] || payload_soc=SM8750
+    [[ "${soc}" != SM7750 ]] || payload_soc=Q7790
     approved_hash=$(manifest_get "ARMADA_ABL_SHA256_${payload_soc}")
     payload="${ABL_SRC}/abl_signed-${payload_soc}.elf"
     [[ -n "${approved_hash}" && $(sha256sum "${payload}" | cut -d ' ' -f 1) == "${approved_hash}" ]] || {

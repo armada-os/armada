@@ -14,7 +14,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-manifest="${target_root%/}/usr/lib/openabl-updater/manifest"
+manifest="${target_root%/}/usr/lib/openabl-updater/manifest-v2"
 manifest_get() {
     sed -n "s/^$1=//p" "${manifest}" | head -1
 }
@@ -42,10 +42,12 @@ fi
     echo "armada-abl-update: device is not recognized by Armada" >&2; exit 7;
 }
 payload_soc=${soc}
+catalog_soc=${soc}
 case "${soc}" in
     SM7750)
         case "${device_id}" in
-            retroid-pocket-duo|retroid-pocket-duo-lite-plus) payload_soc=SM8750 ;;
+            # legacy-releases.tsv lists the Duo's older ABLs as SM8750.
+            retroid-pocket-duo|retroid-pocket-duo-lite-plus) payload_soc=Q7790 catalog_soc=SM8750 ;;
             *)
                 echo "armada-abl-update: unsupported SM7750 device '${device_id}'" >&2
                 exit 7 ;;
@@ -57,7 +59,7 @@ esac
 
 soc_id=$(cat "${ARMADA_ABL_SOC_ID_PATH:-/sys/devices/soc0/soc_id}" 2>/dev/null || true)
 case "${soc_id}" in
-    659|732) soc_id_class=SM7750 ;;
+    732) soc_id_class=SM7750 ;;
     356) soc_id_class=SM8250 ;;
     601|603) soc_id_class=SM8550 ;;
     682) soc_id_class=SM8650 ;;
@@ -122,8 +124,8 @@ check_installed() {
     [ "${hash}" = "${target_hash}" ] && return 0
     identity=$(abl_identity "${part}" 2>/dev/null) || { unknown_copies+=("${name}"); return 0; }
     read -r installed_name installed installed_soc <<<"${identity}"
-    [ "${installed_soc}" = "${payload_soc}" ] || {
-        echo "armada-abl-update: ${name} is ${installed_name} ${installed} for ${installed_soc}, expected ${payload_soc}; refusing to overwrite" >&2
+    [ "${installed_soc}" = "${catalog_soc}" ] || {
+        echo "armada-abl-update: ${name} is ${installed_name} ${installed} for ${installed_soc}, expected ${catalog_soc}; refusing to overwrite" >&2
         exit 7
     }
     if [ "${installed_name}" = ROCKNIX ]; then
