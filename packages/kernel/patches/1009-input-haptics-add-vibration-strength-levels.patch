@@ -47,9 +47,9 @@ index 38898fb..c71c6c7 100644
 +	"strong",
 +};
 +static const u32 vibration_level_gain[] = {
-+	0x4000,
-+	0x5555,
-+	0x6AAA,
++	0x45D1,
++	0x5D17,
++	0x745D,
 +	0x7FFF,
 +};
 +
