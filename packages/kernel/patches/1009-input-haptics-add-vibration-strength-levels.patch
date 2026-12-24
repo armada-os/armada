@@ -6,7 +6,8 @@ Subject: [PATCH] Input: qcom-hv-haptics: add vibration strength levels
 The haptics driver exposes one voltage ceiling from the device tree and
 leaves userspace no way to lower or raise output strength. Add a
 read-write vibration_level class attribute under /sys/class/qcom-haptics
-with low, medium, high and strong levels.
+with low, medium, high and strong levels. The levels scale configured
+VMAX to 25% (low), 50% (medium), 75% (high) and 100% (strong).
 
 Each level scales configured VMAX before playback, including prepared
 effects, and scales direct-play amplitude for externally powered devices.
@@ -47,9 +48,9 @@ index 38898fb..c71c6c7 100644
 +	"strong",
 +};
 +static const u32 vibration_level_gain[] = {
-+	0x45D1,
-+	0x5D17,
-+	0x745D,
++	0x2000,
++	0x4000,
++	0x6000,
 +	0x7FFF,
 +};
 +

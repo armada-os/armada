@@ -534,7 +534,7 @@
 		reg = <0xf000>, <0xf100>, <0xf200>;
 		interrupts = <0x07 0xf0 0x1 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "fifo-empty";
-		qcom,vmax-mv = <3300>;
+		qcom,vmax-mv = <2200>;
 		qcom,brake-mode = <BRAKE_CLOSE_LOOP>;
 		qcom,lra-period-us = <5880>;
 		qcom,brake-pattern = /bits/ 8 <0xff 0x3f 0x1f>;
@@ -550,7 +550,7 @@
 
 		effect_0 {
 			qcom,effect-id = <0x00>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = <0x7f7f7f7f>;
 			qcom,wf-fifo-period = <0x00>;
@@ -560,7 +560,7 @@
 
 		effect_1 {
 			qcom,effect-id = <0x01>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f 7f 7f 7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -570,7 +570,7 @@
 
 		effect_2 {
 			qcom,effect-id = <0x02>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -580,7 +580,7 @@
 
 		effect_3 {
 			qcom,effect-id = <0x03>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -590,7 +590,7 @@
 
 		effect_4 {
 			qcom,effect-id = <0x04>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -600,7 +600,7 @@
 
 		effect_5 {
 			qcom,effect-id = <0x05>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f 7f 7f 7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -610,7 +610,7 @@
 
 		primitive_0 {
 			qcom,primitive-id = <0x00>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = <0x00>;
 			qcom,wf-fifo-period = <0x00>;
@@ -620,7 +620,7 @@
 
 		primitive_1 {
 			qcom,primitive-id = <0x01>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -630,7 +630,7 @@
 
 		primitive_2 {
 			qcom,primitive-id = <0x02>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -640,7 +640,7 @@
 
 		primitive_3 {
 			qcom,primitive-id = <0x03>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -650,7 +650,7 @@
 
 		primitive_4 {
 			qcom,primitive-id = <0x04>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -660,7 +660,7 @@
 
 		primitive_5 {
 			qcom,primitive-id = <0x05>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -670,7 +670,7 @@
 
 		primitive_6 {
 			qcom,primitive-id = <0x06>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -680,7 +680,7 @@
 
 		primitive_7 {
 			qcom,primitive-id = <0x07>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;
@@ -690,7 +690,7 @@
 
 		primitive_8 {
 			qcom,primitive-id = <0x08>;
-			qcom,wf-vmax-mv = <0xe10>;
+			qcom,wf-vmax-mv = <0x898>;
 			qcom,wf-fifo-preload;
 			qcom,wf-fifo-data = [7f 7f];
 			qcom,wf-fifo-period = <0x00>;

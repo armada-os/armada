@@ -1002,7 +1002,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Maintained directly by Armada. Shares clocks, regulators, ADSP and CDSP enablement, PMIC-GLINK, speaker I2S wiring and amplifiers, Adreno 830, WCN7860 Wi-Fi, RSInput controller and back paddles, SD, display/touch wiring, keys, fan wiring and USB2 between Odin 3 and Portal.
 - `dts/cq8725s-ayn-odin3.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0047-arm64-dts-qcom-Add-AYN-Odin3.patch
-  notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings. Haptics VMAX is set to 3300 mV instead of its 1700 mV direct-play value, matching the Odin 3 Portal: 3300 mV is the optimal maximum without making the chassis rattle, so the vibration strength presets peak at 3300 mV.
+  notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings. Haptics VMAX is set to 2200 mV instead of its 1700 mV direct-play value. 2200 mV was selected experimentally by changing `qcom,vmax-mv`, rebooting and testing full-amplitude vibration; it is the maximum level with no chassis rattle and a small safety margin. The Odin 3 effect and primitive nodes (`qcom,wf-vmax-mv`) are lowered from 3600 mV (`0xe10`) to 2200 mV (`0x898`) as well, so predefined playback also respects the new device ceiling and the vibration strength presets. The regular Odin 3 has different haptic motor and chassis characteristics from the Odin 3 Portal, so its maximum differs.
 - `dts/qcs8550-ayaneo-pocket-common.dtsi.patch`
   source: armada
   notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, marks PCIe WAKE# active-low, and idles the codec rail in LPM during s2idle after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`.
@@ -1528,7 +1528,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX is set to 3300 mV instead of its 1700 mV direct-play value. 3600 mV is too strong and makes the chassis rattle; 3300 mV is the optimal maximum without rattling, so the vibration strength presets peak at 3300 mV.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX is set to 3100 mV instead of its 1700 mV direct-play value. 3100 mV was selected experimentally by changing `qcom,vmax-mv`, rebooting and testing full-amplitude vibration; it is the maximum level with no chassis rattle and a small safety margin. The Odin 3 Portal has different haptic motor and chassis characteristics from the regular Odin 3, so its maximum differs.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada
