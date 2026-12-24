@@ -779,6 +779,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch`
   source: https://github.com/retroforge-linux/os-build/blob/de3e9b084a785b49e679855a0ca4900eb387b8b4/kernel/patches/0868-asoc-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
   upstream: unknown
+- `patches/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch`
+  source: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
 - `patches/0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch`
   source: armada
   upstream: local
