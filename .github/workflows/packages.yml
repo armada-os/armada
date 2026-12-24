@@ -51,6 +51,7 @@ jobs:
           for dir in packages/*/; do
             pkg="$(basename "${dir}")"
             [ -f "${dir}/build.sh" ] || continue
+            [ ! -f "${dir}/RELEASE.env" ] || continue
             hash="$(packages/package-hash.sh "${pkg}")"
             ref="${repo}/${pkg}:${hash}"
 

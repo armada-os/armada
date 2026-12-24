@@ -18,6 +18,8 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0007-expose-client-sampleable-formats.patch`
   source: armada
+- `patches/0008-color-keep-the-bt2390-eetf-inside-its-domain.patch`
+  source: armada
 - `patches/0009-main-add-opt-in-force-vulkan-realtime.patch`
   source: armada
 - `patches/0010-color-fall-back-to-app-hdr-metadata-for-tonemapping.patch`
@@ -54,5 +56,62 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0026-upscale-use-sgsr-for-sdr-fsr-requests.patch`
   source: armada
-- `patches/0027-steamcompmgr-elapsed-time-fps-limiter.patch`
+- `patches/0029-drm-mirror-internal-screen-sleep-to-the-lease-companion.patch`
   source: armada
+- `patches/0030-drm-lock-the-lease-companion-with-the-broker.patch`
+  source: armada
+- `patches/0031-drm-wait-for-the-lock-state-before-lighting-the-companion.patch`
+  source: armada
+- `patches/0032-steamcompmgr-use-the-exact-rate-for-refresh-only-requests.patch`
+  source: armada
+
+- `patches/0033-steamcompmgr-optional-blank-overlay-placeholder.patch`
+  source: armada
+  notes: Context refreshed for the repeat-frame argument on the current Gamescope base; behaviour unchanged.
+
+- `patches/0034-vulkan-allow-linear-composition-output.patch`
+  source: armada
+
+- `patches/0035-wayland-move-cursor-for-host-pointer-motion.patch`
+  source: armada
+
+- `patches/0036-wayland-forward-touchpad-scrolling.patch`
+  source: armada
+
+- `patches/0037-color-add-auto-hdr-inverse-tone-mapping.patch`
+  source: armada
+
+- `patches/0038-drm-add-direct-auto-hdr.patch`
+  source: armada
+
+- `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
+  source: armada
+
+- `patches/0040-wayland-add-an-opt-in-video-surface-socket.patch`
+  source: armada
+
+- `patches/0041-drm-composite-only-the-overlays-when-the-plane-rotates-the-game.patch`
+  source: armada
+
+- `patches/0042-drm-scan-out-without-the-blank-overlay-placeholder-when-it-does-not-fit.patch`
+  source: armada
+
+- `patches/0043-drm-carry-a-composited-SDR-frame-s-color-on-its-plane-s-LUTs.patch`
+  source: armada
+
+- `patches/0044-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/a91bb0f70eeb19683dfa51f9212fc1f9beda72cd/packages/gamescope/patches/0058-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch
+  notes: Ported to Armada's placement, which turns every layer that is not already in panel orientation.
+
+- `patches/0045-rendervulkan-composite-only-the-overlays-area-into-a-partial-image.patch`
+  source: armada
+
+- `patches/0046-steamcompmgr-keep-an-external-overlay-window-at-its-own-position.patch`
+  source: armada
+
+- `patches/0047-drm-present-a-rotated-partial-overlay-without-waiting-on-its-composite.patch`
+  source: armada
+
+- `patches/0048-backend-libinput-add-support-for-v1.33.patch`
+  source: https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/34faf7a8f48513729856b505324b9dcefc5247c9.patch
+  notes: Paths moved under subprojects/wlroots.

@@ -4,13 +4,29 @@
 #
 # Contract every build.sh sees, here and under ./build-local.sh:
 #   /work  the package directory, cwd. Artifacts land in ./out
-#   /src   the packages root: toolchain.env, TERRA.env, sibling packages
+#   /src   the packages root: toolchain.env, sibling packages
 
 ARG BUILDER_IMAGE
 ARG GUEST_BUILDER_IMAGE
 
 FROM ${BUILDER_IMAGE} AS builder-base
 COPY toolchain.env scrub-scratch.sh /src/
+
+FROM builder-base AS pkg-armada-aurora
+COPY armada-aurora/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-armada-aurora
+COPY --from=pkg-armada-aurora /work/out/ /rpms/
+
+FROM builder-base AS pkg-openabl-updater
+COPY openabl-updater/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-openabl-updater
+COPY --from=pkg-openabl-updater /work/out/ /rpms/
 
 FROM builder-base AS pkg-armada-rgb
 COPY armada-rgb/ /work/
@@ -21,6 +37,15 @@ FROM scratch AS out-armada-rgb
 COPY --from=pkg-armada-rgb /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-armada-ssc
+COPY armada-ssc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-armada-ssc
+COPY --from=pkg-armada-ssc /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-armada-splash
 COPY armada-splash/ /work/
 WORKDIR /work
@@ -29,9 +54,15 @@ RUN ./build.sh && /src/scrub-scratch.sh
 FROM scratch AS out-armada-splash
 COPY --from=pkg-armada-splash /work/out/ /rpms/
 
+FROM builder-base AS pkg-armada-logos
+COPY armada-logos/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-armada-logos
+COPY --from=pkg-armada-logos /work/out/ /rpms/
 
 FROM builder-base AS pkg-gamescope
-COPY TERRA.env /src/
 COPY gamescope/ /work/
 WORKDIR /work
 RUN ./build.sh && /src/scrub-scratch.sh
@@ -41,7 +72,7 @@ COPY --from=pkg-gamescope /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-gamescope-session
-COPY TERRA.env /src/
+COPY gamescope/TERRA.env /src/gamescope/
 COPY gamescope-session/ /work/
 WORKDIR /work
 RUN ./build.sh && /src/scrub-scratch.sh
@@ -49,8 +80,9 @@ RUN ./build.sh && /src/scrub-scratch.sh
 FROM scratch AS out-gamescope-session
 COPY --from=pkg-gamescope-session /work/out/ /rpms/
 
+
 FROM builder-base AS pkg-gamescope-session-steam
-COPY TERRA.env /src/
+COPY gamescope/TERRA.env /src/gamescope/
 COPY gamescope-session-steam/ /work/
 WORKDIR /work
 RUN ./build.sh && /src/scrub-scratch.sh
@@ -66,6 +98,33 @@ RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-inputplumber
 COPY --from=pkg-inputplumber /work/out/ /rpms/
+
+
+FROM builder-base AS pkg-libssc
+COPY libssc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-libssc
+COPY --from=pkg-libssc /work/out/ /rpms/
+
+
+FROM builder-base AS pkg-hexagonrpc
+COPY hexagonrpc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-hexagonrpc
+COPY --from=pkg-hexagonrpc /work/out/ /rpms/
+
+
+FROM builder-base AS pkg-fastrpc
+COPY fastrpc/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-fastrpc
+COPY --from=pkg-fastrpc /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-jupiter-hw-support
@@ -122,23 +181,22 @@ FROM scratch AS out-wpa_supplicant
 COPY --from=pkg-wpa_supplicant /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-wireplumber
+COPY wireplumber/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-wireplumber
+COPY --from=pkg-wireplumber /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-scx-scheds
-COPY TERRA.env /src/
 COPY scx-scheds/ /work/
 WORKDIR /work
 RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-scx-scheds
 COPY --from=pkg-scx-scheds /work/out/ /rpms/
-
-
-FROM builder-base AS pkg-plasma-mobile
-COPY plasma-mobile/ /work/
-WORKDIR /work
-RUN ./build.sh && /src/scrub-scratch.sh
-
-FROM scratch AS out-plasma-mobile
-COPY --from=pkg-plasma-mobile /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-powerdevil
@@ -148,7 +206,6 @@ RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-powerdevil
 COPY --from=pkg-powerdevil /work/out/ /rpms/
-
 
 FROM builder-base AS pkg-protontricks
 COPY protontricks/ /work/
@@ -168,6 +225,15 @@ FROM scratch AS out-steamos-manager
 COPY --from=pkg-steamos-manager /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-dtbloader
+COPY dtbloader/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-dtbloader
+COPY --from=pkg-dtbloader /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-umtp-responder
 COPY umtp-responder/ /work/
 WORKDIR /work
@@ -175,6 +241,15 @@ RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-umtp-responder
 COPY --from=pkg-umtp-responder /work/out/ /rpms/
+
+
+FROM builder-base AS pkg-wheekboard
+COPY wheekboard/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-wheekboard
+COPY --from=pkg-wheekboard /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-fex-sysroot
@@ -190,6 +265,14 @@ RUN ./build.sh && /src/scrub-scratch.sh
 
 FROM scratch AS out-fex
 COPY --from=pkg-fex /work/out/ /rpms/
+
+FROM builder-base AS pkg-fex-rootfs-archlinux
+COPY fex-rootfs-archlinux/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-fex-rootfs-archlinux
+COPY --from=pkg-fex-rootfs-archlinux /work/out/ /rpms/
 
 
 FROM builder-base AS pkg-kernel
@@ -209,6 +292,14 @@ RUN ./build.sh && /src/scrub-scratch.sh
 FROM scratch AS out-extest
 COPY --from=pkg-extest /work/out/libextest.so /
 
+
+FROM builder-base AS pkg-qcom-va-driver
+COPY qcom-va-driver/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-qcom-va-driver
+COPY --from=pkg-qcom-va-driver /work/out/ /rpms/
 
 FROM ${BUILDER_IMAGE} AS pkg-steam-bootstrap-builder
 COPY steam-bootstrap/install-builder-deps.sh /tmp/

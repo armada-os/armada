@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import subprocess
@@ -14,6 +15,7 @@ SLEEP_DEBUG_MODULE = Path("/usr/lib/armada/armada_sleep_debug.py")
 SLEEP_LOG_HOOK_SOURCE = Path(__file__).with_name("sleep_debug_hook.sh")
 SLEEP_LOG_HOOK = Path("/etc/armada/sleep-debug-hook")
 SLEEP_LOG_DROPIN = Path("/etc/systemd/system/systemd-suspend.service.d/90-armada-sleep-debug.conf")
+PANEL_CALIBRATION = "/usr/libexec/armada/panel-calibration"
 SLEEP_MODE_LABELS = {
     "s2idle": "Native",
     "fake": "Fake",
@@ -81,13 +83,6 @@ def mtp_enabled():
     return active_s == "active"
 
 
-def abl_auto_enabled():
-    try:
-        return bool(call("get_abl_auto_enabled").get("enabled"))
-    except Exception:
-        return False
-
-
 def os_version():
     return read_text(OS_VERSION_PATH) or "unknown"
 
@@ -117,6 +112,26 @@ def set_swipe_gestures_enabled(enabled):
     return bool(call("set_swipe_gestures_enabled", enabled=enabled)["enabled"])
 
 
+def gyro_state():
+    try:
+        state = call("get_gyro")
+        return {
+            "supported": bool(state["supported"]),
+            "enabled": bool(state["enabled"]),
+            "orientation": state["orientation"],
+        }
+    except Exception:
+        return {"supported": False, "enabled": False, "orientation": "default"}
+
+
+def set_gyro_enabled(enabled):
+    return bool(call("set_gyro_enabled", enabled=enabled)["enabled"])
+
+
+def set_gyro_orientation(orientation):
+    return call("set_gyro_orientation", orientation=orientation)["orientation"]
+
+
 def set_ssh_enabled(enabled):
     return bool(call("set_ssh_enabled", enabled=bool(enabled)).get("enabled"))
 
@@ -125,8 +140,37 @@ def set_mtp_enabled(enabled):
     return bool(call("set_mtp_enabled", enabled=bool(enabled)).get("enabled"))
 
 
-def set_abl_auto_enabled(enabled):
-    return bool(call("set_abl_auto_enabled", enabled=bool(enabled)).get("enabled"))
+def panel_tool(mode, *args, timeout=5):
+    proc = run_cmd([PANEL_CALIBRATION, mode, *args], timeout=timeout)
+    if proc is None or proc.returncode != 0:
+        raise RuntimeError(f"panel-calibration {mode} failed")
+    return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+
+def panel_calibration():
+    return panel_tool("status")
+
+
+def panel_rate():
+    return panel_tool("rate")
+
+
+def step_panel(attr, direction):
+    return panel_tool("step", attr, direction)
+
+
+def set_panel(attr, value):
+    panel_tool("set", attr, str(int(value)))
+    return True
+
+
+def save_panel(attr):
+    return panel_tool("save", attr)
+
+
+def calibrate_panel():
+    # A run is about a dozen 1 s readings at worst.
+    return panel_tool("calibrate", timeout=60)
 
 
 def bottom_screen_enabled():
@@ -140,25 +184,39 @@ def set_bottom_screen_enabled(enabled):
     return bool(call("set_bottom_screen_enabled", enabled=bool(enabled)).get("enabled"))
 
 
-def bottom_screen_brightness():
+def bottom_screen_status():
     try:
         result = call("get_bottom_screen_brightness")
-        if result.get("supported"):
-            return int(result.get("brightness", 0))
+        supported = bool(result.get("supported"))
+        return {
+            "supported": supported,
+            "brightness": int(result.get("brightness", 0)) if supported else 0,
+            "active": bool(result.get("active")),
+            "sync": bool(result.get("sync")),
+        }
     except Exception:
-        pass
-    return None
+        return {"supported": False, "brightness": 0, "active": False, "sync": False}
+
+
+def bottom_screen_brightness():
+    result = bottom_screen_status()
+    return result["brightness"] if result["supported"] else None
 
 
 def bottom_screen_active():
-    try:
-        return bool(call("get_bottom_screen_brightness").get("active"))
-    except Exception:
-        return False
+    return bottom_screen_status()["active"]
 
 
 def set_bottom_screen_brightness(brightness):
     return int(call("set_bottom_screen_brightness", brightness=brightness).get("brightness", 0))
+
+
+def set_bottom_screen_brightness_sync(enabled):
+    return bool(call("set_bottom_screen_brightness_sync", enabled=bool(enabled)).get("enabled"))
+
+
+def set_companion_locked(locked):
+    return bool(call("set_companion_locked", locked=bool(locked)).get("locked"))
 
 
 def desktop_mode() -> str:
@@ -210,6 +268,48 @@ def get_sleep_logs_enabled():
     return enabled
 
 
+def sleep_log_directory():
+    result = run_cmd([
+        "busctl", "--json=short", "get-property", "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1/unit/systemd_2dsuspend_2eservice",
+        "org.freedesktop.systemd1.Service", "Environment", "EnvironmentFiles",
+        "PassEnvironment", "UnsetEnvironment",
+    ])
+    if result is None or result.returncode:
+        return None
+    try:
+        environment, files, passed, unset = [json.loads(line)["data"] for line in result.stdout.splitlines()]
+        # Let systemd own environment-file parsing; don't show a guessed path.
+        if files:
+            return None
+        values = {}
+        if "ARMADA_SLEEP_DEBUG_REPORT_DIR" in passed:
+            manager = run_cmd(["busctl", "--json=short", "get-property", "org.freedesktop.systemd1",
+                               "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "Environment"])
+            if manager is None or manager.returncode:
+                return None
+            values.update(entry.split("=", 1) for entry in json.loads(manager.stdout)["data"])
+        values.update(entry.split("=", 1) for entry in environment)
+        name = "ARMADA_SLEEP_DEBUG_REPORT_DIR"
+        for entry in unset:
+            key, separator, value = entry.partition("=")
+            if not separator or values.get(key) == value:
+                values.pop(key, None)
+        env = clean_env()
+        env.pop(name, None)
+        if name in values:
+            env[name] = values[name]
+        directory = subprocess.run(["/usr/bin/bash", str(SLEEP_LOG_HOOK_SOURCE), "report-directory"],
+                                   capture_output=True, text=True, check=True, timeout=5, env=env).stdout.strip()
+        return directory if Path(directory).is_absolute() else None
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def get_sleep_logs_status():
+    return {"enabled": get_sleep_logs_enabled(), "directory": sleep_log_directory()}
+
+
 def set_sleep_logs_enabled(enabled):
     if enabled:
         if not all(p.is_file() for p in (SLEEP_DEBUG_COMMAND, SLEEP_DEBUG_MODULE, SLEEP_LOG_HOOK_SOURCE)):
@@ -234,6 +334,7 @@ def set_sleep_logs_enabled(enabled):
             stderr=subprocess.PIPE,
             text=True,
             timeout=15,
+            env=clean_env(),
         )
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(exc.stderr.strip() or "Could not reload systemd sleep logging.") from exc
@@ -250,7 +351,7 @@ CORE_PRESET_VARS = (
 )
 
 
-def perf_info():
+def perf_info(env=None):
     governors = [
         g for g in read_text(
             Path("/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors")
@@ -262,7 +363,7 @@ def perf_info():
     schedulers = ["eevdf"] + [
         name for name in ("cosmos", "lavd") if Path(f"/usr/bin/scx_{name}").exists()
     ]
-    env = device_env()
+    env = device_env() if env is None else env
     presets = [{"data": "all", "label": "All Cores"}]
     for key, label, var in CORE_PRESET_VARS:
         cpulist = env.get(var, "")
@@ -278,6 +379,93 @@ def perf_info():
 
 def reapply_perf():
     return call("reapply_perf")
+
+
+def at_most(freqs, target):
+    below = [freq for freq in freqs if freq <= target]
+    return below[-1] if below else freqs[0] if freqs else 0
+
+
+def freq_list(path):
+    return sorted(int(v) for v in read_text(path).split() if v.isdigit())
+
+
+def gpu_devfreq(sysfs):
+    devfreq = sysfs / "class" / "devfreq"
+    for path in sorted(devfreq.glob("*.gpu")):
+        if (path / "available_frequencies").exists():
+            return path
+    for path in sorted(devfreq.glob("*")):
+        if "gpu" in path.name.lower() and (path / "governor").exists() and (path / "available_frequencies").exists():
+            return path
+    return None
+
+
+def cpu_policy_freqs(policy):
+    freqs = freq_list(policy / "scaling_available_frequencies")
+    if freqs:
+        return freqs
+    low = read_text(policy / "cpuinfo_min_freq")
+    high = read_text(policy / "cpuinfo_max_freq")
+    if low.isdigit() and high.isdigit():
+        return [int(low), int(high)]
+    return []
+
+
+def cpu_list_text(cpus):
+    if cpus == list(range(cpus[0], cpus[-1] + 1)):
+        return str(cpus[0]) if len(cpus) == 1 else f"{cpus[0]}-{cpus[-1]}"
+    return ",".join(str(cpu) for cpu in cpus)
+
+
+def cpu_policy_cpus(policy, policy_id):
+    for name in ("related_cpus", "affected_cpus"):
+        cpus = sorted(int(v) for v in read_text(policy / name).split() if v.isdigit())
+        if cpus:
+            return cpu_list_text(cpus)
+    return str(policy_id)
+
+
+def cpu_policies(sysfs):
+    policies = []
+    for policy in (sysfs / "devices" / "system" / "cpu" / "cpufreq").glob("policy*"):
+        suffix = policy.name.removeprefix("policy")
+        if not suffix.isdigit():
+            continue
+        khz = sorted(cpu_policy_freqs(policy))
+        if khz:
+            policy_id = int(suffix)
+            policies.append({
+                "id": policy_id,
+                "cpus": cpu_policy_cpus(policy, policy_id),
+                "khz": khz,
+                "mhz": [k // 1000 for k in khz],
+            })
+    return sorted(policies, key=lambda policy: policy["id"])
+
+
+def freq_limits(env=None, sysfs=Path("/sys")):
+    env = device_env() if env is None else env
+    gpu = gpu_devfreq(sysfs)
+    gpu_hz = freq_list(gpu / "available_frequencies") if gpu else []
+    stock = str(env.get("ARMADA_GPU_STOCK_MAX_MHZ", "")).strip()
+    stock_hz = 0
+    if gpu_hz:
+        stock_hz = gpu_hz[-1]
+        if stock.isdigit() and int(stock) > 0:
+            stock_hz = at_most(gpu_hz, int(stock) * 1_000_000 + 999_999)
+    return {
+        "gpuMhz": list(dict.fromkeys(hz // 1_000_000 for hz in gpu_hz)),
+        "gpuStockMaxMhz": stock_hz // 1_000_000,
+        "gpuStockHz": stock_hz,
+        "gpuHz": gpu_hz,
+        "cpuPolicies": cpu_policies(sysfs),
+        "cpuTopology": {
+            "big": str(env.get("ARMADA_BIG_CORES", "")).strip(),
+            "prime": str(env.get("ARMADA_PRIME_CORES", "")).strip(),
+            "little": str(env.get("ARMADA_LITTLE_CORES", "")).strip(),
+        },
+    }
 
 
 def restart_game_mode():

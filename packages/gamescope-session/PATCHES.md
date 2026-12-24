@@ -29,5 +29,15 @@ to a commit, or `armada` if it is original; a URL source with no `notes` is verb
   notes: Corrects the KONKR Pocket FIT Elite quirk from `OUTPUT_MM` to
   `FAKE_OUTPUT_MM`, which is the variable forwarded to Gamescope for SteamUI
   physical-size scaling.
-- `patches/0009-fix-konkr-fit-refresh-rates.patch`
+- `patches/0009-Keep-the-lease-companion-locked-until-Steam-reports-in.patch`
+  source: armada
+- `patches/0010-add-retroid-pocket-duo-quirks.patch`
+  source: armada
+- `patches/0011-add-ayn-odin-3-portal-quirks.patch`
+  source: armada
+- `patches/0012-skip-libdecor-plugins-when-nested.patch`
+  source: armada
+- `patches/0013-add-odin-2-portal-v2-display.patch`
+  source: armada
+- `patches/0014-add-duo-lite-plus-60-hz-display-quirks.patch`
   source: armada

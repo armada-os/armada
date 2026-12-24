@@ -1,0 +1,355 @@
+Subject: [PATCH] Windows: Raise the divide error on DIV and IDIV with a zero divisor
+
+x86 raises #DE when DIV or IDIV divides by zero, but the arm64 divide
+returns zero, so FEX carried on silently. Windows programs that catch the
+exception see it never arrive. Enigma Protector, used by Breath of Fire IV,
+divides by zero on purpose and exits when no exception follows.
+
+Add a BreakIfZero IR op that tests the divisor in place, without splitting
+the block, and raises the fault at the DIV with the state from before it.
+Since the exception handler sees the guest state, the flag elimination pass
+treats the op as reading all flags and register allocation treats it as a
+read of every static register, so no later store is hoisted above it. The
+guest address is only built on the fault path, and a DIV after the check can
+still use a single-width divide when its upper half is a known zero or sign
+extension, as before.
+Windows maps the fault to EXCEPTION_INT_DIVIDE_BY_ZERO. Linux hosts have no
+SIGFPE delivery path for it yet and keep the old behaviour, as does any host
+with the new RaiseDivideErrors option turned off.
+
+Not handled: quotient overflow and AAM with a zero immediate, which also
+raise #DE, and x87 stack state that is still cached in the block when the
+fault is taken, as with other faults in the middle of a block.
+
+See https://github.com/FEX-Emu/FEX/issues/6097.
+---
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index 6bd89a1e..61c38494 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -673,6 +673,15 @@
+           "Emulates X87 floating point using 64-bit precision. This reduces emulation accuracy and may result in rendering bugs."
+         ]
+       },
++      "RaiseDivideErrors": {
++        "Type": "bool",
++        "Default": "true",
++        "AffectsCodeGen": "true",
++        "Desc": [
++          "Raises the divide error that x86 DIV and IDIV raise on a zero divisor, on Windows hosts.",
++          "Turning it off makes such a division return zero, as FEX used to."
++        ]
++      },
+       "StallProcess": {
+         "Type": "bool",
+         "Default": "false",
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index 55286855..07af251b 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -551,6 +551,7 @@ private:
+   FEXCore::Core::DebugData* DebugData {};
+ 
+   void ResetStack();
++  void EmitBreak(const IR::BreakDefinition& Reason, ARMEmitter::Register FaultAddress);
+   /**
+    * @name Relocations
+    * @{ */
+diff --git a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+index c68e0166..304b7307 100644
+--- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -58,16 +58,34 @@ DEF_OP(Fence) {
+ 
+ DEF_OP(Break) {
+   auto Op = IROp->C<IR::IROp_Break>();
++  EmitBreak(Op->Reason, GetZeroableReg(Op->FaultAddress));
++}
++
++DEF_OP(BreakIfZero) {
++  auto Op = IROp->C<IR::IROp_BreakIfZero>();
++  const auto EmitSize = Op->CompareSize == IR::OpSize::i64Bit ? ARMEmitter::Size::i64Bit : ARMEmitter::Size::i32Bit;
++
++  ARMEmitter::ForwardLabel NonZero;
++  (void)cbnz(EmitSize, GetReg(Op->Value), &NonZero);
++  // The fault reports the faulting instruction itself, as on x86. Build its address only on this path; EmitBreak
++  // uses TMP1, so use TMP2.
++  const uint64_t Mask = Op->PCSize == IR::OpSize::i32Bit ? 0xFFFF'FFFFULL : ~0ULL;
++  InsertGuestRIPMove(TMP2, (Entry + Op->PCOffset) & Mask);
++  str(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.rip));
++  EmitBreak(Op->Reason, TMP2);
++  (void)Bind(&NonZero);
++}
+ 
++void Arm64JITCore::EmitBreak(const IR::BreakDefinition& Reason, ARMEmitter::Register FaultAddress) {
+   // First we must reset the stack
+   ResetStack();
+ 
+   Core::CpuStateFrame::SynchronousFaultDataStruct State = {
+     .FaultToTopAndGeneratedException = 1,
+-    .Signal = Op->Reason.Signal,
+-    .TrapNo = Op->Reason.TrapNumber,
+-    .si_code = Op->Reason.si_code,
+-    .err_code = Op->Reason.ErrorRegister,
++    .Signal = Reason.Signal,
++    .TrapNo = Reason.TrapNumber,
++    .si_code = Reason.si_code,
++    .err_code = Reason.ErrorRegister,
+     .FaultAddress = 0, // Comes from SSA argument.
+   };
+ 
+@@ -76,11 +94,9 @@ DEF_OP(Break) {
+ 
+   LoadConstant(ARMEmitter::Size::i64Bit, TMP1, static_cast<uint64_t>(Constant));
+ 
+-  auto FaultGPR = GetZeroableReg(Op->FaultAddress);
+-
+   // Can't use stp, offset is too large.
+   str(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData));
+-  str(FaultGPR.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
++  str(FaultAddress.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
+ 
+   ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestSignal_SynchronousFault));
+   br(TMP1);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 356fc3bb..06fde8ce 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -3801,6 +3801,26 @@ void OpDispatchBuilder::NEGOp(OpcodeArgs) {
+   }
+ }
+ 
++void OpDispatchBuilder::CheckDivisor(OpcodeArgs, Ref Divisor) {
++  // x86 raises #DE on a zero divisor, while the arm64 divide returns zero. Windows programs rely on catching it, so
++  // raise it there. Linux hosts have no SIGFPE delivery path for this yet and keep the old behaviour.
++  if (!RaiseDivideErrors() || CTX->HostFeatures.ProcessFeatures.HostType == FEXCore::HostFeatures::HostTypeEnum::Linux) {
++    return;
++  }
++
++  // The handler must see the state from before the instruction, including deferred flags.
++  FlushRegisterCache();
++
++  const auto Size = OpSizeFromSrc(Op);
++  _BreakIfZero(Size == OpSize::i64Bit ? OpSize::i64Bit : OpSize::i32Bit, GetGPROpSize(), Divisor, Op->PC - Entry,
++               IR::BreakDefinition {
++                 .ErrorRegister = 0,
++                 .Signal = Core::FAULT_SIGFPE,
++                 .TrapNumber = X86State::X86_TRAPNO_DE,
++                 .si_code = 1, // FPE_INTDIV
++               });
++}
++
+ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+   const auto GPRSize = GetGPROpSize();
+   auto Size = OpSizeFromSrc(Op);
+@@ -3814,6 +3834,8 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+     return;
+   }
+ 
++  CheckDivisor(Op, Divisor);
++
+   Ref Quotient = _AllocateGPR(true);
+   Ref Remainder = _AllocateGPR(true);
+ 
+@@ -3859,6 +3881,8 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
+     return;
+   }
+ 
++  CheckDivisor(Op, Divisor);
++
+   Ref Quotient = _AllocateGPR(true);
+   Ref Remainder = _AllocateGPR(true);
+ 
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+index d3e523d9..a8adc3e8 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -465,6 +465,7 @@ public:
+   void INCOp(OpcodeArgs);
+   void DECOp(OpcodeArgs);
+   void NEGOp(OpcodeArgs);
++  void CheckDivisor(OpcodeArgs, Ref Divisor);
+   void DIVOp(OpcodeArgs);
+   void IDIVOp(OpcodeArgs);
+   void BSFOp(OpcodeArgs);
+@@ -1417,6 +1418,7 @@ protected:
+ 
+ private:
+   FEX_CONFIG_OPT(ReducedPrecisionMode, X87REDUCEDPRECISION);
++  FEX_CONFIG_OPT(RaiseDivideErrors, RAISEDIVIDEERRORS);
+   FEX_CONFIG_OPT(UndefinedFlagAcidTest, UNDEFINEDFLAGACIDTEST);
+ 
+   struct JumpTargetInfo {
+diff --git a/FEXCore/Source/Interface/IR/IR.json b/FEXCore/Source/Interface/IR/IR.json
+index 4b79cf35..1dc3e94f 100644
+--- a/FEXCore/Source/Interface/IR/IR.json
++++ b/FEXCore/Source/Interface/IR/IR.json
+@@ -324,6 +324,12 @@
+       "Break BreakDefinition:$Reason, GPR:$FaultAddress": {
+         "HasSideEffects": true
+       },
++      "BreakIfZero OpSize:$CompareSize, OpSize:$PCSize, GPR:$Value, i64:$PCOffset, BreakDefinition:$Reason": {
++        "HasSideEffects": true,
++        "Desc": ["Raises Reason at the guest PC (block entry + PCOffset) when Value is zero, otherwise continues the block.",
++                 "Used for the #DE that DIV and IDIV raise on a zero divisor."
++                ]
++      },
+       "CallbackReturn": {
+         "HasSideEffects": true
+       },
+diff --git a/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp b/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
+index dc44f160..ea9d5002 100644
+--- a/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp
+@@ -303,6 +303,9 @@ static constexpr FlagInfo ClassifyConst(IROps Op) {
+ 
+   case OP_LOADNZCV: return FlagInfo::Pack({.Read = FLAG_NZCV});
+ 
++  // A fault in the middle of a block hands the guest flags to its exception handler.
++  case OP_BREAKIFZERO: return FlagInfo::Pack({.Read = FLAG_ALL});
++
+   case OP_ADC:
+   case OP_ADCZERO:
+   case OP_SBB: return FlagInfo::Pack({.Read = FLAG_C});
+diff --git a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+index 0f0a9c8e..128e2ce3 100644
+--- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+@@ -64,6 +64,7 @@ public:
+   void Run(IREmitter* IREmit) override;
+   void AddRegisters(IR::RegClass Class, uint32_t RegisterCount) override;
+   bool TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header* IROp);
++  bool TryNarrowDivide(Ref LastNode, IROp_Header* IROp);
+ 
+ private:
+   RegisterClassData Classes[IR::NumClasses];
+@@ -480,6 +481,22 @@ static bool IsZero(const IROp_Header* IROp) {
+   return IROp->Op == OP_CONSTANT && IROp->C<IROp_Constant>()->Constant == 0;
+ }
+ 
++bool ConstrainedRAPass::TryNarrowDivide(Ref LastNode, IROp_Header* IROp) {
++  if (IROp->Size < OpSize::i32Bit) {
++    return false;
++  }
++
++  auto LastOp = IR->GetOp<IROp_Header>(LastNode);
++  auto Op = IROp->CW<IR::IROp_Div>();
++  if (!Op->Upper.IsInvalid() && PhysicalRegister(Op->Upper) == PhysicalRegister(LastNode)) {
++    if (IROp->Op == OP_DIV ? IsSignext(LastOp, Op->Lower, IROp->Size) : IsZero(LastOp)) {
++      Op->Upper.SetInvalid();
++      return true;
++    }
++  }
++  return false;
++}
++
+ bool ConstrainedRAPass::TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header* IROp) {
+   auto LastOp = IR->GetOp<IROp_Header>(LastNode);
+ 
+@@ -506,14 +523,11 @@ bool ConstrainedRAPass::TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header*
+       IREmit->RemovePostRA(CodeNode);
+       return true;
+     }
+-  } else if ((IROp->Op == OP_DIV || IROp->Op == OP_UDIV) && IROp->Size >= OpSize::i32Bit) {
++  } else if (IROp->Op == OP_DIV || IROp->Op == OP_UDIV) {
+     // If Upper came from a sign/zero extension, we only need a 64-bit division.
+-    auto Op = IROp->CW<IR::IROp_Div>();
+-    if (!Op->Upper.IsInvalid() && PhysicalRegister(Op->Upper) == PhysicalRegister(LastNode)) {
+-      if (IROp->Op == OP_DIV ? IsSignext(LastOp, Op->Lower, IROp->Size) : IsZero(LastOp)) {
+-        Op->Upper.SetInvalid();
+-        return PhysicalRegister(LastNode) == PhysicalRegister(Op->OutRemainder);
+-      }
++    if (TryNarrowDivide(LastNode, IROp)) {
++      auto Op = IROp->CW<IR::IROp_Div>();
++      return PhysicalRegister(LastNode) == PhysicalRegister(Op->OutRemainder);
+     }
+   } else if (IROp->Op == OP_XGETBV && PhysicalRegister(IROp->Args[0]) == PhysicalRegister(LastNode) && LastOp->Op == OP_CONSTANT) {
+     // Try to constant fold
+@@ -594,6 +608,17 @@ void ConstrainedRAPass::Run(IREmitter* IREmit_) {
+           GetClass(Reg)->RegToSSA[Reg.Reg] = CodeNode;
+         }
+ 
++        // A fault in the middle of the block hands every guest register to the exception handler, so it acts as a
++        // load of each one: no later SRA store may be hoisted above it.
++        if (IROp->Op == OP_BREAKIFZERO) {
++          for (auto Class : {RegClass::GPRFixed, RegClass::FPRFixed}) {
++            auto& Data = Classes[FEXCore::ToUnderlying(Class)];
++            for (uint32_t Reg = 0; Reg < Data.Count; ++Reg) {
++              Data.RegToSSA[Reg] = CodeNode;
++            }
++          }
++        }
++
+         // Coalescing an SRA store is equivalent to hoisting the store,
+         // implying write-after-write and read-after-write hazards. We can only
+         // coalesce if there is no intervening load/store.
+@@ -637,6 +662,8 @@ void ConstrainedRAPass::Run(IREmitter* IREmit_) {
+ 
+     // Last nontrivial instruction, for merging as we go.
+     Ref LastNode = nullptr;
++    // Last nontrivial instruction before a divide-by-zero check.
++    Ref BeforeBreak = nullptr;
+ 
+     // Forward pass: Assign registers, spilling & optimizing as we go.
+     for (auto [CodeNode, IROp] : IR->GetCode(BlockNode)) {
+@@ -745,6 +772,18 @@ void ConstrainedRAPass::Run(IREmitter* IREmit_) {
+       if (IsTrivial(CodeNode, IROp)) {
+         // Delete instructions that only exist for RA
+         IREmit->RemovePostRA(CodeNode);
++      } else if (IROp->Op == OP_BREAKIFZERO) {
++        // The divide-by-zero check sits between a DIV and the instruction that set up its upper half. Remember that
++        // instruction so the DIV can still use a narrower divide, but merge nothing across the check.
++        BeforeBreak = LastNode;
++        LastNode = CodeNode;
++      } else if (LastNode && IR->GetOp<IROp_Header>(LastNode)->Op == OP_BREAKIFZERO) {
++        if (BeforeBreak && (IROp->Op == OP_DIV || IROp->Op == OP_UDIV)) {
++          // Only narrow the divide; keep the instruction itself, since the exception handler must see its result.
++          (void)TryNarrowDivide(BeforeBreak, IROp);
++        }
++        BeforeBreak = nullptr;
++        LastNode = CodeNode;
+       } else if (LastNode && TryPostRAMerge(LastNode, CodeNode, IROp)) {
+         // Merge adjacent instructions
+         IREmit->RemovePostRA(LastNode);
+diff --git a/FEXCore/include/FEXCore/Core/SignalDelegator.h b/FEXCore/include/FEXCore/Core/SignalDelegator.h
+index 4386f0c9..f6414e1b 100644
+--- a/FEXCore/include/FEXCore/Core/SignalDelegator.h
++++ b/FEXCore/include/FEXCore/Core/SignalDelegator.h
+@@ -11,10 +11,12 @@ namespace Core {
+ 
+   enum SignalNumber {
+ #ifndef _WIN32
++    FAULT_SIGFPE = SIGFPE,
+     FAULT_SIGSEGV = SIGSEGV,
+     FAULT_SIGTRAP = SIGTRAP,
+     FAULT_SIGILL = SIGILL,
+ #else
++    FAULT_SIGFPE = 8,
+     FAULT_SIGSEGV = 11,
+     FAULT_SIGTRAP = 5,
+     FAULT_SIGILL = 4,
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+index c67fe9eb..f5ae4979 100644
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -27,6 +27,7 @@ static inline EXCEPTION_RECORD ReconstructExceptionRecordFromSynchronousFault(FE
+     }
+     break;
+   case FEXCore::Core::FAULT_SIGSEGV: Record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION; break;
++  case FEXCore::Core::FAULT_SIGFPE: Record.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
+   default: ERROR_AND_DIE_FMT("Unknown fault signal"); break;
+   }
+ 
+@@ -75,6 +76,12 @@ static inline EXCEPTION_RECORD HandleGuestException(FEXCore::Core::CpuStateFrame
+     default: LogMan::Msg::EFmt("Unknown SIGTRAP trap: {}", Fault.TrapNo); break;
+     }
+     break;
++  case FEXCore::Core::FAULT_SIGFPE:
++    switch (Fault.TrapNo) {
++    case FEXCore::X86State::X86_TRAPNO_DE: Dst.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; return Dst;
++    default: LogMan::Msg::EFmt("Unknown SIGFPE trap: {}", Fault.TrapNo); break;
++    }
++    break;
+   case FEXCore::Core::FAULT_SIGSEGV:
+     switch (Fault.TrapNo) {
+     case FEXCore::X86State::X86_TRAPNO_GP:

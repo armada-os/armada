@@ -3,10 +3,11 @@
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-MOUNT_HELPER="$ROOT/system_files/usr/libexec/armada/armada-guestos-mount"
-SERVICE="$ROOT/system_files/usr/lib/systemd/system/armada-guestos.service"
-STEAM_BUILD="$ROOT/build_files/30-install-steam-session.sh"
-VENDOR_BUILD="$ROOT/build_files/40-vendor-system-files.sh"
+ROOTFS_PKG="$ROOT/packages/fex-rootfs-archlinux"
+MOUNT_HELPER="$ROOTFS_PKG/armada-guestos-mount"
+SERVICE="$ROOTFS_PKG/armada-guestos.service"
+ROOTFS_SPEC="$ROOTFS_PKG/fex-emu-rootfs-archlinux.spec"
+PACKAGES_BUILD="$ROOT/build_files/12-armada-packages.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -44,7 +45,22 @@ cat > "$WORK/bin/umount" <<'EOF'
 printf 'umount %s\n' "$*" >> "$MOUNT_LOG"
 rm -f "$MOUNT_STATE/$(printf '%s' "$1" | sed 's|/|_|g')"
 EOF
+for fuse in squashfuse fuse-overlayfs; do
+    sed "s/^printf 'mount /printf '$fuse /" "$WORK/bin/mount" > "$WORK/bin/$fuse"
+done
+cat > "$WORK/bin/systemd-detect-virt" <<'EOF'
+#!/usr/bin/env bash
+[[ "${IN_CONTAINER:-0}" == 1 ]]
+EOF
 chmod +x "$WORK/bin"/*
+
+reset_mounts() {
+    rm -f "${MOUNT_STATE:?}"/*
+    : > "$MOUNT_LOG"
+}
+mount_state_of() {
+    printf '%s/%s' "$MOUNT_STATE" "$(printf '%s' "$1" | sed 's|/|_|g')"
+}
 
 export MOUNT_LOG="$WORK/mount.log" MOUNT_STATE="$WORK/state"
 mkdir -p "$MOUNT_STATE"
@@ -85,19 +101,32 @@ expected=$(printf 'umount %s\numount %s\numount %s' \
     "$WORK/root/usr/share/guestos/fex-mesa" "$WORK/run/mesa" "$WORK/run/rootfs")
 [[ "$(<"$WORK/unmount.log")" == "$expected" ]] || fail 'mounts were not removed in reverse order'
 
+# In a container the whole stack is mounted with FUSE.
+rm -f "$MOUNT_STATE"/* "$MOUNT_LOG"
+IN_CONTAINER=1 PATH="$WORK/bin:/usr/bin:/bin" "$WORK/helper" start || fail 'container start failed'
+log="$(<"$MOUNT_LOG")"
+assert_contains "$log" "squashfuse -o allow_other $rootfs_sqsh $WORK/run/rootfs"
+assert_contains "$log" "squashfuse -o allow_other $mesa_sqsh $WORK/run/mesa"
+assert_contains "$log" "fuse-overlayfs -o lowerdir=$WORK/run/mesa:$WORK/run/rootfs,allow_other"
+[[ "$log" != *"ro,loop"* ]] || fail 'container start tried a loop mount'
+
 grep -qx 'ConditionPathExists=/usr/share/fex-emu/RootFS/ArchLinux.sqsh' "$SERVICE" ||
     fail 'service does not require ArchLinux.sqsh'
 grep -qx 'ConditionPathExists=/usr/share/fex-emu/RootFS/ArmadaMesa.sqsh' "$SERVICE" ||
     fail 'service does not require ArmadaMesa.sqsh'
 
-# Separate components keep Mesa-only updates from invalidating ArchLinux.sqsh.
-grep -F 'b"fex-rootfs"' "$STEAM_BUILD" | grep -Fq '/ArchLinux.sqsh' ||
-    fail 'ArchLinux.sqsh does not have its own rechunk component'
-grep -F 'b"fex-mesa"' "$VENDOR_BUILD" | grep -Fq '"${mesa_sqsh}"' ||
-    fail 'ArmadaMesa.sqsh does not have its own rechunk component'
-grep -Fq 'install -Dm0644 /packages/mesa-x86/ArmadaMesa.sqsh "${mesa_sqsh}"' "$VENDOR_BUILD" ||
+# The rootfs RPM ships ArchLinux.sqsh, the mountpoint, and the mount helper.
+grep -Fq '%{_datadir}/fex-emu/RootFS/ArchLinux.sqsh' "$ROOTFS_SPEC" ||
+    fail 'the rootfs package does not ship ArchLinux.sqsh'
+grep -Fq '%dir %{_datadir}/guestos/fex-mesa' "$ROOTFS_SPEC" ||
+    fail 'the rootfs package does not own the fex-mesa mountpoint'
+grep -Fq '%{_unitdir}/armada-guestos.service' "$ROOTFS_SPEC" ||
+    fail 'the rootfs package does not ship armada-guestos.service'
+grep -Fq '/packages/fex-rootfs-archlinux/*.rpm' "$PACKAGES_BUILD" ||
+    fail 'Armada does not install the rootfs package'
+grep -Fq 'install -Dm0644 /packages/mesa-x86/ArmadaMesa.sqsh "/usr/share/fex-emu/RootFS/ArmadaMesa.sqsh"' "$PACKAGES_BUILD" ||
     fail 'Armada regenerates rather than consumes the packaged Mesa image'
-if grep -q 'mksquashfs' "$VENDOR_BUILD"; then
+if grep -q 'mksquashfs' "$PACKAGES_BUILD"; then
     fail 'Armada regenerates the packaged Mesa image'
 fi
 

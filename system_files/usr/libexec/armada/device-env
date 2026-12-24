@@ -14,6 +14,7 @@ case "$model" in
     "AYN Odin 2") profile=ayn-odin-2 ;;
     "AYN Odin 2 Mini") profile=ayn-odin-2-mini ;;
     "AYN Odin 2 Portal") profile=ayn-odin-2-portal ;;
+    "AYN Odin 2 Portal V2 Display") profile=ayn-odin-2-portal-v2-display ;;
     "AYN Thor") profile=ayn-thor ;;
     "AYN Thor Lite") profile=ayn-thor-lite ;;
     "MANGMI Air Y Pro") profile=mangmi-air-y-pro ;;
@@ -28,6 +29,7 @@ case "$model" in
     "KONKR Pocket FIT") profile=konkr-pocket-fit ;;
     "KONKR Pocket FIT Elite") profile=konkr-pocket-fit-elite ;;
     "AYN Odin 3") profile=ayn-odin-3 ;;
+    "AYN Odin 3 Portal") profile=ayn-odin-3-portal ;;
     "Retroid Pocket 5") profile=retroid-pocket-5 ;;
     "Retroid Pocket 5 Visionox") profile=retroid-pocket-5-visionox ;;
     "Retroid Pocket Flip2") profile=retroid-pocket-flip2 ;;
@@ -37,6 +39,8 @@ case "$model" in
     "Retroid Pocket 6") profile=retroid-pocket-6 ;;
     "Retroid Pocket 6 TOP-DPAD") profile=retroid-pocket-6 ;;
     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
+    "Retroid Pocket Duo") profile=retroid-pocket-duo ;;
+    "Retroid Pocket Duo Lite Plus") profile=retroid-pocket-duo-lite-plus ;;
     *) profile= ;;
 esac
 
@@ -65,17 +69,19 @@ fi
 
 # Proton defaults are tried in order and must match Steam compatibility
 # tool IDs.
-if [[ "${ARMADA_SOC_CLASS:-}" == SM8250 ]]; then
-    ARMADA_PROTON_DEFAULTS=proton-cachyos-11.0-arm64
-else
-    ARMADA_PROTON_DEFAULTS=proton-experimental-arm64:proton_11-arm64:proton-cachyos-11.0-arm64
-fi
+ARMADA_PROTON_DEFAULTS=proton_11-arm64:proton-experimental-arm64
 
 # CPU topology by SoC (device conf may override). Cpulists are ordered:
 # presets expand in host order, WINE_CPU_TOPOLOGY consumers keep the order.
 # BIG includes the prime cores; PRIME is the strict subset. Empty
 # ARMADA_IRQ_CORES means no IRQ restriction.
 case "${ARMADA_SOC_CLASS:-}" in
+    SM7750)
+        : "${ARMADA_LITTLE_CORES=0-2}"
+        : "${ARMADA_BIG_CORES=3-7}"
+        : "${ARMADA_PRIME_CORES=7}"
+        : "${ARMADA_IRQ_CORES=0-2}"
+        ;;
     SM8250)
         : "${ARMADA_LITTLE_CORES=0-3}"
         : "${ARMADA_BIG_CORES=4-7}"
@@ -83,6 +89,7 @@ case "${ARMADA_SOC_CLASS:-}" in
         # references run SM8250 unrestricted; the A55s are too weak to
         # carry all IRQ handling
         : "${ARMADA_IRQ_CORES=}"
+        : "${ARMADA_GPU_STOCK_MAX_MHZ:=587}"
         ;;
     SM8550)
         : "${ARMADA_LITTLE_CORES=0-2}"
@@ -104,24 +111,50 @@ case "${ARMADA_SOC_CLASS:-}" in
         ;;
 esac
 
+# Only profile and image data, never service state, so tags hold for the image.
+tags=()
+if [[ "$ARMADA_DEVICE_ID" != unknown ]]; then
+    tags+=(${ARMADA_VENDOR_ID:+"$ARMADA_VENDOR_ID"} "$ARMADA_DEVICE_ID" ${ARMADA_SOC_CLASS:+"$ARMADA_SOC_CLASS"})
+fi
+[[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]] && tags+=(dual-screen)
+[[ "${ARMADA_HDR_NITS:-0}" =~ ^[0-9]+$ && "${ARMADA_HDR_NITS:-0}" -gt 0 ]] && tags+=(hdr)
+# Each feature's data is keyed as its service reads it: ssc by id, the rest by model.
+[[ "$ARMADA_DEVICE_ID" != unknown && -d "${ARMADA_SSC_DIR:-/usr/share/armada/ssc}/$ARMADA_DEVICE_ID" ]] &&
+    tags+=(gyro)
+[[ -n "$model" ]] && grep -qxF "  $model:" "${ARMADA_DSP_CONF:-/usr/share/hexagon-dsp/conf.d/armada.yaml}" 2>/dev/null &&
+    tags+=(npu)
+[[ -n "$model" ]] && grep -qF "\"$model\"" "${ARMADA_LIGHTING_PROFILES:-/usr/share/armada-rgb/profiles.json}" 2>/dev/null &&
+    tags+=(rgb)
+ARMADA_DEVICE_TAGS=$(IFS=,; echo "${tags[*]}")
+
 vars=(
     ARMADA_DEVICE_ID
     ARMADA_DEVICE_NAME
     ARMADA_SOC_CLASS
+    ARMADA_VENDOR_ID
+    ARMADA_DEVICE_TAGS
     ARMADA_PROTON_DEFAULTS
     ARMADA_SUSPEND_MODE
     ARMADA_SYNC_SUSPEND
     ARMADA_PRIMARY_CONNECTOR
     ARMADA_PRIMARY_BACKLIGHT
+    ARMADA_BACKLIGHT_GAMMA
+    ARMADA_BACKLIGHT_INPUT_MIN
+    ARMADA_BACKLIGHT_MIN
+    ARMADA_BACKLIGHT_MAX
     ARMADA_SECONDARY_CONNECTOR
     ARMADA_SECONDARY_BACKLIGHT
+    ARMADA_SECONDARY_BACKLIGHT_SYNC_RATIO
     ARMADA_VIRTUAL_KEYBOARD_CONNECTOR
     ARMADA_PRIMARY_TOUCHSCREEN
     ARMADA_SECONDARY_TOUCHSCREEN
     ARMADA_PANEL_TYPE
     ARMADA_PANEL_ORIENTATION
+    ARMADA_SECONDARY_PANEL_ORIENTATION
+    ARMADA_SECONDARY_FORCE_LINEAR
     ARMADA_GAMESCOPE_USE_ROTATION_SHADER
     ARMADA_GAMESCOPE_FAKE_OUTPUT_MM
+    ARMADA_GAMESCOPE_DISPLAY_ID
     ARMADA_HDR_NITS
     ARMADA_GAMEPAD_QUIRK
     ARMADA_IP_TARGETS
@@ -129,6 +162,7 @@ vars=(
     ARMADA_BIG_CORES
     ARMADA_PRIME_CORES
     ARMADA_IRQ_CORES
+    ARMADA_GPU_STOCK_MAX_MHZ
 )
 
 for var in "${vars[@]}"; do

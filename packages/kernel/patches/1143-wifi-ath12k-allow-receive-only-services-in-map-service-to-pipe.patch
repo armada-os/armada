@@ -1,0 +1,30 @@
+From 7dae8198ef2133b30fadc1f2ac312031dab3d2ee Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Tue, 8 Sep 2026 22:37:19 +0000
+Subject: [PATCH] wifi: ath12k: allow receive-only services in
+ map_service_to_pipe
+
+WMI_CONTROL_DIAG is mapped PIPEDIR_IN only on WCN7750; the host never
+sends on it. Requiring both directions fails the service after the HTC
+endpoint has already been installed. Use the receive pipe for both.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
+Source: https://github.com/RetroidPocket/linux/commit/7dae8198ef2133b30fadc1f2ac312031dab3d2ee
+---
+diff --git a/drivers/net/wireless/ath/ath12k/pci.c b/drivers/net/wireless/ath/ath12k/pci.c
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -988,7 +988,10 @@
+ 		}
+ 	}
+ 
+-	if (WARN_ON(!ul_set || !dl_set))
++	/* receive-only service (WMI_CONTROL_DIAG) */
++	if (dl_set && !ul_set)
++		*ul_pipe = *dl_pipe;
++	else if (WARN_ON(!ul_set || !dl_set))
+ 		return -ENOENT;
+ 
+ 	return 0;

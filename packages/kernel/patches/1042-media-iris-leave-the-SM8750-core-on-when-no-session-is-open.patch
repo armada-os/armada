@@ -1,0 +1,176 @@
+From 33c85ed24dc24f3ca86f91d2d9286893972015d4 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 20 Dec 2026 21:19:38 -0500
+Subject: [PATCH] media: iris: leave the SM8750 core on when no session is open
+
+On the AYN Odin 3 (SM8750) the display can stay black after a Game Mode
+restart until the next system suspend. The LUT DMA or the DSI command
+DMA times out while the panel is being initialized.
+
+This happens when the display subsystem powers up from collapse while
+the iris controller is on and its core is collapsed. iris hands the core
+GDSC to hardware control right after booting the firmware, and the
+firmware collapses the core when it is idle, so iris is in that state
+from its last use until it autosuspends. A Game Mode restart gets there
+when udev runs v4l_id on the video nodes, and the same happens after a
+video session closes.
+
+Why the display stalls is not known. Collapsing the core by hand under
+software control stalls it too, so the control mode itself is not the
+cause. The Odin 3 Portal (SM8750) and the Thor (SM8550) reach the same
+iris state and do not stall.
+
+The core cannot stay under software control all the time, because the
+firmware hangs on the first decode. Count the open firmware sessions and
+use hardware control on SM8750 only while there is one. The core then
+stays powered until iris suspends, so suspend now normally finds it on.
+Stop logging that as an error. SM8650 shares the function and loses the
+message too.
+
+The display can still stall if it powers up while a session is open and
+iris has not suspended.
+
+---
+ drivers/media/platform/qcom/iris/iris_core.c  | 36 +++++++++++++++++++++++++++
+ drivers/media/platform/qcom/iris/iris_core.h  |  4 +++
+ drivers/media/platform/qcom/iris/iris_vb2.c   |  4 +++
+ drivers/media/platform/qcom/iris/iris_vidc.c  |  2 ++
+ drivers/media/platform/qcom/iris/iris_vpu3x.c | 11 ++++++--
+ 5 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
+index d558475986ff..823ab3efcfc3 100644
+--- a/drivers/media/platform/qcom/iris/iris_core.c
++++ b/drivers/media/platform/qcom/iris/iris_core.c
+@@ -113,3 +113,39 @@ int iris_core_init(struct iris_core *core)
+ 
+ 	return ret;
+ }
++
++int iris_core_get_session(struct iris_core *core)
++{
++	int ret;
++
++	ret = pm_runtime_resume_and_get(core->dev);
++	if (ret < 0)
++		return ret;
++
++	mutex_lock(&core->lock);
++	core->num_sessions++;
++	ret = core->state == IRIS_CORE_INIT ? iris_vpu_switch_to_hwmode(core) : -EIO;
++	if (ret)
++		core->num_sessions--;
++	mutex_unlock(&core->lock);
++
++	pm_runtime_put_autosuspend(core->dev);
++
++	return ret;
++}
++
++void iris_core_put_session(struct iris_core *core)
++{
++	int ret;
++
++	ret = pm_runtime_resume_and_get(core->dev);
++
++	mutex_lock(&core->lock);
++	core->num_sessions--;
++	if (!ret && core->state == IRIS_CORE_INIT && iris_vpu_switch_to_hwmode(core))
++		dev_err(core->dev, "failed to update the power domain mode\n");
++	mutex_unlock(&core->lock);
++
++	if (!ret)
++		pm_runtime_put_autosuspend(core->dev);
++}
+diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platform/qcom/iris/iris_core.h
+index 3e4cf652bf39..d42b3b2d4115 100644
+--- a/drivers/media/platform/qcom/iris/iris_core.h
++++ b/drivers/media/platform/qcom/iris/iris_core.h
+@@ -79,6 +79,7 @@ struct qcom_ubwc_cfg_data;
+  * @intr_status: interrupt status
+  * @sys_error_handler: a delayed work for handling system fatal error
+  * @instances: a list_head of all instances
++ * @num_sessions: number of instances that opened a firmware session
+  * @inst_fw_caps_dec: an array of supported instance capabilities by decoder
+  * @inst_fw_caps_enc: an array of supported instance capabilities by encoder
+  * @iova_state: a pointer to an array of dma_iova_state entries reserved for restricted IOVA region
+@@ -125,6 +126,7 @@ struct iris_core {
+ 	u32					intr_status;
+ 	struct delayed_work			sys_error_handler;
+ 	struct list_head			instances;
++	u32					num_sessions;
+ 	/* encoder and decoder have overlapping caps, so two different arrays are required */
+ 	struct platform_inst_fw_cap		inst_fw_caps_dec[INST_FW_CAP_MAX];
+ 	struct platform_inst_fw_cap		inst_fw_caps_enc[INST_FW_CAP_MAX];
+@@ -133,5 +135,7 @@ struct iris_core {
+ 
+ int iris_core_init(struct iris_core *core);
+ void iris_core_deinit(struct iris_core *core);
++int iris_core_get_session(struct iris_core *core);
++void iris_core_put_session(struct iris_core *core);
+ 
+ #endif
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index 48d34ccbd626..f2469d22d504 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -131,6 +131,10 @@ int iris_vb2_queue_setup(struct vb2_queue *q,
+ 		goto unlock;
+ 
+ 	if (!inst->once_per_session_set) {
++		ret = iris_core_get_session(core);
++		if (ret)
++			goto unlock;
++
+ 		inst->once_per_session_set = true;
+ 
+ 		ret = inst->hfi_session_ops->session_open(inst);
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index 1011de907c4e..09adf5939641 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -321,6 +321,8 @@ int iris_close(struct file *filp)
+ 	v4l2_m2m_release(inst->m2m_dev);
+ 	mutex_lock(&inst->lock);
+ 	iris_session_close(inst);
++	if (inst->once_per_session_set)
++		iris_core_put_session(inst->core);
+ 	iris_inst_change_state(inst, IRIS_INST_DEINIT);
+ 	iris_v4l2_fh_deinit(inst, filp);
+ 	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+diff --git a/drivers/media/platform/qcom/iris/iris_vpu3x.c b/drivers/media/platform/qcom/iris/iris_vpu3x.c
+index c3b760730c98..3d0f36e54773 100644
+--- a/drivers/media/platform/qcom/iris/iris_vpu3x.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu3x.c
+@@ -81,7 +81,7 @@ static void iris_vpu33_power_off_hardware(struct iris_core *core)
+ 	if (iris_vpu3x_hw_power_collapsed(core))
+ 		goto disable_power;
+ 
+-	dev_err(core->dev, "video hw is power on\n");
++	dev_dbg(core->dev, "video hw is power on\n");
+ 
+ 	value = readl(core->reg_base + WRAPPER_CORE_CLOCK_CONFIG);
+ 	if (value)
+@@ -254,6 +254,13 @@ static void iris_vpu35_power_off_hw(struct iris_core *core)
+ 	iris_disable_unprepare_clock(core, IRIS_AXI_CLK);
+ }
+ 
++/* Decoding needs HW mode, but an idle core then stalls the Odin 3 display. */
++static int iris_vpu35_set_hwmode(struct iris_core *core)
++{
++	return dev_pm_genpd_set_hwmode(core->pmdomain_tbl->pd_devs[IRIS_HW_POWER_DOMAIN],
++				       core->num_sessions);
++}
++
+ const struct vpu_ops iris_vpu3_ops = {
+ 	.power_off_hw = iris_vpu3_power_off_hardware,
+ 	.power_on_hw = iris_vpu_power_on_hw,
+@@ -283,7 +290,7 @@ const struct vpu_ops iris_vpu35_ops = {
+ 	.power_on_controller = iris_vpu35_vpu4x_power_on_controller,
+ 	.program_bootup_registers = iris_vpu35_vpu4x_program_bootup_registers,
+ 	.calc_freq = iris_vpu3x_vpu4x_calculate_frequency,
+-	.set_hwmode = iris_vpu_set_hwmode,
++	.set_hwmode = iris_vpu35_set_hwmode,
+ 	.set_preset_registers = iris_vpu_set_preset_registers,
+ 	.interrupt_init = iris_vpu_interrupt_init,
+ };

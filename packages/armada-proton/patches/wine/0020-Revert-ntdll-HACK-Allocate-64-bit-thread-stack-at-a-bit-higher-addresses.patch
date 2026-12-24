@@ -1,0 +1,28 @@
+Subject: [PATCH] Revert "ntdll: HACK: Allocate 64 bit thread stack at a bit higher addresses."
+
+This reverts Valve's wine commit
+afecae015a1835953502309b3800ec9e23e04e2f.
+
+With the main thread stack moved up, memory above it is mapped, so the
+store Ubisoft Connect's overlay loader makes above StackBase stops
+faulting and the overlay loads into Immortals Fenyx Rising. That is
+fixed in winevulkan and ntdll by the next two patches; this revert keeps
+the stack where upstream Wine puts it, the configuration they were
+tested with.
+---
+diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
+index 65a175b88..9eb5c3a7e 100644
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1318,11 +1318,7 @@ NTSTATUS init_thread_stack( TEB *teb, ULONG_PTR limit, SIZE_T reserve_size, SIZE
+ #endif
+ 
+     /* native stack */
+-#ifdef _WIN64
+-    if ((status = virtual_alloc_thread_stack( &stack, 0x500000, limit, reserve_size, commit_size, TRUE )))
+-#else
+     if ((status = virtual_alloc_thread_stack( &stack, 0, limit, reserve_size, commit_size, TRUE )))
+-#endif
+         return status;
+     teb->Tib.StackBase = stack.StackBase;
+     teb->Tib.StackLimit = stack.StackLimit;

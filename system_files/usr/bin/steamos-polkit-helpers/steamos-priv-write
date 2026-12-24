@@ -4,99 +4,143 @@ set -euo pipefail
 WRITE_PATH="${1:-}"
 WRITE_VALUE="${2:-}"
 
+# Check if gamescope is running (for gaming mode detection).
+# Override with environment variable for testing.
+if [[ -n "${ARMADA_FORCE_GAMESCOPE:-}" ]]; then
+  IS_GAMESCOPE=1
+else
+  IS_GAMESCOPE=0
+  if pidof gamescope >/dev/null 2>&1; then
+    IS_GAMESCOPE=1
+  elif pidof gamescope-wl >/dev/null 2>&1; then
+    IS_GAMESCOPE=1
+  fi
+fi
+
 if [[ -z "$WRITE_PATH" ]]; then
-    echo "Usage: $0 <path> [value]" >&2
-    exit 2
+  echo "Usage: $0 <path> [value]" >&2
+  exit 2
+fi
+
+write_backlight() {
+  if [[ $EUID -eq 0 ]]; then
+    echo "$2" >"/sys/class/backlight/$1/brightness"
+    return
+  fi
+  # logind authorizes the active session and coalesces overlapping writes.
+  busctl --system call org.freedesktop.login1 \
+    /org/freedesktop/login1/session/auto org.freedesktop.login1.Session \
+    SetBrightness ssu backlight "$1" "$2"
+}
+
+# Steam raises the backlight for HDR content and dims SDR by this gain to compensate.
+secondary_gain() {
+  { timeout 1 xprop -display "${DISPLAY:-:0}" -root -notype GAMESCOPE_SDR_INPUT_GAIN 2>/dev/null || true; } | awk -v gain="${ARMADA_SECONDARY_BACKLIGHT_SYNC_RATIO:-1}" '
+    # The property holds the bits of a 32-bit float.
+    $NF ~ /^[0-9]+$/ && $NF >= 8388608 && $NF < 2139095040 {
+      gain *= (1 + $NF % 8388608 / 8388608) * 2 ^ (int($NF / 8388608) - 127)
+    }
+    END { printf "%.6f\n", gain }'
+}
+
+apply_backlight() {
+  local src_name=$1 value=$2 src_dir tgt_dir val secondary_dir
+  eval "$(/usr/libexec/armada/device-env)"
+  src_dir="/sys/class/backlight/${src_name}"
+  tgt_dir="$src_dir"
+  if [[ -n "${ARMADA_PRIMARY_BACKLIGHT:-}" ]] && [[ "$IS_GAMESCOPE" == "1" ]]; then
+    tgt_dir="/sys/class/backlight/${ARMADA_PRIMARY_BACKLIGHT}"
+  fi
+  [[ -e "$tgt_dir/brightness" ]] || return 1
+  val="$(/usr/libexec/armada/steam-backlight-value "$value" \
+    "$src_dir" "$tgt_dir" "${ARMADA_BACKLIGHT_GAMMA:-1}" \
+    "${ARMADA_BACKLIGHT_INPUT_MIN:-0}" "${ARMADA_BACKLIGHT_MIN:-0}" \
+    "${ARMADA_BACKLIGHT_MAX:-1}")"
+  write_backlight "${tgt_dir##*/}" "$val"
+
+  # Desktop mode sets each panel's brightness itself.
+  [[ -n "${ARMADA_SECONDARY_BACKLIGHT:-}" && "$IS_GAMESCOPE" == "1" ]] || return 0
+  secondary_dir="/sys/class/backlight/${ARMADA_SECONDARY_BACKLIGHT}"
+  [[ -e "$secondary_dir/brightness" ]] || return 0
+  [[ "$(cat /etc/armada/bottom-screen-brightness-sync 2>/dev/null)" != 0 ]] || return 0
+  # The nonzero minimum keeps coarse panels from rounding down to black.
+  val="$(/usr/libexec/armada/steam-backlight-value "$value" \
+    "$src_dir" "$secondary_dir" 1 0 0.001 1 "$(secondary_gain)")"
+  write_backlight "$ARMADA_SECONDARY_BACKLIGHT" "$val"
+}
+
+if [[ "$WRITE_PATH" =~ ^/sys/class/backlight/([[:alnum:]_:-][[:alnum:]_.:-]*)/brightness$ ]]; then
+  src_name="${BASH_REMATCH[1]}"
+  [[ "$WRITE_VALUE" =~ ^[0-9]+$ ]] || exit 1
+  [[ -e "/sys/class/backlight/${src_name}/brightness" ]] || exit 1
+  if [[ $EUID -eq 0 ]]; then
+    apply_backlight "$src_name" "$WRITE_VALUE"
+    exit
+  fi
+  # Steam blocks on each slider step and logind takes tens of ms: return at once, write only the newest request.
+  state="${XDG_RUNTIME_DIR:-/run/user/$EUID}/armada-backlight-request"
+  echo "$src_name $WRITE_VALUE" >"$state"
+  { flock 9; [[ $(<"$state") == "$src_name $WRITE_VALUE" ]] && apply_backlight "$src_name" "$WRITE_VALUE"; } 9>"$state.lock" </dev/null >/dev/null 2>&1 &
+  exit 0
 fi
 
 if [[ $EUID -ne 0 ]]; then
-    exec pkexec --disable-internal-agent "$0" "$@"
+  exec pkexec --disable-internal-agent "$0" "$@"
 fi
 
 log() {
-    systemd-cat -t armada-steamos-priv-write -p info <<<"$*"
+  systemd-cat -t armada-steamos-priv-write -p info <<<"$*"
 }
 
 run_armada_power() {
-    /usr/bin/armada-power "$@"
+  /usr/bin/armada-power "$@"
 }
 
 if [[ "$WRITE_PATH" == /sys/class/drm/card*/device/power_dpm_force_performance_level ]]; then
-    case "$WRITE_VALUE" in
-        auto) run_armada_power gpu-auto ;;
-        manual|high)
-            max_mhz="$(/usr/bin/armada-power status | awk -F= '/^manual_gpu_clock_max=/{print $2}')"
-            [[ -n "$max_mhz" ]] || exit 1
-            run_armada_power gpu-manual "$max_mhz"
-            ;;
-        low)
-            min_mhz="$(/usr/bin/armada-power status | awk -F= '/^manual_gpu_clock_min=/{print $2}')"
-            [[ -n "$min_mhz" ]] || exit 1
-            run_armada_power gpu-manual "$min_mhz"
-            ;;
-        *) exit 1 ;;
-    esac
-    log "gpu performance level: $WRITE_VALUE"
-    exit 0
+  case "$WRITE_VALUE" in
+  auto) run_armada_power gpu-auto ;;
+  manual | high) run_armada_power gpu-manual 0 ;;
+  low)
+    min_mhz="$(/usr/bin/armada-power status | awk -F= '/^manual_gpu_clock_min=/{print $2}')"
+    [[ -n "$min_mhz" ]] || exit 1
+    run_armada_power gpu-manual "$min_mhz"
+    ;;
+  *) exit 1 ;;
+  esac
+  log "gpu performance level: $WRITE_VALUE"
+  exit 0
 fi
 
 if [[ "$WRITE_PATH" == /sys/class/drm/card*/device/pp_od_clk_voltage ]]; then
-    if [[ "$WRITE_VALUE" =~ (^|[[:space:]])s[[:space:]]+[0-9]+[[:space:]]+([0-9]{3,5})([[:space:]]|$) ]]; then
-        mhz="${BASH_REMATCH[2]}"
-    else
-        echo "unsupported pp_od_clk_voltage write: $WRITE_VALUE" >&2
-        exit 1
-    fi
-    run_armada_power gpu-manual "$mhz"
-    log "gpu manual clock: ${mhz} MHz"
-    exit 0
+  if [[ "$WRITE_VALUE" =~ (^|[[:space:]])s[[:space:]]+[0-9]+[[:space:]]+([0-9]{3,5})([[:space:]]|$) ]]; then
+    mhz="${BASH_REMATCH[2]}"
+  else
+    echo "unsupported pp_od_clk_voltage write: $WRITE_VALUE" >&2
+    exit 1
+  fi
+  run_armada_power gpu-manual "$mhz"
+  log "gpu manual clock: ${mhz} MHz"
+  exit 0
 fi
 
 if [[ "$WRITE_PATH" == /sys/devices/system/cpu/cpufreq/policy*/scaling_governor ]]; then
-    echo "CPU governor writes are managed by armada-power profiles" >&2
-    exit 1
+  echo "CPU governor writes are managed by armada-power profiles" >&2
+  exit 1
 fi
 
 if [[ "$WRITE_PATH" == /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq ]]; then
-    echo "CPU max frequency writes are managed by armada-power profiles" >&2
-    exit 1
+  echo "CPU max frequency writes are managed by armada-power profiles" >&2
+  exit 1
 fi
 
 if [[ "$WRITE_PATH" == /sys/devices/system/cpu/cpufreq/policy*/scaling_min_freq ]]; then
-    echo "CPU min frequency writes are managed by armada-power profiles" >&2
-    exit 1
+  echo "CPU min frequency writes are managed by armada-power profiles" >&2
+  exit 1
 fi
 
 if [[ "$WRITE_PATH" == /sys/class/hwmon/hwmon*/power*_cap ]]; then
-    echo "TDP writes are not supported on this device" >&2
-    exit 1
-fi
-
-if [[ "$WRITE_PATH" =~ ^/sys/class/backlight/([[:alnum:]_:-][[:alnum:]_.:-]*)/brightness$ ]]; then
-    src_name="${BASH_REMATCH[1]}"
-    [[ "$WRITE_VALUE" =~ ^[0-9]+$ ]] || exit 1
-    # Steam adjusts the first backlight it finds; on dual-screen devices
-    # that can be the secondary panel. Steer writes to the primary
-    # backlight, rescaling between the two devices' brightness ranges.
-    eval "$(/usr/libexec/armada/device-env)"
-    src_dir="/sys/class/backlight/${src_name}"
-    [[ -e "$src_dir/brightness" ]] || exit 1
-    tgt_dir="$src_dir"
-    if [[ -n "${ARMADA_PRIMARY_BACKLIGHT:-}" ]]; then
-        tgt_dir="/sys/class/backlight/${ARMADA_PRIMARY_BACKLIGHT}"
-    fi
-    [[ -e "$tgt_dir/brightness" ]] || exit 1
-    val="$WRITE_VALUE"
-    if [[ "$tgt_dir" != "$src_dir" && -e "$src_dir/max_brightness" ]]; then
-        src_max="$(cat "$src_dir/max_brightness")"
-        tgt_max="$(cat "$tgt_dir/max_brightness")"
-        if [[ "$src_max" -gt 0 && "$src_max" -ne "$tgt_max" ]]; then
-            val=$(( val * tgt_max / src_max ))
-        fi
-    fi
-    echo "$val" > "$tgt_dir/brightness"
-    log "backlight: $WRITE_VALUE -> $tgt_dir/brightness ($val)"
-    exit 0
+  echo "TDP writes are not supported on this device" >&2
+  exit 1
 fi
 
 echo "refusing unsupported write: $WRITE_VALUE -> $WRITE_PATH" >&2

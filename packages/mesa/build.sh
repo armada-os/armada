@@ -15,8 +15,8 @@ SOURCE_SHA256="${SOURCE_SHA256:-}"
 SOURCE_TARBALL="${SOURCE_URL##*/}"
 
 # The pinned Rawhide SRPM supplies Fedora's packaging; SOURCE_URL can replace its
-# Mesa source for prereleases. Packages target the fedora:44 runtime ABI.
-DIST=".fc44.armada"
+# Mesa source for prereleases. Packages target the fedora:45 runtime ABI.
+DIST=".fc45.armada"
 SUBPKGS="mesa-filesystem mesa-libgbm mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL"
 
 export CCACHE_DIR="${CCACHE_DIR:-/ccache}"
@@ -86,31 +86,79 @@ for p in ${SUBPKGS}; do
     cp $HOME/rpmbuild/RPMS/*/${p}-${MESA_VER}-*${DIST}.*.rpm /work/out/
 done
 
-TURNIP_DIR=/usr/share/armada/turnip
+# Flatpak apps see only the GL.host extension (out/flatpak-gl, mounted at
+# FLATPAK_GL_PREFIX), so the image hard-links out/turnip into it as turnip/.
+FLATPAK_GL_PREFIX=/usr/lib/aarch64-linux-gnu/GL/host
+FLATPAK_TURNIP_DIR=${FLATPAK_GL_PREFIX}/turnip
 build_ids="${stable_id}"
-turnip_meson=(--buildtype release --prefix /usr
-    -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm
-    -Dplatforms=x11,wayland -Dglx=disabled -Degl=disabled -Dgbm=disabled
-    -Dopengl=false -Dllvm=disabled)
-for variant in /work/variants/*/; do
-    id=$(basename "$variant")
-    src=/tmp/turnip-$id
-    /work/prepare-variant.sh "$id" "$src"
-    source_id=$(cat "$src/source-id")
+source /work/turnip-flatpak.sh
+build_turnip() {
+    local id=$1 src=$2 source_id=$3 out=/work/out/turnip/$1 variant_id lib icd
     variant_id=$(/work/turnip-build-id.sh aarch64 "${TOOLCHAIN_ID} -O2 ${turnip_meson[*]}" "${source_id}")
     build_ids+=$'\n'"${variant_id}"
-    CFLAGS="-O2 ${ARMADA_MARCH}" CXXFLAGS="-O2 ${ARMADA_MARCH}" \
+    CFLAGS="${FLATPAK_CFLAGS}" CXXFLAGS="${FLATPAK_CFLAGS}" \
         meson setup "$src/build" "$src" "${turnip_meson[@]}" -Dtu-build-id="${variant_id}"
     ninja -C "$src/build"
-    out=/work/out/turnip/$id
-    install -D -m 0755 "$src/build/src/freedreno/vulkan/libvulkan_freedreno.so" "$out/aarch64/libvulkan_freedreno.so"
-    sed -E "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"${TURNIP_DIR}/${id}/aarch64/libvulkan_freedreno.so\"|" \
-        "$src/build/src/freedreno/vulkan/freedreno_icd.aarch64.json" >"$out/icd.aarch64.json"
-    grep -q "\"${TURNIP_DIR}/${id}/aarch64/libvulkan_freedreno.so\"" "$out/icd.aarch64.json"
-    install -m 0644 "$src/variant.json" "$out/variant.json"
+    lib=$src/build/src/freedreno/vulkan/libvulkan_freedreno.so
+    icd=$src/build/src/freedreno/vulkan/freedreno_icd.aarch64.json
+    check_flatpak_portable "$lib"
+    install -D -m 0755 "$lib" "$out/aarch64/libvulkan_freedreno.so"
+    write_icd "$icd" "${FLATPAK_TURNIP_DIR}/${id}/aarch64/libvulkan_freedreno.so" "$out/flatpak.aarch64.json"
+}
+write_icd() {  # <meson's manifest> <library path> <output>
+    sed -E "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"$2\"|" "$1" >"$3"
+    grep -q "\"$2\"" "$3"
+}
+# Flatpak build of stable: the RPM's source and Armada patches, without its host-only deps.
+stable_src=/tmp/turnip-stable
+rm -rf "$stable_src"
+mkdir -p "$stable_src"
+tar xf "$HOME/rpmbuild/SOURCES/${SOURCE_TARBALL:-mesa-${MESA_VER}.tar.xz}" -C "$stable_src" --strip-components=1
+for patch in /work/patches/*.patch; do
+    patch -d "$stable_src" -p1 --fuzz=0 --forward --no-backup-if-mismatch <"$patch"
 done
-mkdir -p /work/out/turnip/stable
+build_turnip stable "$stable_src" "${stable_source}"
 printf '{"label": "Stable", "version": "%s"}\n' "${MESA_VER}" >/work/out/turnip/stable/variant.json
+
+# freedreno GL/EGL/gbm for Flatpak apps (Flathub's Mesa lacks Armada's patches and gives
+# the A722 llvmpipe), in the GL.host extension.
+# Runs after stable's Turnip: the VERSION edit below would change that build.
+gl_build=/tmp/flatpak-gl-build
+gl_destdir=/tmp/flatpak-gl-root
+rm -rf "$gl_build" "$gl_destdir"
+# libgallium-<ver>-armada.so and the "armada" glvnd vendor keep it apart from GL.default's Mesa.
+sed -i '1s/$/-armada/' "$stable_src/VERSION"
+# Flatpak may reuse an ld.so cache made before a Mesa bump, which lacks the new libgallium
+# name, so set an absolute rpath. $ORIGIN won't work: gbm loads its backend through a
+# symlink in the merged GL/lib/gbm.
+CFLAGS="${FLATPAK_CFLAGS}" CXXFLAGS="${FLATPAK_CFLAGS}" LDFLAGS="-Wl,-rpath,${FLATPAK_GL_PREFIX}/lib" \
+    meson setup "$gl_build" "$stable_src" --buildtype release --prefix "${FLATPAK_GL_PREFIX}" --libdir lib \
+    -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dfreedreno-kmds=msm \
+    -Dplatforms=x11,wayland -Dglx=dri -Degl=enabled -Dgbm=enabled -Dglvnd=enabled \
+    -Dglvnd-vendor-name=armada -Dgles1=disabled -Dgles2=enabled -Dllvm=disabled \
+    -Ddisplay-info=disabled -Dspirv-tools=disabled -Dvideo-codecs= -Dlmsensors=disabled \
+    -Dvalgrind=disabled -Dlibunwind=disabled -Dxlib-lease=disabled -Dgallium-va=disabled \
+    -Dgallium-extra-hud=false -Dteflon=false
+ninja -C "$gl_build"
+DESTDIR="$gl_destdir" ninja -C "$gl_build" install
+gl_root=${gl_destdir}${FLATPAK_GL_PREFIX}
+gl_out=/work/out/flatpak-gl
+mkdir -p "$gl_out/lib/gbm" "$gl_out/glvnd/egl_vendor.d" "$gl_out/share"
+cp -a "$gl_root"/lib/libEGL_armada.so.0* "$gl_root"/lib/libGLX_armada.so.0* \
+    "$gl_root"/lib/libgallium-*-armada.so "$gl_out/lib/"
+# The runtime's libgbm tries <kernel driver>_gbm.so before GL.default's dri_gbm.so,
+# so the backend alone (not libgbm) takes msm devices.
+install -m 0755 "$gl_root/lib/gbm/dri_gbm.so" "$gl_out/lib/gbm/msm_gbm.so"
+# glvnd tries EGL vendors in file name order: Armada first, then GL.default's 50_mesa.
+# Full path: Flatpak's ld.so cache misses GL.host changes.
+sed -E "s|\"library_path\" *: *\"[^\"]*\"|\"library_path\" : \"${FLATPAK_GL_PREFIX}/lib/libEGL_armada.so.0\"|" \
+    "$gl_root/share/glvnd/egl_vendor.d/50_armada.json" >"$gl_out/glvnd/egl_vendor.d/10_armada.json"
+grep -q "\"${FLATPAK_GL_PREFIX}/lib/libEGL_armada.so.0\"" "$gl_out/glvnd/egl_vendor.d/10_armada.json"
+# Takes the runtime's Turnip manifest's place in Flatpak's merged vulkan/icd.d.
+install -D -m 0644 /work/out/turnip/stable/flatpak.aarch64.json \
+    "$gl_out/vulkan/icd.d/freedreno_icd.aarch64.json"
+cp -a "$gl_root/share/drirc.d" "$gl_out/share/"
+check_flatpak_portable "$gl_out"/lib/*.so.0.0.0 "$gl_out"/lib/libgallium-*-armada.so "$gl_out/lib/gbm/msm_gbm.so"
 
 # Two drivers sharing an identity would share a shader cache.
 [ -z "$(sort <<<"${build_ids}" | uniq -d)" ]

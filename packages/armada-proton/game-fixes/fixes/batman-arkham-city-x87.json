@@ -1,0 +1,18 @@
+{
+  "id": "batman-arkham-city-x87",
+  "title": "Use full x87 precision",
+  "why": "With FEX's reduced x87 precision the game stops at start with an Unreal Engine 3 \"Fatal error!\" dialog",
+  "when": {
+    "game.steam_appid": [
+      "200260"
+    ],
+    "program.name": [
+      "batmanac.exe"
+    ]
+  },
+  "change": {
+    "fex": {
+      "X87ReducedPrecision": "0"
+    }
+  }
+}

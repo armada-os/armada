@@ -10,6 +10,17 @@ IMG="/usr/lib/modules/${KVER}/initramfs.img"
 # dracut-install aborts resolving /root without the target.
 mkdir -p /var/roothome
 
+# These GPU and ADSP files are not advertised through MODULE_FIRMWARE.
+# Include them explicitly for drivers that probe before switching root.
+early_firmware=(
+    /usr/lib/firmware/qcom/gen71700_sqe.fw
+    /usr/lib/firmware/qcom/gen71700_gmu.bin
+    /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/gen70e00_zap.mbn
+    /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp.mbn
+    /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp_dtb.mbn
+)
+
+# The omitted modules load the ADSP driver early and add 40 MB of laptop firmware.
 dracut \
     --force \
     --no-hostonly \
@@ -18,6 +29,8 @@ dracut \
     --add ostree \
     --add armada-splash \
     --add armada-ostree-fallback \
+    --omit "qcom-adsp devicetree-firmware" \
+    --install "${early_firmware[*]}" \
     "${IMG}" "${KVER}"
 
 # dracut drops modules silently: fail the build rather than ship without.
@@ -33,6 +46,7 @@ required=(
     usr/lib/systemd/system/ostree-prepare-root.service.d/armada-fallback.conf \
     usr/lib/ostree/ostree-prepare-root
 )
+required+=( "${early_firmware[@]#/}" )
 
 if ! lsinitrd "${IMG}" | awk '
     BEGIN {

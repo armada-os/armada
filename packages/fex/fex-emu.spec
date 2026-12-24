@@ -19,7 +19,7 @@
 # Thunks ON: without HostThunks the loader SIGILLs on every x86 binary. Needs has_sysroot=1.
 %bcond thunks 1
 %global has_sysroot 1
-%global sysroot_version fc44-armada
+%global sysroot_version fc45-armada
 
 Name:       fex-emu
 # Snapshots sort after their base release and before the next release.
@@ -44,6 +44,7 @@ Source3:    fex-sysroot-%{sysroot_version}.tar.gz
 Source4:    toolchain_x86_32.cmake
 Source5:    toolchain_x86_64.cmake
 Source6:    build-fex-sysroot.sh
+Source7:    Config.json
 %global     sysroot_license LGPL-2.1-or-later AND GPL-2.0-or-later AND MIT AND BSD-3-Clause
 SourceLicense: %{fex_license} %{sysroot_license}
 %endif
@@ -61,9 +62,9 @@ local externals = {
   { name="drm-headers",     ref="3e49836",   owner="FEX-Emu",        package="kernel",                      version="6.17",     license="GPL-2.0-only"},
   { name="jemalloc",        ref="8436195",   owner="FEX-Emu",        path="jemalloc_glibc",                 version="5.3.0",    license="MIT"},
   { name="range-v3",        ref="ca1388fb9", owner="ericniebler",                                           version="0.12.0",   license="BSL-1.0 AND BSD-3-Clause AND MIT"},
-  { name="rpmalloc",        ref="09142d7",   owner="FEX-Emu",                                               version="1.3.0",    license="MIT"},
+  { name="rpmalloc",        ref="ed22744",   owner="FEX-Emu",                                               version="1.3.0",    license="MIT"},
   { name="Vulkan-Headers",  ref="ee2ec5f",   owner="KhronosGroup",   package="vulkan-headers",              version="1.4.362",  license="Apache-2.0"},
-  { name="vixl",            ref="585d860",   owner="FEX-Emu",                                                                   license="MIT"},
+  { name="vixl",            ref="6561d40",   owner="FEX-Emu",                                                                   license="MIT"},
   { name="unordered_dense", ref="3234af2",   owner="martinus",                                                                  license="MIT"},
   { name="zydis",           ref="9bfadd6",   owner="zyantific",                                                                 license="MIT"},
 }
@@ -265,6 +266,9 @@ sed -i FEXCore/Source/CMakeLists.txt \
 %install
 %cmake_install
 
+# Armada FEX config
+install -Dpm0644 %SOURCE7 %{buildroot}%{_datadir}/fex-emu/Config.json
+
 # These are used to store RootFS and overlays for FEX that will be provided
 # by other packages
 install -Ddpm0755 %{buildroot}%{_datadir}/fex-emu/RootFS/
@@ -304,6 +308,7 @@ fi
 %{_binfmtdir}/FEX-x86.conf
 %{_binfmtdir}/FEX-x86_64.conf
 %endif
+%{_datadir}/fex-emu/Config.json
 %{_datadir}/fex-emu/AppConfig/
 %{_mandir}/man1/FEX.1*
 

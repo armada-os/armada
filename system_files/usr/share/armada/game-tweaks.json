@@ -5,14 +5,13 @@
     "gamescopeCores": null,
     "gamescopeNice": -20,
     "gamescopeVulkanRealtime": true,
+    "hdr": "game",
     "nice": 0,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,
       "GL": true,
-      "drm": true,
-      "WaylandClient": true,
-      "asound": true
+      "drm": true
     },
     "wineTopology": true
   }

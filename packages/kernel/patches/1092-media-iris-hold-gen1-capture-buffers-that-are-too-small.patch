@@ -1,0 +1,39 @@
+From 5b98b5491344209b36ea565825a9cde8a996d187 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 13:46:02 -0500
+Subject: [PATCH] media: iris: hold gen1 capture buffers that are too small
+
+A V4L2 client may start capture before the first sequence header is
+parsed, with buffers sized for a placeholder format. Gen1 holds the
+capture setup until the sequence is known, then sends those buffers
+to the firmware even when the stream needs larger ones. SM8250
+firmware answers with session errors and the client cannot continue.
+
+Leave undersized buffers deferred instead. The client reallocates on
+the source change event, and STREAMOFF returns the held buffers.
+---
+ drivers/media/platform/qcom/iris/iris_buffer.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_buffer.c b/drivers/media/platform/qcom/iris/iris_buffer.c
+index 6a6daff..7f74243 100644
+--- a/drivers/media/platform/qcom/iris/iris_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_buffer.c
+@@ -600,6 +600,14 @@ int iris_queue_buffer(struct iris_inst *inst, struct iris_buffer *buf)
+ 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+ 	int ret;
+ 
++	/* Gen1 firmware fails if capture starts with small buffers. STREAMOFF returns them. */
++	if (inst->core->iris_firmware_data == &iris_hfi_gen1_data &&
++	    inst->domain == DECODER && buf->type == BUF_OUTPUT &&
++	    buf->buffer_size < inst->buffers[BUF_OUTPUT].size) {
++		buf->attr |= BUF_ATTR_DEFERRED;
++		return 0;
++	}
++
+ 	ret = hfi_ops->session_queue_buf(inst, buf);
+ 	if (ret)
+ 		return ret;
+-- 
+2.56.1
+

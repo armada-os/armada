@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 2 Dec 2026 16:37:26 -0500
+Subject: [PATCH] vkd3d: Grant up to feature level 12_2 on Turnip, with caps as
+ supported.
+
+Many games demand a feature level as an entry check and then use only
+what they check caps for. On Turnip the feature level is held back by a
+few caps: sparse 2D images on Adreno 740 and older (11_1), ROVs on
+Adreno 830 (12_0), and mesh shaders and ray tracing pipelines for 12_2.
+Such games refuse to start, or step down from 12_2 until a level is
+accepted, which on older Adreno never happens.
+
+Let device creation and D3D12_FEATURE_FEATURE_LEVELS accept up to 12_2
+on Turnip, and report every other cap as the device supports it, so a
+game that checks a cap before using it still takes its fallback path.
+VKD3D_FEATURE_LEVEL still sets both the level and the caps that come
+with it, and PROTON_AUTO_FEATURE_LEVEL=0 turns this off.
+---
+ libs/vkd3d/device.c        | 20 ++++++++++++++++++--
+ libs/vkd3d/vkd3d_private.h |  3 +++
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index 60b12c47..34ead094 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -4695,7 +4695,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(d3d12_device_i
+             for (i = 0; i < data->NumFeatureLevels; ++i)
+             {
+                 D3D_FEATURE_LEVEL fl = data->pFeatureLevelsRequested[i];
+-                if (data->MaxSupportedFeatureLevel < fl && fl <= caps->max_feature_level)
++                if (data->MaxSupportedFeatureLevel < fl && fl <= caps->granted_feature_level)
+                     data->MaxSupportedFeatureLevel = fl;
+             }
+ 
+@@ -9697,6 +9697,7 @@ static void d3d12_device_caps_init_feature_level(struct d3d12_device *device)
+     const VkPhysicalDeviceFeatures *features = &device->device_info.features2.features;
+     const struct vkd3d_vulkan_info *vk_info = &device->vk_info;
+     struct d3d12_caps *caps = &device->d3d12_caps;
++    char env[8];
+ 
+     caps->max_feature_level = D3D_FEATURE_LEVEL_11_0;
+ 
+@@ -9730,6 +9731,16 @@ static void d3d12_device_caps_init_feature_level(struct d3d12_device *device)
+ 
+     TRACE("Max feature level: %#x.\n", caps->max_feature_level);
+ 
++    /* Many games demand a feature level as an entry check and use only what they
++     * check caps for. On Turnip the missing pieces are sparse 2D images, ROVs, mesh
++     * shaders and ray tracing pipelines, so the level alone keeps such games out.
++     * Grant up to 12_2 and report every cap as it is. PROTON_AUTO_FEATURE_LEVEL=0
++     * turns this off. */
++    caps->granted_feature_level = caps->max_feature_level;
++    if (device->device_info.vulkan_1_2_properties.driverID == VK_DRIVER_ID_MESA_TURNIP &&
++            !(vkd3d_get_env_var("PROTON_AUTO_FEATURE_LEVEL", env, sizeof(env)) && !strcmp(env, "0")))
++        caps->granted_feature_level = max(caps->max_feature_level, D3D_FEATURE_LEVEL_12_2);
++
+     if (caps->max_feature_level >= D3D_FEATURE_LEVEL_12_2)
+         INFO("DX Ultimate supported!\n");
+ }
+@@ -10061,6 +10072,7 @@ static void d3d12_device_caps_override(struct d3d12_device *device)
+     }
+ 
+     caps->max_feature_level = fl_override;
++    caps->granted_feature_level = fl_override;
+     WARN("Overriding feature level: %#x.\n", fl_override);
+ }
+ 
+@@ -10411,7 +10423,7 @@ static void vkd3d_compute_shader_interface_key(struct d3d12_device *device)
+ 
+ static bool d3d12_device_supports_feature_level(struct d3d12_device *device, D3D_FEATURE_LEVEL feature_level)
+ {
+-    return feature_level <= device->d3d12_caps.max_feature_level;
++    return feature_level <= device->d3d12_caps.granted_feature_level;
+ }
+ 
+ static void d3d12_device_replace_vtable(struct d3d12_device *device)
+@@ -11016,6 +11028,10 @@ HRESULT d3d12_device_create(struct vkd3d_instance *instance,
+         return E_INVALIDARG;
+     }
+ 
++    if (create_info->minimum_feature_level > object->d3d12_caps.max_feature_level)
++        INFO("Granting feature level %#x; the device supports %#x, other caps are as supported.\n",
++                create_info->minimum_feature_level, object->d3d12_caps.max_feature_level);
++
+     TRACE("Created device %p (dummy d3d12_device_AddRef for debug grep purposes).\n", object);
+ 
+     if (create_info->independent && !forced_singletons)
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 38d2a137..17235a58 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -5520,6 +5520,9 @@ struct d3d12_caps
+     D3D12_FEATURE_DATA_TIGHT_ALIGNMENT tight_alignment;
+ 
+     D3D_FEATURE_LEVEL max_feature_level;
++    /* What device creation and FEATURE_LEVELS accept: may be above max_feature_level,
++     * while every other cap keeps what the device supports. */
++    D3D_FEATURE_LEVEL granted_feature_level;
+     D3D_SHADER_MODEL max_shader_model;
+ };
+ 

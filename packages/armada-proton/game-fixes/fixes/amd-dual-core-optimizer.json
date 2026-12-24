@@ -1,0 +1,15 @@
+{
+  "id": "amd-dual-core-optimizer",
+  "title": "Do not run the AMD Dual-Core Optimizer installer",
+  "why": "Its installer hangs in msiexec, so Steam's install script never finishes and the game does not start",
+  "when": {
+    "program.name": [
+      "iscriptevaluator.exe"
+    ]
+  },
+  "change": {
+    "dll": {
+      "amd_dcoptsetup.exe": "d"
+    }
+  }
+}

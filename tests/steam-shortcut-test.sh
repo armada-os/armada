@@ -52,9 +52,11 @@ grep -qx 'MimeType=x-scheme-handler/steam;' "$ENTRY" \
 grep -qx 'x-scheme-handler/steam=steam.desktop' "$MIMEAPPS" \
     || fail "mimeapps.list has no default for x-scheme-handler/steam"
 
-# system_files is copied after the RPM scriptlets, so the cache needs a rebuild.
+# system_files is copied after the RPM scriptlets, so the caches need a rebuild.
 grep -q 'update-desktop-database -q /usr/share/applications' "$VENDOR" \
     || fail "build does not refresh mimeinfo.cache after vendoring system_files"
+grep -q 'gtk-update-icon-cache -q --force /usr/share/icons/hicolor' "$VENDOR" \
+    || fail "build does not refresh the icon cache after vendoring system_files"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$ENTRY" || fail "steam.desktop failed validation"

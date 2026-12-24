@@ -15,15 +15,14 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/armada")
+import armada_auto_hdr
 import armada_game_tweaks
 import armada_perf
 
 SOCKET = Path("/run/armada/control.sock")
 SESSION_SOCKET = Path(armada_perf.SESSION_SOCKET)
-ABL_VERSION_TOOL = "/usr/lib/armada/abl-version"
+ABL_VERSION_TOOL = "/usr/libexec/openabl-updater/abl-version"
 RGB_TOOL = "/usr/bin/armada-rgb"
-ABL_CONFIG = Path("/etc/armada/abl.conf")
-ABL_MANIFEST = Path("/usr/lib/armada/abl/manifest")
 ABL_PARTITIONS = (
     ("A", "/dev/disk/by-partlabel/abl_a"),
     ("B", "/dev/disk/by-partlabel/abl_b"),
@@ -33,6 +32,8 @@ CLIENT_TIMEOUT = 5
 CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5"}
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
+GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
 NM_IGNORE_SLEEP = Path("/etc/NetworkManager/ignore-sleep")
@@ -47,6 +48,8 @@ BOTTOM_SCREEN_SERVICE = "armada-bottom-screen.service"
 GAME_MODE_SERVICE = "gamescope-session-plus@steam.service"
 PLASMA_SESSION = "/usr/libexec/armada/armada-plasma-session"
 BOTTOM_SCREEN_BRIGHTNESS_PATH = Path("/etc/armada/bottom-screen-brightness")
+BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH = Path("/etc/armada/bottom-screen-brightness-sync")
+STEAM_BACKLIGHT_HELPER = "/usr/bin/steamos-polkit-helpers/steamos-priv-write"
 BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL = 2
 BACKLIGHT_ROOT = Path("/sys/class/backlight")
 DRM_ROOT = Path("/sys/class/drm")
@@ -188,23 +191,6 @@ def select_mem_sleep(mode):
         MEM_SLEEP_PATH.write_text(f"{mode}\n", encoding="utf-8")
 
 
-def abl_auto_enabled():
-    for path, key in ((ABL_CONFIG, "auto_update_enabled"), (ABL_MANIFEST, "ARMADA_ABL_AUTO")):
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        value = ""
-        for line in lines:
-            name, sep, raw = line.partition("=")
-            if sep and name.strip() == key:
-                value = raw.strip()
-                break
-        if value in {"0", "1"}:
-            return value == "1"
-    return False
-
-
 def device_env():
     result = subprocess.check_output([DEVICE_ENV], text=True, timeout=5)
     env = {}
@@ -279,8 +265,9 @@ def bottom_screen_enabled():
     ).returncode == 0
 
 
-def secondary_backlight():
-    name = device_env().get("ARMADA_SECONDARY_BACKLIGHT", "")
+def secondary_backlight(env=None):
+    env = device_env() if env is None else env
+    name = env.get("ARMADA_SECONDARY_BACKLIGHT", "")
     if not name or name in {".", ".."} or "/" in name:
         return None
     path = BACKLIGHT_ROOT / name
@@ -302,12 +289,13 @@ def read_backlight_brightness(path):
     return max(0, min(100, round(brightness * 100 / maximum)))
 
 
-def bottom_screen_brightness():
-    return read_backlight_brightness(secondary_backlight())
+def bottom_screen_brightness(env=None):
+    return read_backlight_brightness(secondary_backlight(env))
 
 
-def bottom_screen_active():
-    connector = device_env().get("ARMADA_SECONDARY_CONNECTOR", "")
+def bottom_screen_active(env=None):
+    env = device_env() if env is None else env
+    connector = env.get("ARMADA_SECONDARY_CONNECTOR", "")
     if not connector or any(char in connector for char in "/.*?[]"):
         return False
     for path in DRM_ROOT.glob(f"card[0-9]*-{connector}"):
@@ -346,10 +334,58 @@ def apply_bottom_screen_brightness(brightness, path=None):
     return applied
 
 
+def is_gamescope_running() -> bool:
+    """Check if gamescope is running (for gaming mode detection)."""
+    try:
+        result = subprocess.run(
+            ["pidof", "gamescope"],
+            capture_output=True, timeout=1,
+        )
+        if result.returncode == 0:
+            return True
+        result = subprocess.run(
+            ["pidof", "gamescope-wl"],
+            capture_output=True, timeout=1,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return False
+
+
+def bottom_screen_brightness_sync():
+    try:
+        return BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH.read_text().strip() != "0"
+    except OSError:
+        return True
+
+
+def replay_steam_backlight_request():
+    # The request outlives Game Mode; desktop mode sets each panel itself.
+    if not is_gamescope_running():
+        return
+    script = ('read -r name value <"$XDG_RUNTIME_DIR/armada-backlight-request" && '
+              f'exec {STEAM_BACKLIGHT_HELPER} "/sys/class/backlight/$name/brightness" "$value"')
+    try:
+        # logind only resolves the active session for callers under the user manager.
+        run(session_user_command("/usr/bin/systemd-run", "--user", "--scope", "--quiet",
+                                 "/usr/bin/bash", "-c", script), timeout=5)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        # Steam's next brightness change applies the setting instead.
+        pass
+
+
 def restore_bottom_screen_brightness(path=None):
+    if bottom_screen_brightness_sync():
+        return
+    # Only restore brightness in gaming mode (when gamescope is running).
+    # In desktop mode, the user's brightness changes should not be overridden.
+    if not is_gamescope_running():
+        return
     brightness = saved_bottom_screen_brightness()
+    if brightness is None:
+        return
     path = path or secondary_backlight()
-    if brightness is None or read_backlight_brightness(path) == brightness:
+    if read_backlight_brightness(path) == brightness:
         return
     try:
         apply_bottom_screen_brightness(brightness, path)
@@ -371,12 +407,22 @@ def abl_version():
         )
         version = result.stdout.strip() if result.returncode == 0 else ""
         versions.append((name, version))
+    if not versions[0][1] and not versions[1][1]:
+        # Not in the catalog: an OpenABL build still says so through its variables.
+        result = subprocess.run(
+            ["/usr/bin/python3", ABL_VERSION_TOOL, "--firmware"],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        running = result.stdout.strip() if result.returncode == 0 else ""
+        if running:
+            return running if " " in running else f"{running} (custom build)"
     if versions[0][1] == versions[1][1]:
-        return f"ROCKNIX {versions[0][1]}" if versions[0][1] else "Unknown"
-    return ", ".join(
-        f"{name}: ROCKNIX {version}" if version else f"{name}: Unknown"
-        for name, version in versions
-    )
+        return versions[0][1] or "Unknown"
+    return ", ".join(f"{name}: {version or 'Unknown'}" for name, version in versions)
 
 
 def action_set_controller_type(request):
@@ -466,16 +512,25 @@ def action_get_swipe_gestures_enabled(request):
     return {"enabled": enabled}
 
 
+def gamescope_control(*args, timeout=2):
+    return subprocess.run(
+        session_user_command(
+            "GAMESCOPE_WAYLAND_DISPLAY=gamescope-primary",
+            "/usr/bin/gamescopectl", *args,
+        ),
+        check=True, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def gamescope_running():
+    user = os.environ.get("ARMADA_SESSION_USER", "armada")
+    return Path(f"/run/user/{pwd.getpwnam(user).pw_uid}/gamescope-primary").exists()
+
+
 def gamescope_swipe_gestures(enabled):
     # A valueless convar call resets it; use help to check support instead.
     for args in (("help",), ("enable_touch_gestures", str(int(enabled)))):
-        result = subprocess.run(
-            session_user_command(
-                "GAMESCOPE_WAYLAND_DISPLAY=gamescope-primary",
-                "/usr/bin/gamescopectl", *args,
-            ),
-            check=True, capture_output=True, text=True, timeout=5,
-        )
+        result = gamescope_control(*args, timeout=5)
         if args == ("help",) and not re.search(
             r"\benable_touch_gestures:", result.stdout + result.stderr,
         ):
@@ -499,17 +554,80 @@ def action_set_swipe_gestures_enabled(request):
     return {"enabled": enabled}
 
 
-def action_set_abl_auto_enabled(request):
-    atomic_write(ABL_CONFIG, f"auto_update_enabled={int(bool(request.get('enabled')))}\n")
-    return {"enabled": abl_auto_enabled()}
-
-
-def action_get_abl_auto_enabled(request):
-    return {"enabled": abl_auto_enabled()}
-
-
 def action_get_device_env(request):
     return {"env": device_env()}
+
+
+GYRO_KEYS = ("ARMADA_GYRO", "ARMADA_GYRO_CORRECTION")
+# SSC-axis corrections that reverse the named Steam gyro axes.
+GYRO_ORIENTATIONS = {
+    "default": None,
+    "pitch-roll": "1,0,0;0,-1,0;0,0,-1",
+    "pitch-yaw": "-1,0,0;0,-1,0;0,0,1",
+    "roll-yaw": "-1,0,0;0,1,0;0,0,-1",
+}
+
+
+def gyro_conf():
+    # Must agree with armada-ssc's parsing: the first line for each key wins.
+    try:
+        lines = GYRO_CONFIG.read_bytes().decode("utf-8", "replace").split("\n")
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    values = {}
+    for line in lines:
+        for key in GYRO_KEYS:
+            if line.startswith(f"{key}="):
+                values.setdefault(key, line[len(key) + 1:])
+    return values
+
+
+def action_get_gyro(request):
+    device_id = device_env().get("ARMADA_DEVICE_ID", "")
+    supported = bool(device_id) and (SSC_DATA / device_id).is_dir()
+    conf = gyro_conf()
+    correction = conf.get("ARMADA_GYRO_CORRECTION") or None
+    orientation = next((k for k, v in GYRO_ORIENTATIONS.items() if v == correction), "custom")
+    return {
+        "supported": supported,
+        "enabled": supported and conf.get("ARMADA_GYRO", "") in ("", "1"),
+        "orientation": orientation,
+    }
+
+
+def write_gyro_conf(**changes):
+    if not action_get_gyro({})["supported"]:
+        raise RuntimeError("this device has no gyro support")
+    try:
+        previous = GYRO_CONFIG.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
+        previous = None
+    values = {**gyro_conf(), **changes}
+    atomic_write(GYRO_CONFIG, "".join(f"{key}={values[key]}\n" for key in GYRO_KEYS if values.get(key) is not None))
+    # InputPlumber reads the gyro settings when it starts.
+    try:
+        run(["/usr/bin/systemctl", "restart", "inputplumber"])
+    except Exception:
+        if previous is None:
+            GYRO_CONFIG.unlink(missing_ok=True)
+        else:
+            atomic_write(GYRO_CONFIG, previous)
+        raise
+    return action_get_gyro({})
+
+
+def action_set_gyro_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid gyro enabled state")
+    return write_gyro_conf(ARMADA_GYRO=int(enabled))
+
+
+def action_set_gyro_orientation(request):
+    orientation = request.get("orientation")
+    if orientation not in GYRO_ORIENTATIONS:
+        raise ValueError("invalid gyro orientation")
+    return write_gyro_conf(ARMADA_GYRO_CORRECTION=GYRO_ORIENTATIONS[orientation])
 
 
 def action_get_bottom_screen_enabled(request):
@@ -517,9 +635,16 @@ def action_get_bottom_screen_enabled(request):
 
 
 def action_get_bottom_screen_brightness(request):
-    brightness = bottom_screen_brightness()
-    return {"supported": brightness is not None, "brightness": brightness or 0,
-            "active": bottom_screen_active()}
+    env = device_env()
+    brightness = bottom_screen_brightness(env)
+    supported = brightness is not None
+    sync = bottom_screen_brightness_sync()
+    if supported and sync:
+        # The level that turning sync off restores.
+        saved = saved_bottom_screen_brightness()
+        brightness = brightness if saved is None else saved
+    return {"supported": supported, "brightness": brightness or 0,
+            "active": bottom_screen_active(env), "sync": sync}
 
 
 def action_set_bottom_screen_brightness(request):
@@ -530,6 +655,20 @@ def action_set_bottom_screen_brightness(request):
     applied = apply_bottom_screen_brightness(brightness)
     atomic_write(BOTTOM_SCREEN_BRIGHTNESS_PATH, f"{applied}\n")
     return {"brightness": applied}
+
+
+def action_set_bottom_screen_brightness_sync(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid bottom-screen brightness sync state")
+    if secondary_backlight() is None:
+        raise RuntimeError("bottom-screen brightness is not supported on this device")
+    atomic_write(BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH, f"{int(enabled)}\n")
+    if enabled:
+        replay_steam_backlight_request()
+    else:
+        restore_bottom_screen_brightness()
+    return {"enabled": enabled}
 
 
 def action_set_bottom_screen_enabled(request):
@@ -546,6 +685,22 @@ def action_set_bottom_screen_enabled(request):
         session_systemctl("disable", "--now", BOTTOM_SCREEN_SERVICE)
 
     return {"enabled": bottom_screen_enabled()}
+
+
+def action_set_companion_locked(request):
+    locked = request.get("locked")
+    if not isinstance(locked, bool):
+        raise ValueError("invalid companion locked state")
+    # gamescope sleeps the bottom screen and drops its touch while this is set.
+    subprocess.run(
+        session_user_command(
+            "DISPLAY=:0", "/usr/bin/xprop", "-root",
+            "-f", "GAMESCOPE_COMPANION_LOCKED", "32c",
+            "-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked)),
+        ),
+        check=True, capture_output=True, timeout=5,
+    )
+    return {"locked": locked}
 
 
 def action_get_abl_version(request):
@@ -714,13 +869,21 @@ class PerfManager:
         self.pidfd = None
         self.pidfd_gen = 0
         self.env = armada_perf.device_env()
+        self.auto_hdr = armada_auto_hdr.AutoHdrController(self.env, gamescope_control)
         state = armada_perf.read_state()
         override = state.get("override")
-        if isinstance(override, dict) and self.pid_alive(override.get("pid")):
-            self.arm_pidfd(override["pid"])
+        if self.auto_hdr.supported and (
+            state.get("autoHdr") is True
+            or isinstance(override, dict) and override.get("autoHdr") is True
+        ):
+            # Retry pending cleanup even if the old game override is gone.
+            self.auto_hdr.active = None
+        if (isinstance(override, dict) and self.pid_alive(override.get("pid"))
+                and self.arm_pidfd(override["pid"])):
             self.refresh(keep_override=True)
         else:
             self.refresh()
+        self.retry_auto_hdr()
 
     def pid_alive(self, pid):
         return isinstance(pid, int) and os.path.isdir(f"/proc/{pid}")
@@ -745,8 +908,32 @@ class PerfManager:
                 merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
                 override = self.gamescope_layer(merged)
                 override.update({"appid": old.get("appid"), "pid": old["pid"]})
+                if self.auto_hdr_requested(merged):
+                    override["autoHdr"] = True
                 state["override"] = override
+        if self.auto_hdr.active is not False:
+            state["autoHdr"] = True
         armada_perf.write_state(state)
+
+    def auto_hdr_requested(self, settings):
+        return self.auto_hdr.supported and armada_game_tweaks.hdr_mode(settings) == "auto"
+
+    def retry_auto_hdr(self):
+        if not self.auto_hdr.supported:
+            return
+        override = armada_perf.read_state().get("override")
+        enabled = (self.pidfd is not None and isinstance(override, dict)
+                   and override.get("autoHdr") is True)
+        previous = self.auto_hdr.active
+        if enabled == previous:
+            return
+        if gamescope_running():
+            self.auto_hdr.apply(enabled)
+        else:
+            # Gamescope always starts with Auto HDR off.
+            self.auto_hdr.active = False
+        if self.auto_hdr.active != previous:
+            self.refresh(keep_override=True)
 
     def arm_pidfd(self, pid):
         self.disarm_pidfd()
@@ -779,6 +966,8 @@ class PerfManager:
     def game_exited(self, generation=None):
         if generation is not None and generation != self.pidfd_gen:
             return
+        if self.auto_hdr.active is not False:
+            self.auto_hdr.clear()
         self.disarm_pidfd()
         self.refresh()
 
@@ -826,8 +1015,18 @@ class PerfManager:
         override.update({"appid": appid, "pid": session_pid})
         state = armada_perf.read_state()
         if self.arm_pidfd(session_pid):
+            if self.auto_hdr_requested(merged):
+                override["autoHdr"] = True
             state["override"] = override
+            if self.auto_hdr.active is not False:
+                state["autoHdr"] = True
             armada_perf.write_state(state)
+        else:
+            old = state.get("override")
+            if (self.auto_hdr.active is not False
+                    or isinstance(old, dict) and old.get("autoHdr") is True):
+                self.auto_hdr.clear()
+                self.refresh()
         return {"applied": True}
 
     def reapply(self):
@@ -870,6 +1069,9 @@ def action_restart_game_mode(request):
 ACTIONS = {
     "get_swipe_gestures_enabled": action_get_swipe_gestures_enabled,
     "set_swipe_gestures_enabled": action_set_swipe_gestures_enabled,
+    "get_gyro": action_get_gyro,
+    "set_gyro_enabled": action_set_gyro_enabled,
+    "set_gyro_orientation": action_set_gyro_orientation,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
     "get_device_env": action_get_device_env,
@@ -878,7 +1080,6 @@ ACTIONS = {
     "get_abl_version": action_get_abl_version,
     "get_rgb": action_get_rgb,
     "set_rgb": action_set_rgb,
-    "get_abl_auto_enabled": action_get_abl_auto_enabled,
     "get_ssh_enabled": action_get_ssh_enabled,
     "get_mtp_enabled": action_get_mtp_enabled,
     "inputplumber_intercept": action_inputplumber_intercept,
@@ -886,7 +1087,8 @@ ACTIONS = {
     "set_mtp_enabled": action_set_mtp_enabled,
     "set_bottom_screen_enabled": action_set_bottom_screen_enabled,
     "set_bottom_screen_brightness": action_set_bottom_screen_brightness,
-    "set_abl_auto_enabled": action_set_abl_auto_enabled,
+    "set_bottom_screen_brightness_sync": action_set_bottom_screen_brightness_sync,
+    "set_companion_locked": action_set_companion_locked,
     "get_desktop_mode": action_get_desktop_mode,
     "set_desktop_mode": action_set_desktop_mode,
     "set_sleep_mode": action_set_sleep_mode,
@@ -985,6 +1187,7 @@ def main():
     while True:
         for key, _events in selector.select(BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL):
             key.data()
+        PERF.retry_auto_hdr()
         restore_bottom_screen_brightness(bottom_screen_backlight)
 
 

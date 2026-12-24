@@ -17,11 +17,40 @@ function short_session_recover {
 }
 
 function post_gamescope_start {
+	# The session unsets DISPLAY in the systemd environment, so units
+	# steamos-manager starts (orca) read gamescope's displays from here
+	printf 'DISPLAY=%s\nGAMESCOPE_WAYLAND_DISPLAY=%s\n' "$DISPLAY" "$GAMESCOPE_WAYLAND_DISPLAY" \
+		>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gamescope-environment"
+
 	# Run steam-tweaks if exists
 	if command -v steam-tweaks > /dev/null; then
 		steam-tweaks
 	fi
 }
+
+# Steam clients newer than 1788652215 only run first-time setup while
+# /etc/steamos-oobe-image (a link to this marker) exists, even if setup is
+# already done. Remove once Steam runs setup on new installs without it.
+STEAM_SETUP_MARKER="${XDG_RUNTIME_DIR}/steamos-oobe-image"
+
+function steam_setup_finished {
+    grep -qsE '"CompletedOOBEStage1"[[:space:]]+"1"' ~/.steam/registry.vdf
+}
+
+function post_client_shutdown {
+    # The marker also makes Steam reboot when setup ends; a new session is enough.
+    if [[ -e "$STEAM_SETUP_MARKER" ]] && steam_setup_finished; then
+        rm -f "$REBOOT_SENTINEL" "$short_session_tracker_file"
+    fi
+}
+
+# Setup would repeat forever with a client that no longer has this name.
+if steam_setup_finished || grep -qs '"AccountName"' ~/.local/share/Steam/config/loginusers.vdf ||
+    ! grep -qs CompletedOOBEStage1 ~/.local/share/Steam/steamrtarm64/steamui.so; then
+    rm -f "$STEAM_SETUP_MARKER"
+else
+    : >"$STEAM_SETUP_MARKER"
+fi
 
 # Show VRR controls in Steam
 export STEAM_GAMESCOPE_VRR_SUPPORTED=1
@@ -31,6 +60,9 @@ export STEAM_MANGOAPP_PRESETS_SUPPORTED=1
 export STEAM_USE_MANGOAPP=1
 
 export STEAM_USE_DYNAMIC_VRS=1
+
+# Exit Game kills a game's processes about 2 s after asking them to quit; this runs Machlator's Steam Cloud sync outside them.
+export MACHLATOR_CLOUD_HELPER=/usr/libexec/armada/machlator-cloud-helper
 
 # Lepton only gives its dev context a window. Steam-launched Android titles run headless without this.
 export APP_WANTS_FLATSCREEN=true

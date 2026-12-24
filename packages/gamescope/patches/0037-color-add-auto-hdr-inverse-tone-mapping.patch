@@ -1,0 +1,578 @@
+From 0414a3605b8a6fd3f686e9f3561d18fd0da9e28e Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Wed, 28 Oct 2026 10:00:43 -0300
+Subject: [PATCH] color: add Auto HDR inverse tone mapping
+
+Add an optional stage to calcColorTransform that runs on linear output
+RGB in nits after SDR gamut mapping and before gain, white balance and
+output encoding. It runs while the LUT is built, not per frame. Existing
+callers pass no stage and get the same tables.
+
+Add AutoHdrTransform as such a stage. It applies the BT.2446 A inverse
+tone curve to the largest channel, measured in the panel gamut, and
+scales RGB by one factor toward the display peak. Gain above 1 is
+compressed into that peak, since the shaper would clip it.
+
+Export ApplyLut1D_Linear and ApplyLut3D_Tetrahedral so the tests can
+sample the generated tables. The tests cover the curve and the LUT
+output; nothing in the compositor uses the stage yet.
+---
+ src/auto_hdr.h          |  56 ++++++
+ src/color_helpers.cpp   |  12 +-
+ src/color_helpers.h     |  14 +-
+ tests/meson.build       |   2 +
+ tests/test_auto_hdr.cpp | 372 ++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 451 insertions(+), 5 deletions(-)
+ create mode 100644 src/auto_hdr.h
+ create mode 100644 tests/test_auto_hdr.cpp
+
+diff --git a/src/auto_hdr.h b/src/auto_hdr.h
+new file mode 100644
+index 0000000..5de3556
+--- /dev/null
++++ b/src/auto_hdr.h
+@@ -0,0 +1,56 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++
++#include "color_helpers.h"
++
++namespace gamescope
++{
++	inline float AutoHdrInverseToneMap( float value, float sdrNits, float targetNits )
++	{
++		if ( !( value > 0.0f && sdrNits > 0.0f && targetNits > 0.0f ) )
++			return 0.0f;
++
++		// Expand highlights with the neutral BT.2446 A curve.
++		constexpr float kInverseGamma = 2.4f;
++		constexpr float kGamma = 1.0f / kInverseGamma;
++		const float ySdr = std::pow( clamp01( value ), kGamma );
++		const float pSdr = 1.0f + 32.0f * std::pow( sdrNits / 10000.0f, kGamma );
++		const float yC = std::log( ySdr * ( pSdr - 1.0f ) + 1.0f ) / std::log( pSdr );
++		const float yP0 = yC / 1.0770f;
++		const float yP1 = ( -2.7811f + std::sqrt( 4.83307641f - 4.604f * yC ) ) / -2.302f;
++		const float yP2 = ( yC - 0.5000f ) / 0.5000f;
++		// Rounded segment endpoints must not make the curve decrease.
++		const float yP = yP0 <= 0.7399f ? yP0 : yP1 < 0.9909f ?
++			std::max( yP1, 0.7399f ) : std::max( yP2, 0.9909f );
++		const float pHdr = 1.0f + 32.0f * std::pow( targetNits / 10000.0f, kGamma );
++		const float y = ( std::pow( pHdr, yP ) - 1.0f ) / ( pHdr - 1.0f );
++		return std::pow( y, kInverseGamma );
++	}
++
++	struct AutoHdrTransform
++	{
++		glm::mat3 nativeFromOutput;
++		float sdrNits;
++		float targetNits;
++		float gain = 1.0f;
++
++		static glm::vec3 Apply( glm::vec3 color, const void *data )
++		{
++			const auto &transform = *static_cast<const AutoHdrTransform *>( data );
++			// Measure the peak in the panel gamut, including for BT.2020 output.
++			const glm::vec3 native = transform.nativeFromOutput * color;
++			const float maxChannel = std::max( { native.r, native.g, native.b } );
++			if ( !( maxChannel > 0.0f && transform.targetNits > 0.0f ) )
++				return glm::vec3( 0.0f );
++			// One RGB gain preserves the SDR channel ratios.
++			float mapped = std::min( AutoHdrInverseToneMap( maxChannel / transform.targetNits,
++				transform.sdrNits, transform.targetNits ), 1.0f );
++			// Gain above 1 compresses toward the peak instead of clipping there.
++			if ( transform.gain > 1.0f )
++				mapped = transform.gain * mapped / ( 1.0f + ( transform.gain - 1.0f ) * mapped );
++			return color * ( mapped * transform.targetNits / maxChannel );
++		}
++	};
++}
+diff --git a/src/color_helpers.cpp b/src/color_helpers.cpp
+index 04f48a9..7088b83 100644
+--- a/src/color_helpers.cpp
++++ b/src/color_helpers.cpp
+@@ -308,7 +308,7 @@ inline glm::vec3 ApplyLut3D_Trilinear( const lut3d_t & lut3d, const glm::vec3 &
+     return out;
+ }
+ 
+-inline glm::vec3 ApplyLut3D_Tetrahedral( const lut3d_t & lut3d, const glm::vec3 & input )
++glm::vec3 ApplyLut3D_Tetrahedral( const lut3d_t & lut3d, const glm::vec3 & input )
+ {
+     const float dimMinusOne = float(lut3d.lutEdgeSize) - 1.f;
+ 
+@@ -416,7 +416,7 @@ inline glm::vec3 ApplyLut3D_Tetrahedral( const lut3d_t & lut3d, const glm::vec3
+ }
+ 
+ 
+-inline glm::vec3 ApplyLut1D_Linear( const lut1d_t & lut, const glm::vec3 & input )
++glm::vec3 ApplyLut1D_Linear( const lut1d_t & lut, const glm::vec3 & input )
+ {
+     const float dimMinusOne = float(lut.lutSize) - 1.f;
+     float idx[3];
+@@ -694,7 +694,8 @@ void calcColorTransform( lut1d_t * pShaper, int nLutSize1d,
+     const displaycolorimetry_t & native,
+     const glm::vec2 & destVirtualWhite, EChromaticAdaptationMethod eMethod,
+     const colormapping_t & mapping, const nightmode_t & nightmode, const tonemapping_t & tonemapping,
+-    const lut3d_t * pLook, float flGain )
++    const lut3d_t * pLook, float flGain, color_transform_stage_t pStage,
++    const void *pStageData )
+ {
+     // Generate shaper lut
+     // Note: while this is typically a 1D approximation of our end to end transform,
+@@ -805,6 +806,11 @@ void calcColorTransform( lut1d_t * pShaper, int nLutSize1d,
+                     glm::vec3 nativeColorLinear = dest_from_native * sourceColorLinear;
+                     destColorLinear = glm::mix( destColorLinear, nativeColorLinear, amount );
+ 
++                    // Run AutoHDR after SDR gamut mapping in linear output RGB.
++                    // Keep gain, white balance and output encoding in the shared path below.
++                    if ( pStage )
++                        destColorLinear = pStage( destColorLinear, pStageData );
++
+                     // Apply linear Mult
+                     destColorLinear = vMultLinear * destColorLinear;
+ 
+diff --git a/src/color_helpers.h b/src/color_helpers.h
+index e3c421f..6c7ad67 100644
+--- a/src/color_helpers.h
++++ b/src/color_helpers.h
+@@ -246,6 +246,12 @@ struct displaycolorimetry_t
+ 	glm::vec2 white;
+ };
+ 
++glm::mat3 normalised_primary_matrix( const primaries_t & rgbPrimaries,
++	const glm::vec2 & whitePrimary, float whiteLuminance );
++
++// Optional transform of linear RGB in nits while building the LUT, not a per-frame pass.
++using color_transform_stage_t = glm::vec3 (*)( glm::vec3 color, const void *data );
++
+ struct nightmode_t
+ {
+ 	bool operator == (const nightmode_t&) const = default;
+@@ -353,6 +359,9 @@ struct lut3d_t
+ 	}
+ };
+ 
++glm::vec3 ApplyLut1D_Linear( const lut1d_t &lut, const glm::vec3 &input );
++glm::vec3 ApplyLut3D_Tetrahedral( const lut3d_t &lut, const glm::vec3 &input );
++
+ std::shared_ptr<lut3d_t> LoadCubeLut( FILE *pFile, bool &bRaisesBlackLevelFloor );
+ std::shared_ptr<lut3d_t> LoadCubeLut( const char *pchFileName, bool &bRaisesBlackLevelFloor );
+ 
+@@ -375,7 +384,8 @@ void calcColorTransform( lut1d_t * pShaper, int nLutSize1d,
+ 	const displaycolorimetry_t & native,
+ 	const glm::vec2 & destVirtualWhite, EChromaticAdaptationMethod eMethod,
+ 	const colormapping_t & mapping, const nightmode_t & nightmode, const tonemapping_t & tonemapping,
+-	const lut3d_t * pLook, float flGain );
++	const lut3d_t * pLook, float flGain, color_transform_stage_t pStage = nullptr,
++	const void *pStageData = nullptr );
+ 
+ #define REGISTER_LUT_EDGE_SIZE(size) template void calcColorTransform<(size)>( lut1d_t * pShaper, int nLutSize1d, \
+ 	lut3d_t * pLut3d,                                                                                                   \
+@@ -384,7 +394,7 @@ void calcColorTransform( lut1d_t * pShaper, int nLutSize1d,
+ 	const displaycolorimetry_t & native,                                                                               \
+ 	const glm::vec2 & destVirtualWhite, EChromaticAdaptationMethod eMethod,                                             \
+ 	const colormapping_t & mapping, const nightmode_t & nightmode, const tonemapping_t & tonemapping,                   \
+-	const lut3d_t * pLook, float flGain )
++	const lut3d_t * pLook, float flGain, color_transform_stage_t pStage, const void *pStageData )
+ 
+ // Build colorimetry and a gamut mapping for the given SDR configuration
+ // Note: the output colorimetry will use the native display's white point
+diff --git a/tests/meson.build b/tests/meson.build
+index de4e34d..290665d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -5,6 +5,7 @@ unittest_src = []
+ foreach src : gamescope_core_src + ['Script/Script.cpp', 'convar_script.cpp', 'edid.cpp']
+ 	unittest_src += srcdir / src
+ endforeach
++unittest_src += 'test_auto_hdr.cpp'
+ 
+ gamescope_tests = executable(
+ 	'gamescope_tests',
+@@ -17,6 +18,7 @@ gamescope_tests = executable(
+ reaper_test_helper = executable('reaper_test_helper', 'reaper_test_helper.cpp')
+ 
+ test('convar', gamescope_tests, args: ['[convar]'])
++test('auto_hdr', gamescope_tests, args: ['[auto_hdr]'])
+ test('color_helpers', gamescope_tests, args: ['[color_helpers]'])
+ test('focus_placement', gamescope_tests, args: ['[focus_placement]'])
+ test('mangoapp_config', gamescope_tests, args: ['[mangoapp_config]'])
+diff --git a/tests/test_auto_hdr.cpp b/tests/test_auto_hdr.cpp
+new file mode 100644
+index 0000000..0267c5a
+--- /dev/null
++++ b/tests/test_auto_hdr.cpp
+@@ -0,0 +1,372 @@
++#include <array>
++#include <bit>
++#include <cstdint>
++
++#include <catch2/catch_approx.hpp>
++#include <catch2/catch_test_macros.hpp>
++
++#include "auto_hdr.h"
++#include "color_helpers_impl.h"
++
++using namespace gamescope;
++
++static constexpr displaycolorimetry_t kNativeP3{
++	.primaries = { { 0.68f, 0.32f }, { 0.265f, 0.69f }, { 0.15f, 0.06f } },
++	.white = displaycolorimetry_709.white,
++};
++
++static void require_finite( float value )
++{
++	// Check the bits because fast-math can remove std::isfinite checks.
++	REQUIRE( ( std::bit_cast<uint32_t>( value ) & 0x7f800000u ) != 0x7f800000u );
++}
++
++struct AutoHdrTestLuts
++{
++	lut1d_t shaper;
++	lut3d_t color;
++	displaycolorimetry_t output;
++	glm::mat3 nativeFromOutput;
++	EOTF eotf;
++	float peak;
++	float peakLimit;
++
++	glm::vec3 decode( glm::vec3 encoded ) const
++	{
++		return eotf == EOTF_PQ ? pq_to_nits( encoded )
++			: glm::pow( encoded, glm::vec3( 2.2f ) ) * peak;
++	}
++
++	glm::vec3 sample( glm::vec3 input ) const
++	{
++		return decode( ApplyLut3D_Tetrahedral( color, ApplyLut1D_Linear( shaper, input ) ) );
++	}
++};
++
++static float plane_lut_value( uint64_t value, uint32_t bits )
++{
++	const uint64_t maximum = ( 1ull << bits ) - 1;
++	value = ( value * maximum + 0x7fffffffull ) / 0xffffffffull;
++	return float( value ) / float( maximum );
++}
++
++static void use_plane_precision( AutoHdrTestLuts &luts )
++{
++	// Model the MSM LUT precision, not the physical panel's bit depth.
++	constexpr uint32_t entries = 257;
++	constexpr uint32_t last = entries - 1;
++	const auto encode = []( float value )
++	{
++		return uint64_t( quantize_lut_value_16bit( value ) ) * 0x10001u;
++	};
++	const auto source = luts.shaper;
++	luts.shaper.resize( entries );
++	const std::array inputs{ &source.dataR, &source.dataG, &source.dataB };
++	const std::array outputs{ &luts.shaper.dataR, &luts.shaper.dataG, &luts.shaper.dataB };
++	for ( size_t channel = 0; channel < inputs.size(); ++channel )
++		for ( uint32_t i = 0; i < entries; ++i )
++		{
++			const uint32_t pos = i * ( source.lutSize - 1 );
++			const uint32_t index = pos / last;
++			const uint32_t fraction = pos % last;
++			const uint32_t next = std::min( index + 1, uint32_t( source.lutSize - 1 ) );
++			const uint64_t a = encode( ( *inputs[channel] )[index] );
++			const uint64_t b = encode( ( *inputs[channel] )[next] );
++			const uint64_t interpolated = ( a * ( last - fraction ) + b * fraction + last / 2 ) / last;
++			( *outputs[channel] )[i] = plane_lut_value( interpolated, 12 );
++		}
++	luts.shaper.finalize();
++	for ( auto &color : luts.color.data )
++		for ( int channel = 0; channel < 3; ++channel )
++			color[channel] = plane_lut_value( encode( color[channel] ), 10 );
++}
++
++static AutoHdrTestLuts build_luts( const displaycolorimetry_t &display, EOTF eotf,
++	float peak, float gain = 1.0f, bool autoHdr = true, bool planePrecision = false )
++{
++	AutoHdrTestLuts luts{ .output = eotf == EOTF_PQ ? displaycolorimetry_2020 : display,
++		.eotf = eotf, .peak = peak, .peakLimit = peak };
++	displaycolorimetry_t input{};
++	colormapping_t mapping{};
++	buildSDRColorimetry( &input, &mapping, -1.0f, display );
++	luts.nativeFromOutput = display == luts.output ? glm::mat3( 1.0f ) :
++		glm::inverse( normalised_primary_matrix( display.primaries, display.white, 1.0f ) ) *
++		normalised_primary_matrix( luts.output.primaries, luts.output.white, 1.0f );
++	const AutoHdrTransform transform{
++		.nativeFromOutput = luts.nativeFromOutput,
++		.sdrNits = 100.0f,
++		.targetNits = peak,
++		.gain = std::max( gain, 1.0f ),
++	};
++	tonemapping_t tonemapping{};
++	tonemapping.g22_luminance = peak;
++	calcColorTransform<rendervulkan::s_nLutEdgeSize3d>( &luts.shaper, rendervulkan::s_nLutSize1d,
++		&luts.color, input, EOTF_Gamma22, luts.output, eotf, display, {},
++		k_EChromaticAdapatationMethod_Bradford, mapping, {}, tonemapping, nullptr, std::min( gain, 1.0f ),
++		autoHdr ? AutoHdrTransform::Apply : nullptr, &transform );
++	for ( auto *channel : { &luts.shaper.dataR, &luts.shaper.dataG, &luts.shaper.dataB } )
++		for ( float &value : *channel )
++		{
++			require_finite( value );
++			value = quantize_lut_value_16bit( value ) / 65535.0f;
++		}
++	for ( glm::vec3 &color : luts.color.data )
++		for ( int channel = 0; channel < 3; ++channel )
++		{
++			require_finite( color[channel] );
++			REQUIRE( color[channel] >= 0.0f );
++			REQUIRE( color[channel] <= 1.0f );
++			color[channel] = quantize_lut_value_16bit( color[channel] ) / 65535.0f;
++		}
++	if ( planePrecision )
++	{
++		use_plane_precision( luts );
++		if ( eotf == EOTF_PQ )
++		{
++			const glm::mat3 outputFromNative = glm::inverse( luts.nativeFromOutput );
++			const glm::vec3 positive = glm::max( outputFromNative[0], glm::vec3( 0.0f ) ) +
++				glm::max( outputFromNative[1], glm::vec3( 0.0f ) ) + glm::max( outputFromNative[2], glm::vec3( 0.0f ) );
++			const float maximum = peak * std::max( { positive.r, positive.g, positive.b } );
++			const float rounding = 0.5f / 65535.0f + 0.5f / 1023.0f;
++			const float error = pq_to_nits( clamp01( nits_to_pq( maximum ) + rounding ) ) - maximum;
++			const glm::vec3 nativeError = ( glm::abs( luts.nativeFromOutput[0] ) +
++				glm::abs( luts.nativeFromOutput[1] ) + glm::abs( luts.nativeFromOutput[2] ) ) * error;
++			luts.peakLimit = peak + std::max( { nativeError.r, nativeError.g, nativeError.b } );
++		}
++	}
++	return luts;
++}
++
++TEST_CASE( "Auto HDR LUTs stay finite and respect the output peak", "[auto_hdr]" )
++{
++	for ( const auto &display : { displaycolorimetry_709, kNativeP3 } )
++		for ( const EOTF eotf : { EOTF_Gamma22, EOTF_PQ } )
++			for ( const float peak : { 100.0f, 500.0f, 1000.0f } )
++				for ( const bool planePrecision : { false, true } )
++				{
++					CAPTURE( eotf, peak, planePrecision );
++					const auto luts = build_luts( display, eotf, peak, 1.0f, true, planePrecision );
++					for ( const glm::vec3 &encoded : luts.color.data )
++					{
++						const glm::vec3 native = luts.nativeFromOutput * luts.decode( encoded );
++						for ( const float value : { native.r, native.g, native.b } )
++						{
++							require_finite( value );
++							REQUIRE( value <= luts.peakLimit * 1.001f );
++						}
++					}
++					REQUIRE( luts.sample( glm::vec3( 0.0f ) ) == glm::vec3( 0.0f ) );
++				}
++}
++
++TEST_CASE( "Auto HDR preserves SDR chromaticity through the shared LUT path", "[auto_hdr]" )
++{
++	for ( const auto &display : { displaycolorimetry_709, kNativeP3 } )
++		for ( const EOTF eotf : { EOTF_Gamma22, EOTF_PQ } )
++			for ( const float gain : { 1.0f / 3.0f, 0.5f, 1.0f, 1.04f, 1.5f, 2.0f, 3.0f } )
++				for ( const bool planePrecision : { false, true } )
++				{
++					const auto luts = build_luts( display, eotf, 700.0f, gain, true, planePrecision );
++					const auto sdr = build_luts( display, eotf, 700.0f, gain, false, planePrecision );
++					const glm::mat3 xyzFromOutput = normalised_primary_matrix( luts.output.primaries, luts.output.white, 1.0f );
++					for ( const auto &input : { glm::vec3( 0.25f, 0.1f, 0.05f ), glm::vec3( 1.0f, 0.01f, 0.01f ),
++						glm::vec3( 0.9f, 0.45f, 0.1f ), glm::vec3( 0.05f, 0.1f, 0.8f ), glm::vec3( 0.5f ) } )
++					{
++						CAPTURE( display.primaries.r.x, eotf, gain, planePrecision, input.r, input.g, input.b );
++						const glm::vec3 source = xyzFromOutput * sdr.sample( input );
++						const glm::vec3 mapped = xyzFromOutput * luts.sample( input );
++						const glm::vec2 sourceXY = glm::vec2( source ) / ( source.x + source.y + source.z );
++						const glm::vec2 mappedXY = glm::vec2( mapped ) / ( mapped.x + mapped.y + mapped.z );
++						REQUIRE( glm::distance( sourceXY, mappedXY ) < 0.003f );
++					}
++				}
++}
++
++TEST_CASE( "Auto HDR applies HDR output gain after tone mapping", "[auto_hdr]" )
++{
++	for ( const EOTF eotf : { EOTF_Gamma22, EOTF_PQ } )
++		for ( const bool planePrecision : { false, true } )
++		{
++			const float peak = 700.0f;
++			const auto full = build_luts( kNativeP3, eotf, peak, 1.0f, true, planePrecision );
++			float previousMidtone = -1.0f;
++			for ( const float gain : { 0.0f, 1.0f / 3.0f, 0.5f, 1.0f, 1.04f, 1.5f, 2.0f, 3.0f } )
++			{
++				CAPTURE( eotf, gain, planePrecision );
++				const auto luts = build_luts( kNativeP3, eotf, peak, gain, true, planePrecision );
++				const glm::vec3 white = luts.sample( glm::vec3( 1.0f ) );
++				if ( gain == 0.0f )
++					REQUIRE( white == glm::vec3( 0.0f ) );
++				else
++				{
++					REQUIRE( white.r > 0.0f );
++					REQUIRE( white.r <= luts.peakLimit * 1.001f );
++				}
++				if ( gain >= 1.0f && eotf == EOTF_Gamma22 )
++					REQUIRE( white.r == Catch::Approx( peak ) );
++				const float midtone = luts.sample( glm::vec3( 0.5f ) ).r;
++				if ( gain < 1.0f && eotf == EOTF_Gamma22 )
++					for ( const float input : { 0.5f, 0.75f } )
++						REQUIRE( luts.sample( glm::vec3( input ) ).r ==
++							Catch::Approx( gain * full.sample( glm::vec3( input ) ).r ).epsilon( 0.02f ) );
++				REQUIRE( midtone > previousMidtone );
++				previousMidtone = midtone;
++			}
++		}
++}
++
++TEST_CASE( "Auto HDR keeps highlight detail when the gain exceeds 1", "[auto_hdr]" )
++{
++	for ( const float peak : { 580.0f, 780.0f } )
++		for ( const bool planePrecision : { false, true } )
++			for ( const float gain : { 1.0f, 1.04f, 1.5f, 2.0f, 3.0f } )
++			{
++				const auto luts = build_luts( kNativeP3, EOTF_Gamma22, peak, gain, true, planePrecision );
++				float previous = luts.sample( glm::vec3( 63.0f / 255.0f ) ).g;
++				for ( int code = 64; code <= 255; ++code )
++				{
++					const float value = luts.sample( glm::vec3( code / 255.0f ) ).g;
++					CAPTURE( peak, planePrecision, gain, code, previous, value );
++					REQUIRE( value > previous );
++					previous = value;
++				}
++			}
++}
++
++TEST_CASE( "Auto HDR bounds highlights when SDR white exceeds the output peak", "[auto_hdr]" )
++{
++	for ( const float sdrNits : { 1.0f, 100.0f, 1000.0f } )
++		for ( const float targetNits : { 1.0f, 100.0f, 1000.0f } )
++		{
++			const AutoHdrTransform transform{
++				glm::mat3( 1.0f ), sdrNits, targetNits,
++			};
++			const glm::vec3 source = glm::vec3( 1.0f, 0.01f, 0.01f ) * targetNits;
++			const glm::vec3 mapped = AutoHdrTransform::Apply( source, &transform );
++			for ( const float value : { mapped.r, mapped.g, mapped.b } )
++			{
++				require_finite( value );
++				REQUIRE( value <= targetNits * 1.001f );
++			}
++			REQUIRE( mapped.r / mapped.g == Catch::Approx( source.r / source.g ) );
++		}
++}
++
++static double reference_neutral_itm( double input, double sdrNits, double targetNits )
++{
++	// Invert the forward curve numerically instead of copying the inverse formula.
++	const double pSdr = 1.0 + 32.0 * std::pow( sdrNits / 10000.0, 1.0 / 2.4 );
++	const double yc = std::log1p( std::pow( std::clamp( input, 0.0, 1.0 ), 1.0 / 2.4 ) * ( pSdr - 1.0 ) ) / std::log( pSdr );
++	double low = 0.0, high = 1.0;
++	for ( int iteration = 0; iteration < 60; ++iteration )
++	{
++		const double yp = ( low + high ) * 0.5;
++		const double mapped = yp <= 0.7399 ? 1.077 * yp : yp < 0.9909 ?
++			( -1.151 * yp + 2.7811 ) * yp - 0.6302 : 0.5 * yp + 0.5;
++		if ( mapped < yc )
++			low = yp;
++		else
++			high = yp;
++	}
++	const double pHdr = 1.0 + 32.0 * std::pow( targetNits / 10000.0, 1.0 / 2.4 );
++	return std::pow( std::expm1( ( low + high ) * 0.5 * std::log( pHdr ) ) / ( pHdr - 1.0 ), 2.4 );
++}
++
++TEST_CASE( "Auto HDR keeps the neutral BT2446 curve", "[auto_hdr]" )
++{
++	for ( const float sdrNits : { 80.0f, 203.0f, 500.0f } )
++		for ( const float targetNits : { 250.0f, 700.0f, 1200.0f } )
++			for ( int step = 0; step <= 256; ++step )
++			{
++				const float input = step / 256.0f;
++				CAPTURE( sdrNits, targetNits, input );
++				REQUIRE( AutoHdrInverseToneMap( input, sdrNits, targetNits ) ==
++					Catch::Approx( reference_neutral_itm( input, sdrNits, targetNits ) ).epsilon( 0.0005f ).margin( 0.0000001f ) );
++			}
++}
++
++TEST_CASE( "Auto HDR stays monotonic across the rounded curve joins", "[auto_hdr]" )
++{
++	const std::array gaps{
++		std::array{ 1.077 * 0.7399, ( -1.151 * 0.7399 + 2.7811 ) * 0.7399 - 0.6302 },
++		std::array{ ( -1.151 * 0.9909 + 2.7811 ) * 0.9909 - 0.6302, 0.5 * 0.9909 + 0.5 },
++	};
++	for ( const float sdrNits : { 1.0f, 100.0f, 1000.0f } )
++		for ( const float targetNits : { 1.0f, 100.0f, 1000.0f } )
++		{
++			float previous = 0.0f;
++			for ( int step = 1; step <= 65535; ++step )
++			{
++				const float input = step / 65535.0f;
++				const float mapped = AutoHdrInverseToneMap( input, sdrNits, targetNits );
++				CAPTURE( sdrNits, targetNits, input, previous, mapped );
++				require_finite( mapped );
++				REQUIRE( mapped >= previous );
++				previous = mapped;
++			}
++			const double pSdr = 1.0 + 32.0 * std::pow( double( sdrNits ) / 10000.0, 1.0 / 2.4 );
++			for ( const auto &gap : gaps )
++				for ( const double position : { -0.1, 0.0, 0.25, 0.5, 0.75, 1.0, 1.1 } )
++				{
++					const double yc = gap[0] + position * ( gap[1] - gap[0] );
++					const float input = std::pow( std::expm1( yc * std::log( pSdr ) ) / ( pSdr - 1.0 ), 2.4 );
++					CAPTURE( sdrNits, targetNits, yc, input );
++					REQUIRE( AutoHdrInverseToneMap( input, sdrNits, targetNits ) ==
++						Catch::Approx( reference_neutral_itm( input, sdrNits, targetNits ) ).epsilon( 0.000002f ).margin( 0.000001f ) );
++				}
++		}
++}
++
++TEST_CASE( "Auto HDR gives colors with the same native peak the same gain", "[auto_hdr]" )
++{
++	for ( const float peak : { 250.0f, 700.0f, 1200.0f } )
++		for ( const float maximum : { 0.0f, 0.01f, 0.1f, 0.5f, 1.0f, 2.0f } )
++		{
++			const AutoHdrTransform transform{ glm::mat3( 1.0f ), 100.0f, peak };
++			const glm::vec3 neutral = AutoHdrTransform::Apply( glm::vec3( maximum * peak ), &transform );
++			REQUIRE( neutral.r <= peak * 1.00001f );
++			if ( maximum >= 1.0f )
++				REQUIRE( neutral.r == Catch::Approx( peak ) );
++			for ( const auto &ratio : { glm::vec3( 1.0f, 0.0f, 0.0f ), glm::vec3( 0.0f, 1.0f, 0.0f ),
++				glm::vec3( 0.0f, 0.0f, 1.0f ), glm::vec3( 1.0f, 0.1f, 0.5f ), glm::vec3( 0.1f, 0.5f, 1.0f ) } )
++			{
++				CAPTURE( peak, maximum, ratio.r, ratio.g, ratio.b );
++				const glm::vec3 mapped = AutoHdrTransform::Apply( ratio * maximum * peak, &transform );
++				for ( int channel = 0; channel < 3; ++channel )
++					REQUIRE( mapped[channel] == Catch::Approx( neutral[channel] * ratio[channel] ).margin( peak * 0.000001f ) );
++			}
++		}
++}
++
++TEST_CASE( "Auto HDR uses the same native curve and peak in every output gamut", "[auto_hdr]" )
++{
++	for ( const auto &display : { displaycolorimetry_709, kNativeP3 } )
++		for ( const float peak : { 250.0f, 700.0f, 1200.0f } )
++			for ( const auto &output : { display, displaycolorimetry_2020 } )
++			{
++				const glm::mat3 xyzFromNative = normalised_primary_matrix( display.primaries, display.white, 1.0f );
++				const glm::mat3 xyzFromOutput = normalised_primary_matrix( output.primaries, output.white, 1.0f );
++				const glm::mat3 outputFromNative = glm::inverse( xyzFromOutput ) * xyzFromNative;
++				const glm::mat3 nativeFromOutput = glm::inverse( xyzFromNative ) * xyzFromOutput;
++				const AutoHdrTransform transform{ nativeFromOutput, 100.0f, peak };
++				if ( display == kNativeP3 && output == displaycolorimetry_2020 )
++					REQUIRE( ( outputFromNative * glm::vec3( 1.0f, 0.0f, 0.0f ) ).b < 0.0f );
++				for ( int r = 0; r <= 16; ++r )
++					for ( int g = 0; g <= 16; ++g )
++						for ( int b = 0; b <= 16; ++b )
++						{
++							const glm::vec3 native = glm::vec3( r, g, b ) * ( peak / 16.0f );
++							const glm::vec3 mapped = nativeFromOutput * AutoHdrTransform::Apply( outputFromNative * native, &transform );
++							const float maximum = std::max( { native.r, native.g, native.b } );
++							const double mappedMaximum = reference_neutral_itm( maximum / peak, 100.0f, peak ) * peak;
++							const glm::vec3 expected = maximum > 0.0f ? native * float( mappedMaximum / maximum ) : glm::vec3( 0.0f );
++							CAPTURE( display.primaries.r.x, output.primaries.r.x, peak, r, g, b );
++							for ( int channel = 0; channel < 3; ++channel )
++							{
++								require_finite( mapped[channel] );
++								REQUIRE( mapped[channel] <= peak * 1.00001f );
++								REQUIRE( mapped[channel] == Catch::Approx( expected[channel] ).epsilon( 0.0005f ).margin( peak * 0.000003f ) );
++							}
++						}
++			}
++}

@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 2 Dec 2026 13:53:33 -0500
+Subject: [PATCH] proton: Keep per-game FEX profiles when a launcher passes
+ FEX_APP_CONFIG
+
+Proton only wrote its FEX config, with the per-game profiles in
+fex_application_profiles, when FEX_APP_CONFIG was unset. A launcher that sets
+it, as armada-game-launch always does, lost those profiles. Keep the launcher's
+config and add the game's profile to a copy. FEX applies AppOverrides after
+Config, so profile settings the launcher's config already sets are left out.
+A launcher config that is not as expected is left as it is.
+
+The copy is named after its content and written to a temporary file that is
+then renamed, so launches sharing a prefix never read each other's settings or
+a half-written file.
+---
+ proton | 41 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 38 insertions(+), 3 deletions(-)
+
+diff --git a/proton b/proton
+index 069f194..7b32a06 100755
+--- a/proton
++++ b/proton
+@@ -2159,15 +2159,50 @@ class Session:
+                 # https://github.com/microsoft/mimalloc/issues/958
+                 self.env["MIMALLOC_DISABLE_REDIRECT"] = "1"
+ 
++            game_profile = fex_application_profiles.get(os.environ.get("SteamGameId", ""))
++            app_config = None
+             if not 'FEX_APP_CONFIG' in self.env:
+                 # custom per-app config driven by Steam env vars
+                 app_config = self.generate_fex_app_config()
+-                with open(g_compatdata.fex_config_file, 'w') as f:
+-                    f.write(json.dumps(app_config, indent=2))
+-                self.env['FEX_APP_CONFIG'] = g_compatdata.fex_config_file
++            elif game_profile:
++                # A launcher's config: keep it, and add Valve's per-game profile in a copy.
++                try:
++                    with open(self.env['FEX_APP_CONFIG']) as f:
++                        app_config = json.load(f)
++                    if not isinstance(app_config, dict):
++                        raise ValueError("not a JSON object")
++                    if "AppOverrides" not in app_config:
++                        # FEX applies AppOverrides after Config, so leave out what the launcher set.
++                        chosen = app_config.get("Config", {})
++                        if not isinstance(chosen, dict):
++                            raise ValueError("Config is not an object")
++                        profile = {program: {k: v for k, v in settings.items() if k not in chosen}
++                                   for program, settings in game_profile.items()}
++                        profile = {program: settings for program, settings in profile.items() if settings}
++                        if profile:
++                            app_config["AppOverrides"] = profile
++                except (OSError, ValueError, AttributeError, TypeError) as e:
++                    log("FEX config %s left as it is: %s" % (self.env['FEX_APP_CONFIG'], e))
++                    app_config = None
++            if app_config is not None:
++                try:
++                    self.env['FEX_APP_CONFIG'] = self.write_fex_config(app_config)
++                except OSError as e:
++                    log("FEX config not written: %s" % e)
+ 
+             self.env["FEX_APP_CONFIG_LOCATION"] = os.path.join(g_proton.dist_dir, "share/fex-emu/")
+ 
++    def write_fex_config(self, app_config):
++        """The config's path. Named after its content and written whole, so launches
++        sharing a prefix never read each other's settings or a half-written file."""
++        text = json.dumps(app_config, indent=2)
++        path = g_compatdata.path("proton-fex-config-%s.json" % uuid.uuid5(uuid.NAMESPACE_OID, text).hex[:16])
++        tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex)
++        with open(tmp, "w") as f:
++            f.write(text)
++        os.replace(tmp, path)
++        return path
++
+     def run_proc(self, args, local_env=None):
+         if local_env is None:
+             local_env = self.env

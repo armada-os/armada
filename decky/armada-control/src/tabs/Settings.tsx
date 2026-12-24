@@ -1,63 +1,60 @@
 import { toaster } from "@decky/api";
-import { ButtonItem, Field, PanelSection } from "@decky/ui";
+import { PanelSection } from "@decky/ui";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import {
   getBottomScreenActive,
   getConfig,
-  getSleepLogsEnabled,
-  setAblAutoEnabled as applyAblAutoEnabled,
   setBottomScreenBrightness as applyBottomScreenBrightness,
+  setBottomScreenBrightnessSync as applyBottomScreenBrightnessSync,
   setBottomScreenEnabled as applyBottomScreenEnabled,
-  setChargingFanPwm as applyChargingFanPwm,
-  setControllerType as applyControllerType,
-  setMtpEnabled as applyMtpEnabled,
   setDesktopMode as applyDesktopMode,
-  setSleepMode as applySleepMode,
-  setSleepLogsEnabled as applySleepLogsEnabled,
+  setMtpEnabled as applyMtpEnabled,
   setSshEnabled as applySshEnabled,
   setSwipeGesturesEnabled as applySwipeGesturesEnabled,
 } from "../backend";
-import { openCalibration } from "../components/Calibration";
-import { SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
+import { ConfigSection } from "../components/ConfigSection";
+import type { ConfigSectionState } from "../hooks/useConfigSection";
+import { hasExperimentalConfig } from "../lib/configSections";
+import { SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
 import { useDebouncedApply } from "../hooks/useDebouncedApply";
 import { t, translateLabel } from "../i18n";
-import { percentToPwm, pwmToPercent } from "../lib/fanCurve";
-import type { Config } from "../types";
+import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
+import type { AboutConfig, Config } from "../types";
 
-const BOTTOM_SCREEN_BRIGHTNESS_DELAY_MS: number = 150;
-// Each apply reloads armada-powerd.
-const CHARGING_FAN_DELAY_MS: number = 500;
+const saveMtpEnabled = createConfigMutation("mtpEnabled", applyMtpEnabled, { read: getConfig });
+const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", applyBottomScreenEnabled, { read: getConfig });
+const saveBottomScreenBrightnessSync = createConfigMutation("bottomScreenBrightnessSync", applyBottomScreenBrightnessSync, { read: getConfig });
+const saveDesktopMode = createConfigMutation("desktopMode", applyDesktopMode, { read: getConfig });
+const saveSshEnabled = createConfigMutation("sshEnabled", applySshEnabled, { read: getConfig });
+const saveSwipeGesturesEnabled = createConfigMutation("swipeGesturesEnabled", applySwipeGesturesEnabled, { read: getConfig, optimistic: false });
 
-export function Settings({ config, setConfig }: {
+export function SshSetting({ config, setConfig }: {
+  config: Config & Pick<AboutConfig, "sshEnabled">;
+  setConfig: Dispatch<SetStateAction<Config | null>>;
+}) {
+  return <ToggleRow label={t("settings.enableSsh")} value={config.sshEnabled} onChange={(enabled) => saveSshEnabled(config, setConfig, enabled)} />;
+}
+
+export function Settings({ config, setConfig, state, ssh }: {
   config: Config;
+  state: ConfigSectionState;
+  ssh: ReactNode;
   setConfig: Dispatch<SetStateAction<Config | null>>;
 }) {
   const [swipeGesturesSaving, setSwipeGesturesSaving] = useState(false);
-  const [sleepLogsEnabled, setSleepLogsEnabled] = useState<boolean | null>(null);
-  const [sleepLogsSaving, setSleepLogsSaving] = useState(false);
-  const setBottomScreenBrightness = useDebouncedApply(
+  const updateBottomScreenBrightness = useDebouncedApply(
     async () => (await getConfig()).bottomScreenBrightness,
-    (value) => setConfig((current) => (current ? { ...current, bottomScreenBrightness: value } : current)),
+    (value) => setConfig((current) => current ? { ...current, bottomScreenBrightness: value } : current),
     applyBottomScreenBrightness,
     t("settings.bottomScreenBrightnessError"),
-    BOTTOM_SCREEN_BRIGHTNESS_DELAY_MS,
+    150,
   );
-  const setChargingFanPwm = useDebouncedApply(
-    async () => (await getConfig()).chargingFanPwm,
-    (value) => setConfig((current) => (current ? { ...current, chargingFanPwm: value } : current)),
-    applyChargingFanPwm,
-    t("settings.chargingFanSpeedError"),
-    CHARGING_FAN_DELAY_MS,
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    getSleepLogsEnabled()
-      .then((enabled) => { if (!cancelled) setSleepLogsEnabled(enabled); })
-      .catch(() => { if (!cancelled) setSleepLogsEnabled(false); });
-    return () => { cancelled = true; };
-  }, []);
+  const setBottomScreenBrightness = (value: number) => {
+    markConfigFieldChange(setConfig, "bottomScreenBrightness");
+    updateBottomScreenBrightness(value);
+  };
 
   useEffect(() => {
     if (!config.bottomScreenBrightnessSupported) return;
@@ -66,6 +63,7 @@ export function Settings({ config, setConfig }: {
       try {
         const active = await getBottomScreenActive();
         if (!cancelled) {
+          markConfigFieldChange(setConfig, "bottomScreenActive");
           setConfig((current) => current && current.bottomScreenActive !== active
             ? { ...current, bottomScreenActive: active } : current);
         }
@@ -74,7 +72,7 @@ export function Settings({ config, setConfig }: {
           ? { ...current, bottomScreenActive: false } : current);
       }
     };
-    refresh();
+    void refresh();
     const timer = window.setInterval(refresh, 2000);
     return () => {
       cancelled = true;
@@ -82,202 +80,95 @@ export function Settings({ config, setConfig }: {
     };
   }, [config.bottomScreenBrightnessSupported, setConfig]);
 
-  const setSshEnabled = async (enabled: boolean) => {
-    if (enabled === !!config.sshEnabled) {
-      return;
-    }
-    setConfig((current) => (current ? { ...current, sshEnabled: enabled } : current));
-    try {
-      const applied = await applySshEnabled(enabled);
-      setConfig((current) => (current ? { ...current, sshEnabled: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, sshEnabled: !enabled } : current));
-    }
-  };
-  const setMtpEnabled = async (enabled: boolean) => {
-    if (enabled === !!config.mtpEnabled) {
-      return;
-    }
-    setConfig((current) => (current ? { ...current, mtpEnabled: enabled } : current));
-    try {
-      const applied = await applyMtpEnabled(enabled);
-      setConfig((current) => (current ? { ...current, mtpEnabled: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, mtpEnabled: !enabled } : current));
-    }
-  };
-  const setControllerType = async (value: string) => {
-    const previous = config.controllerType || "deck-uhid";
-    setConfig((current) => (current ? { ...current, controllerType: value } : current));
-    try {
-      const applied = await applyControllerType(value);
-      setConfig((current) => (current ? { ...current, controllerType: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, controllerType: previous } : current));
-    }
-  };
-  const setAblAutoEnabled = async (enabled: boolean) => {
-    if (enabled === !!config.ablAutoEnabled) {
-      return;
-    }
-    setConfig((current) => (current ? { ...current, ablAutoEnabled: enabled } : current));
-    try {
-      const applied = await applyAblAutoEnabled(enabled);
-      setConfig((current) => (current ? { ...current, ablAutoEnabled: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, ablAutoEnabled: !enabled } : current));
-    }
-  };
+  const setMtpEnabled = (enabled: boolean) => saveMtpEnabled(config, setConfig, enabled);
   const setSwipeGesturesEnabled = async (enabled: boolean) => {
     if (swipeGesturesSaving) return;
     setSwipeGesturesSaving(true);
     try {
-      const applied = await applySwipeGesturesEnabled(enabled);
-      setConfig((current) => (current ? { ...current, swipeGesturesEnabled: applied } : current));
-    } catch (error) {
-      toaster.toast({ title: t("settings.swipeGesturesError"), body: String(error) });
+      await saveSwipeGesturesEnabled(config, setConfig, enabled, (error) => {
+        toaster.toast({ title: t("settings.swipeGesturesError"), body: String(error) });
+      });
     } finally {
       setSwipeGesturesSaving(false);
     }
   };
-  const setBottomScreenEnabled = async (enabled: boolean) => {
-    if (enabled === !!config.bottomScreenEnabled) {
-      return;
-    }
-    setConfig((current) => (current ? { ...current, bottomScreenEnabled: enabled } : current));
-    try {
-      const applied = await applyBottomScreenEnabled(enabled);
-      setConfig((current) => (current ? { ...current, bottomScreenEnabled: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, bottomScreenEnabled: !enabled } : current));
-      toaster.toast({ title: t("settings.bottomScreenError"), body: String(error) });
-    }
-  };
-  const setDesktopMode = async (value: string) => {
-    const previous = config.desktopMode || "desktop";
-    setConfig((current: Config | null) => (current ? { ...current, desktopMode: value } : current));
-    try {
-      const applied = await applyDesktopMode(value);
-      setConfig((current: Config | null) => (current ? { ...current, desktopMode: applied } : current));
-    } catch (error) {
-      setConfig((current: Config | null) => (current ? { ...current, desktopMode: previous } : current));
-      toaster.toast({ title: t("settings.desktopModeError"), body: String(error) });
-    }
-  }
-  const setSleepMode = async (value: string) => {
-    const previous = config.sleepMode || "s2idle";
-    setConfig((current) => (current ? { ...current, sleepMode: value } : current));
-    try {
-      const applied = await applySleepMode(value);
-      setConfig((current) => (current ? { ...current, sleepMode: applied } : current));
-    } catch (error) {
-      setConfig((current) => (current ? { ...current, sleepMode: previous } : current));
-      toaster.toast({ title: t("settings.sleepModeError"), body: String(error) });
-    }
-  };
-  const setSleepLogs = async (enabled: boolean) => {
-    const previous = sleepLogsEnabled ?? false;
-    setSleepLogsEnabled(enabled);
-    setSleepLogsSaving(true);
-    try {
-      setSleepLogsEnabled(await applySleepLogsEnabled(enabled));
-    } catch (error) {
-      setSleepLogsEnabled(previous);
-      toaster.toast({ title: t("settings.sleepLogsError"), body: String(error) });
-    } finally {
-      setSleepLogsSaving(false);
-    }
-  };
+  const setBottomScreenEnabled = (enabled: boolean) => saveBottomScreenEnabled(config, setConfig, enabled, (error) => {
+    toaster.toast({ title: t("settings.bottomScreenError"), body: String(error) });
+  });
+  const setBottomScreenBrightnessSync = (enabled: boolean) => saveBottomScreenBrightnessSync(config, setConfig, enabled, (error) => {
+    toaster.toast({ title: t("settings.syncBrightnessError"), body: String(error) });
+  });
+  const setDesktopMode = (value: string) => saveDesktopMode(config, setConfig, value, (error) => {
+    toaster.toast({ title: t("settings.desktopModeError"), body: String(error) });
+  });
+
+
   return (
     <>
-      <PanelSection title={t("settings.controller")}>
-        <SelectEdit
-          label={t("settings.emulation")}
-          value={config.controllerType || "deck-uhid"}
-          options={(config.controllerTypes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
-          onChange={setControllerType}
-        />
-        <ButtonItem layout="below" onClick={openCalibration}>{t("calibration.launch")}</ButtonItem>
-      </PanelSection>
-      <PanelSection title={t("settings.system")}>
-        <ToggleRow
-          label={t("settings.swipeGestures")}
-          description={t("settings.swipeGesturesDescription")}
-          value={config.swipeGesturesEnabled}
-          disabled={swipeGesturesSaving}
-          onChange={setSwipeGesturesEnabled}
-        />
-        <SelectEdit
-          label={t("settings.sleepMode")}
-          value={config.sleepMode || "s2idle"}
-          options={(config.sleepModes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
-          onChange={setSleepMode}
-        />
-        <ToggleRow label={t("settings.enableSsh")} value={!!config.sshEnabled} onChange={setSshEnabled} />
-        <Field label={t("settings.osVersion")} description={config.osVersion || t("common.unknown")} />
-        <Field label={t("settings.ablVersion")} description={config.ablVersion || t("common.unknown")} />
-      </PanelSection>
-      <PanelSection title={t("settings.experimental")}>
-        {config.bottomScreenSupported && (
-          <>
+      <PanelSection title={t("settings.general")}>
+        {ssh}
+        <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
+          {current => <>
             <ToggleRow
-              label={t("settings.bottomScreen")}
-              description={t("settings.bottomScreenDescription")}
-              value={!!config.bottomScreenEnabled}
-              onChange={setBottomScreenEnabled}
+              label={t("settings.usbFileTransfer")}
+              description={current.mtpEnabled ? t("settings.enabledUntilShutdown") : t("settings.usbDescription")}
+              value={current.mtpEnabled}
+              onChange={setMtpEnabled}
             />
-            {config.bottomScreenBrightnessSupported && config.bottomScreenActive && (
-              <SliderEdit
-                label={t("settings.bottomScreenBrightness")}
-                value={config.bottomScreenBrightness}
-                min={0}
-                max={100}
-                step={1}
-                onChange={setBottomScreenBrightness}
-              />
-            )}
-          </>
-        )}
-        {/* SM8250 only sees charger changes on resume */}
-        {config.cpuDeviceClass !== "SM8250" && (
-          <SliderEdit
-            label={t("settings.chargingFanSpeed")}
-            value={pwmToPercent(config.chargingFanPwm)}
-            min={0}
-            max={100}
-            step={1}
-            onChange={(percent) => setChargingFanPwm(percentToPwm(percent))}
-          />
-        )}
-        {(config.desktopModes?.length || 0) > 1 && (
+            <ToggleRow
+              label={t("settings.swipeGestures")}
+              description={t("settings.swipeGesturesDescription")}
+              value={current.swipeGesturesEnabled}
+              disabled={swipeGesturesSaving}
+              onChange={setSwipeGesturesEnabled}
+              bottomSeparator="none"
+            />
+          </>}
+        </ConfigSection>
+      </PanelSection>
+      {(config.desktopModes?.length || 0) > 1 ? (
+        <PanelSection title={t("settings.desktopMode")}>
+          <SectionDescription>{t("settings.desktopDescription")}</SectionDescription>
           <SelectEdit
-            label={t("settings.desktopMode")}
+            bottomSeparator="none"
             value={config.desktopMode || "desktop"}
             options={(config.desktopModes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
             onChange={setDesktopMode}
           />
-        )}
-        <ToggleRow
-          label={t("settings.usbFileTransfer")}
-          description={config.mtpEnabled ? t("settings.enabledUntilShutdown") : undefined}
-          value={!!config.mtpEnabled}
-          onChange={setMtpEnabled}
-        />
-        <ToggleRow
-          label={t("settings.automaticAblUpdates")}
-          description={t("settings.updatesDuringShutdown")}
-          value={!!config.ablAutoEnabled}
-          onChange={setAblAutoEnabled}
-        />
-      </PanelSection>
-      <PanelSection title={t("settings.diagnostics")}>
-        <ToggleRow
-          label={t("settings.sleepLogs")}
-          value={sleepLogsEnabled ?? false}
-          disabled={sleepLogsEnabled === null || sleepLogsSaving}
-          onChange={(enabled) => { void setSleepLogs(enabled); }}
-        />
-      </PanelSection>
+        </PanelSection>
+      ) : null}
+      {config.bottomScreenSupported ? (
+        <PanelSection title={t("settings.dualScreenTitle")}>
+          <SectionDescription>{t("settings.dualScreenDescription")}</SectionDescription>
+          <ToggleRow
+            bottomSeparator={config.bottomScreenBrightnessSupported && config.bottomScreenActive ? "standard" : "none"}
+            label={t("settings.bottomScreen")}
+            description={t("settings.bottomScreenDescription")}
+            value={!!config.bottomScreenEnabled}
+            onChange={setBottomScreenEnabled}
+          />
+          {config.bottomScreenBrightnessSupported && config.bottomScreenActive ? (
+            <ToggleRow
+              bottomSeparator={config.bottomScreenBrightnessSync ? "none" : "standard"}
+              label={t("settings.syncBrightness")}
+              description={t("settings.syncBrightnessDescription")}
+              value={!!config.bottomScreenBrightnessSync}
+              onChange={setBottomScreenBrightnessSync}
+            />
+          ) : null}
+          {config.bottomScreenBrightnessSupported && config.bottomScreenActive && !config.bottomScreenBrightnessSync ? (
+            <SliderEdit
+              label={t("settings.bottomScreenBrightness")}
+              value={config.bottomScreenBrightness ?? 0}
+              bottomSeparator="none"
+              min={0}
+              max={100}
+              step={1}
+              onChange={setBottomScreenBrightness}
+            />
+          ) : null}
+        </PanelSection>
+      ) : null}
     </>
   );
 }

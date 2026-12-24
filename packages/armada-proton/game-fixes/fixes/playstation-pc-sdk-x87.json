@@ -1,0 +1,15 @@
+{
+  "id": "playstation-pc-sdk-x87",
+  "title": "Use full x87 precision for games with Sony's PlayStation PC SDK",
+  "why": "Code in the newer PlayStation PC SDK needs exact x87 results: with FEX's reduced x87 precision Stellar Blade crashes about 30 seconds after start, and FEX reports the same for God of War Ragnarok, Until Dawn and Spider-Man 2",
+  "when": {
+    "game.files": [
+      "install_pspc_sdk_runtime.bat"
+    ]
+  },
+  "change": {
+    "fex": {
+      "X87ReducedPrecision": "0"
+    }
+  }
+}

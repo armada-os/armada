@@ -83,7 +83,7 @@ sort -u "$WORK/queried" > "$WORK/queried.uniq"
 # Held before the display manager is up: write the autologin drop-in only.
 : > "$WORK/pressed"
 run_hotkeys
-assert_grep "$WORK/session.log" "default-desktop" "pre-sddm hold"
+assert_grep "$WORK/session.log" "temporary-desktop" "pre-sddm hold"
 assert_grep "$WORK/systemctl.log" "start armada-session-default.service" "waits for the autologin reset"
 # The marker is what a desktop recovery tool would key off.
 assert_file "$WORK/recovery-mode" "recovery marker written"
@@ -128,7 +128,7 @@ ARMADA_BOOT_HOTKEY_RESCAN_MS=20 ARMADA_BOOT_HOTKEY_MAX=3 \
 ARMADA_SPLASH_CEF_PORT=1 \
     bash "$HOTKEYS" > "$WORK/out.log" 2>&1
 wait "$appear_pid" 2>/dev/null || true
-assert_grep "$WORK/session.log" "default-desktop" "key moving to another node is rescanned"
+assert_grep "$WORK/session.log" "temporary-desktop" "key moving to another node is rescanned"
 rm -f "$WORK/pressed-dev"
 printf '400000000000000 0 0 0 0\n' > "$SYS/event1/device/capabilities/key"
 printf '800000000000000 0 0 0 0\n' > "$SYS/event2/device/capabilities/key"
@@ -138,7 +138,7 @@ printf '800000000000000 0 0 0 0\n' > "$SYS/event2/device/capabilities/key"
 rm -f "$WORK/dm-active"
 : > "$WORK/dm-failed"
 run_hotkeys
-assert_grep "$WORK/session.log" "default-desktop" "failed sddm still sets autologin"
+assert_grep "$WORK/session.log" "temporary-desktop" "failed sddm still sets autologin"
 assert_grep "$WORK/systemctl.log" "start display-manager.service" "failed sddm is started"
 rm -f "$WORK/dm-failed"
 

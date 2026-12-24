@@ -1,0 +1,250 @@
+From 9bcbe5975033a663e05a019f4b827e683b884b42 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 22 Sep 2026 12:35:42 +0200
+Subject: [PATCH] driconf: Allow ranges to match a single value
+
+vkd3d-proton now passes game's engine via application_versions,
+so we now need to be able to match a single value instead
+of a range. Though, it can be useful in other cases, we just
+never had a case where workaround was needed for exact specific
+version.
+
+The exact version could be specified like this:
+
+```
+ application_versions="6"
+```
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44325>
+---
+ src/util/driconf.h                          |  3 ++
+ src/util/tests/drirc_configdir/00-test.conf |  6 +++
+ src/util/tests/xmlconfig.cpp                | 41 +++++++++++++++++++
+ src/util/xmlconfig.c                        | 44 +++++++++++++++------
+ src/util/xmlconfig.h                        |  3 +-
+ 5 files changed, 83 insertions(+), 14 deletions(-)
+
+diff --git a/src/util/driconf.h b/src/util/driconf.h
+index dc3a0cd2d120..898ad5aa126f 100644
+--- a/src/util/driconf.h
++++ b/src/util/driconf.h
+@@ -53,18 +53,21 @@
+ #define DRI_CONF_ENUM(_value,text) { .value = _value, .desc = text },
+ 
+ #define DRI_CONF_RANGE_I(min, max)              \
++      .has_range = true,                        \
+       .range = {                                \
+          .start = { ._int = min },              \
+          .end = { ._int = max },                \
+       }                                         \
+ 
+ #define DRI_CONF_RANGE_U64(min, max)            \
++      .has_range = true,                        \
+       .range = {                                \
+          .start = { ._uint64 = min },           \
+          .end = { ._uint64 = max },             \
+       }
+ 
+ #define DRI_CONF_RANGE_F(min, max)              \
++      .has_range = true,                        \
+       .range = {                                \
+          .start = { ._float = min },            \
+          .end = { ._float = max },              \
+diff --git a/src/util/tests/drirc_configdir/00-test.conf b/src/util/tests/drirc_configdir/00-test.conf
+index 4ec89240fdfe..8dfc7e215dec 100644
+--- a/src/util/tests/drirc_configdir/00-test.conf
++++ b/src/util/tests/drirc_configdir/00-test.conf
+@@ -48,6 +48,12 @@
+         <engine engine_name_match="Versioned Engine.*" engine_versions="2:3">
+             <option name="mesa_drirc_option" value="6" />
+         </engine>
++        <application name="Application 3" application_name_match="Versioned App Exact.*" application_versions="6">
++            <option name="mesa_drirc_option" value="9" />
++        </application>
++        <application name="Application 4" application_name_match="Versioned App Range.*" application_versions="6:7">
++            <option name="mesa_drirc_option" value="10" />
++        </application>
+ 
+         <application name="Application 2" executable_regexp="app2v[0-4]">
+             <option name="mesa_drirc_option" value="7" />
+diff --git a/src/util/tests/xmlconfig.cpp b/src/util/tests/xmlconfig.cpp
+index da922eb95739..a12e9252f8e3 100644
+--- a/src/util/tests/xmlconfig.cpp
++++ b/src/util/tests/xmlconfig.cpp
+@@ -279,6 +279,47 @@ TEST_F(xmlconfig_test, drirc_engine_versioned)
+    driDestroyOptionCache(&cache);
+ }
+ 
++TEST_F(xmlconfig_test, drirc_app_version_exact)
++{
++   driOptionCache cache = drirc_init("driver", "drm",
++                                     NULL,
++                                     "Versioned App Exact", 6,
++                                     NULL, 0);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 9);
++   driDestroyOptionCache(&cache);
++
++   cache = drirc_init("driver", "drm",
++                      NULL,
++                      "Versioned App Exact", 7,
++                      NULL, 0);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 0);
++   driDestroyOptionCache(&cache);
++}
++
++TEST_F(xmlconfig_test, drirc_app_version_range)
++{
++   driOptionCache cache = drirc_init("driver", "drm",
++                                     NULL,
++                                     "Versioned App Range", 6,
++                                     NULL, 0);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 10);
++   driDestroyOptionCache(&cache);
++
++   cache = drirc_init("driver", "drm",
++                      NULL,
++                      "Versioned App Range", 7,
++                      NULL, 0);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 10);
++   driDestroyOptionCache(&cache);
++
++   cache = drirc_init("driver", "drm",
++                      NULL,
++                      "Versioned App Range", 8,
++                      NULL, 0);
++   EXPECT_EQ(driQueryOptioni(&cache, "mesa_drirc_option"), 0);
++   driDestroyOptionCache(&cache);
++}
++
+ TEST_F(xmlconfig_test, drirc_exec_regexp)
+ {
+    driOptionCache cache = drirc_init("driver", "drm",
+diff --git a/src/util/xmlconfig.c b/src/util/xmlconfig.c
+index a12770d54ead..cd7ae73fb8d1 100644
+--- a/src/util/xmlconfig.c
++++ b/src/util/xmlconfig.c
+@@ -331,22 +331,22 @@ findOption(const driOptionCache *cache, const char *name)
+ UNUSED static bool
+ checkValue(const driOptionValue *v, const driOptionInfo *info)
+ {
++   if (!info->has_range)
++      return true;
++
+    switch (info->type) {
+    case DRI_ENUM: /* enum is just a special integer */
+    case DRI_INT:
+-      return (info->range.start._int == info->range.end._int ||
+-              (v->_int >= info->range.start._int &&
+-               v->_int <= info->range.end._int));
++      return v->_int >= info->range.start._int &&
++             v->_int <= info->range.end._int;
+ 
+    case DRI_UINT64:
+-      return (info->range.start._uint64 == info->range.end._uint64 ||
+-              (v->_uint64 >= info->range.start._uint64 &&
+-               v->_uint64 <= info->range.end._uint64));
++      return v->_uint64 >= info->range.start._uint64 &&
++             v->_uint64 <= info->range.end._uint64;
+ 
+    case DRI_FLOAT:
+-      return (info->range.start._float == info->range.end._float ||
+-              (v->_float >= info->range.start._float &&
+-               v->_float <= info->range.end._float));
++      return v->_float >= info->range.start._float &&
++             v->_float <= info->range.end._float;
+ 
+    default:
+       return true;
+@@ -396,6 +396,7 @@ driParseOptionInfo(driOptionCache *info,
+       }
+ 
+       optinfo->type = opt->info.type;
++      optinfo->has_range = opt->info.has_range;
+       optinfo->range = opt->info.range;
+ 
+       switch (opt->info.type) {
+@@ -537,7 +538,11 @@ driGetOptionsXml(const driOptionDescription *configOptions, unsigned numOptions)
+       switch (opt->info.type) {
+       case DRI_INT:
+       case DRI_ENUM:
+-         if (opt->info.range.start._int < opt->info.range.end._int) {
++         if (opt->info.has_range &&
++             opt->info.range.start._int == opt->info.range.end._int) {
++            ralloc_asprintf_append(&str, " valid=\"%d\"",
++                                   opt->info.range.start._int);
++         } else if (opt->info.has_range) {
+             ralloc_asprintf_append(&str, " valid=\"%d:%d\"",
+                                    opt->info.range.start._int,
+                                    opt->info.range.end._int);
+@@ -545,7 +550,11 @@ driGetOptionsXml(const driOptionDescription *configOptions, unsigned numOptions)
+          break;
+ 
+       case DRI_UINT64:
+-         if (opt->info.range.start._uint64 < opt->info.range.end._uint64) {
++         if (opt->info.has_range &&
++             opt->info.range.start._uint64 == opt->info.range.end._uint64) {
++            ralloc_asprintf_append(&str, " valid=\"%" PRIu64 "\"",
++                                   opt->info.range.start._uint64);
++         } else if (opt->info.has_range) {
+             ralloc_asprintf_append(&str, " valid=\"%" PRIu64 ":%" PRIu64 "\"",
+                                    opt->info.range.start._uint64,
+                                    opt->info.range.end._uint64);
+@@ -553,7 +562,11 @@ driGetOptionsXml(const driOptionDescription *configOptions, unsigned numOptions)
+          break;
+ 
+       case DRI_FLOAT:
+-         if (opt->info.range.start._float < opt->info.range.end._float) {
++         if (opt->info.has_range &&
++             opt->info.range.start._float == opt->info.range.end._float) {
++            ralloc_asprintf_append(&str, " valid=\"%f\"",
++                                   opt->info.range.start._float);
++         } else if (opt->info.has_range) {
+             ralloc_asprintf_append(&str, " valid=\"%f:%f\"",
+                                    opt->info.range.start._float,
+                                    opt->info.range.end._float);
+@@ -687,13 +700,17 @@ parseRange(driOptionInfo *info, const char *string)
+ {
+    char *cp;
+ 
++   info->has_range = false;
+    XSTRDUP(cp, string);
+ 
+    char *sep;
+    sep = strchr(cp, ':');
+    if (!sep) {
++      bool valid = parseValue(&info->range.start, info->type, cp);
++      info->range.end = info->range.start;
++      info->has_range = valid;
+       free(cp);
+-      return false;
++      return valid;
+    }
+ 
+    *sep = '\0';
+@@ -719,6 +736,7 @@ parseRange(driOptionInfo *info, const char *string)
+    }
+ 
+    free(cp);
++   info->has_range = true;
+    return true;
+ }
+ 
+diff --git a/src/util/xmlconfig.h b/src/util/xmlconfig.h
+index 8de82ed1ea41..36ccc4e2e740 100644
+--- a/src/util/xmlconfig.h
++++ b/src/util/xmlconfig.h
+@@ -68,7 +68,8 @@ typedef struct driOptionRange {
+ typedef struct driOptionInfo {
+    char *name;             /**< \brief Name */
+    driOptionType type;     /**< \brief Type */
+-   driOptionRange range;   /**< \brief Valid range of the option (or 0:0) */
++   bool has_range;
++   driOptionRange range;   /**< \brief Valid range of the option */
+ } driOptionInfo;
+ 
+ /** \brief Option cache
+-- 
+GitLab
+

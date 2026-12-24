@@ -1,0 +1,39 @@
+From 21aa0030926701afded2fd5b3f072d17a16a7b44 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 1 Dec 2026 09:17:09 -0500
+Subject: [PATCH] wsi: allow disabling HDR per process
+
+Some games select an HDR format whenever one is offered but render it
+incorrectly. DXVK_HDR=0 hides HDR from DXGI, but a game that queries the
+Vulkan surface formats directly still sees the HDR ones.
+
+Add GAMESCOPE_WSI_DISABLE_HDR to set the existing DisableHDR flag, and
+keep that flag when GAMESCOPE_LAYER_CLIENT_FLAGS replaces the others.
+---
+ layer/VkLayer_FROG_gamescope_wsi.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/layer/VkLayer_FROG_gamescope_wsi.cpp b/layer/VkLayer_FROG_gamescope_wsi.cpp
+index 5a226fb..a53227c 100644
+--- a/layer/VkLayer_FROG_gamescope_wsi.cpp
++++ b/layer/VkLayer_FROG_gamescope_wsi.cpp
+@@ -395,6 +395,10 @@ namespace GamescopeWSILayer {
+     if (appid == 1600780)
+       flags |= GamescopeLayerClient::Flag::DisableHDR;
+ 
++    const char *disableHDREnv = getenv("GAMESCOPE_WSI_DISABLE_HDR");
++    if (disableHDREnv && *disableHDREnv && atoi(disableHDREnv) != 0)
++      flags |= GamescopeLayerClient::Flag::DisableHDR;
++
+     const char *frameLimiterAwareEnv = getenv("GAMESCOPE_WSI_FRAME_LIMITER_AWARE");
+     if (frameLimiterAwareEnv && *frameLimiterAwareEnv) {
+       if (atoi(frameLimiterAwareEnv) != 0)
+@@ -1477,7 +1481,7 @@ namespace GamescopeWSILayer {
+ 
+       GamescopeLayerClient::Flags flags = gamescopeInstance->flags;
+       if (auto prop = xcb::getPropertyValue<GamescopeLayerClient::Flags>(connection, "GAMESCOPE_LAYER_CLIENT_FLAGS"sv))
+-        flags = *prop;
++        flags = *prop | (gamescopeInstance->flags & GamescopeLayerClient::Flag::DisableHDR);
+ 
+       bool hdrOutput = false;
+       if (auto prop = xcb::getPropertyValue<uint32_t>(connection, "GAMESCOPE_HDR_OUTPUT_FEEDBACK"sv))

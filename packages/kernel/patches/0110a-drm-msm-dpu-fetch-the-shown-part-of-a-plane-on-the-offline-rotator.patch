@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 20:52:29 -0800
+Subject: [PATCH] drm/msm/dpu: fetch the shown part of a plane on the offline
+ rotator
+
+The offline rotator path fetched the whole turned buffer into the
+plane's destination even after clipping, so a plane partly off the
+screen was squeezed into what was left of it, and its fetch bandwidth
+failed the performance check. A source crop was ignored the same way.
+
+Fetch the clipped source, turned like the buffer, instead. Decide on a
+scaler from the plane's source and CRTC sizes, since its destination is
+not clipped yet when the pipe is reserved.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 43 +++++++++++--------
+ 1 file changed, 26 insertions(+), 17 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+index 27eb97b67..ed3a83c12 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+@@ -9,6 +9,7 @@
+ #include <drm/drm_blend.h>
+ #include <drm/drm_framebuffer.h>
+ #include <drm/drm_gem.h>
++#include <drm/drm_rect.h>
+ 
+ #include "msm_drv.h"
+ #include "msm_gem.h"
+@@ -152,8 +153,9 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+ 	const struct dpu_sspp_sub_blks *sblk = sspp->cap->sblk;
+ 	int min_scale = FRAC_16_16(1, MAX_UPSCALE_RATIO);
+ 	int max_scale = MAX_DOWNSCALE_RATIO << 16;
+-	u32 rot_w = fb->height, rot_h = fb->width;
++	u32 rot_w = fb->height;
+ 	u32 linewidth;
++	struct drm_rect src;
+ 	int ret;
+ 
+ 	ret = drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
+@@ -164,11 +166,6 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+ 	if (!new_plane_state->visible)
+ 		return 0;
+ 
+-	new_plane_state->src.x1 = 0;
+-	new_plane_state->src.y1 = 0;
+-	new_plane_state->src.x2 = fb->width << 16;
+-	new_plane_state->src.y2 = fb->height << 16;
+-
+ 	pstate->stage = DPU_STAGE_0 + pstate->base.normalized_zpos;
+ 	if (pstate->stage >= catalog->caps->max_mixer_blendstages) {
+ 		DPU_ERROR("> %d plane stages assigned\n",
+@@ -182,19 +179,26 @@ static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+ 		return -E2BIG;
+ 	}
+ 
+-	pipe_cfg->src_rect.x1 = 0;
+-	pipe_cfg->src_rect.y1 = 0;
+-	pipe_cfg->src_rect.x2 = rot_w;
+-	pipe_cfg->src_rect.y2 = rot_h;
++	/*
++	 * The rotator turns the whole framebuffer; the pipe fetches the part of
++	 * the turned buffer the plane shows, which is the clipped source turned
++	 * the same way. Fetching all of it into a clipped destination squeezed a
++	 * plane at the screen's edge, and its fetch bandwidth failed the
++	 * performance check.
++	 */
++	src = new_plane_state->src;
++	drm_rect_rotate(&src, fb->width << 16, fb->height << 16,
++			new_plane_state->rotation);
++	drm_rect_fp_to_int(&pipe_cfg->src_rect, &src);
+ 	pipe_cfg->dst_rect = new_plane_state->dst;
+ 	pipe_cfg->rotation = 0;
+ 
+ 	if (!(sblk->scaler_blk.len && sspp->ops.setup_scaler) &&
+-	    (rot_w != drm_rect_width(&pipe_cfg->dst_rect) ||
+-	     rot_h != drm_rect_height(&pipe_cfg->dst_rect))) {
+-		pr_info_ratelimited("dpu rotator: reject - non-scaler %ux%u != dst %ux%u\n",
+-				    rot_w, rot_h, drm_rect_width(&pipe_cfg->dst_rect),
+-				    drm_rect_height(&pipe_cfg->dst_rect));
++	    (drm_rect_width(&pipe_cfg->src_rect) != drm_rect_width(&pipe_cfg->dst_rect) ||
++	     drm_rect_height(&pipe_cfg->src_rect) != drm_rect_height(&pipe_cfg->dst_rect))) {
++		pr_info_ratelimited("dpu rotator: reject - non-scaler " DRM_RECT_FMT " != dst " DRM_RECT_FMT "\n",
++				    DRM_RECT_ARG(&pipe_cfg->src_rect),
++				    DRM_RECT_ARG(&pipe_cfg->dst_rect));
+ 		return -ERANGE;
+ 	}
+ 
+@@ -246,9 +250,14 @@ int dpu_plane_rot_check(struct drm_plane *plane,
+ 	if (!dpu_plane_rot_needed(dpu_kms, plane_state))
+ 		return (plane_state->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270)) ? -EINVAL : 0;
+ 
++	/*
++	 * Scaled when the turned source and the CRTC rect differ in size. The
++	 * dst rect is not clipped for this commit yet, and clipping keeps the
++	 * scale, so a plane at the screen's edge needs no scaler for it.
++	 */
+ 	reqs.yuv = false;
+-	reqs.scale = (plane_state->fb->height != drm_rect_width(&plane_state->dst)) ||
+-		     (plane_state->fb->width != drm_rect_height(&plane_state->dst));
++	reqs.scale = (plane_state->src_h >> 16 != plane_state->crtc_w) ||
++		     (plane_state->src_w >> 16 != plane_state->crtc_h);
+ 	reqs.rot90 = false;
+ 	reqs.luts = luts;
+ 	pstate->pipe[0].sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state,

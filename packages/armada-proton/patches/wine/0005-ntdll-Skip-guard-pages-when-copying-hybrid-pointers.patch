@@ -1,0 +1,24 @@
+Subject: [PATCH] ntdll: Skip guard pages when copying hybrid pointers.
+
+Reading a guard page from inside the uninterrupted section faults.
+---
+--- a/dlls/ntdll/unix/virtual.c	2026-11-30 09:59:08.616312298 -0500
++++ b/dlls/ntdll/unix/virtual.c	2026-11-30 12:37:59.224701618 -0500
+@@ -3112,7 +3112,7 @@
+         return;
+     if (!(loaded_view = find_view( loaded, 0 )) || loaded_view->base != loaded) return;
+     if (!(loaded_view->protect & SEC_IMAGE) || loaded_view->size != view->size) return;
+-    if ((get_page_vprot( loaded ) & (VPROT_COMMITTED | VPROT_READ)) != (VPROT_COMMITTED | VPROT_READ)) return;
++    if ((get_page_vprot( loaded ) & (VPROT_COMMITTED | VPROT_READ | VPROT_GUARD)) != (VPROT_COMMITTED | VPROT_READ)) return;
+     loaded_dos = (const IMAGE_DOS_HEADER *)loaded;
+     if (loaded_dos->e_magic != IMAGE_DOS_SIGNATURE ||
+         loaded_dos->e_lfanew + sizeof(*loaded_nt) > page_mask + 1) return;
+@@ -3129,7 +3129,7 @@
+ 
+         rva = *(const ULONG *)(metadata + fields[i]);
+         if (!rva || rva > view->size - sizeof(void *) || (rva & (sizeof(void *) - 1))) continue;
+-        if ((get_page_vprot( loaded + rva ) & (VPROT_COMMITTED | VPROT_READ)) != (VPROT_COMMITTED | VPROT_READ))
++        if ((get_page_vprot( loaded + rva ) & (VPROT_COMMITTED | VPROT_READ | VPROT_GUARD)) != (VPROT_COMMITTED | VPROT_READ))
+             continue;
+         dst = (void **)(base + rva);
+         src = (void *const *)(loaded + rva);

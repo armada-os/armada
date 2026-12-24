@@ -6,14 +6,17 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
-import stat
 import sys
 import time
 
 sys.path.insert(0, "/usr/lib/armada")
+import armada_appimage
+import armada_fex_thunks
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_perf
 import armada_turnip
 
@@ -21,51 +24,50 @@ import armada_turnip
 BASE_FEX_CONFIG = pathlib.Path("/usr/share/fex-emu/Config.json")
 FEX_PROFILES_CONFIG = pathlib.Path("/usr/share/armada/fex-profiles.json")
 PROTON_INJECT_SRC = pathlib.Path("/usr/share/armada/proton-inject/x86_64-linux-gnu")
-SYSTEM_EXEC_PATHS = ("/usr/bin", "/usr/local/bin", "/bin")
+SYSTEM_EXEC_PATHS = armada_appimage.SYSTEM_EXEC_PATHS
 # The guest rootfs's stock Turnip, for x86 games; absent on the host, so native loaders skip it.
 GUEST_TURNIP_MANIFESTS = (
     "/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json",
     "/usr/share/vulkan/icd.d/freedreno_icd.i686.json",
 )
 VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
-
-def is_appimage(command):
-    try:
-        fd = os.open(command, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return False
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        header = os.read(fd, 11)
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-
-    return (
-        len(header) == 11
-        and header[:4] == b"\x7fELF"
-        and header[8:10] == b"AI"
-        and header[10] in (1, 2)
-    )
+# Proton links prefix builtins to absolute paths in its own Wine lib dir.
+BUILTIN_LINK = re.compile(r"^/.*/lib(64)?/wine/")
+# set while the plugin wrappers run, so the pass they exec back into skips them
+WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
 
 
-def prepare_appimage_path(args):
-    if not any(is_appimage(arg) for arg in args):
-        return
+def plugin_wrappers(home=None):
+    wrappers = []
+    for plugin in armada_launch_plugins.declared(home or pathlib.Path.home()):
+        if plugin["disabled"]:
+            continue
+        path = plugin["path"]
+        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+            print(f"armada-game-launch: skipping wrapper {path!r} from "
+                  f"{plugin['name']}: not an executable file", file=sys.stderr)
+            continue
+        wrappers.append(path)
+    return wrappers
 
-    paths = [*SYSTEM_EXEC_PATHS]
 
-    if existing := os.environ.get("PATH"):
-        paths.append(existing)
+def exec_plugin_wrappers(args):
+    # wrappers run first, as if typed before this script, so Armada's settings apply last
+    wrappers = plugin_wrappers()
+    os.environ[WRAPPED_ENV] = "1"
+    for index, wrapper in enumerate(wrappers):
+        try:
+            os.execv(wrapper, [*wrappers[index:], os.path.abspath(sys.argv[0]), *args])
+        except OSError as exc:
+            print(f"armada-game-launch: skipping wrapper {wrapper!r}: {exc}", file=sys.stderr)
+    os.environ.pop(WRAPPED_ENV, None)
 
-    os.environ["PATH"] = os.pathsep.join(paths)
 
 def appid():
     for key in ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"):
         value = os.environ.get(key, "").strip()
-        if value.isdigit():
+        # Steam sets STEAM_COMPAT_APP_ID=0 for non-Steam shortcuts.
+        if value.isdigit() and value != "0":
             return value
     return None
 
@@ -82,11 +84,47 @@ def load_fex_contract():
     return contract
 
 
-def thunk_settings(settings, modules):
+def thunk_settings(settings, defaults):
     thunks = settings.get("thunks")
     if not isinstance(thunks, dict):
         thunks = {}
-    return {name: 1 if thunks.get(name, True) else 0 for name in modules}
+    return {name: 1 if thunks.get(name, default) else 0 for name, default in defaults.items()}
+
+
+def steam_fex_tool(env):
+    for tool in env.get("STEAM_COMPAT_TOOL_PATHS", "").split(":"):
+        if tool and (pathlib.Path(tool) / "fex-compat-tool").is_file():
+            return pathlib.Path(tool)
+    return None
+
+
+def install_steam_thunk_db(env):
+    # Steam's FEX reads its own ThunksDB, then the game's, which wins per thunk.
+    # Write only Armada's thunks, built from Steam's current entries.
+    data_path = env.get("STEAM_COMPAT_DATA_PATH")
+    tool = steam_fex_tool(env)
+    if not data_path or not pathlib.Path(data_path).is_absolute() or not tool:
+        return
+    target = pathlib.Path(data_path) / "fex-emu" / "ThunksDB.json"
+    try:
+        text, _ = armada_fex_thunks.merged_text(tool / "usr/share/fex-emu/ThunksDB.json", only_ours=True)
+    except Exception:
+        # A stale copy would override Steam's current DB.
+        target.unlink(missing_ok=True)
+        raise
+    wanted = text.encode()
+    try:
+        if target.read_bytes() == wanted:
+            return
+    except OSError:
+        pass
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".ThunksDB.json.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(wanted)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def cache_dir(name):
@@ -121,7 +159,7 @@ def apply_fex(settings, game_id, profiles, env):
     allowed = set().union(*(profile["config"].keys() for profile in profiles.values()))
     fex_config = resolve_fex_config(settings, profiles)
     config.setdefault("Config", {}).update({k: v for k, v in fex_config.items() if k in allowed})
-    config["ThunksDB"] = thunk_settings(settings, config.get("ThunksDB", {}).keys())
+    config["ThunksDB"] = thunk_settings(settings, config.get("ThunksDB", {}))
 
     config_dir = cache_dir("armada-fex")
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -167,6 +205,13 @@ def inject_x86_protocol_libs():
                 os.symlink(os.readlink(src), dest)
             else:
                 shutil.copy2(src, dest)
+
+
+def apply_hdr(settings):
+    if armada_game_tweaks.hdr_mode(settings) == "off":
+        # Steam exports DXVK_HDR=1 on HDR displays.
+        os.environ["DXVK_HDR"] = "0"
+        os.environ["GAMESCOPE_WSI_DISABLE_HDR"] = "1"
 
 
 def apply_perf(settings, game_id):
@@ -217,9 +262,81 @@ def apply_perf(settings, game_id):
         print(f"armada-game-launch: session daemon unavailable: {exc}", file=sys.stderr)
 
 
-def apply_turnip(settings):
+def flatpak_run_at(args):
+    # (flatpak's index, where sandbox options go) in "flatpak [opts] run [opts] APP" when
+    # flatpak is args[0] or follows a "--" (Steam's wrappers: "pw-audio-namespace -- reaper
+    # ... -- flatpak"); None for any other command.
+    for start, arg in enumerate(args):
+        if (start == 0 or args[start - 1] == "--") and pathlib.Path(arg).name == "flatpak":
+            verb = next((i for i in range(start + 1, len(args))
+                         if not args[i].startswith("-")), None)
+            return (start, verb + 1) if verb is not None and args[verb] == "run" else None
+    return None
+
+
+def flatpak_driver(driver, command, at):
+    # (manifest, paths to expose) as the sandbox sees them, or why the pick can't be used
+    # (one that won't load would leave the app no Vulkan). command starts with flatpak; at
+    # is where its run options end.
+    if driver.startswith(armada_turnip.USER_PREFIX):
+        library = armada_turnip.user_library(
+            pathlib.Path.home(), driver.removeprefix(armada_turnip.USER_PREFIX))
+        manifests = library and turnip_manifests(driver)
+        if not manifests:
+            return "isn't installed"
+        # home paths are the same inside the sandbox
+        manifest = manifests[0]
+        exposed = [str(pathlib.Path(manifest).parent), str(library.parent)]
+    else:
+        manifest = armada_turnip.flatpak_manifest(driver)
+        if not manifest:
+            return "has no Flatpak build"
+        library = armada_turnip.FLATPAK_SYSTEM_DIR / driver / "aarch64" / armada_turnip.LIBRARY
+        exposed = []  # in the GL.host extension
+    # a ":" would break --filesystem=PATH:ro
+    if any(":" in path for path in (manifest, *exposed)):
+        return "has a ':' in its path"
+    app = next((i for i in range(at, len(command)) if not command[i].startswith("-")), None)
+    problem = ("no app in the command" if app is None else
+               armada_turnip.flatpak_problem(command[:app], command[app], [library], exposed))
+    if problem:
+        return f"can't load in this Flatpak app ({problem})"
+    return manifest, exposed
+
+
+def turnip_pick(settings):
+    # the picked driver, or None for the system default
     driver = settings.get("turnipDriver")
-    if not isinstance(driver, str) or driver in ("", armada_turnip.STABLE):
+    picked = isinstance(driver, str) and driver not in ("", armada_turnip.DEFAULT_DRIVER)
+    return driver if picked else None
+
+
+def flatpak_turnip(settings, args, start, at):
+    # The global override (/usr/share/armada/flatpak-override) beats inherited env, so the
+    # pick goes in as "flatpak run" options.
+    driver = turnip_pick(settings)
+    options = [f"--env={key}={os.environ[key]}" for key in VK_DRIVER_ENV if key in os.environ]
+    # the sandbox's /usr is the runtime's, so a host /usr manifest would leave no driver
+    if any(path.startswith("/usr/") for key in VK_DRIVER_ENV
+           for path in os.environ.get(key, "").split(os.pathsep)):
+        print("armada-game-launch: the driver override names host /usr files, which Flatpak "
+              "apps can't see; ignoring it", file=sys.stderr)
+        options = []
+    if not options and driver:
+        found = flatpak_driver(driver, args[start:], at - start)
+        if isinstance(found, str):
+            print(f"armada-game-launch: Turnip driver {driver!r} {found}, using the default",
+                  file=sys.stderr)
+        else:
+            manifest, paths = found
+            options = [*(f"--filesystem={path}:ro" for path in paths),
+                       *(f"--env={key}={manifest}" for key in VK_DRIVER_ENV)]
+    return [*args[:at], *options, *args[at:]]
+
+
+def apply_turnip(settings):
+    driver = turnip_pick(settings)
+    if not driver:
         return
     if any(key in os.environ for key in VK_DRIVER_ENV):
         return
@@ -299,14 +416,56 @@ def repair_wedged_controller():
           f"({pad_sections} pad sections)", file=sys.stderr)
 
 
+def steam_proton_tool(env):
+    for tool in env.get("STEAM_COMPAT_TOOL_PATHS", "").split(":"):
+        if tool and (pathlib.Path(tool) / "proton").is_file() \
+                and (pathlib.Path(tool) / "files" / "lib" / "wine").is_dir():
+            return pathlib.Path(tool)
+    return None
+
+
+def drop_foreign_builtin_links(env):
+    # Proton relinks only builtins in its own template; others stay linked to another Wine.
+    data_path = env.get("STEAM_COMPAT_DATA_PATH")
+    tool = steam_proton_tool(env)
+    if not data_path or not pathlib.Path(data_path).is_absolute() or not tool:
+        return
+    prefix = pathlib.Path(data_path) / "pfx"
+    own = (os.path.normpath(tool) + os.sep, os.path.realpath(tool) + os.sep)
+    templates = [tool / "files" / "share" / name for name in ("default_pfx", "default_pfx_arm64")]
+    if not any(template.is_dir() for template in templates):
+        return  # built on first run; its builtins are unknown until then
+    dropped = 0
+    for top, dirs, files in os.walk(prefix / "drive_c" / "windows"):
+        for name in (*dirs, *files):
+            path = os.path.join(top, name)
+            try:
+                target = os.readlink(path)
+            except OSError:
+                continue
+            if not BUILTIN_LINK.search(target) or target.startswith(own[0]) \
+                    or os.path.realpath(target).startswith(own[1]):
+                continue
+            rel = os.path.relpath(path, prefix)
+            if any(os.path.lexists(template / rel) for template in templates):
+                continue  # Proton relinks it to its own build
+            os.unlink(path)
+            dropped += 1
+    if dropped:
+        print(f"armada-game-launch: removed {dropped} prefix links into another Wine build",
+              file=sys.stderr)
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit("usage: armada-game-launch COMMAND [ARGS...]")
 
-    # Proton-CachyOS enables its shader compiler HUD unless DXVK_HUD is already
-    # set. Keep Armada's default clean while preserving an explicit user HUD.
-    os.environ.setdefault("DXVK_HUD", "none")
+    if os.environ.pop(WRAPPED_ENV, None) is None:
+        try:
+            exec_plugin_wrappers(args)
+        except Exception as exc:
+            print(f"armada-game-launch: plugin wrappers skipped: {exc}", file=sys.stderr)
 
     game_id = appid()
     settings = {}
@@ -318,7 +477,15 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: failed to apply settings: {exc}", file=sys.stderr)
 
-    prepare_appimage_path(args)
+    try:
+        install_steam_thunk_db(os.environ)
+    except Exception as exc:
+        print(f"armada-game-launch: thunk DB skipped: {exc}", file=sys.stderr)
+
+    armada_appimage.prepare_appimage_path(args)
+
+    # before apply_perf so the user's env settings win
+    apply_hdr(settings)
 
     if not os.environ.get("PATH"):
         os.environ["PATH"] = os.pathsep.join(SYSTEM_EXEC_PATHS)
@@ -330,7 +497,11 @@ def main():
 
     # after apply_perf so a driver override in the user's env settings wins
     try:
-        apply_turnip(settings)
+        flatpak = flatpak_run_at(args)
+        if flatpak is None:
+            apply_turnip(settings)
+        else:
+            args = flatpak_turnip(settings, args, *flatpak)
     except Exception as exc:
         print(f"armada-game-launch: Turnip driver skipped: {exc}", file=sys.stderr)
 
@@ -343,6 +514,26 @@ def main():
         repair_wedged_controller()
     except Exception as exc:
         print(f"armada-game-launch: controller repair skipped: {exc}", file=sys.stderr)
+
+    # after apply_perf, so the game's settings can opt out or choose the library path
+    try:
+        env = settings.get("env")
+        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+    except Exception as exc:
+        filtered = False
+        print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
+
+    # last, right before exec: the game takes this pid, which the mount helper watches
+    try:
+        args = armada_appimage.run_appimage_mounted(args, before_apprun=filtered)
+    except Exception as exc:
+        print(f"armada-game-launch: AppImage mount skipped: {exc}", file=sys.stderr)
+
+    try:
+        drop_foreign_builtin_links(os.environ)
+    except Exception as exc:
+        print(f"armada-game-launch: prefix link cleanup skipped: {exc}", file=sys.stderr)
 
     try:
         os.execv(args[0], args)

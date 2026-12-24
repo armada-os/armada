@@ -1,4 +1,7 @@
-use crate::{ChannelBackend, ColorCorrection, LightingBackend, MulticolorBackend, SerialBackend};
+use crate::{
+    ChannelBackend, ColorCorrection, LightingBackend, MulticolorBackend, SerialBackend,
+    SerialProtocol,
+};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -32,9 +35,23 @@ struct DeviceProfile {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum BackendProfile {
-    Serial { device: String },
-    Channels { targets: Vec<String> },
-    Multicolor { targets: Vec<String> },
+    Serial {
+        device: String,
+        protocol: ProfileSerialProtocol,
+    },
+    Channels {
+        targets: Vec<String>,
+    },
+    Multicolor {
+        targets: Vec<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ProfileSerialProtocol {
+    Micro2,
+    PocketS2,
 }
 
 pub(crate) fn from_env() -> (PathBuf, LightingBackend) {
@@ -88,9 +105,16 @@ fn load_backend(
         .transpose()?;
 
     match profile.backend {
-        BackendProfile::Serial { device } => Ok(LightingBackend::Serial(
-            SerialBackend::new(dev_root, device).with_correction(profile.correction),
-        )),
+        BackendProfile::Serial { device, protocol } => {
+            let serial_protocol = match protocol {
+                ProfileSerialProtocol::Micro2 => SerialProtocol::Micro2,
+                ProfileSerialProtocol::PocketS2 => SerialProtocol::PocketS2,
+            };
+            Ok(LightingBackend::Serial(
+                SerialBackend::new(dev_root, device, serial_protocol)
+                    .with_correction(profile.correction),
+            ))
+        }
         BackendProfile::Channels { targets } if !targets.is_empty() => {
             Ok(LightingBackend::Channels(
                 ChannelBackend::new(root, targets).with_correction(profile.correction),
@@ -139,11 +163,14 @@ mod tests {
         let catalog: ProfileCatalog = parse_catalog(include_str!("../profiles.json")).unwrap();
         for model in [
             "AYANEO Pocket MICRO 2",
+            "AYANEO Pocket S2",
             "AYN Odin 2",
             "AYN Odin 2 Portal",
+            "AYN Odin 2 Portal V2 Display",
             "AYN Thor",
             "AYN Thor Lite",
             "AYN Odin 3",
+            "AYN Odin 3 Portal",
             "KONKR Pocket FIT Elite",
             "MANGMI Air Y Pro",
             "MANGMI Pocket Max",

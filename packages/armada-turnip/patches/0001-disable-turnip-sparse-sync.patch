@@ -1,0 +1,13 @@
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -1259,7 +1259,4 @@ msm_queue_submit(struct tu_queue *queue, void *_submit,
+       queue->sparse_timepoint;
+-   uint32_t extra_wait_count =
+-      (queue->type == TU_QUEUE_GFX && other_timepoint != 0) ? 1 : 0;
+-   uint32_t extra_signal_count =
+-      (queue->type == TU_QUEUE_GFX && has_vm_bind) ? 1 : 0;
+-
++   uint32_t extra_wait_count = 0;
++   uint32_t extra_signal_count = 0;
+    /* Allocate without wait timeline semaphores */

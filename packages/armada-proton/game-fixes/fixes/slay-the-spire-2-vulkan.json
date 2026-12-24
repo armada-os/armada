@@ -1,0 +1,29 @@
+{
+  "id": "slay-the-spire-2-vulkan",
+  "title": "Use Vulkan",
+  "why": "Its D3D12 renderer asks for a composition swap chain, which Wine does not have",
+  "when": {
+    "game.steam_appid": [
+      "2868840"
+    ],
+    "program.name": [
+      "slaythespire2.exe"
+    ]
+  },
+  "change": {
+    "args": [
+      {
+        "add": [
+          "--rendering-driver",
+          "vulkan"
+        ],
+        "unless": [
+          "--rendering-driver",
+          "--rendering-method",
+          "--",
+          "++"
+        ]
+      }
+    ]
+  }
+}

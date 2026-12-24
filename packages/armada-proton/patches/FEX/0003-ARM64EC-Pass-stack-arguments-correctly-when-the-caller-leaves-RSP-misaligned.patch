@@ -1,0 +1,28 @@
+Subject: [PATCH] ARM64EC: Pass stack arguments correctly when the caller leaves RSP misaligned
+
+Entry thunks load an x64 caller's stack arguments relative to x4. When the caller
+leaves RSP misaligned by 8, so that it is 16-byte aligned on entry to the callee,
+ExitFunctionEC keeps the return address on the stack but leaves x4 pointing at it,
+so every stack argument is read one slot early. Point x4 past the return address,
+as the aligned path does.
+
+Protected games issue direct system calls with RSP in this state; Immortals Fenyx
+Rising's NtCreateNamedPipeFile then got a garbage timeout pointer and the game
+froze.
+
+---
+diff --git a/Source/Windows/ARM64EC/Module.S b/Source/Windows/ARM64EC/Module.S
+index ce36c1d..c7c75f9 100644
+--- a/Source/Windows/ARM64EC/Module.S
++++ b/Source/Windows/ARM64EC/Module.S
+@@ -91,7 +91,9 @@ ret_sp_aligned:
+ ret_sp_misaligned:
+   // In the case of the x64 caller leaving sp only 8-byte aligned, leave the return address on the stack to keep 16-byte
+   // alignment and have the callee return to an x86 ret instruction. FEX can then return to the actual caller keeping
+-  // the misaligned RSP.
++  // the misaligned RSP. x4 must still point past the return address, as in the aligned case, since entry thunks load
++  // the caller's stack arguments relative to it.
++  add x4, x4, #0x8
+   adrp lr, X64ReturnInstr
+   ldr lr, [lr, #:lo12:X64ReturnInstr]
+   br x17

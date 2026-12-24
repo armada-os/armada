@@ -2,18 +2,46 @@
 set -euxo pipefail
 
 cp -a /ctx/system_files/. /
-install -Dpm 0755 /packages/extest/libextest.so /usr/lib/extest/libextest.so
+
+sed -i 's|^export XDG_CONFIG_DIRS="|&/usr/share/armada/plasma/keyboard:|' /usr/bin/startplasmamobile
+grep -q '^export XDG_CONFIG_DIRS="/usr/share/armada/plasma/keyboard:' /usr/bin/startplasmamobile
+
+# The SSC registry is only valid for the ADSP firmware it was captured with;
+# see packages/armada-ssc/README.md.
+for source in /usr/share/armada/ssc/*/SOURCE; do
+    hashes=$(sed -n 's/^adsp_sha256=//p' "${source}")
+    [[ -n ${hashes} ]] || {
+        echo "ERROR: ${source} records no ADSP firmware hashes; recapture" >&2
+        exit 1
+    }
+    for entry in ${hashes}; do
+        firmware="/usr/lib/firmware/${entry%%:*}"
+        shipped=$(sha256sum "${firmware}" 2>/dev/null | cut -d' ' -f1)
+        [[ ${shipped} == "${entry#*:}" ]] || {
+            echo "ERROR: ${source} was captured with a different ${firmware}; recapture on an image that runs it" >&2
+            exit 1
+        }
+    done
+done
+
+# feedbackd's role-routing sinks can wedge Steam audio during session startup.
+rm -f /usr/share/wireplumber/wireplumber.conf.d/media-role-nodes.conf
+
+# CachyOS Proton's ARM64 GStreamer asks for Arch's libbz2 soname.
+ln -sf libbz2.so.1 /usr/lib64/libbz2.so.1.0
+
+# Some AppImages link zlib's unversioned development soname.
+ln -sf libz.so.1 /usr/lib64/libz.so
+
+# Upstream's thunk overlays miss the Arch guest's library dirs, so append them.
+python3 /usr/lib/armada/armada_fex_thunks.py /usr/share/fex-emu/ThunksDB.json
 
 # The vendored entries land after the RPM scriptlets ran, so mimeinfo.cache
 # would not otherwise list them.
 update-desktop-database -q /usr/share/applications
 
-cp -a /packages/mesa-android/waydroid/vendor /usr/share/armada/waydroid/
-
-mesa_sqsh=/usr/share/fex-emu/RootFS/ArmadaMesa.sqsh
-install -Dm0644 /packages/mesa-x86/ArmadaMesa.sqsh "${mesa_sqsh}"
-# A separate rechunk component keeps Mesa-only updates from invalidating ArchLinux.sqsh.
-python3 -c 'import os,sys; os.setxattr(sys.argv[1],"user.component",b"fex-mesa")' "${mesa_sqsh}"
+# Likewise, the icon cache would not list steam.png.
+gtk-update-icon-cache -q --force /usr/share/icons/hicolor
 
 # Status text font for armada-splash (falls back to its embedded bitmap font
 # if this link dangles). Static face: stb_truetype renders a VF's default
@@ -30,53 +58,23 @@ sha256sum -c <<'EOF'
 1bb1feec68a13da18d581aa2c631798f86f6bc10b55d587b2dd31446a0f8a203  /usr/libexec/armada/gki/generate_gki_certificate.py
 EOF
 
-source /ctx/abl/release.env
-abl_releases=/ctx/abl/releases.tsv
-abl_src=/ctx/abl
-manifest=/usr/lib/armada/abl/manifest
-install -Dpm 0644 /dev/null "${manifest}"
-install -Dpm 0644 "${abl_releases}" /usr/lib/armada/abl/releases.tsv
-printf 'ARMADA_ABL_VERSION=%s\nARMADA_ABL_AUTO=%s\n' \
-    "${ARMADA_ABL_VERSION}" "${ARMADA_ABL_AUTO}" >> "${manifest}"
-for soc in SM8250 SM8550 SM8650 SM8750; do
-    approved=$(ARMADA_ABL_RELEASES="${abl_releases}" \
-        python3 /usr/lib/armada/abl-version --lookup "${ARMADA_ABL_VERSION}" "${soc}") || {
-        echo "ERROR: missing approved ${ARMADA_ABL_VERSION} ${soc} payload" >&2
-        exit 1
-    }
-    read -r approved_size approved_hash <<<"${approved}"
-    payload="/usr/lib/armada/abl/abl_signed-${soc}.elf"
-    install -Dpm 0644 "${abl_src}/abl_signed-${soc}.elf" \
-        "${payload}"
-    [[ $(stat -c %s "${payload}") == "${approved_size}" ]] || {
-        echo "ERROR: ${soc} payload size does not match the approved release" >&2
-        exit 1
-    }
-    actual_hash=$(sha256sum "${payload}" | cut -d ' ' -f 1)
-    [[ ${actual_hash} == "${approved_hash}" ]] || {
-        echo "ERROR: ${soc} payload hash does not match the approved release" >&2
-        exit 1
-    }
-    identity=$(ARMADA_ABL_RELEASES=/usr/lib/armada/abl/releases.tsv \
-        python3 /usr/lib/armada/abl-version --with-soc "${payload}")
-    [[ ${identity} == "${ARMADA_ABL_VERSION} ${soc}" ]] || {
-        echo "ERROR: ${soc} payload catalog identity is ${identity:-unknown}" >&2
-        exit 1
-    }
-    printf 'ARMADA_ABL_SHA256_%s=%s\n' "${soc}" \
-        "${actual_hash}" \
-        >> "${manifest}"
-done
-
 chmod 0755 /usr/libexec/armada/*
 chmod 0755 /usr/libexec/os-session-select
 
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 
+# plasma-mobile's task switcher does not load with Qt 6.12
+# (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).
+# Remove once plasma-mobile 6.8.5 ships.
+sed -i 's/function setTaskOffsetValue(value: int,/function setTaskOffsetValue(value,/' /usr/share/kwin/effects/mobiletaskswitcher/contents/ui/TaskList.qml
+
 find /etc/NetworkManager/system-connections -name '*.nmconnection' -exec chmod 0600 {} + -exec chown root:root {} + 2>/dev/null || true
 
-systemctl disable getty@tty1.service || true
+# Fedora's default VT console opens the display, which the splash and gamescope own.
+dnf5 -y remove --no-autoremove kmscon
+systemctl enable getty@.service
+systemctl disable getty@tty1.service
 systemctl disable sshd.service || true
 systemctl disable armada-mtp.service || true
 systemctl enable sddm.service
@@ -85,9 +83,13 @@ systemctl enable seatd.service
 systemctl enable armada-input-calibration.service
 systemctl enable armada-controller-type.service
 systemctl enable inputplumber.service
+systemctl enable inputplumber-suspend.service
+systemctl enable armada-ssc.service
 systemctl enable armada-guestos.service
+systemctl enable armada-container-binfmt.service
 systemctl enable usr-share-guestos-android.mount
 systemctl enable armada-device-quirks.service
+systemctl enable armada-panel-calibration.service
 systemctl enable armada-rgb.service
 systemctl enable armada-rgb-brightness-watch.service
 systemctl enable armada-rgb-brightness-watch.path
@@ -133,6 +135,10 @@ systemctl mask bootloader-update.service
 
 # irqbalance re-spreads IRQs across all cores, overriding Armada's IRQ affinity policy.
 systemctl mask irqbalance.service
+
+# Only cdsprpcd runs; hexagonrpcd and armada-ssc own the other DSPs.
+systemctl mask adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service adsprpcd_audiopd@.service \
+    sdsprpcd.service cdsp1rpcd.service cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service
 
 systemctl mask armada-save-devcoredump@.service
 

@@ -1,0 +1,21 @@
+From: Gustash <gustavotcparreira@gmail.com>
+Subject: [PATCH] tu/a8xx: reset LRZ_CNTL after the LRZ flush at the end of tiling
+
+On A830 the GPU can hang (hangcheck, "gpu lockup rb 2") in a later render
+pass, and TU_DEBUG=nolrz avoids it. As a workaround, write an all-default
+LRZ_CNTL after the LRZ flush in tu_lrz_tiling_end() on A8xx, so no LRZ
+state from the finished pass carries over. The exact root cause is not
+confirmed.
+---
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -929,6 +929,9 @@ tu_lrz_tiling_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    } else {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_FLUSH);
+    }
++
++   if (CHIP >= A8XX)
++      tu6_write_lrz_cntl<CHIP>(cmd, cs, {});
+ }
+ TU_GENX(tu_lrz_tiling_end);
+ 

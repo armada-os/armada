@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 19:19:23 -0500
+Subject: [PATCH] winegstreamer: Register the audio converter only when
+ PROTON_AUDIO_CONVERT is 1.
+
+The audio converter replaces xWMA audio with Steam's transcoded copy, or
+with silence when there is none. The bundled FFmpeg decodes xWMA, so
+register it only when PROTON_AUDIO_CONVERT=1.
+---
+ dlls/winegstreamer/media-converter/lib.c | 22 ++++++++++++++--------
+ 1 file changed, 14 insertions(+), 8 deletions(-)
+
+diff --git a/dlls/winegstreamer/media-converter/lib.c b/dlls/winegstreamer/media-converter/lib.c
+index 3b0dff9..7dd435f 100644
+--- a/dlls/winegstreamer/media-converter/lib.c
++++ b/dlls/winegstreamer/media-converter/lib.c
+@@ -454,6 +454,8 @@ int discard_transcoded_streams(struct fozdb *dump_db, struct fozdb *read_db)
+ 
+ bool media_converter_init(void)
+ {
++    const char *env;
++
+     GST_DEBUG_CATEGORY_INIT(media_converter_debug,
+             "protonmediaconverter", GST_DEBUG_FG_YELLOW, "Proton media converter");
+ 
+@@ -463,16 +465,20 @@ bool media_converter_init(void)
+         return false;
+     }
+ 
+-    if (!GST_ELEMENT_REGISTER(protonaudioconverter, NULL))
++    /* Opt-in: it replaces xWMA, which the bundled FFmpeg decodes, with silence. */
++    if ((env = getenv("PROTON_AUDIO_CONVERT")) && !strcmp(env, "1"))
+     {
+-        GST_ERROR("Failed to register protonaudioconverter.");
+-        return false;
+-    }
++        if (!GST_ELEMENT_REGISTER(protonaudioconverter, NULL))
++        {
++            GST_ERROR("Failed to register protonaudioconverter.");
++            return false;
++        }
+ 
+-    if (!GST_ELEMENT_REGISTER(protonaudioconverterbin, NULL))
+-    {
+-        GST_ERROR("Failed to register protonaudioconverterbin.");
+-        return false;
++        if (!GST_ELEMENT_REGISTER(protonaudioconverterbin, NULL))
++        {
++            GST_ERROR("Failed to register protonaudioconverterbin.");
++            return false;
++        }
+     }
+ 
+     if (!GST_ELEMENT_REGISTER(protondemuxer, NULL))
+-- 
+2.56.0
+

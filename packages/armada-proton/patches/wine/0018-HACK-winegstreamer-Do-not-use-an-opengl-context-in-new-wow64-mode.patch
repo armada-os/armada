@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: loathingKernel <142770+loathingKernel@users.noreply.github.com>
+Date: Wed, 17 Sep 2025 15:47:33 +0300
+Subject: [PATCH] HACK: winegstreamer: Do not use an opengl context in new
+ wow64 mode
+
+---
+ dlls/winegstreamer/wm_reader.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/dlls/winegstreamer/wm_reader.c b/dlls/winegstreamer/wm_reader.c
+index d305ae3..556474f 100644
+--- a/dlls/winegstreamer/wm_reader.c
++++ b/dlls/winegstreamer/wm_reader.c
+@@ -1513,6 +1513,28 @@ static void free_stream_buffers(struct wm_reader *reader)
+     }
+ }
+ 
++static BOOL is_new_wow64(void)
++{
++    BOOL is_wow64 = FALSE, old_wow64 = FALSE;
++    static int wow64_cached = -1;
++
++    if (wow64_cached < 0)
++    {
++        if (!IsWow64Process( GetCurrentProcess(), &is_wow64 )) is_wow64 = FALSE;
++        if (is_wow64)
++        {
++            TEB64 *teb64 = ULongToPtr( NtCurrentTeb()->GdiBatchCount );
++            if (teb64)
++            {
++                PEB64 *peb64 = ULongToPtr(teb64->Peb);
++                old_wow64 = !peb64->LdrData;
++            }
++        }
++        wow64_cached = is_wow64 && !old_wow64;
++    }
++    return !!wow64_cached;
++}
++
+ static void release_stream_allocators(struct wm_reader *reader)
+ {
+     unsigned int i;
+@@ -1537,6 +1559,7 @@ static HRESULT init_stream(struct wm_reader *reader)
+     HRESULT hr;
+     WORD i;
+ 
++    enable_opengl = enable_opengl && !is_new_wow64();
+ {
+     const char *sgi = getenv("SteamGameId");
+     if (sgi && (0
+@@ -1680,6 +1703,7 @@ static HRESULT reinit_stream(struct wm_reader *reader, bool read_compressed)
+     HRESULT hr;
+     WORD i;
+ 
++    enable_opengl = enable_opengl && !is_new_wow64();
+ {
+     const char *sgi = getenv("SteamGameId");
+     if (sgi && (0

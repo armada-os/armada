@@ -59,6 +59,11 @@ def merged_settings(tweaks, appid):
     return settings
 
 
+def hdr_mode(settings):
+    mode = settings.get("hdr")
+    return mode if mode in ("auto", "off") else "game"
+
+
 def remove_factory_values(data, defaults):
     result = copy.deepcopy(data)
     global_settings = result.get("global")
