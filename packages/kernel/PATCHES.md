@@ -1528,7 +1528,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX matches the Odin 3 effect ceiling (3600 mV) instead of its 1700 mV direct-play value so the vibration strength presets reach the same range.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX is set to 3300 mV instead of its 1700 mV direct-play value. 3600 mV is too strong and makes the chassis rattle; 3300 mV is the optimal maximum without rattling, so the vibration strength presets peak at 3300 mV.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada
