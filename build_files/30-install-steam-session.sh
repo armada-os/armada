@@ -31,6 +31,8 @@ mkdir -p "${STEAM_BOOTSTRAP_HOME}"
 tar --zstd -xf /packages/steam-bootstrap/steam-bootstrap.tar.zst -C "${STEAM_BOOTSTRAP_HOME}"
 python3 /ctx/build_files/verify-steam-bootstrap.py \
     "${STEAM_HOME}/package/steam_client_linux_arm64_stable_linuxarm64.installed" "${STEAM_HOME}"
+# sessions.d/steam reads this name to know when first-run setup is done.
+grep -q CompletedOOBEStage1 "${STEAM_HOME}/steamrtarm64/steamui.so"
 rm -f /etc/steamos-oobe-image
 
 echo "Pre-staged: ARM64 Steam bootstrap"
