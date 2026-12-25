@@ -19,8 +19,6 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
         return settings.read_all_settings(kwargs["installed"])
     if op == "write_setting":
         return settings.write_emulator_setting(kwargs["emulator"], kwargs["key"], kwargs["value"])
-    if op == "apply_common_settings":
-        return settings.apply_common_settings(kwargs["choices"], kwargs["installed"], kwargs["open"])
     if op == "appimage_versions":
         return appimages.versions(kwargs["paths"])
     if op == "migrate_configs":
@@ -30,6 +28,8 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
                             kwargs.get("optimize"), bool(kwargs.get("dual")), kwargs.get("syncIgnore"))
     if op == "restore_paths":
         return layers.restore(kwargs["emulators"], kwargs["owned"], kwargs["dryRun"])
+    if op == "leave_home":
+        return layers.leave(kwargs["emulators"], kwargs["owned"], bool(kwargs["moveBack"]), progress)
     if op == "sync_patterns":
         from . import sync
         return sync.write(kwargs.get("mode") or sync.DEFAULT)
@@ -38,14 +38,15 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
         return saves.sizes(kwargs["emulators"], kwargs["own"])
     if op == "migration_plan":
         from . import migrate
-        return migrate.preview()
+        return migrate.preview(kwargs.get("root"))
     if op == "rom_folders":
         from . import defs, layout
         return layout.rom_folders(emulator for emulator in defs.emulators() if emulator["id"] in kwargs["emulators"])
     if op == "es_de":
         from . import esde_files
         return esde_files.apply(kwargs["appimage"], kwargs["record"], bool(kwargs.get("touched")), bool(kwargs.get("reset")),
-                                bool(kwargs.get("force", True)), bool(kwargs.get("settings")), kwargs.get("installed"))
+                                bool(kwargs.get("force", True)), bool(kwargs.get("settings")), kwargs.get("installed"),
+                                bool(kwargs.get("home")))
     if op == "create_backup_folder":
         return configs.create_backup_folder(kwargs["parent"], kwargs["name"])
     raise ValueError(f"Unknown worker op: {op}")

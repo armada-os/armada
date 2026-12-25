@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from armada_apps import records
+
 from . import configs, defs, home, layers, migrate, migrations, prefs, retroarch, saves, setup, useros
 from .report import ProgressCallback
 
@@ -28,6 +30,7 @@ ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], dict[str,
                                                replace=o["replace"], backup_dir=o["backupDir"], progress=p),
     "deleteBackup": lambda o, p: _delete_backup(_required(o, "archivePath"), o["backupDir"]),
     "removeEmulationHomeLink": lambda o, p: home.remove_emulation_home_link(dry_run=o["dryRun"], progress=p),
+    "moveHome": lambda o, p: home.move_home(emulation_root=o["emulationRoot"], mode=o["mode"], dry_run=o["dryRun"], progress=p),
     "updateRetroArchAssets": lambda o, p: retroarch.update_retroarch_assets(dry_run=o["dryRun"], progress=p),
     "updateRetroArchCores": lambda o, p: retroarch.update_retroarch_cores(dry_run=o["dryRun"], progress=p),
 }
@@ -37,6 +40,10 @@ PLUGIN_ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], di
     "installRetroArchConfigs": lambda o, p: setup.reset_retroarch(o, p),
     "installEmulatorConfigs": lambda o, p: setup.reset_all(dry_run=o["dryRun"], progress=p),
     "setAllControls": lambda o, p: setup.set_all_controls(dry_run=o["dryRun"], progress=p),
+    "homeSetUp": lambda o, p: setup.home_set_up(o, p),
+    "homeMove": lambda o, p: setup.home_move(o, p),
+    "homeStop": lambda o, p: setup.home_stop(o, p),
+    "emulatorLocation": lambda o, p: setup.emulator_location(o, p),
 }
 
 # Finished jobs kept for the panel to read back.
@@ -82,6 +89,8 @@ def _normalize(options: Any) -> dict[str, Any]:
         "own": names("own"),
         "states": options.get("states") is True,
         "replace": options.get("replace") is True,
+        "mode": options.get("mode") if isinstance(options.get("mode"), str) else "",
+        "moveBack": options.get("moveBack") is True,
     }
 
 
@@ -123,6 +132,8 @@ def _app_task(*names: str) -> Callable[[dict[str, Any], threading.Event, Callabl
     def task(app: dict[str, Any], cancel: threading.Event, on_progress: Callable[[int | None], None]) -> None:
         failed = succeeded = 0
         errors: list[str] = []
+        if len(names) > 1:
+            records.record_unfinished(app["id"], names)
         for index, name in enumerate(names):
             def progress(percent: int | None, _message: str) -> None:
                 on_progress(None if percent is None else (index * 100 + percent) // len(names))
@@ -130,6 +141,8 @@ def _app_task(*names: str) -> Callable[[dict[str, Any], threading.Event, Callabl
             result = useros.call("action", _normalize({"action": name}), progress, timeout=None, cancel=cancel) or {}
             failed += result.get("failed") or 0
             succeeded += result.get("succeeded") or 0
+            if not result.get("retryable"):
+                records.finish_task(app["id"], name)
             errors += [line for line in result.get("messages") or [] if line.startswith("ERROR")]
         setup.use_downloads()
         for error in errors:

@@ -189,5 +189,24 @@ def adopt_entry(app_id, app):
     _mutate_state(lambda s: s.setdefault("entries", {}).setdefault(app_id, entry))
 
 
+# Tasks an app still needs before its first setup is complete.
+def record_unfinished(app_id, tasks):
+    _mutate_state(lambda s: s.setdefault("unfinished", {}).__setitem__(app_id, list(tasks)))
+
+
+def finish_task(app_id, task):
+    def mutate(state):
+        left = [name for name in (state.get("unfinished") or {}).get(app_id) or [] if name != task]
+        if left:
+            state["unfinished"][app_id] = left
+        else:
+            (state.get("unfinished") or {}).pop(app_id, None)
+    _mutate_state(mutate)
+
+
+def unfinished(app_id):
+    return list((load_state().get("unfinished") or {}).get(app_id) or [])
+
+
 def clear_entry(app_id):
     _mutate_state(lambda s: s.setdefault("entries", {}).pop(app_id, None))

@@ -104,6 +104,11 @@ def find_rules() -> dict[str, Any]:
     return dict(sorted(found.items()))
 
 
+# Written while the Emulation home is in use, whatever the preference, and left
+# as it is once it stops.
+HOME_SETTINGS = {"ROMDirectory": "{emulation}/roms"}
+
+
 def settings_keys() -> dict[str, Any]:
     return json.loads((_data_dir() / "es_settings.json").read_text(encoding="utf-8"))
 
@@ -453,10 +458,10 @@ def merge_settings(text: str, keys: dict[str, Any], recorded: dict[str, str],
     return text, record, kept
 
 
-def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str, Any], mounted: set[str]) -> str:
-    """Changes with the AppImage, the data, the plugin and the emulators installed."""
+def _stamp(appimage: Path, settings: bool, home: bool, installed: list[str], spec: dict[str, Any], mounted: set[str]) -> str:
+    """Changes with the AppImage, the data, the plugin, the emulators installed and the Emulation home."""
     info = appimage.stat()
-    digest = hashlib.sha256(f"{info.st_size}:{info.st_mtime_ns}:{settings}:{','.join(installed)}".encode("utf-8"))
+    digest = hashlib.sha256(f"{info.st_size}:{info.st_mtime_ns}:{settings}:{home}:{','.join(installed)}".encode("utf-8"))
     for path in [plugin_dir() / "package.json", *sorted(_data_dir().rglob("*"))]:
         if path.is_file():
             digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
@@ -466,7 +471,7 @@ def _stamp(appimage: Path, settings: bool, installed: list[str], spec: dict[str,
 
 
 def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: bool = False, force: bool = True,
-          settings: bool = False, installed: list[str] | None = None) -> dict[str, Any]:
+          settings: bool = False, installed: list[str] | None = None, home: bool = False) -> dict[str, Any]:
     """force: run even if nothing changed since the last run. reset: start the
     files over with Armada's entries, the old ones kept as .bak. Returns the
     new record, or None for it when nothing ran."""
@@ -480,7 +485,7 @@ def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: b
     relevant = None if installed is None else sorted(set(installed) & set(apps.values()))
     spec = data()
     mounted = appimage_emulators()
-    stamp = _stamp(path, settings, relevant or [], spec, mounted)
+    stamp = _stamp(path, settings, home, relevant or [], spec, mounted)
     if not (force or reset) and record.get("stamp") == stamp:
         return {"record": None}
     texts = _bundled(path, spec["bundled"])
@@ -516,16 +521,17 @@ def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: b
 
     recorded_settings = record.get(SETTINGS_FILE) if isinstance(record.get(SETTINGS_FILE), dict) else {}
     outcome["record"][SETTINGS_FILE] = recorded_settings
-    if settings:
+    keys = {**(HOME_SETTINGS if home else {}), **(settings_keys() if settings else {})}
+    if keys or reset:
         target = user_home().joinpath(*SETTINGS)
         current = _read(target)
-        keys = settings_keys()
         if reset:
             start = (plugin_dir() / "templates" / "es-de" / SETTINGS_FILE).read_text(encoding="utf-8")
         else:
             start = current if current is not None else HEADER
         updated, new_record, kept = merge_settings(start, keys, recorded_settings, overwrite=reset)
-        outcome["record"][SETTINGS_FILE] = new_record
+        # A key not written this time stays Armada's until it is.
+        outcome["record"][SETTINGS_FILE] = {**{name: text for name, text in recorded_settings.items() if name not in keys}, **new_record}
         outcome["kept"] += [f"{SETTINGS_FILE}: {name}" for name in kept]
         if updated != current and (reset or keys):
             writes.append((target, updated, SETTINGS_FILE))

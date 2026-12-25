@@ -2,7 +2,7 @@ import asyncio
 
 import armada_emulation  # configures the shared engine before anything uses it
 from armada_apps import art, catalog, installers, jobs, proc, session, records, shortcuts, updates, userfs
-from armada_emulation import actions, configs, defs, esde, migrations, prefs, saves, settings, setup, takeover, useros
+from armada_emulation import actions, configs, defs, esde, home, migrations, prefs, saves, settings, setup, takeover, useros
 
 # Shown instead of the list on an image that doesn't ship Emulation: its Store
 # manages emulators there.
@@ -26,7 +26,9 @@ def _status():
     if not takeover.supported():
         return {"catalogRevision": "unsupported", "jobs": [], "installed": {}, "shortcuts": {}, "pending": []}
     esde.follow_emulators()
-    return jobs.status_payload()
+    status = setup.mark_missing_cores(jobs.status_payload())
+    status["homeMissing"] = home.missing_target()
+    return status
 
 
 def _guarded(work):
@@ -34,10 +36,6 @@ def _guarded(work):
         _supported()
         return work(*args)
     return run
-
-
-def _remove_home_link():
-    return actions.run({"action": "removeEmulationHomeLink"})
 
 
 # Blocking work runs in a thread so a slow call cannot stall Decky's asyncio loop.
@@ -169,34 +167,20 @@ class Plugin:
     async def get_emulator_shortcuts(self):
         return await asyncio.to_thread(settings.emulator_shortcuts)
 
-    async def preview_common_settings(self, choices):
-        return await asyncio.to_thread(setup.common_settings_plan, choices)
-
-    async def apply_common_settings(self, choices):
-        return await asyncio.to_thread(setup.apply_common_settings, choices)
-
-    # Files and Setup tabs: the Emulation home, config resets, backups and downloads.
+    # Data and Backups tabs: the Emulation home, config resets, backups and downloads.
 
     async def get_emulation_home_state(self):
         return await asyncio.to_thread(setup.home_state)
 
+    async def get_home_summary(self):
+        return await asyncio.to_thread(setup.home_summary)
+
     async def use_home_paths(self):
         return await asyncio.to_thread(_guarded(setup.use_home_paths))
 
-    async def keep_saves(self):
-        return await asyncio.to_thread(_guarded(setup.keep_saves))
-
-    async def home_paths_in_use(self):
-        return await asyncio.to_thread(_guarded(setup.home_paths_in_use))
-
-    async def restore_stock_paths(self):
-        return await asyncio.to_thread(_guarded(setup.restore_stock_paths))
-
-    async def get_migration_plan(self):
-        return await asyncio.to_thread(useros.call, "migration_plan", {})
-
-    async def remove_emulation_home_link(self):
-        return await asyncio.to_thread(_remove_home_link)
+    async def get_migration_plan(self, root=None):
+        """root: where an Emulation home still to be set up would be."""
+        return await asyncio.to_thread(useros.call, "migration_plan", {"root": root if isinstance(root, str) and root else None})
 
     async def get_data_overview(self):
         return await asyncio.to_thread(setup.data_overview)

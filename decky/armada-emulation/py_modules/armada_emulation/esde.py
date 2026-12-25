@@ -12,7 +12,7 @@ from typing import Any
 from armada_apps import records
 from armada_apps.paths import apps_dir, state_root
 
-from . import defs, prefs, running, useros
+from . import defs, home, prefs, running, useros
 
 APP_ID = "es-de"
 STATE_FILE = "es-de.json"
@@ -54,7 +54,8 @@ def _has_settings() -> bool:
 
 def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
     """After an install or update, whatever the preference; the settings keys
-    only with "Set up emulators automatically" on. reset starts the files over,
+    only with "Set Up Emulators Automatically" on, and the ROM folder only while
+    the Emulation home is in use. reset starts the files over,
     keeping the old ones as .bak. Without force, only when the AppImage, the
     data or the plugin changed since the last run."""
     path = appimage()
@@ -72,13 +73,15 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
         wanted = reset or prefs.get()["autoApplyConfigs"]
         # ES-DE rewrites its settings while it runs.
         settings = wanted and not (is_open and _has_settings())
+        in_home = home.in_use()
+        home_keys = in_home and not is_open
         from . import setup  # setup imports this module
         outcome = useros.call("es_de", {"appimage": str(path), "record": record, "reset": reset, "force": force,
-                                        "settings": settings, "touched": isinstance(earlier, list) and bool(earlier),
+                                        "settings": settings, "home": home_keys, "touched": isinstance(earlier, list) and bool(earlier),
                                         "installed": setup.installed_apps()})
         if outcome.get("record") is None:
             return outcome
-        if settings != wanted:
+        if settings != wanted or home_keys != in_home:
             outcome["record"]["stamp"] = None
         _save(outcome["record"])
         (state_root() / EARLIER_STATE).unlink(missing_ok=True)

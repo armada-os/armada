@@ -96,6 +96,8 @@ export interface AppManagerOptions {
   onShortcutAdded?: (app: CatalogApp, appid: number) => Promise<void> | void;
   // Names the plugin's own queued tasks (profile.tasks) for their result toast.
   taskLabel?: (action: string) => string;
+  // The body of that toast when the task succeeds without a message of its own.
+  taskDone?: (action: string) => string;
 }
 
 export function useAppManager(title: string, options: AppManagerOptions = {}) {
@@ -214,12 +216,11 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     let finished = false;
     for (const job of status.jobs) {
       const prev = prevJobs.current.get(job.appId);
-      // An install with more to do is followed at once by that task.
+      // An install with more to do is followed at once by that task. The app is
+      // not usable before the task ends, which has a toast of its own.
       if (prev && isActive(prev) && !INSTALL_ACTIONS.includes(job.action)
         && (prev.action === "install" || prev.action === "replace")) {
-        const installed = catalog.apps.find((entry) => entry.id === job.appId);
         finished = true;
-        if (installed) toast(installed.name, t("common.installed"));
         continue;
       }
       if (!isActive(prev) || isActive(job)) continue;
@@ -231,7 +232,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
         toast(title, job.error || t("common.failed"));
       } else if (job.phase === "done") {
         if (task) {
-          toast(title, job.message || t("jobs.done"));
+          toast(title, job.message || options.taskDone?.(job.action) || t("jobs.done"));
         } else if (job.action !== "uninstall") {
           finished = true;
           // Steam lists compatibility tools only at startup.

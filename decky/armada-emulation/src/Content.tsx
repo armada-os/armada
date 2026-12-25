@@ -2,12 +2,12 @@ import { useEffect } from "react";
 import { useLocale } from "./armada-apps/hooks/useLocale";
 import { localeStyle } from "./i18n";
 import { AppsTab } from "./tabs/Apps";
-import { offerDetectedData } from "./tabs/Files";
+import { notifyNewData } from "./home";
 
 export function Content() {
   const locale = useLocale();
   useEffect(() => {
-    void offerDetectedData();
+    void notifyNewData();
   }, []);
   return (
     <div lang={locale} style={localeStyle(locale)}>

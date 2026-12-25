@@ -1,35 +1,14 @@
 import { toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 import { errorText } from "../armada-apps/lib/errors";
-import * as backend from "../backend";
-import { choose, confirm, moveData, showResult, toastDone } from "../dialogs";
+import { confirm } from "../dialogs";
 import { t } from "../i18n";
 import { savePrefs, SWITCHES, usePrefs } from "../prefs";
 
-// Off leaves the configs as they are, so the paths would stay the Emulation home's.
-export const turnOffAutoApply = async () => {
-  const emulators = await backend.homePathsInUse();
-  const restore = emulators.length
-    ? await choose(t("settings.restorePathsTitle"), t("settings.restorePathsDescription", { emulators: emulators.join(", ") }), t("settings.restorePaths"), t("settings.keepPaths"))
-    : false;
-  if (restore === null) return;
-  if (restore) {
-    const { changed, failed } = await backend.restoreStockPaths();
-    if (failed.length) showResult(t("settings.paths"), failed.join("\n"));
-    else toastDone(t("settings.pathsRestored"), changed.join(", "));
-  }
-  await savePrefs({ autoApplyConfigs: false });
-};
+// The Emulation home's paths are its own opt-in, managed on the Data tab, so neither touches them.
+export const turnOffAutoApply = () => savePrefs({ autoApplyConfigs: false });
 
-// Turning it on moves emulators to the Emulation home's folders at their next update,
-// but not those whose data the user leaves in their own folders.
-export const turnOnAutoApply = async () => {
-  const home = await backend.getEmulationHomeState();
-  const moved = home.setUp ? await moveData() : "";
-  if (moved === null) return;
-  await savePrefs({ autoApplyConfigs: true });
-  if (moved) toastDone(t("files.moved"), moved);
-};
+export const turnOnAutoApply = () => savePrefs({ autoApplyConfigs: true });
 
 // Turning one on writes its settings now, so it asks first.
 export const setSwitch = async (switchInfo: (typeof SWITCHES)[number], on: boolean) => {

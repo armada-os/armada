@@ -32,6 +32,10 @@ GITHUB_API = "https://api.github.com/repos/"
 RELEASE_FOLDERS = ("cores", "info")
 
 
+class Unavailable(RuntimeError):
+    """The server answered without the file, so trying again will not help."""
+
+
 @dataclass(frozen=True)
 class UpdateJob:
     label: str
@@ -140,7 +144,7 @@ def _release_asset_url(github: dict[str, Any], timeout: float, retries: int) -> 
     url = next((asset.get("browser_download_url") for asset in assets
                 if isinstance(asset, dict) and pattern.search(str(asset.get("name", "")))), None)
     if not url:
-        raise RuntimeError(f"No asset matching {github['asset']} in {github['repo']} {release}")
+        raise Unavailable(f"No asset matching {github['asset']} in {github['repo']} {release}")
     return url
 
 
@@ -188,13 +192,14 @@ def _run_github(job: UpdateJob, timeout: float, retries: int) -> int:
                         placed.add(base)
     missing = sorted(set(wanted) - placed)
     if missing:
-        raise RuntimeError(f"{name} has no {', '.join(missing)}")
+        raise Unavailable(f"{name} has no {', '.join(missing)}")
     return len(placed)
 
 
 def _fetch(url: str, out: BinaryIO, timeout: float, retries: int) -> None:
     """Streams the download into out: asset and shader zips run to hundreds of MB."""
     errors: list[str] = []
+    gone = False
     context = ssl.create_default_context()
     for attempt in range(1, retries + 2):
         out.seek(0)
@@ -207,7 +212,8 @@ def _fetch(url: str, out: BinaryIO, timeout: float, retries: int) -> None:
             return
         except (HTTPError, URLError, TimeoutError, HTTPException, ConnectionError) as error:
             errors.append(f"attempt {attempt}/{retries + 1}: {error}")
-    raise RuntimeError(f"Failed download: {url} ({'; '.join(errors)})")
+            gone = isinstance(error, HTTPError) and error.code in (404, 410)
+    raise (Unavailable if gone else RuntimeError)(f"Failed download: {url} ({'; '.join(errors)})")
 
 
 def _run(job: UpdateJob, timeout: float, retries: int, dry_run: bool) -> int:
@@ -250,13 +256,13 @@ def _extract_folders(archive: zipfile.ZipFile, dest: Path, folders: dict[str, st
             shutil.copyfileobj(data, out)
         count += 1
     if not count:
-        raise RuntimeError(f"no {', '.join(folders)} in the download")
+        raise Unavailable(f"no {', '.join(folders)} in the download")
     return count
 
 
 def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int, dry_run: bool,
             progress: ProgressCallback | None) -> dict[str, Any]:
-    succeeded = failed = downloaded = 0
+    succeeded = failed = retryable = downloaded = 0
     messages: list[str] = []
 
     def say(percent: int, message: str) -> None:
@@ -274,6 +280,7 @@ def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int,
             say(int(index * 100 / total), f"Completed: {job.label}")
         except (RuntimeError, ValueError, zipfile.BadZipFile, tarfile.TarError, OSError) as error:
             failed += 1
+            retryable += not isinstance(error, (Unavailable, ValueError))
             say(int(index * 100 / total), f"ERROR [{job.label}] {error}")
 
     return {
@@ -283,6 +290,7 @@ def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int,
         "messages": messages,
         "succeeded": succeeded,
         "failed": failed,
+        "retryable": retryable,
         "downloaded_files": downloaded,
     }
 

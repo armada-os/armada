@@ -19,6 +19,7 @@ from typing import Any, Container, Iterable
 from armada_apps.paths import state_root, user_home
 
 from . import cores, defs, downloads, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
+from .report import display_path
 from .stock import names as stock_names, relative as _relative, text as _stock
 
 STATE_FILE = "layers.json"
@@ -115,7 +116,7 @@ def run(emulators: list[str], *, layers: tuple[str, ...] | None = None, overwrit
 
 
 def _usable(layers: Iterable[str]) -> tuple[str, ...]:
-    ready = home.is_set_up()
+    ready = home.in_use()
     return tuple(layer for layer in layers if layer != "home" or ready)
 
 
@@ -148,25 +149,40 @@ def run_pending(installed: Container[str]) -> dict[str, Any]:
         return results
 
 
-def drop_pending() -> None:
+def drop_pending(keep: Container[str] = ()) -> None:
+    """keep: layers that still wait."""
     with _lock:
         state = _state()
-        if state["pending"]:
-            state["pending"] = {}
+        pending = {app_id: kept for app_id, found in state["pending"].items() if (kept := [layer for layer in found if layer in keep])}
+        if state["pending"] != pending:
+            state["pending"] = pending
             _save(state)
 
 
 def kept() -> set[str]:
+    """Emulators the user keeps on their own folders: the home layer leaves their data paths alone."""
     return set(_state()["kept"])
 
 
-def keep_saves(emulators: list[str]) -> None:
-    """These keep their save paths; the others get the Emulation home's."""
+def set_kept(emulators: Iterable[str], on: bool) -> None:
     with _lock:
         state = _state()
-        kept = dict.fromkeys(emulators, True)
-        if state["kept"] != kept:
-            state["kept"] = kept
+        found = dict(state["kept"])
+        for app_id in emulators:
+            if on:
+                found[app_id] = True
+            else:
+                found.pop(app_id, None)
+        if state["kept"] != found:
+            state["kept"] = found
+            _save(state)
+
+
+def clear_kept() -> None:
+    with _lock:
+        state = _state()
+        if state["kept"]:
+            state["kept"] = {}
             _save(state)
 
 
@@ -188,6 +204,20 @@ def restore_paths() -> dict[str, Any]:
         emulators = home_in_use()
         require_closed(emulators)
         outcome = _restore(state, emulators, False)
+        state["owned"].update(outcome["owned"])
+        _save(state)
+        return outcome
+
+
+def leave_home(emulators: list[str], move_back: bool, progress=None) -> dict[str, Any]:
+    """Back to the stock paths, with the data moved back to the own folders
+    when move_back. One whose data did not all move stays on the Emulation home."""
+    with _lock:
+        state = _state()
+        require_closed(emulators)
+        outcome = useros.call("leave_home", {
+            "emulators": emulators, "moveBack": move_back,
+            "owned": {app_id: state["owned"][app_id] for app_id in emulators if app_id in state["owned"]}}, progress, timeout=None)
         state["owned"].update(outcome["owned"])
         _save(state)
         return outcome
@@ -296,6 +326,24 @@ def _same(left: Any, right: Any) -> bool:
     return left is not None and right is not None and settings.text_value(left) == settings.text_value(right)
 
 
+HOME_TILDE = re.compile(r"(^|[\s;=,\"'])~/", re.M)
+
+
+def _home_form(value: Any) -> Any:
+    """One spelling of the home for comparing: emulators save ~/ for the home
+    Armada wrote out, and older templates had /home for the /var/home it links to."""
+    if isinstance(value, str):
+        home = str(user_home())
+        return HOME_TILDE.sub(lambda match: match.group(1) + home + "/", value).replace("/var/home/", "/home/")
+    if isinstance(value, list):
+        return [_home_form(item) for item in value]
+    return value
+
+
+def _same_path(left: Any, right: Any) -> bool:
+    return _same(_home_form(left), _home_form(right))
+
+
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -348,15 +396,15 @@ def _patch(emulator: dict[str, Any], name: str, sections: dict[str, dict[str, An
         for key, value in keys.items():
             place = {"section": section, "property": key}
             wanted = _fill(value)
-            if _moves_saves(value, kept_folders) and not (disk and _same(formats.get(kind, disk, place), wanted)):
+            if _moves_saves(value, kept_folders) and not (disk and _same_path(formats.get(kind, disk, place), wanted)):
                 continue
             current = formats.get(kind, before, place) if before else None
             default = formats.get(kind, stock, place) if stock else None
-            untouched = (_same(current, known[key]) if key in known else current is None or _same(current, default)) or _old_path(current)
-            if not (overwrite or fresh or untouched or _same(current, wanted)):
+            untouched = (_same_path(current, known[key]) if key in known else current is None or _same_path(current, default)) or _old_path(current)
+            if not (overwrite or fresh or untouched or _same_path(current, wanted)):
                 kept += 1
                 continue
-            if not _same(current, wanted):
+            if not _same_path(current, wanted):
                 text = formats.set(kind, text, place, wanted, emulator.get("qtDefaults") is True)
             known[key] = wanted
     changed = created or (target.read_bytes() != text.encode("utf-8") if fresh else text != before)
@@ -394,9 +442,7 @@ def _follow_up(emulator: dict[str, Any]) -> None:
 
 
 def _ours(current: Any, value: Any) -> bool:
-    # Older templates had /home for the /var/home it links to.
-    current, value = (item.replace("/var/home/", "/home/") if isinstance(item, str) else item for item in (current, _fill(value)))
-    return _same(current, value)
+    return _same_path(current, _fill(value))
 
 
 def _restore_file(emulator: dict[str, Any], name: str, sections: dict[str, dict[str, Any]], record: dict[str, Any], dry_run: bool) -> bool:
@@ -480,6 +526,63 @@ def restore(emulators: list[str], owned: dict[str, Any], dry_run: bool) -> dict[
         except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
             failed.append(f"{app_id}: {error}")
     return {"changed": changed, "failed": failed, "owned": records}
+
+
+def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress=None) -> dict[str, Any]:
+    """In the user's process. Setting entries' data moves back before their
+    paths do, linked entries' once their link is a folder again, so a failure
+    before the paths change leaves the emulator on the Emulation home."""
+    chosen = [emulator for emulator in migrate.emulators() if emulator["id"] in emulators]
+    work = {emulator["id"]: [entry for entry in layout.entries(emulator) if entry.by != "link" or entry in layout.linked(emulator)]
+            for emulator in chosen} if move_back else {}
+    total = max(1, sum(migrate.back_count(entries) for entries in work.values()))
+    done = [0, -1]
+
+    def step(count: int) -> None:
+        done[0] += count
+        percent = min(99, done[0] * 100 // total)
+        if progress and percent != done[1]:
+            done[1] = percent
+            progress(percent, f"Moved {done[0]} of {total} files")
+
+    changed, failed, stayed, records = [], [], [], {}
+    moved = conflicts = 0
+    left: list[str] = []
+    for emulator in chosen:
+        app_id = emulator["id"]
+        record = owned.get(app_id) or {}
+        records[app_id] = record = {part: record.get(part) or {} for part in ("keys", "files")}
+        entries = work.get(app_id, [])
+        try:
+            needed = migrate.back_size(entries)
+            own = next((entry.own for entry in entries if entry.own is not None), None)
+            if needed and own is not None and shutil.disk_usage(migrate._existing(own)).free < needed:
+                raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
+            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by != "link"], step)
+            moved, conflicts = moved + count, conflicts + clashes
+            if problems:
+                failed += problems
+                stayed.append(app_id)
+                continue
+            if emulator is layout.PICO8:
+                done_any = bool(layout.linked(emulator))
+                layout.unlink(emulator)
+            else:
+                done_any = _restore_one(emulator, record, False, failed)
+            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by == "link"], step)
+            moved, conflicts, failed = moved + count, conflicts + clashes, failed + problems
+            left += [str(entry.target) for entry in layout.entries(emulator) if entry.own is None and layout.has_data(entry.target, entry)]
+            if done_any:
+                changed.append(app_id)
+        except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
+            failed.append(f"{app_id}: {error}")
+            stayed.append(app_id)
+    if progress:
+        progress(100, f"Moved {moved} files")
+    emulation = layout.emulation()
+    return {"changed": changed, "failed": failed, "stayed": stayed, "owned": records, "moved": moved, "conflicts": conflicts,
+            "conflictsPath": display_path(emulation / migrate.CONFLICTS) if conflicts else None,
+            "left": [display_path(Path(path)) for path in left]}
 
 
 def _park(relative: str, owned: dict[str, Any]) -> dict[str, Any]:

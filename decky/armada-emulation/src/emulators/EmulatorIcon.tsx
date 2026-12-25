@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { theme } from "../theme";
 import type { EmulatorEntry, EmulatorMetadata } from "./types";
 
 const getPrimaryPathType = (emulator: EmulatorMetadata): string | null => {
@@ -89,7 +90,7 @@ export const emulatorStyles = `
   }
   .armada-emulation-icon-fallback {
     background: var(--armada-emulation-icon-fallback-bg, transparent);
-    color: #c7d5e0;
+    color: ${theme.supportingText};
     display: flex;
     align-items: center;
     justify-content: center;

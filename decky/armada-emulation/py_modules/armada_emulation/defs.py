@@ -293,7 +293,7 @@ def load_defs() -> dict[str, Any]:
 def payload() -> dict[str, Any]:
     """The emulator list for the panel."""
     loaded = _loaded()
-    return {"emulators": [{key: value for key, value in emulator.items() if key not in INTERNAL}
+    return {"emulators": [{**{key: value for key, value in emulator.items() if key not in INTERNAL}, "appIds": sorted(app_ids(emulator))}
                           for emulator in loaded["emulators"]], "common": loaded["common"]}
 
 

@@ -54,6 +54,8 @@ function groupByCategory(entries: Array<[string, EmulatorSettingDefinition]>) {
 const REVEAL_MARGIN = 12;
 const QUIET_MS = 100;
 const SETTLE_MS = 1000;
+// Lines the name up with the first heading of the General page.
+const HEADER_TOP_PX = 8;
 
 // Covers the scroller's top padding with the first opaque background behind
 // it, so rows scrolling underneath stay hidden whatever the theme.
@@ -73,7 +75,7 @@ export function useStickyHeader() {
     Object.assign(element.style, {
       top: `${-padding}px`,
       marginTop: `${-padding}px`,
-      paddingTop: `${padding}px`,
+      paddingTop: `${padding + HEADER_TOP_PX}px`,
       background,
     });
     if (!scroller) return;

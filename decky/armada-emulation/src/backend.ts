@@ -9,6 +9,10 @@ export type SetupAction =
   | "deleteBackup"
   | "createFolder"
   | "migrateData"
+  | "homeSetUp"
+  | "homeMove"
+  | "homeStop"
+  | "emulatorLocation"
   | "removeEmulationHomeLink"
   | "restoreEmulatorConfigs"
   | "installEmulatorConfigs"
@@ -28,6 +32,10 @@ export interface SetupActionOptions {
   states?: boolean;
   // restoreSaves: the current saves the backup lacks go too.
   replace?: boolean;
+  // homeMove: move or link; emulatorLocation: home or own.
+  mode?: "move" | "link" | "home" | "own";
+  // homeStop: the data goes back to the emulators' own folders.
+  moveBack?: boolean;
 }
 
 export interface DataEmulator {
@@ -38,6 +46,8 @@ export interface DataEmulator {
   mode: "home" | "own" | "waiting" | "none";
   // Has data in its own folders that the Emulation home lacks.
   toMove: boolean;
+  // Where the user chose for it: own when kept on its own folders.
+  location: "home" | "own";
   // The folders its save backups come from.
   saves: string[];
 }
@@ -113,6 +123,8 @@ export interface EmulationHomeState {
   // The same, for emulators the user chose to keep on their own folders.
   keptSaves: string[];
   oldLayout: boolean;
+  // Only from getHomeSummary, which leaves saves empty.
+  space?: { free: number; total: number } | null;
 }
 
 export interface MigrationPlanItem {
@@ -145,11 +157,14 @@ export const optimizeAll = () => call<[], OptimizeAllResult>("optimize_all");
 
 export interface Prefs {
   autoApplyConfigs: boolean;
+  emulationHome: boolean;
   optimizeResolution: boolean;
   optimizeQuality: boolean;
   optimizeLatency: boolean;
   backupDir: string;
   backupPath: string;
+  // backupPath as ~/... under the home.
+  backupLabel: string;
   backupMissing: boolean;
   addToCollection: boolean;
   collectionName: string;
@@ -158,24 +173,10 @@ export interface Prefs {
   syncIgnore: "off" | "data" | "emulator";
 }
 
-export interface CommonSettingsResult {
-  applied: Array<{ emulator: string; setting: string; option: string }>;
-  failed: Array<{ emulator: string; setting: string; error: string }>;
-}
-
-export interface CommonSettingsPlan {
-  emulator: string;
-  changes: Array<{ setting: string; option: string }>;
-}
-
 export const getPrefs = () => call<[], Prefs>("get_prefs");
 export const setPrefs = (changes: Partial<Prefs>) => call<[Partial<Prefs>], Prefs>("set_prefs", changes);
 export const createBackupFolder = (parent: string, name: string) =>
   call<[string, string], Prefs>("create_backup_folder", parent, name);
-export const previewCommonSettings = (choices: Record<string, string>) =>
-  call<[Record<string, string>], CommonSettingsPlan[]>("preview_common_settings", choices);
-export const applyCommonSettings = (choices: Record<string, string>) =>
-  call<[Record<string, string>], CommonSettingsResult>("apply_common_settings", choices);
 export const getEmulatorShortcuts = () =>
   call<[], Record<string, string>>("get_emulator_shortcuts");
 export const getEmulatorCatalog = () =>
@@ -186,17 +187,14 @@ export const getEmulationHomeState = () =>
   call<[], EmulationHomeState>("get_emulation_home_state");
 export const getEmulatorConfigBackups = () =>
   call<[], EmulatorConfigBackupArchive[]>("get_emulator_config_backups");
+export const getHomeSummary = () => call<[], EmulationHomeState>("get_home_summary");
 export const getDataOverview = () => call<[], DataOverview>("get_data_overview");
 export const getDataSizes = (emulators: string[], own: string[]) => call<[string[], string[]], Record<string, DataSizes>>("get_data_sizes", emulators, own);
 export const getSaveBackups = () => call<[], SaveBackup[]>("get_save_backups");
-export const getMigrationPlan = () => call<[], MigrationPlanItem[]>("get_migration_plan");
-export const homePathsInUse = () => call<[], string[]>("home_paths_in_use");
-export const keepSaves = () => call<[], void>("keep_saves");
-export const restoreStockPaths = () => call<[], { changed: string[]; failed: string[] }>("restore_stock_paths");
-export const removeEmulationHomeLink = () =>
-  call<[], Record<string, unknown>>("remove_emulation_home_link");
+// root: where an Emulation home still to be set up would be.
+export const getMigrationPlan = (root?: string) => call<[string | null], MigrationPlanItem[]>("get_migration_plan", root ?? null);
 // Queued with the app's installs; progress shows on its row.
-export type AppTask = "updateRetroArchCores" | "updateRetroArchAssets";
+export type AppTask = "downloadRetroArch" | "updateRetroArchCores" | "updateRetroArchAssets";
 export const startAppTask = (appId: string, action: AppTask) =>
   call<[string, AppTask], unknown>("start_app_task", appId, action);
 export const startSetupAction = (options: SetupActionOptions) =>

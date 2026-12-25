@@ -17,6 +17,8 @@ DEFAULTS: dict[str, Any] = {
     "backupDir": "",
     "addToCollection": False,
     "collectionName": "Emulation",
+    # Whether emulators use the Emulation home. Unset, it is on where one was set up or links to a card.
+    "emulationHome": False,
     "listBy": "name",
     # The guided setup was finished once.
     "onboarded": False,
@@ -41,7 +43,7 @@ def _read() -> dict[str, Any]:
 
 
 def _check(key: str, value: Any, *, saving: bool = False) -> Any:
-    if key in ("autoApplyConfigs", "addToCollection", "onboarded", *SWITCH_KEYS.values()):
+    if key in ("autoApplyConfigs", "addToCollection", "emulationHome", "onboarded", *SWITCH_KEYS.values()):
         if not isinstance(value, bool):
             raise ValueError(f"{key} must be true or false")
     elif key == "backupDir":
@@ -70,6 +72,9 @@ def _check(key: str, value: Any, *, saving: bool = False) -> Any:
 def get() -> dict[str, Any]:
     stored = _read()
     prefs = dict(DEFAULTS)
+    if "emulationHome" not in stored:
+        from . import home
+        prefs["emulationHome"] = home.is_set_up() or home.default_home().is_symlink()
     for key, value in stored.items():
         if key in DEFAULTS:
             try:
@@ -108,6 +113,8 @@ def backup_dir() -> Path:
 def snapshot() -> dict[str, Any]:
     """The settings plus the backup folder they resolve to, for the panel. The
     default folder is made by the first backup, so it is never missing."""
+    from .report import display_path
     current = get()
     path = backup_dir()
-    return {**current, "backupPath": str(path), "backupMissing": bool(current["backupDir"]) and not path.is_dir()}
+    return {**current, "backupPath": str(path), "backupLabel": display_path(path),
+            "backupMissing": bool(current["backupDir"]) and not path.is_dir()}

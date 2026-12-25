@@ -4,12 +4,13 @@ import { useLocale } from "../armada-apps/hooks/useLocale";
 import { localeStyle, t } from "../i18n";
 import { tabIcons } from "../icons";
 import { savePrefs, usePrefs } from "../prefs";
+import { theme } from "../theme";
 import { useEmulatorCatalog } from "./catalog";
 import { EmulatorIcon, emulatorStyles } from "./EmulatorIcon";
 import { GeneralPane } from "./GeneralPane";
 import { emulatorRoute } from "./routes";
 import { reloadAllSettings, SettingsPane } from "./SettingsPane";
-import { isEditable, systemName, type EmulatorEntry } from "./types";
+import { isEditable, shortSystemName, type EmulatorEntry } from "./types";
 
 // No separators: the dialog keeps its uncontrolled selection as a list
 // position that skips them, so every page after one would show its neighbour.
@@ -55,10 +56,11 @@ const styles = `
     gap: 14px;
     padding-bottom: 12px;
     margin-bottom: 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid ${theme.separator};
   }
   .armada-emulation-settings-page .armada-emulation-settings-header + .DialogControlsSection,
-  .armada-emulation-settings-page .armada-emulation-settings-notice + .DialogControlsSection {
+  .armada-emulation-settings-page .armada-emulation-settings-notice + .DialogControlsSection,
+  .armada-emulation-settings-page .DialogControlsSection:has(> .armada-emulation-optimize-row) + .DialogControlsSection {
     margin-top: 8px;
   }
   .armada-emulation-settings-heading {
@@ -95,24 +97,21 @@ const styles = `
     opacity: 0.8;
   }
   .armada-emulation-settings-error {
-    color: #ffc4c4;
+    color: ${theme.errorText};
     opacity: 1;
   }
   .armada-emulation-optimize-row {
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
     gap: 12px;
-    padding: 10px 0;
+    padding: 10px 0 0;
   }
+  /* As wide as its label, and no narrower than 150px; it wraps before cutting a label. */
   .armada-emulation-optimize-row .armada-emulation-optimize-button {
-    flex: 0 1 150px;
+    flex: 0 1 auto;
     width: auto;
-  }
-  .armada-emulation-optimize-row .armada-emulation-reset-button {
-    flex-basis: 220px;
-  }
-  .armada-emulation-optimize-row .armada-emulation-optimize-button {
-    min-width: 0;
+    min-width: min(150px, 100%);
     padding-left: 8px;
     padding-right: 8px;
     overflow: hidden;
@@ -126,7 +125,7 @@ const styles = `
 const missingStyles = (firstMissing: number, label: string) => `
   .armada-emulation-settings-page .PageListColumn [role=tablist] > [role=tab]:nth-child(${firstMissing}) {
     margin-top: 28px;
-    border-top: 1px solid rgba(255, 255, 255, 0.15);
+    border-top: 1px solid ${theme.separator};
     overflow: visible;
   }
   .armada-emulation-settings-page .PageListColumn [role=tablist] > [role=tab]:nth-child(${firstMissing})::before {
@@ -147,20 +146,10 @@ const missingStyles = (firstMissing: number, label: string) => `
 
 type ListBy = "name" | "system";
 
-// By system, two emulators for one system are told apart by name.
-function listTitles(emulators: EmulatorEntry[], listBy: ListBy): Map<string, string> {
-  const titles = new Map<string, string>();
-  const systems = emulators.map(systemName);
-  emulators.forEach((emulator, index) => {
-    const system = systems[index];
-    const shared = systems.filter((other) => other === system).length > 1;
-    titles.set(emulator.id, listBy === "name" ? emulator.name : shared ? `${system} (${emulator.name})` : system);
-  });
-  return titles;
-}
+const listTitle = (emulator: EmulatorEntry, listBy: ListBy) => (listBy === "name" ? emulator.name : shortSystemName(emulator));
 
-const byTitle = (titles: Map<string, string>) => (a: EmulatorEntry, b: EmulatorEntry) =>
-  (titles.get(a.id) ?? "").localeCompare(titles.get(b.id) ?? "", undefined, { sensitivity: "base" });
+const byTitle = (listBy: ListBy) => (a: EmulatorEntry, b: EmulatorEntry) =>
+  listTitle(a, listBy).localeCompare(listTitle(b, listBy), undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name);
 
 // The Settings page's Emulators tab. That page owns B and L1/R1 (its tabs), so
 // the emulator list moves with L2/R2.
@@ -219,17 +208,16 @@ export function SettingsPage({ id }: { id?: string }) {
     body = <div className="armada-emulation-settings-notice">{error ? t("editor.loadFailed", { error }) : t("editor.noDefs")}</div>;
   } else {
     const routed = !PagedSettings;
-    const titles = listTitles(emulators, listBy);
     const page = (emulator: EmulatorEntry): SidebarNavigationPage => ({
-      title: titles.get(emulator.id),
+      title: listTitle(emulator, listBy),
       icon: <EmulatorIcon emulator={emulator} size={20} />,
       identifier: emulator.id,
       route: routed ? emulatorRoute(emulator.id) : undefined,
       hideTitle: true,
       content: <SettingsPane key={emulator.id} emulator={emulator} />,
     });
-    const found = emulators.filter(isEditable).sort(byTitle(titles));
-    const missing = emulators.filter((emulator) => !isEditable(emulator)).sort(byTitle(titles));
+    const found = emulators.filter(isEditable).sort(byTitle(listBy));
+    const missing = emulators.filter((emulator) => !isEditable(emulator)).sort(byTitle(listBy));
     const pages: Page[] = [{
       title: t("editor.general"),
       icon: tabIcons.Settings,

@@ -1,7 +1,7 @@
 import os
 import shutil
 
-from armada_apps import catalog, installers, userfs
+from armada_apps import catalog, installers, records, userfs
 from armada_apps.paths import user_home
 
 from . import defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, settings, useros
@@ -93,7 +93,7 @@ def after_install(app):
     app_id = _emulator(app.get("id"))
     if app_id != esde.APP_ID:
         esde.refresh()
-    if home.is_set_up() and any(layout.roms(emulator) for emulator in defs.emulators() if emulator["id"] == app_id):
+    if home.in_use() and any(layout.roms(emulator) for emulator in defs.emulators() if emulator["id"] == app_id):
         try:
             useros.call("rom_folders", {"emulators": [app_id]})
         except (OSError, RuntimeError) as error:
@@ -108,6 +108,11 @@ def after_install(app):
     step = STEPS.get(app_id)
     if step:
         step()
+    # The Emulation home is its own opt-in: its paths come without automatic setup.
+    if prefs.get()["emulationHome"] and layers.covers(app_id) and layers.has(app_id, "home"):
+        failed = layers.failures(layers.run([app_id], layers=("home",)))
+        if failed:
+            raise RuntimeError("; ".join(failed))
 
 
 def after_uninstall(app):
@@ -115,15 +120,15 @@ def after_uninstall(app):
 
 
 def save_prefs(changes):
-    """A switch turned on writes its values; "Set up emulators automatically"
+    """A switch turned on writes its values; "Set Up Emulators Automatically"
     turned on does not: the switches' values come with the next install."""
     present = _present()
     old = prefs.get()
     saved = prefs.update(changes)
-    if saved["syncIgnore"] != old["syncIgnore"] and home.is_set_up():
+    if saved["syncIgnore"] != old["syncIgnore"] and home.in_use():
         write_sync_patterns()
     if not saved["autoApplyConfigs"]:
-        layers.drop_pending()
+        layers.drop_pending(("home",) if saved["emulationHome"] else ())
     else:
         _switched_on({app_id: sorted(set(optimize.chosen(app_id, saved)) - set(optimize.chosen(app_id, old))) for app_id in present})
     return saved
@@ -176,19 +181,10 @@ def _names(app_ids):
     return [emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in app_ids]
 
 
-def home_paths_in_use():
-    return _names(layers.home_in_use())
-
-
-def restore_stock_paths():
-    outcome = layers.restore_paths()
-    return {"changed": _names(outcome["changed"]), "failed": outcome["failed"]}
-
-
 def use_home_paths():
     """After migrating: emulators already configured get their Emulation home
     paths where theirs are still the emulator's own."""
-    if not home.is_set_up():
+    if not home.in_use():
         raise RuntimeError("Set up the Emulation home first")
     known = {emulator["id"]: emulator.get("name") or emulator["id"] for emulator in defs.emulators()
              if defs.config_exists(emulator) and layers.has(emulator["id"], "home")}
@@ -213,8 +209,25 @@ def home_state(saves=None):
 
 def on_own_folders():
     """Emulators whose config does not point at the Emulation home."""
-    in_home = set(layers.home_in_use()) if home.is_set_up() else set()
+    in_home = set(layers.home_in_use()) if home.in_use() else set()
     return [emulator["id"] for emulator in defs.emulators() if emulator["id"] not in in_home]
+
+
+def _space(state):
+    if not state["setUp"] or not state.get("physicalPath"):
+        return None
+    try:
+        usage = shutil.disk_usage(state["physicalPath"])
+    except OSError:
+        return None
+    return {"free": usage.free, "total": usage.total}
+
+
+def home_summary():
+    """The Emulation home and its free space, without scanning for data to move in."""
+    state = home_state([])
+    state["space"] = _space(state)
+    return state
 
 
 def data_overview():
@@ -222,22 +235,17 @@ def data_overview():
     home or with data to move in, where its folders are and whether it uses the
     Emulation home."""
     # home_in_use goes through the user worker and offered scans the data folders: each runs once.
-    found = home.is_set_up()
+    found = home.in_use()
     in_home = set(layers.home_in_use()) if found else set()
     offered = migrate.offered(in_home) if found else None
     state = home_state(None if offered is None else migrate.pending(offered))
     set_up = bool(state["setUp"])
     if not set_up:
         in_home = set()
-    waiting = {plan.id for plan in offered or []} if set_up else set()
+    kept = layers.kept()
+    waiting = {plan.id for plan in offered or []} - kept if set_up else set()
     installed = _installed()
-    space = None
-    if set_up and state.get("physicalPath"):
-        try:
-            usage = shutil.disk_usage(state["physicalPath"])
-            space = {"free": usage.free, "total": usage.total}
-        except OSError:
-            pass
+    space = _space(state)
     emulators = []
     for emulator in defs.emulators():
         app_id = emulator["id"]
@@ -250,6 +258,8 @@ def data_overview():
             "name": emulator.get("name") or app_id,
             "installed": app_id in installed,
             "mode": mode,
+            # What the user chose: the Emulation home unless kept on its own folders.
+            "location": "own" if app_id in kept else "home",
             "toMove": app_id in waiting,
             "saves": [display_path(path) for path in saves.folders(emulator, app_id not in in_home)],
         })
@@ -263,20 +273,10 @@ def data_sizes(emulators, own=None):
     return useros.call("save_sizes", {"emulators": emulators, "own": on_own_folders() if own is None else own}, timeout=None)
 
 
-def _waiting():
-    names = set(migrate.pending())
-    return [emulator["id"] for emulator in defs.emulators() if (emulator.get("name") or emulator["id"]) in names]
-
-
-def keep_saves():
-    """The user chose not to move anything: what has data keeps its own folders."""
-    layers.keep_saves(_waiting())
-
-
 def refresh_sync_patterns():
     """At start and after the Emulation home is created. Data in the earlier
     layout is not moved here: the Data tab offers it, like the emulators' own folders."""
-    if not home.is_set_up():
+    if not home.in_use():
         return
     try:
         write_sync_patterns()
@@ -289,14 +289,143 @@ def write_sync_patterns():
 
 
 def data_moved(chosen):
-    """The chosen emulators use their data where it is now, whatever the
-    preference: moved and left hidden would look lost. The others keep their
-    own folders."""
-    layers.keep_saves([app_id for app_id in _waiting() if app_id not in chosen])
+    """The chosen emulators use their data where it is now: moved and left
+    hidden would look lost."""
+    layers.set_kept(chosen, False)
     ids = [emulator["id"] for emulator in defs.emulators() if emulator["id"] in chosen and layers.has(emulator["id"], "home")]
     failed = layers.failures(layers.run(ids, layers=("home",))) if ids else []
     for failure in failed:
         print("armada-emulation: " + failure, flush=True)
+    return failed
+
+
+def _step(progress, start, end):
+    """A part of a job's progress, from start to end percent."""
+    def report(percent, message):
+        if progress:
+            progress(None if percent is None else start + (end - start) * percent // 100, message)
+    return report
+
+
+def _home_emulators():
+    """Installed emulators the home layer points into the Emulation home."""
+    installed = _installed()
+    kept = layers.kept()
+    return [emulator["id"] for emulator in defs.emulators() if emulator["id"] in installed and emulator["id"] not in kept
+            and layers.covers(emulator["id"]) and layers.has(emulator["id"], "home")]
+
+
+def _moved_report(report, result):
+    for line in result.get("messages") or []:
+        if line.startswith("ERROR "):
+            report.add(line)
+    report.update(**{key: result[key] for key in ("moved", "failed", "conflicts", "conflictsPath", "left") if key in result})
+
+
+def home_set_up(options, progress=None):
+    """Sets up the Emulation home and turns it on: the chosen emulators' data
+    moves in, the others with data keep their own folders, and every installed
+    emulator gets the home's paths."""
+    report = SetupReport("set_up_emulation_home", progress=progress)
+    chosen = options["emulators"]
+    with_data = [plan["id"] for plan in useros.call("migration_plan", {"root": options["emulationRoot"] or str(home.default_home())})]
+    layers.require_closed(chosen)
+    created = useros.call("action", {**options, "action": "createFolder", "installed": installed()}, _step(progress, 0, 10), timeout=None)
+    report.update(path=created.get("path"), movedTo=created.get("movedTo"))
+    prefs.update({"emulationHome": True})
+    layers.set_kept([app_id for app_id in with_data if app_id not in chosen], True)
+    if chosen:
+        try:
+            moved = useros.call("action", {**options, "action": "migrateData"}, _step(progress, 10, 90), timeout=None)
+            _moved_report(report, moved)
+        finally:
+            if progress:
+                progress(90, "Setting up the emulators")
+            data_moved(chosen)
+    elif progress:
+        progress(90, "Setting up the emulators")
+    failed = layers.failures(layers.run(_home_emulators(), layers=("home",)))
+    for failure in failed:
+        report.add("ERROR " + failure)
+    refresh_sync_patterns()
+    apply_pending()
+    esde.refresh()
+    report.add("Done", percent=100)
+    report.update(emulators=_names(chosen))
+    return report.as_dict()
+
+
+def home_move(options, progress=None):
+    """The Emulation home to another location. The emulators' paths name
+    ~/Emulation, so they follow it."""
+    layers.require_closed([emulator["id"] for emulator in defs.emulators()])
+    old = home.default_home().resolve()
+    result = useros.call("action", {**options, "action": "moveHome"}, progress, timeout=None)
+    # A backup folder in the old copy goes along with it.
+    chosen = prefs.get()["backupDir"]
+    if result.get("source") and chosen and (chosen == str(old) or chosen.startswith(str(old) + "/")):
+        moved = str(home.default_home().resolve()) + chosen[len(str(old)):]
+        if os.path.isdir(moved):
+            prefs.update({"backupDir": moved})
+    refresh_sync_patterns()
+    apply_pending()
+    return result
+
+
+def home_stop(options, progress=None):
+    """Stops using the Emulation home: every emulator on it goes back to its
+    stock paths, with its data when moveBack. ~/Emulation, its BIOS files and
+    ROMs stay. One whose data did not all move keeps the home on."""
+    reachable = home.default_home().exists()
+    move_back = options["moveBack"] and reachable
+    emulators = [*layers.home_in_use(), layout.PICO8["id"]]
+    outcome = layers.leave_home(emulators, move_back, progress)
+    report = SetupReport("stop_emulation_home")
+    for line in outcome["failed"]:
+        report.add(line if line.startswith("ERROR ") else "ERROR " + line)
+    if not outcome["stayed"]:
+        prefs.update({"emulationHome": False})
+        layers.clear_kept()
+        layers.drop_pending([layer for layer in (*layers.LAYERS, layers.CORES, layers.FOLLOW_UP) if layer != "home"])
+        if not reachable and home.default_home().is_symlink():
+            home.default_home().unlink()
+    else:
+        # Still on, so the ones that left keep their own folders at the next update.
+        layers.set_kept([app_id for app_id in emulators if app_id not in outcome["stayed"]], True)
+    report.update(changed=_names(outcome["changed"]), stayed=_names(outcome["stayed"]), moved=outcome["moved"],
+                  failed=len(outcome["failed"]), conflicts=outcome["conflicts"], conflictsPath=outcome["conflictsPath"],
+                  left=outcome["left"])
+    return report.as_dict()
+
+
+def emulator_location(options, progress=None):
+    """One emulator on the Emulation home, its data moved in, or on its own
+    folders, its data moved back."""
+    if not home.in_use():
+        raise RuntimeError("Set up the Emulation home first")
+    if len(options["emulators"]) != 1 or options["mode"] not in ("home", "own"):
+        raise ValueError("emulatorLocation takes one emulator and home or own")
+    app_id = options["emulators"][0]
+    layers.require_closed([app_id])
+    report = SetupReport("emulator_location")
+    if options["mode"] == "own":
+        outcome = layers.leave_home([app_id], True, progress)
+        for line in outcome["failed"]:
+            report.add(line if line.startswith("ERROR ") else "ERROR " + line)
+        if app_id not in outcome["stayed"]:
+            layers.set_kept([app_id], True)
+        report.update(moved=outcome["moved"], failed=len(outcome["failed"]), conflicts=outcome["conflicts"],
+                      conflictsPath=outcome["conflictsPath"], left=outcome["left"])
+        return report.as_dict()
+    try:
+        moved = useros.call("action", {**options, "action": "migrateData", "keep": []}, progress, timeout=None)
+        _moved_report(report, moved)
+    finally:
+        if progress:
+            progress(None, "Setting up the emulators")
+        for failure in data_moved([app_id]):
+            report.add("ERROR " + failure)
+    return report.as_dict()
 
 
 
@@ -328,8 +457,8 @@ def _installed():
 
 
 def _reset(app_ids):
-    # Without the preference, the Emulation home's paths are not set later.
-    return layers.run(app_ids, reset=True, defer=prefs.get()["autoApplyConfigs"])
+    # Without the Emulation home, its paths are not set later.
+    return layers.run(app_ids, reset=True, defer=prefs.get()["emulationHome"])
 
 
 def reset_config(app_id):
@@ -386,13 +515,27 @@ def use_downloads():
         raise RuntimeError("; ".join(failed))
 
 
+def _has_cores():
+    cores = user_home().joinpath(*RETROARCH_CONFIG_PARTS) / "cores"
+    return any(cores.glob("*_libretro.so"))
+
+
+def mark_missing_cores(status):
+    info = status["installed"].get(downloads.RETROARCH) or {}
+    if info.get("installed"):
+        if not _has_cores():
+            info["coresMissing"] = True
+        elif records.unfinished(downloads.RETROARCH):
+            info["downloadIncomplete"] = True
+    return status
+
+
 def next_task(app, action):
     """RetroArch is no use without cores: its first install downloads them and
-    the assets. An update leaves that to the user."""
+    the assets. An update leaves that to the user, unless it never finished."""
     if _emulator(app.get("id")) != downloads.RETROARCH or action not in ("install", "replace"):
         return None
-    cores = user_home().joinpath(*RETROARCH_CONFIG_PARTS) / "cores"
-    return None if any(cores.glob("*_libretro.so")) else "downloadRetroArch"
+    return None if _has_cores() and not records.unfinished(downloads.RETROARCH) else "downloadRetroArch"
 
 
 def _create_configs(app_ids):
@@ -418,20 +561,6 @@ def read_all_settings():
     return useros.call("read_all_settings", {"installed": sorted(_installed())})
 
 
-def common_settings_plan(choices):
-    return settings.common_settings_plan(choices, _installed())
-
-
-def apply_common_settings(choices):
-    """Open emulators are reported and left alone."""
-    installed = _installed()
-    names = {entry["emulator"] for entry in settings.common_settings_plan(choices, installed)}
-    chosen = [emulator for emulator in defs.emulators() if emulator.get("name") in names]
-    opened = running.among(chosen)
-    _create_configs([emulator["id"] for emulator in chosen if emulator["id"] not in opened])
-    return useros.call("apply_common_settings", {"choices": choices, "installed": sorted(installed), "open": sorted(opened)})
-
-
 def reset_retroarch(options, progress: ProgressCallback | None = None):
     """RetroArch's per-core settings: the cores layer's overrides, shaders and core options."""
     layers.require_closed(["retroarch"])
@@ -443,4 +572,5 @@ def reset_retroarch(options, progress: ProgressCallback | None = None):
 
 def payload_extra(app):
     app_id = _emulator(app.get("id"))
-    return {"hasConfig": (app_id == esde.APP_ID or layers.covers(app_id)) and not app.get("retired")}
+    return {"hasConfig": (app_id == esde.APP_ID or layers.covers(app_id)) and not app.get("retired"),
+            "recommended": bool(app.get("recommended"))}

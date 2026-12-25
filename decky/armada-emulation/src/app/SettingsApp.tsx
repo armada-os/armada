@@ -4,7 +4,8 @@ import { useLocale } from "../armada-apps/hooks/useLocale";
 import { leaveFullPage, type SettingsTab } from "../emulators/routes";
 import { SettingsPage } from "../emulators/SettingsPage";
 import { localeStyle, t } from "../i18n";
-import { offerDetectedData } from "../tabs/Files";
+import { notifyNewData } from "../home";
+import { fixedControlStyles, theme } from "../theme";
 import { BackupsPage } from "./BackupsPage";
 import { DataPage } from "./DataPage";
 
@@ -47,9 +48,13 @@ const styles = `
   }
   .armada-emulation-settings-app-page .armada-emulation-settings-app-buttons {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
   }
   .armada-emulation-settings-app-page .armada-emulation-settings-app-buttons > * {
+    flex: 0 1 auto;
+    width: auto;
     min-width: 120px;
   }
   .armada-emulation-settings-app-page .armada-emulation-settings-app-place {
@@ -57,9 +62,88 @@ const styles = `
     align-items: center;
     gap: 8px;
   }
+  .armada-emulation-dash {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+    margin: 8px 0 12px;
+  }
+  /* Steam's row classes draw the surface and focus; only the layout is changed. Three classes
+     outrank Steam's margin between consecutive rows. */
+  .armada-emulation-settings-app .armada-emulation-dash > .armada-emulation-dash-tile {
+    display: block;
+    box-sizing: border-box;
+    align-self: stretch;
+    height: auto;
+    margin: 0;
+    padding: 14px 16px;
+    min-width: 0;
+  }
+  .armada-emulation-dash-label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    opacity: 0.6;
+    margin-bottom: 6px;
+  }
+  .armada-emulation-dash-status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .armada-emulation-dash-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .armada-emulation-dash-ok {
+    background: ${theme.success};
+    box-shadow: 0 0 8px ${theme.success};
+  }
+  .armada-emulation-dash-bad {
+    background: ${theme.error};
+    box-shadow: 0 0 8px ${theme.error};
+  }
+  .armada-emulation-dash-off {
+    background: ${theme.muted};
+  }
+  .armada-emulation-dash-place {
+    margin-top: 6px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .armada-emulation-dash-line {
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 18px;
+    opacity: 0.7;
+    overflow-wrap: anywhere;
+  }
+  .armada-emulation-dash-free {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .armada-emulation-dash-bar {
+    height: 10px;
+    margin-top: 10px;
+    border-radius: 5px;
+    background: ${theme.track};
+    overflow: hidden;
+  }
+  .armada-emulation-dash-bar > div {
+    height: 100%;
+    background: ${theme.accent};
+  }
+  .armada-emulation-dash-bar > div.armada-emulation-dash-full {
+    background: ${theme.error};
+  }
   .armada-emulation-settings-app-page .DialogButton.armada-emulation-delete-button:enabled:hover,
   .armada-emulation-settings-app-page .DialogButton.armada-emulation-delete-button:enabled.gpfocus {
-    background: #b3261e !important;
+    background: ${theme.danger} !important;
     color: #fff !important;
   }
 `;
@@ -88,7 +172,7 @@ export function SettingsApp() {
   const [active, setActive] = useState<SettingsTab>(() => routed ?? remembered);
 
   useEffect(() => {
-    void offerDetectedData();
+    void notifyNewData();
   }, []);
 
   // Opened again for another emulator while showing.
@@ -123,7 +207,7 @@ export function SettingsApp() {
         event.stopPropagation();
       }}
     >
-      <style>{styles}</style>
+      <style>{styles + fixedControlStyles(".armada-emulation-settings-app")}</style>
       <Tabs tabs={tabs} activeTab={active} onShowTab={show} autoFocusContents />
     </Focusable>
   );

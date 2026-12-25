@@ -49,7 +49,7 @@ function Preferences() {
         onChange={(checked) => save({ addToCollection: checked })}
       />
       {prefs.addToCollection ? (
-        <Field label={t("settings.collectionName")} childrenContainerWidth="fixed">
+        <Field label={t("settings.collectionName")} childrenContainerWidth="fixed" indentLevel={1}>
           <TextField value={collectionName} onChange={(event) => setCollectionName(event.target.value)} />
         </Field>
       ) : null}

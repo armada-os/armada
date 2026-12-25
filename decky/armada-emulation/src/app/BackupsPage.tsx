@@ -3,10 +3,19 @@ import { ConfirmModal, DialogButton, DialogControlsSection, DialogControlsSectio
 import { useEffect, useState } from "react";
 import { errorText } from "../armada-apps/lib/errors";
 import * as backend from "../backend";
-import { confirm, formatSize, jobDetails, ProgressLine, runSetupJob, showResult, toastDone } from "../dialogs";
+import { confirm, formatSize, jobDetails, pickFolder, pickNewFolder, ProgressLine, runSetupJob, showResult, toastDone } from "../dialogs";
 import { t } from "../i18n";
-import { savePrefs, usePrefs } from "../prefs";
-import { chooseBackupFolder, createBackupFolder } from "../tabs/Files";
+import { newBackupFolder, savePrefs, usePrefs } from "../prefs";
+
+const chooseBackupFolder = async (start: string) => {
+  const path = await pickFolder(start);
+  if (path) await savePrefs({ backupDir: path });
+};
+
+const createBackupFolder = async (start: string) => {
+  const folder = await pickNewFolder(start);
+  if (folder) await newBackupFolder(folder.parent, folder.name);
+};
 
 interface SaveJob {
   running: string | null;
@@ -177,7 +186,7 @@ export function BackupsPage() {
     <div className="armada-emulation-settings-app-page">
       <DialogControlsSection>
         <DialogControlsSectionHeader>{t("backup.location")}</DialogControlsSectionHeader>
-        <Field label={prefs?.backupPath ?? t("common.loading")} description={prefs?.backupMissing ? t("backup.missing") : undefined}>
+        <Field label={prefs?.backupLabel ?? t("common.loading")} description={prefs?.backupMissing ? t("backup.missing") : undefined}>
           <Focusable className="armada-emulation-settings-app-buttons" flow-children="row">
             <DialogButton disabled={!prefs} onClick={() => prefs && chooseBackupFolder(prefs.backupPath).catch(report)}>{t("settings.chooseFolder")}</DialogButton>
             <DialogButton disabled={!prefs} onClick={() => prefs && createBackupFolder(prefs.backupPath).catch(report)}>{t("settings.newFolder")}</DialogButton>

@@ -1,4 +1,4 @@
-import { DialogBody, DialogBodyText, DialogButton, DialogButtonPrimary, DialogButtonSecondary, DialogControlsSection, DialogFooter, DialogHeader, gamepadDialogClasses, DialogControlsSectionHeader, Dropdown, Field, Focusable, GamepadButton, NavEntryPositionPreferences, SidebarNavigation, SteamSpinner, TextField, ToggleField, type SidebarNavigationPage } from "@decky/ui";
+import { DialogBody, DialogBodyText, DialogButton, DialogButtonPrimary, DialogButtonSecondary, DialogControlsSection, DialogFooter, DialogHeader, gamepadDialogClasses, DialogControlsSectionHeader, Field, Focusable, GamepadButton, NavEntryPositionPreferences, SidebarNavigation, SteamSpinner, TextField, ToggleField, type SidebarNavigationPage } from "@decky/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { installApps } from "../armada-apps/backend";
 import { AppIcon, jobLabel } from "../armada-apps/components/AppRow";
@@ -12,15 +12,17 @@ import { styles as appStyles } from "../armada-apps/styles";
 import type { CatalogApp } from "../armada-apps/types";
 import { useAppManager } from "../armada-apps/useAppManager";
 import * as backend from "../backend";
+import { formatSize, ProgressLine } from "../dialogs";
+import { panelClass, theme, tint } from "../theme";
 import { emulatorDefinitions } from "../emulators/catalog";
 import { leaveFullPage } from "../emulators/routes";
 import { PagedSettings } from "../emulators/SettingsPage";
 import { systemName } from "../emulators/types";
+import { currentNotice, setUp, targetLabel, useHome, type Target } from "../home";
 import { localeStyle, t } from "../i18n";
 import { tabIcons } from "../icons";
 import { loadPrefs, savePrefs, SWITCHES, usePrefs } from "../prefs";
-import { addShortcutToCollection, taskLabel } from "../tabs/Apps";
-import { setUp, targetLabel } from "../tabs/Files";
+import { addShortcutToCollection, taskDone, taskLabel } from "../tabs/Apps";
 import { turnOffAutoApply, turnOnAutoApply } from "../tabs/Settings";
 
 type SwitchPref = (typeof SWITCHES)[number]["pref"];
@@ -33,6 +35,10 @@ interface Draft {
   installs: string[];
   // Where to create the Emulation home on Apply, "" for none.
   homeTarget: string;
+  // The emulators whose data moves in; null for all of them.
+  homeMoves: string[] | null;
+  // Of those copied to another drive, the ones whose originals stay.
+  homeKeep: string[];
 }
 
 type Phase =
@@ -72,6 +78,11 @@ const styles = `
     top: 2px;
     margin: 0 !important;
   }
+  .armada-setup-job-state {
+    display: block;
+    text-align: right;
+    white-space: nowrap;
+  }
   .armada-setup-page .armada-files-action-path {
     font-size: 14px;
   }
@@ -93,8 +104,8 @@ const styles = `
     margin: 0 0 12px;
     padding: 10px 14px;
     border-radius: 6px;
-    background: rgba(255, 180, 60, 0.12);
-    border: 1px solid rgba(255, 180, 60, 0.4);
+    background: ${tint(theme.warning, 12)};
+    border: 1px solid ${tint(theme.warning, 40)};
     font-size: 14px;
     line-height: 20px;
   }
@@ -104,6 +115,9 @@ const styles = `
     line-height: 20px;
     opacity: 0.8;
     white-space: pre-wrap;
+  }
+  .armada-setup-intro.armada-setup-after {
+    margin-top: 16px;
   }
   .armada-setup-nav {
     display: flex;
@@ -126,7 +140,7 @@ const styles = `
     opacity: 0.7;
   }
   .armada-setup-error {
-    color: #ffc4c4;
+    color: ${theme.errorText};
   }
   .armada-setup-grid {
     display: flex;
@@ -139,7 +153,9 @@ const styles = `
     grid-template-columns: repeat(${COLUMNS}, minmax(0, 1fr));
     gap: 10px;
   }
-  .armada-setup-tile {
+  /* Steam's row classes draw the surface and focus; only the layout is changed. Three classes
+     outrank Steam's margin between consecutive rows. */
+  .armada-setup-grid .armada-setup-grid-row > .armada-setup-tile {
     position: relative;
     box-sizing: border-box;
     display: flex;
@@ -147,10 +163,9 @@ const styles = `
     align-items: center;
     gap: 6px;
     min-height: 112px;
+    margin: 0;
     padding: 14px 6px 10px;
     border: 2px solid transparent;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.06);
     text-align: center;
   }
   .armada-setup-tile img,
@@ -182,11 +197,11 @@ const styles = `
     top: 6px;
     right: 6px;
     display: none;
-    color: #1a9fff;
+    color: ${theme.accent};
   }
-  .armada-setup-tile.armada-setup-picked {
-    border-color: #1a9fff;
-    background: rgba(26, 159, 255, 0.22);
+  .armada-setup-grid-row > .armada-setup-tile.armada-setup-picked {
+    border-color: ${theme.accent};
+    background-image: linear-gradient(${tint(theme.accent, 22)}, ${tint(theme.accent, 22)});
   }
   .armada-setup-tile.armada-setup-picked .armada-setup-tile-check {
     display: block;
@@ -194,17 +209,8 @@ const styles = `
   .armada-setup-tile.armada-setup-unavailable {
     opacity: 0.45;
   }
-  .armada-setup-tile.armada-setup-focus,
-  .armada-setup-tile.gpfocus {
-    background: rgba(255, 255, 255, 0.2);
-  }
-  .armada-setup-tile.armada-setup-unavailable.armada-setup-focus,
   .armada-setup-tile.armada-setup-unavailable.gpfocus {
     opacity: 0.8;
-  }
-  .armada-setup-tile.armada-setup-picked.armada-setup-focus,
-  .armada-setup-tile.armada-setup-picked.gpfocus {
-    background: rgba(26, 159, 255, 0.4);
   }
 `;
 
@@ -241,8 +247,7 @@ function AppTile({ app, system, picked, state, onToggle }: { app: CatalogApp; sy
   );
   return (
     <Focusable
-      className={`armada-setup-tile${picked ? " armada-setup-picked" : ""}${onToggle ? "" : " armada-setup-unavailable"}`}
-      focusClassName="armada-setup-focus"
+      className={`${panelClass} armada-setup-tile${picked ? " armada-setup-picked" : ""}${onToggle ? "" : " armada-setup-unavailable"}`}
       onActivate={onToggle ?? (() => {})}
     >
       {body}
@@ -253,12 +258,13 @@ function AppTile({ app, system, picked, state, onToggle }: { app: CatalogApp; sy
 export function GuidedSetupPage() {
   const locale = useLocale();
   const prefs = usePrefs();
-  const manager = useAppManager("Armada Emulation", { onShortcutAdded: addShortcutToCollection, taskLabel });
+  const manager = useAppManager("Armada Emulation", { onShortcutAdded: addShortcutToCollection, taskLabel, taskDone });
   const [home, setHome] = useState<backend.EmulationHomeState | null>(null);
   // Each emulator's system, from its def; frontends and tools have none.
   const [systems, setSystems] = useState<Map<string, string>>(new Map());
   useEffect(() => {
-    emulatorDefinitions().then((defs) => setSystems(new Map(defs.map((entry) => [entry.id, systemName(entry)])))).catch(() => {});
+    emulatorDefinitions().then((defs) => setSystems(new Map(defs.flatMap((entry) =>
+      [entry.id, ...(entry.appIds ?? [])].map((id) => [id, systemName(entry)] as [string, string]))))).catch(() => {});
   }, []);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
@@ -273,11 +279,8 @@ export function GuidedSetupPage() {
     if (leaving) window.requestAnimationFrame(() => stayNav.current?.TakeFocus?.());
   }, [leaving]);
 
-  // The home is set up on its own page, as on the Data tab, so the summary reads it again.
+  // Read again for the summary, and after Apply, which sets it up.
   const refreshHome = () => backend.getEmulationHomeState().then(setHome).catch(() => {});
-  useEffect(() => {
-    void refreshHome();
-  }, []);
 
   // Starts from the current settings.
   useEffect(() => {
@@ -289,8 +292,24 @@ export function GuidedSetupPage() {
       collectionName: prefs.collectionName,
       installs: [],
       homeTarget: "",
+      homeMoves: null,
+      homeKeep: [],
     });
   }, [prefs, draft]);
+
+  // What would move in, for each location chosen.
+  const { home: sharedHome, job: homeJob, notice: homeNotice } = useHome();
+  useEffect(() => {
+    void refreshHome();
+  }, [sharedHome]);
+  const [plans, setPlans] = useState<Record<string, backend.MigrationPlanItem[] | string>>({});
+  const planFor = draft?.homeTarget ?? "";
+  useEffect(() => {
+    if (!planFor || plans[planFor] !== undefined) return;
+    backend.getMigrationPlan(planFor)
+      .then((found) => setPlans((current) => ({ ...current, [planFor]: found })))
+      .catch((error) => setPlans((current) => ({ ...current, [planFor]: errorText(error) })));
+  }, [planFor]);
 
   const { catalog, status, jobs } = manager;
   if (!draft || !prefs || !catalog) {
@@ -313,9 +332,19 @@ export function GuidedSetupPage() {
   };
   const installable = installableApps(catalog.apps, status, jobs);
   const chosen = draft.installs.filter((id) => installable.some((app) => app.id === id));
+  const installedState = (id: string) => {
+    const info = status?.installed?.[id];
+    return t(info?.coresMissing ? "setup.coresMissing" : info?.downloadIncomplete ? "setup.downloadIncomplete" : "setup.installed");
+  };
   const appName = (id: string) => catalog.apps.find((app) => app.id === id)?.name ?? id;
+  const byName = (ids: string[]) => [...ids].sort((a, b) => appName(a).localeCompare(appName(b), locale));
   // Only a switch turned on writes now; turning on automatic setup waits for the next install.
   const turningOn = draft.autoApply && SWITCHES.some((entry) => draft.switches[entry.pref] && !prefs[entry.pref]);
+
+  const targets = home?.targets ?? [];
+  const pickedTarget = targets.find((target) => target.path === draft.homeTarget);
+  const plan = pickedTarget ? plans[pickedTarget.path] : undefined;
+  const moving = Array.isArray(plan) ? plan.filter((item) => draft.homeMoves === null || draft.homeMoves.includes(item.id)) : [];
 
   const leave = () => {
     if (phase.kind === "done") leaveFullPage();
@@ -332,10 +361,10 @@ export function GuidedSetupPage() {
 
   const apply = async () => {
     try {
-      if (draft.homeTarget && home?.state === "setup") {
+      if (pickedTarget && home?.state === "setup") {
         setPhase({ kind: "applying", step: t("setup.stepHome") });
-        if (!(await setUp(t("files.title"), draft.homeTarget))) {
-          setPhase({ kind: "failed", message: t("setup.homeFailed") });
+        if (!(await setUp(pickedTarget, moving.map((item) => item.id), draft.homeKeep.filter((id) => moving.some((item) => item.id === id))))) {
+          setPhase({ kind: "failed", message: [t("setup.homeFailed"), currentNotice()].filter(Boolean).join("\n") });
           return;
         }
         change({ homeTarget: "" });
@@ -354,7 +383,7 @@ export function GuidedSetupPage() {
       let queued: string[] = [];
       if (chosen.length) {
         setPhase({ kind: "applying", step: t("setup.stepInstall") });
-        queued = await installApps(chosen);
+        queued = byName(await installApps(byName(chosen)));
         manager.refreshStatus();
       }
       setPhase({ kind: "done", queued });
@@ -364,8 +393,8 @@ export function GuidedSetupPage() {
   };
 
   const steps: Array<[string, string]> = [
-    [t("setup.homeTab"), t("setup.welcomeHome")],
-    [t("setup.settingsTab"), t("setup.welcomeSettings")],
+    [t("home.heading"), t("setup.welcomeHome")],
+    [t("settings.preferences"), t("setup.welcomeSettings")],
     [t("setup.emulatorsTab"), t("setup.welcomeInstall")],
     [t("setup.finishTab"), t("setup.welcomeFinish")],
   ];
@@ -381,33 +410,74 @@ export function GuidedSetupPage() {
     </>
   );
 
-  const targets = home?.targets ?? [];
-  const pickedTarget = targets.find((target) => target.path === draft.homeTarget);
-  const found = targets.filter((target) => target.existing).map(targetLabel);
+  const choiceLine = (target: Target) =>
+    t(target.kind === "internal" ? "setup.homeInternalLine" : target.existing ? "setup.homeExistingLine" : "setup.homeExternalLine");
+  const planIds = Array.isArray(plan) ? plan.map((item) => item.id) : [];
+  const toggleMove = (id: string, on: boolean) => {
+    const current = (draft.homeMoves ?? planIds).filter((entry) => entry !== id);
+    change({ homeMoves: on ? [...current, id] : current });
+  };
+  const toggleKeep = (id: string, on: boolean) => {
+    const current = draft.homeKeep.filter((entry) => entry !== id);
+    change({ homeKeep: on ? [...current, id] : current });
+  };
   const homePage: ReactNode = (
     <>
-      <Heading title={t("setup.homeTab")} />
-      <div className="armada-setup-intro">{t("files.intro")}</div>
-      {home === null ? <Field label={t("files.loading")} /> : home.state === "info" ? (
+      <Heading title={t("home.heading")} />
+      <div className="armada-setup-intro">{t("home.intro")}</div>
+      {home === null ? <Field label={t("home.loading")} /> : home.state === "info" ? (
         <>
-          <Field label={t("files.currentPath")} description={home.physicalPath ?? home.currentPath ?? ""}>
-            {home.location ? t(home.location === "external" ? "files.external" : "files.internal") : null}
+          <Field label={t("home.location")} description={home.physicalPath ?? home.currentPath ?? ""}>
+            {home.location ? t(home.location === "external" ? "home.external" : "home.internal") : null}
           </Field>
           <div className="armada-setup-intro">{t("setup.homeChangeLater")}</div>
         </>
       ) : (
         <>
-          {home.oldLayout ? <div className="armada-setup-intro">{t("files.oldLayout")}</div> : null}
-          {found.length ? <div className="armada-setup-intro">{t("files.found", { places: found.join(", ") })}</div> : null}
-          <Field label={t("setup.homeTab")} childrenContainerWidth="fixed">
-            <Dropdown
-              rgOptions={[{ data: "", label: t("setup.homeDontUse") }, ...targets.map((target) => ({ data: target.path, label: targetLabel(target) }))]}
-              selectedOption={pickedTarget ? pickedTarget.path : ""}
-              menuLabel={t("setup.homeTab")}
-              onChange={(option) => change({ homeTarget: option.data as string })}
+          {home.oldLayout ? <div className="armada-setup-intro">{t("home.oldLayout")}</div> : null}
+          {/* One choice at a time: turning one off goes back to Don't Use. */}
+          <ToggleField
+            label={t("setup.homeDontUse")}
+            description={t("setup.homeDontUseLine")}
+            checked={!pickedTarget}
+            onChange={() => change({ homeTarget: "" })}
+          />
+          {targets.map((target) => (
+            <ToggleField
+              key={target.path}
+              label={targetLabel(target)}
+              description={`${choiceLine(target)} ${target.path}`}
+              checked={pickedTarget?.path === target.path}
+              onChange={(on) => change(on ? { homeTarget: target.path, homeMoves: null, homeKeep: [] } : { homeTarget: "" })}
             />
-          </Field>
-          <div className="armada-setup-intro">{t("setup.homeIntro")}</div>
+          ))}
+          {pickedTarget ? (
+            <DialogControlsSection>
+              <DialogControlsSectionHeader>{t("setup.homeMoves")}</DialogControlsSectionHeader>
+              {plan === undefined ? <Field label={t("home.counting")} />
+                : typeof plan === "string" ? <Field label={t("common.error", { error: plan })} />
+                : plan.length ? plan.map((item) => {
+                  const picked = moving.some((entry) => entry.id === item.id);
+                  const asksKeep = item.copies && picked;
+                  return (
+                    <div key={item.id}>
+                      <ToggleField
+                        label={item.name}
+                        description={item.copies ? `${formatSize(item.bytes)}, ${t("home.copies")}` : formatSize(item.bytes)}
+                        checked={picked}
+                        onChange={(on) => toggleMove(item.id, on)}
+                        bottomSeparator={asksKeep ? "none" : "standard"}
+                      />
+                      {asksKeep ? (
+                        <ToggleField label={t("home.keepOriginal")} checked={draft.homeKeep.includes(item.id)} onChange={(on) => toggleKeep(item.id, on)} indentLevel={1} />
+                      ) : null}
+                    </div>
+                  );
+                })
+                : <Field label={t("home.nothingToMove")} />}
+            </DialogControlsSection>
+          ) : null}
+          <div className="armada-setup-intro armada-setup-after">{t("setup.homeIntro")}</div>
         </>
       )}
     </>
@@ -415,7 +485,7 @@ export function GuidedSetupPage() {
 
   const settingsPage: ReactNode = (
     <>
-      <Heading title={t("setup.settingsTab")} />
+      <Heading title={t("settings.preferences")} />
       <div className="armada-setup-intro">{t("setup.settingsIntro")}</div>
       <ToggleField
         label={t("settings.useCollection")}
@@ -424,11 +494,9 @@ export function GuidedSetupPage() {
         onChange={(on) => change({ addToCollection: on })}
       />
       {draft.addToCollection ? (
-        <TextField
-          label={t("settings.collectionName")}
-          value={draft.collectionName}
-          onChange={(event) => change({ collectionName: event.target.value })}
-        />
+        <Field label={t("settings.collectionName")} childrenContainerWidth="fixed" indentLevel={1}>
+          <TextField value={draft.collectionName} onChange={(event) => change({ collectionName: event.target.value })} />
+        </Field>
       ) : null}
       <ToggleField
         label={t("settings.autoApply")}
@@ -443,6 +511,7 @@ export function GuidedSetupPage() {
           description={t(entry.description)}
           checked={draft.switches[entry.pref]}
           disabled={!draft.autoApply}
+          indentLevel={1}
           onChange={(on) => change({ switches: { ...draft.switches, [entry.pref]: on } })}
         />
       ))}
@@ -450,10 +519,14 @@ export function GuidedSetupPage() {
   );
 
   const all = chosen.length === installable.length;
+  const recommended = installable.filter((app) => app.recommended).map((app) => app.id);
   const toggle = (id: string) => change({ installs: chosen.includes(id) ? chosen.filter((entry) => entry !== id) : [...chosen, id] });
   const emulatorsPage: ReactNode = (
     <>
       <Heading title={t("setup.emulatorsTab")}>
+        {recommended.length ? (
+          <DialogButton onClick={() => change({ installs: recommended })}>{t("setup.recommended")}</DialogButton>
+        ) : null}
         {installable.length ? (
           <DialogButton onClick={() => change({ installs: all ? [] : installable.map((app) => app.id) })}>
             {t(all ? "setup.clear" : "setup.selectAll")}
@@ -476,7 +549,7 @@ export function GuidedSetupPage() {
                     const job = jobs.get(app.id);
                     const open = installable.some((entry) => entry.id === app.id);
                     const state = isActive(job) && job ? jobLabel(job)
-                      : status?.installed?.[app.id]?.installed ? t("setup.installed")
+                      : status?.installed?.[app.id]?.installed ? installedState(app.id)
                       : status?.installed?.[app.id]?.conflicts?.length ? t("setup.otherVersion")
                       : "";
                     return (
@@ -499,7 +572,18 @@ export function GuidedSetupPage() {
     </>
   );
 
-  const on = (value: boolean) => t(value ? "setup.on" : "setup.off");
+  const on = (value: boolean) => t(value ? "common.option.on" : "common.option.off");
+  // Installed only once usable: a task after the install, such as RetroArch's
+  // cores, takes the finished install's place at once.
+  const finishState = (id: string) => {
+    const job = jobs.get(id);
+    if (job && isActive(job) && job.action !== "install" && job.action !== "replace") {
+      const label = t("setup.downloadingExtras");
+      return job.percent != null ? `${label} ${job.percent}%` : label;
+    }
+    if (job && job.phase !== "done") return jobLabel(job);
+    return job || status?.installed?.[id]?.installed ? installedState(id) : "";
+  };
   const homeUsed = !!home?.setUp || !!pickedTarget;
   const external = home?.setUp ? home.location === "external" : pickedTarget?.kind === "external";
   const homeSummary = homeUsed
@@ -510,23 +594,26 @@ export function GuidedSetupPage() {
     <>
       <Heading title={t("setup.finishTab")} />
       <div className="armada-setup-intro">{t("setup.done")}</div>
-      {phase.queued.map((id) => {
-        const job = jobs.get(id);
-        const state = job ? jobLabel(job) : status?.installed?.[id]?.installed ? t("setup.installed") : "";
-        return <Field key={id} label={appName(id)}>{state}</Field>;
-      })}
+      {homeNotice ? <div className="armada-setup-intro armada-setup-error">{homeNotice}</div> : null}
+      {phase.queued.map((id) => <Field key={id} label={appName(id)} childrenContainerWidth="max"><span className="armada-setup-job-state">{finishState(id)}</span></Field>)}
       <Action label={t("common.close")} onClick={() => leaveFullPage()} />
     </>
   ) : (
     <>
       <Heading title={t("setup.finishTab")} />
       <div className="armada-setup-summary">
-        <div>{t("files.title")}</div>
+        <div>{t("home.heading")}</div>
         <div>{homeSummary}</div>
         {homeUsed ? (
           <>
             <div>{t("setup.homePath")}</div>
-            <div>{home?.setUp ? home.physicalPath ?? home.realPath ?? home.currentPath : pickedTarget?.path}</div>
+            <div>{home?.setUp ? home.activeTarget ?? home.physicalPath ?? home.currentPath : pickedTarget?.path}</div>
+          </>
+        ) : null}
+        {pickedTarget && home?.state === "setup" ? (
+          <>
+            <div>{t("setup.moveIn")}</div>
+            <div>{moving.length ? moving.map((item) => item.name).join(", ") : t("setup.none")}</div>
           </>
         ) : null}
         <div>{t("settings.autoApply")}</div>
@@ -534,14 +621,19 @@ export function GuidedSetupPage() {
         <div>{t("setup.optimize")}</div>
         <div>{draft.autoApply ? optimizeSummary : t("setup.none")}</div>
         <div>{t("setup.collection")}</div>
-        <div>{draft.addToCollection ? draft.collectionName.trim() || prefs.collectionName : t("setup.off")}</div>
+        <div>{draft.addToCollection ? draft.collectionName.trim() || prefs.collectionName : t("common.option.off")}</div>
         <div>{t("setup.install")}</div>
         <div>{chosen.length ? chosen.map(appName).join(", ") : t("setup.none")}</div>
       </div>
       <div className="armada-setup-intro">
         {turningOn ? `${t("setup.applyHint")} ${t("setup.optimizeNow")}` : t("setup.applyHint")}
       </div>
-      {phase.kind === "applying" ? <div className="armada-setup-intro">{phase.step}</div> : null}
+      {phase.kind === "applying" ? (
+        <div className="armada-setup-intro">
+          {homeJob?.text ? `${phase.step} ${homeJob.text}` : phase.step}
+          {homeJob ? <ProgressLine percent={homeJob.percent} /> : null}
+        </div>
+      ) : null}
       {phase.kind === "failed" ? <div className="armada-setup-intro armada-setup-error">{phase.message}</div> : null}
       <Action label={busy ? t("setup.applying") : t("setup.apply")} onClick={() => void apply()} disabled={busy} />
     </>
@@ -549,8 +641,8 @@ export function GuidedSetupPage() {
 
   const pages: SidebarNavigationPage[] = [
     { identifier: "welcome", hideTitle: true, title: t("setup.welcomeTab"), icon: tabIcons.Setup, content: welcomePage },
-    { identifier: "home", hideTitle: true, title: t("setup.homeTab"), icon: tabIcons.Files, content: homePage },
-    { identifier: "settings", hideTitle: true, title: t("setup.settingsTab"), icon: tabIcons.Settings, content: settingsPage },
+    { identifier: "home", hideTitle: true, title: t("home.heading"), icon: tabIcons.Files, content: homePage },
+    { identifier: "settings", hideTitle: true, title: t("settings.preferences"), icon: tabIcons.Settings, content: settingsPage },
     { identifier: "emulators", hideTitle: true, title: t("setup.emulatorsTab"), icon: tabIcons.Apps, content: emulatorsPage },
     { identifier: "finish", hideTitle: true, title: t("setup.finishTab"), icon: stateIcons.installed, content: finishPage },
   ];

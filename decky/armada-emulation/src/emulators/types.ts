@@ -28,12 +28,15 @@ export interface EmulatorMetadata {
   name: string;
   system?: string;
   systems?: string[];
+  shortSystem?: string;
   summary?: string;
   note?: string;
   icon?: string;
   configType?: string;
   paths?: Record<string, { primary?: boolean } | undefined>;
   settings?: EmulatorSettingDefinition[];
+  // The catalog apps that install it, its own id among them.
+  appIds?: string[];
 }
 
 export interface CommonSetting {
@@ -62,3 +65,5 @@ export const toSettingEntries = (settings: EmulatorSettingDefinition[] | undefin
 
 export const systemName = (emulator: EmulatorMetadata): string =>
   emulator.system || emulator.systems?.join(" / ") || emulator.name;
+
+export const shortSystemName = (emulator: EmulatorMetadata): string => emulator.shortSystem || systemName(emulator);

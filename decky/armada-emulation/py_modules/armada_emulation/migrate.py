@@ -214,9 +214,10 @@ def _mgba(emulation: Path) -> list[Move]:
     return moves
 
 
-def plans(only: Iterable[str] | None = None) -> list[Plan]:
+def plans(only: Iterable[str] | None = None, before: bool = False) -> list[Plan]:
+    """before: for an Emulation home still to be set up."""
     emulation = layout.emulation()
-    if not (emulation / layout.DATA).is_dir():
+    if not before and not (emulation / layout.DATA).is_dir():
         return []
     old = _old(emulation)
     chosen = set(only) if only is not None else None
@@ -233,11 +234,11 @@ def plans(only: Iterable[str] | None = None) -> list[Plan]:
     return found
 
 
-def offered(in_home: Iterable[str] | None = None) -> list[Plan]:
+def offered(in_home: Iterable[str] | None = None, before: bool = False) -> list[Plan]:
     """The plans to offer: not for an emulator already on the Emulation home's
     paths, unless the home layer left some of its entries for data still to move
     or there is data in the earlier layout."""
-    found = plans()
+    found = plans(before=before)
     if found and in_home is None:
         from . import layers  # Imports this module.
         in_home = layers.home_in_use()
@@ -276,8 +277,16 @@ def summary(plan: Plan) -> dict[str, Any]:
             "sources": sorted({display_path(move.source) for move in plan.moves})}
 
 
-def preview() -> list[dict[str, Any]]:
-    return sorted((summary(plan) for plan in offered()), key=lambda item: item["name"].lower())
+def preview(root: str | None = None) -> list[dict[str, Any]]:
+    """root: where an Emulation home still to be set up would be."""
+    device = _device(Path(root)) if root is not None else None
+    found = []
+    for plan in offered(before=root is not None):
+        item = summary(plan)
+        if device is not None:
+            item["copies"] = any(_device(move.source) != device for move in plan.moves)
+        found.append(item)
+    return sorted(found, key=lambda item: item["name"].lower())
 
 
 def _same(left: Path, right: Path) -> bool:
@@ -556,6 +565,70 @@ def reorganize(emulator: dict[str, Any]) -> dict[str, Any]:
     if moves:
         _clean_old(emulation, [emulator["id"]])
     return {"moved": moved, "conflicts": conflicts, "failed": problems}
+
+
+def _back_files(entry: layout.Entry) -> list[tuple[Path, Path]]:
+    """(file in the Emulation home, where it goes in the own folder) for one entry.
+    A setting's whole folder takes back only its globs; Syncthing's files stay."""
+    if entry.own is None:
+        return []
+    if entry.file:
+        return [(entry.target, entry.own)] if _regular(entry.target) else []
+    if entry.target.is_symlink() or not entry.target.is_dir():
+        return []
+    globs = entry.files if entry.by == "setting" else ()
+    return [(path, entry.own / path.relative_to(entry.target)) for path in _files(entry.target, globs)
+            if not path.name.startswith(".stignore")]
+
+
+def back_count(entries: Iterable[layout.Entry]) -> int:
+    return sum(len(_back_files(entry)) for entry in entries)
+
+
+def back_size(entries: Iterable[layout.Entry]) -> int:
+    return sum(path.stat().st_size for entry in entries for path, own in _back_files(entry) if _device(path) != _device(own))
+
+
+def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], step: Callable[[int], None]) -> tuple[int, int, list[str]]:
+    """These entries' data from the Emulation home to the own folders. Where
+    both have a file and they differ, the newer one is used and the other goes
+    to ~/Emulation/conflicts. Returns the files moved, the clashes and what failed."""
+    emulation = layout.emulation()
+    base = emulation / layout.DATA / layout.folder(emulator)
+    conflict_root = emulation / CONFLICTS / emulator["id"]
+    moved = conflicts = 0
+    problems = []
+    for entry in entries:
+        for path, own in _back_files(entry):
+            try:
+                cross = _device(path) != _device(own)
+                if own.is_dir() and not own.is_symlink():
+                    raise OSError(f"a folder by that name is already in {display_path(own.parent)}")
+                if _regular(own) and _blank(own):
+                    own.unlink()
+                if own.exists() and _same(path, own):
+                    path.unlink()
+                elif own.exists():
+                    parked = conflict_root / path.relative_to(base) if base in path.parents else conflict_root / path.name
+                    parked.parent.mkdir(parents=True, exist_ok=True)
+                    if path.stat().st_mtime > own.stat().st_mtime:
+                        _place(own, parked, _device(own) != _device(parked), False)
+                        _place(path, own, cross, False)
+                    else:
+                        os.replace(path, parked)
+                    conflicts += 1
+                else:
+                    _place(path, own, cross, False)
+                moved += 1
+            except OSError as error:
+                problems.append(f"ERROR {emulator.get('name') or emulator['id']} {path.name}: {error}")
+            step(1)
+        if not entry.file:
+            _prune(entry.target, emulation / layout.DATA)
+        if not entry.target.exists():
+            # _prune stops at a folder it removed itself.
+            _prune(entry.target.parent, emulation / layout.DATA)
+    return moved, conflicts, problems
 
 
 def _existing(path: Path) -> Path:
