@@ -6,7 +6,7 @@ const source = await readFile(new URL("../src/armada-apps/lib/updates.ts", impor
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 });
-const { heldByGame, isInstalledRelease, listedUpdates, startableUpdates, runningUpdates } =
+const { displayVersion, heldByGame, isInstalledRelease, listedUpdates, startableUpdates, runningUpdates } =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const ids = (apps) => apps.map((app) => app.id);
@@ -44,5 +44,9 @@ assert.equal(isInstalledRelease(release("1.2", "a"), have("1.2")), true);
 assert.equal(isInstalledRelease(release("nightly", "b"), have("nightly", "a")), false, "an older nightly was marked installed");
 assert.equal(isInstalledRelease(release("nightly"), have("nightly", "a")), true);
 assert.equal(isInstalledRelease(release("1.2", "a"), { installed: false, version: "1.2", date: "a" }), false);
+
+assert.equal(displayVersion("en", "build-ffbb3493f8d33e1fbabec40182d5292a3cdc69ef"), "build-ffbb3493");
+assert.equal(displayVersion("en", "v2.6.3"), "2.6.3");
+assert.equal(displayVersion("en", "20261210-068ef39"), "20261210-068ef39");
 
 console.log("updates tests passed: listed, startable and running apps, apps a game holds, and the installed release");
