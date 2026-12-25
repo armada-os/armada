@@ -12,14 +12,14 @@ Counts are config keys, plus whole files:
 | [BigPEmu](bigpemu/README.md) | 8 | 1 | 6 | - |
 | [Cemu](cemu/README.md) | 9 | 2 | 1 | 1 file |
 | [Dolphin](dolphin/README.md) | 15 | 4 | 8 | 99 |
-| [DuckStation](duckstation/README.md) | 20 | 4 | 16 | 34 |
+| [DuckStation](duckstation/README.md) | 21 | 4 | 16 | 34 |
 | [Flycast](flycast/README.md) | 9 | 5 | 5 | 1 file |
 | [MAME](mame/README.md) | 1 | 38 | 5 | - |
 | [melonDS](melonds/README.md) | 5 | 11 | 4 | 14 |
 | [mGBA](mgba/README.md) | 7 | 2 | 1 | 36 |
 | [PPSSPP](ppsspp/README.md) | 6 | 2 | 11 | 10 |
 | [PrimeHack](primehack/README.md) | 12 | 5 | 2 | 88 |
-| [RetroArch](retroarch/README.md) | 41 | 4 | 4 | 13 + 1 file |
+| [RetroArch](retroarch/README.md) | 39 | 4 | 6 | 13 + 1 file |
 | [RPCS3](rpcs3/README.md) | 4 + 1 file | 1 file | 6 | 2 files |
 | [ScummVM](scummvm/README.md) | 2 | 2 | - | - |
 | [Vita3K](vita3k/README.md) | 6 | - | 3 | 2 |
@@ -56,7 +56,7 @@ A JSON config needs values of the right type (numbers and booleans, not text): B
 
 ## When they apply
 
-- After an install or update, only with "Set up emulators automatically" on.
+- After an install or update, only with "Set Up Emulators Automatically" on.
 - The home layer, also after data is moved into the Emulation home, whatever the preference: moved and not pointed at, the data would look lost.
 - The home layer leaves data in the earlier layout (`saves`, `storage`) for the user to move in, then makes its `data` folders (some emulators ignore a folder that does not exist), then the links, then the settings.
 - An entry whose data is still only in the emulator's own folder or in the earlier layout keeps its path until the data is moved (`layout.waiting`).
@@ -67,7 +67,7 @@ A JSON config needs values of the right type (numbers and booleans, not text): B
 - Reset RetroArch Core Settings starts the Cores files over, whatever the preference.
 - Set All Controls overwrites with the controls layer. A file no other layer touches starts over from stock.
 - Resets and Set All Controls refuse while one of the emulators is open.
-- Optimize: only the switches that are on, and none while "Set up emulators automatically" is off. Turning a switch on writes its keys at once, replacing the user's values (old file kept as `.bak`); turning one off writes nothing. A button on an emulator's page writes one switch's keys into it the same way, whatever the switches say.
+- Optimize: only the switches that are on, and none while "Set Up Emulators Automatically" is off. Turning a switch on writes its keys at once, replacing the user's values (old file kept as `.bak`); turning one off writes nothing. A button on an emulator's page writes one switch's keys into it the same way, whatever the switches say.
 
 ## What gets written
 

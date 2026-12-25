@@ -37,8 +37,6 @@
       "video_frame_delay_auto": "true",
       "video_fullscreen": "true",
       "video_driver": "vulkan",
-      "video_hard_sync": "true",
-      "video_hard_sync_frames": "0",
       "video_shader_remember_last_dir": "true",
       "video_swap_interval": "0",
       "gamemode_enable": "false"

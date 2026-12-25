@@ -2,7 +2,9 @@
   "latency": {
     "retroarch.cfg": {
       "": {
-        "audio_latency": "32",
+        "audio_latency": "64",
+        "video_hard_sync": "true",
+        "video_hard_sync_frames": "0",
         "video_max_swapchain_images": {
           "SM8250": "3",
           "SM8750": "2"

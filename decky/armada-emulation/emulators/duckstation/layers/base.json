@@ -9,13 +9,16 @@
     "[CDROM]": {
       "LoadImagePatches": "true"
     },
+    "[CPU]": {
+      "RecompilerICache": "true"
+    },
     "[Display]": {
       "AspectRatio": "4:3",
       "Force4_3For24Bit": "true"
     },
     "[GPU]": {
       "Renderer": "Vulkan",
-      "EnableTextureCache": "true"
+      "EnableTextureCache": "false"
     },
     "[Main]": {
       "ConfirmPowerOff": "false",
@@ -31,7 +34,7 @@
       "FastForwardAccess": "true"
     },
     "[TextureReplacements]": {
-      "EnableTextureReplacements": "true",
+      "EnableTextureReplacements": "false",
       "PreloadTextures": "false"
     },
     "[UI]": {
