@@ -2,11 +2,11 @@
   "id": "flycast",
   "name": "Flycast",
   "system": "Sega Dreamcast",
+  "shortSystem": "Sega Dreamcast",
   "summary": "Sega Dreamcast",
   "icon": "https://dl.flathub.org/media/org/flycast/Flycast/bee247a9effec8fe563f3abb8a888af4/icons/128x128/org.flycast.Flycast.png",
   "apps": [
     {
-      "summary": "Dreamcast",
       "install": {
         "type": "flatpak",
         "ref": "org.flycast.Flycast"

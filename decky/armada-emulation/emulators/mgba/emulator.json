@@ -2,6 +2,7 @@
   "id": "mgba",
   "name": "mGBA",
   "system": "Nintendo Game Boy Advance",
+  "shortSystem": "Nintendo GBA",
   "summary": "Nintendo Game Boy Advance",
   "icon": "https://dl.flathub.org/media/io/mgba/mGBA/2f65671469625509ad1786c4cce32b30/icons/128x128/io.mgba.mGBA.png",
   "apps": [

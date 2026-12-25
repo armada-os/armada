@@ -2,12 +2,13 @@
   "id": "armsx2",
   "name": "ARMSX2",
   "system": "Sony PlayStation 2",
+  "shortSystem": "Sony PS2",
   "summary": "Sony PlayStation 2",
   "icon": "https://raw.githubusercontent.com/ARMSX2/ARMSX2/refs/heads/master/pcsx2-qt/resources/icons/AppIcon64.png",
   "apps": [
     {
-      "summary": "PlayStation 2",
       "icon": "https://github.com/ARMSX2.png",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",

@@ -36,7 +36,7 @@ FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
 # Stores skip what they don't know, so a misspelled key would pass unnoticed.
 CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
 APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
-            "art", "desktopOnly", "desktopCategory", "controllerTemplate", "minStoreVersion", "devices"}
+            "art", "desktopOnly", "desktopCategory", "recommended", "controllerTemplate", "minStoreVersion", "devices"}
 TEXT_KEYS = ("name", "summary", "confirmation")
 # Desktop menus have no section for an entry with any other category.
 MAIN_CATEGORIES = ("AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office",

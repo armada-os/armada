@@ -254,6 +254,8 @@ def entry_problem(app, categories=None, removal=False):
         return "bad note"
     if app.get("desktopOnly") is not None and not isinstance(app["desktopOnly"], bool):
         return "bad desktopOnly"
+    if app.get("recommended") is not None and not isinstance(app["recommended"], bool):
+        return "bad recommended"
     template = app.get("controllerTemplate")
     if template is not None and not (isinstance(template, str) and re.fullmatch(r"[a-z0-9_+]+", template)):
         return "bad controllerTemplate"

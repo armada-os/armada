@@ -385,6 +385,8 @@ def _apps(emulator: dict[str, Any]) -> None:
         if "id" in app:
             _string(app["id"], f"apps[{index}] id")
         _object(app.get("install"), f"apps[{index}] install")
+        if "recommended" in app and not isinstance(app["recommended"], bool):
+            _fail(f"apps[{index}] recommended must be a boolean")
         if "esde" in app:
             # One of the emulator's apps that ES-DE knows as an emulator of its own.
             if app.get("id") in (None, emulator["id"]):
@@ -402,7 +404,7 @@ def emulator_problem(emulator: Any, common: dict[str, dict[str, Any]]) -> None:
     if not (isinstance(emulator.get("id"), str) and EMULATOR_ID.fullmatch(emulator["id"])):
         _fail("id must be lowercase letters, digits, dots, dashes and underscores")
     _string(emulator.get("name"), "name")
-    for key in ("system", "summary", "icon", "note"):
+    for key in ("system", "shortSystem", "summary", "icon", "note"):
         if key in emulator:
             _string(emulator[key], key)
     if "systems" in emulator:

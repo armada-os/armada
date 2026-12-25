@@ -2,11 +2,11 @@
   "id": "mame",
   "name": "MAME",
   "system": "Arcade",
-  "summary": "Arcade (MAME)",
+  "shortSystem": "Arcade",
+  "summary": "Arcade games",
   "icon": "https://dl.flathub.org/media/org/mamedev/MAME/2f148eb3399537f36adeb744dddcb778/icons/128x128/org.mamedev.MAME.png",
   "apps": [
     {
-      "summary": "Arcade games",
       "install": {
         "type": "flatpak",
         "ref": "org.mamedev.MAME"

@@ -2,11 +2,11 @@
   "id": "primehack",
   "name": "PrimeHack",
   "systems": ["Nintendo GameCube", "Nintendo Wii"],
+  "shortSystem": "Metroid Trilogy",
   "summary": "Metroid Prime Trilogy (GC/Wii)",
   "icon": "https://dl.flathub.org/media/io/github/shiiion.primehack/228ebb798795e052dab61f4e1db8c469/icons/128x128/io.github.shiiion.primehack.png",
   "apps": [
     {
-      "summary": "Dolphin fork for the Metroid Prime trilogy",
       "install": {
         "type": "flatpak",
         "ref": "io.github.shiiion.primehack"

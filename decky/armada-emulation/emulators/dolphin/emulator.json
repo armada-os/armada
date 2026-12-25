@@ -2,11 +2,12 @@
   "id": "dolphin",
   "name": "Dolphin",
   "systems": ["Nintendo GameCube", "Nintendo Wii"],
+  "shortSystem": "Nintendo GC / Wii",
   "summary": "Nintendo GameCube and Wii",
   "icon": "https://dl.flathub.org/media/org/dolphinemu/dolphin-emu/ce769d4ecef73c615cc31b263a193a6c/icons/128x128/org.DolphinEmu.dolphin-emu.png",
   "apps": [
     {
-      "summary": "GameCube and Wii",
+      "recommended": true,
       "install": {
         "type": "flatpak",
         "ref": "org.DolphinEmu.dolphin-emu"

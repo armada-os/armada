@@ -109,7 +109,7 @@ Armada Emulation also reads emulator folders, laid out like the shipped ones in 
 ```
 
 - The folder's name is the emulator's id, and `emulator.json` gives the same `id`.
-- `emulator.json` has what the shipped ones have: the config paths per install variant, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary and icon unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
+- `emulator.json` has what the shipped ones have: `system` and an optional `shortSystem` for the settings list, the config paths per install variant, `esde` for ES-DE (see below), `backup` for extra files to back up, and `apps`, the catalog entries that install it. An app takes the emulator's id, name, summary and icon unless it gives its own; an emulator with no `apps` is listed while it is installed some other way.
 - `settings.json`, optional, is the array of settings its page shows, as in the shipped folders. A setting tagged `common` is named by Armada, and so are its options tagged with a shared value that have no `label`; the rest need a `label`. A setting or one of its options with `apps` (a list of the emulator's app ids) shows only while one of those apps is installed, for an app that adds settings or values the others lack.
 - `layers/` holds the setup layers, described in `decky/armada-emulation/emulators/README.md`.
 - `stock/` holds each config file as the emulator first writes it, at its path under the home.

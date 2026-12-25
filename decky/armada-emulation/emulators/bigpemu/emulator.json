@@ -2,10 +2,12 @@
   "id": "bigpemu",
   "name": "BigPEmu",
   "system": "Atari Jaguar",
+  "shortSystem": "Atari Jaguar",
   "summary": "Atari Jaguar",
   "icon": "https://dl.flathub.org/media/com/richwhitehouse/BigPEmu/451d43de33ac9e5fdc84e96beea46c14/icons/128x128/com.richwhitehouse.BigPEmu.png",
   "apps": [
     {
+      "recommended": true,
       "install": {
         "type": "flatpak",
         "ref": "com.richwhitehouse.BigPEmu"

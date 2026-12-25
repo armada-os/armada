@@ -2,11 +2,12 @@
   "id": "rpcs3",
   "name": "RPCS3",
   "system": "Sony PlayStation 3",
+  "shortSystem": "Sony PS3",
   "summary": "Sony PlayStation 3",
   "icon": "https://dl.flathub.org/media/net/rpcs3/RPCS3/cac28374f8039a48845e19ca130ad837/icons/128x128/net.rpcs3.RPCS3.png",
   "apps": [
     {
-      "summary": "PlayStation 3",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/RPCS3/rpcs3-binaries-linux-arm64/releases?per_page=20",

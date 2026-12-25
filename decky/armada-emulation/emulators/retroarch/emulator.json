@@ -2,11 +2,13 @@
   "id": "retroarch",
   "name": "RetroArch",
   "system": "Multi-platform",
+  "shortSystem": "Multi-platform",
   "summary": "Multiple systems through libretro cores",
   "note": "Use the in-game menu to configure core options.",
   "icon": "https://dl.flathub.org/media/org/libretro/RetroArch/608ad8984f80cbcf61daf07ab00ee716/icons/128x128/org.libretro.RetroArch.png",
   "apps": [
     {
+      "recommended": true,
       "install": {
         "type": "flatpak",
         "ref": "org.libretro.RetroArch"

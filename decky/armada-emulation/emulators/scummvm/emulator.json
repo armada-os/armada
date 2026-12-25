@@ -2,6 +2,7 @@
   "id": "scummvm",
   "name": "ScummVM",
   "system": "ScummVM Game Engine",
+  "shortSystem": "ScummVM",
   "summary": "Classic adventure games",
   "icon": "https://dl.flathub.org/media/org/scummvm/ScummVM/01f8ee11f45f2b7c8348c99c598fca36/icons/128x128/org.scummvm.ScummVM.png",
   "apps": [

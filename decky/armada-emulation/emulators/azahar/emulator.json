@@ -2,6 +2,7 @@
   "id": "azahar",
   "name": "Azahar",
   "system": "Nintendo 3DS",
+  "shortSystem": "Nintendo 3DS",
   "summary": "Nintendo 3DS",
   "icon": "https://dl.flathub.org/media/org/azahar_emu/Azahar/dc321b338585729e498afdf244f0f09b/icons/128x128/org.azahar_emu.Azahar.png",
   "apps": [
@@ -29,6 +30,7 @@
     {
       "id": "azahar-rf",
       "name": "Azahar RF",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/FeralAI/azahar-rf-drm-lease-appimage/releases?per_page=1",

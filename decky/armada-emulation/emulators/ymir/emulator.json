@@ -2,10 +2,12 @@
   "id": "ymir",
   "name": "Ymir",
   "system": "Sega Saturn",
+  "shortSystem": "Sega Saturn",
   "summary": "Sega Saturn",
   "icon": "https://dl.flathub.org/media/io/github/strikerx3.ymir/436dc7a579f0d1fa0060245e6770bd81/icons/128x128/io.github.strikerx3.ymir.png",
   "apps": [
     {
+      "recommended": true,
       "install": {
         "type": "flatpak",
         "ref": "io.github.strikerx3.ymir"

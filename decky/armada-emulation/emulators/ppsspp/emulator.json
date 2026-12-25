@@ -2,11 +2,12 @@
   "id": "ppsspp",
   "name": "PPSSPP",
   "system": "Sony PlayStation Portable",
+  "shortSystem": "Sony PSP",
   "summary": "Sony PlayStation Portable",
   "icon": "https://dl.flathub.org/media/org/ppsspp/PPSSPP/38b2798efcaad131e5a694a9edbccf53/icons/128x128/org.ppsspp.PPSSPP.png",
   "apps": [
     {
-      "summary": "PlayStation Portable",
+      "recommended": true,
       "install": {
         "type": "flatpak",
         "ref": "org.ppsspp.PPSSPP"

@@ -2,11 +2,11 @@
   "id": "xemu",
   "name": "xemu",
   "system": "Microsoft Xbox",
+  "shortSystem": "Microsoft Xbox",
   "summary": "Microsoft Xbox",
   "icon": "https://dl.flathub.org/media/app/xemu/xemu/6f30e1c4e52473b1418f6e5174e7a82b/icons/128x128/app.xemu.xemu.png",
   "apps": [
     {
-      "summary": "Original Xbox",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/xemu-project/xemu/releases?per_page=10",

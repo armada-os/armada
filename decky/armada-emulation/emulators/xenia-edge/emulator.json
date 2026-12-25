@@ -2,11 +2,12 @@
   "id": "xenia-edge",
   "name": "Xenia Edge",
   "system": "Microsoft Xbox 360",
+  "shortSystem": "Microsoft Xbox 360",
   "summary": "Microsoft Xbox 360",
   "icon": "https://raw.githubusercontent.com/has207/xenia-edge/refs/heads/edge/assets/icon/128.png",
   "apps": [
     {
-      "summary": "Xbox 360",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/virtudude/xenia-edge-arm64-appimage/releases?per_page=10",

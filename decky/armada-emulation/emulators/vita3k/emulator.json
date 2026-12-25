@@ -2,11 +2,12 @@
   "id": "vita3k",
   "name": "Vita3K",
   "system": "Sony PlayStation Vita",
+  "shortSystem": "Sony PS Vita",
   "summary": "Sony PlayStation Vita",
   "icon": "https://github.com/Vita3K.png",
   "apps": [
     {
-      "summary": "PlayStation Vita",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/Vita3K/Vita3K/releases?per_page=10",

@@ -2,11 +2,12 @@
   "id": "cemu",
   "name": "Cemu",
   "system": "Nintendo Wii U",
+  "shortSystem": "Nintendo Wii U",
   "summary": "Nintendo Wii U",
   "icon": "https://github.com/cemu-project.png",
   "apps": [
     {
-      "summary": "Wii U",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/pkgforge-dev/Cemu-AppImage-Enhanced/releases?per_page=20",

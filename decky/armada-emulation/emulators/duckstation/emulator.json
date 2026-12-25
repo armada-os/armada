@@ -2,11 +2,12 @@
   "id": "duckstation",
   "name": "DuckStation",
   "system": "Sony PlayStation",
+  "shortSystem": "Sony PS1",
   "summary": "Sony PlayStation",
   "icon": "https://dl.flathub.org/media/org/duckstation/DuckStation/090ec9de83aac22d040b24d0ed04f728/icons/128x128/org.duckstation.DuckStation.png",
   "apps": [
     {
-      "summary": "PlayStation 1",
+      "recommended": true,
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/stenzek/duckstation/releases?per_page=10",
