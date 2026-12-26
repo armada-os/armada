@@ -7,7 +7,8 @@
       "nameTranslations": {
         "zh-CN": "模拟器",
         "pt-BR": "Emuladores",
-        "pt-PT": "Emuladores"
+        "pt-PT": "Emuladores",
+        "ru": "Эмуляторы"
       },
       "icon": "gamepad-2.svg"
     },
@@ -17,7 +18,8 @@
       "nameTranslations": {
         "zh-CN": "前端",
         "pt-BR": "Frontends",
-        "pt-PT": "Frontends"
+        "pt-PT": "Frontends",
+        "ru": "Фронтенды"
       },
       "icon": "library.svg"
     },
@@ -27,7 +29,8 @@
       "nameTranslations": {
         "zh-CN": "工具",
         "pt-BR": "Ferramentas",
-        "pt-PT": "Ferramentas"
+        "pt-PT": "Ferramentas",
+        "ru": "Инструменты"
       },
       "icon": "wrench.svg"
     }
