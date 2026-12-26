@@ -106,6 +106,40 @@ test("games pinned to a missing tool move to the default, and a profile keeps na
   assert.deepEqual(profiles["4"], { enabled: true, steamCompatTool: "removed-proton" });
 });
 
+test("games on a tool Armada Store removed move to the default and back, unless they moved on", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed, publish } = setup([experimental, stable, gone]);
+  for (const id of [1, 2, 3]) game(id, id === 3 ? stable : gone, 250);
+  api.configureCompatPolicy(experimental, true, [], [stable]);
+  api.initializeHandledGames([]);
+  const pins: Record<string, string> = { "1": gone, "2": gone, "3": stable };
+  const standIns: Record<string, string> = {};
+  const saved: string[] = [];
+  const reconcile = () => api.reconcileToolPins(async () => pins, standIns, async () => { saved.push(JSON.stringify(standIns)); });
+  removed.proton.add(gone);
+  assert.equal(await reconcile(), true);
+  assert.deepEqual(writes, [[1, experimental], [2, experimental]]);
+  assert.deepEqual(saved, [`{"1":"${gone}"}`, `{"1":"${gone}","2":"${gone}"}`]);
+  Object.assign(pins, { "1": experimental, "2": experimental });
+  removed.proton.delete(gone);
+  publish(2, stable, 250);
+  assert.equal(await reconcile(), true);
+  assert.deepEqual(writes, [[1, experimental], [2, experimental], [1, gone]]);
+  assert.deepEqual(standIns, {});
+});
+
+test("a game stays put when its stand-in record cannot be saved", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed } = setup([experimental, stable, gone]);
+  game(1, gone, 250);
+  api.configureCompatPolicy(experimental, true, [], [stable]);
+  api.initializeHandledGames([]);
+  removed.proton.add(gone);
+  const standIns: Record<string, string> = {};
+  assert.equal(await api.reconcileToolPins(async () => ({ "1": gone }), standIns, async () => { throw new Error("disk"); }), false);
+  assert.deepEqual([writes, standIns], [[], {}]);
+});
+
 test("a profile gets its tool back once installed, unless the game moved to another tool", async () => {
   const returned = "returned-proton";
   const { api, game, writes } = setup([experimental, stable, returned]);

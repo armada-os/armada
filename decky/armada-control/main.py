@@ -117,8 +117,8 @@ class Plugin:
     async def get_compat_applied(self):
         return await asyncio.to_thread(load_compat_applied)
 
-    async def save_compat_applied(self, appids, proton_default=None):
-        return await asyncio.to_thread(save_compat_applied, appids, proton_default)
+    async def save_compat_applied(self, appids, proton_default=None, stand_ins=None):
+        return await asyncio.to_thread(save_compat_applied, appids, proton_default, stand_ins)
 
     async def set_swipe_gestures_enabled(self, enabled):
         return await asyncio.to_thread(set_swipe_gestures_enabled, enabled)

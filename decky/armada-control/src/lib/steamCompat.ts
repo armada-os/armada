@@ -3,6 +3,7 @@ import {
   type CompatTool,
 } from "./protonPolicy";
 import { readCompatTools } from "./compatTools";
+import { isRemovedComponent } from "./removedComponents";
 import { getCompatManagerTools } from "./compatManager";
 import { runGameSettingsMutation } from "./gameSettingsQueue";
 import type { GameTweak, InstalledGame, LaunchPlugin } from "../types";
@@ -55,7 +56,9 @@ const detailsRequests = new Map<string, Promise<any>>();
 const failedMigrations = new Map<string, { previousTool: string; state: CompatState | null }>();
 
 function compatState(appid: string, details: any): CompatState | null {
-  const state = typeof details?.strCompatToolName === "string" ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
+  let state = typeof details?.strCompatToolName === "string" ? { tool: details.strCompatToolName, priority: Number(details.nCompatToolPriority || 0) } : null;
+  // A pin to a tool Armada Store removed this session reads as Steam reports it after a restart.
+  if (state && isRemovedComponent("proton", state.tool)) state = { tool: "", priority: 0 };
   const written = compatWrites.get(appid);
   if (!written) return state;
   const matches = (first: CompatState, second: CompatState) =>
@@ -215,7 +218,16 @@ export function markCompatHandled(appid: string): boolean {
   return handledAppids.size !== size;
 }
 
+// Steam keeps listing a tool Armada Store removed until it restarts.
+function withoutRemovedTools(tools: CompatTool[]): CompatTool[] {
+  return tools.filter((tool) => !isRemovedComponent("proton", tool.id));
+}
+
 export async function getProtonTools(refresh = false): Promise<CompatTool[]> {
+  return withoutRemovedTools(await listProtonTools(refresh));
+}
+
+async function listProtonTools(refresh: boolean): Promise<CompatTool[]> {
   if (!refresh && protonToolsCache.length && Date.now() - protonToolsCachedAt < 5000) return protonToolsCache;
   if (protonToolsRequest) return protonToolsRequest;
   protonToolsRequest = (async () => {
@@ -239,7 +251,7 @@ export async function getProtonTools(refresh = false): Promise<CompatTool[]> {
 // A game's supported tools per Steam's OS filtering (Proton, plus SLR for a Linux depot); for the per-game picker.
 export async function getAppCompatTools(appid: string): Promise<CompatTool[]> {
   try {
-    return await readCompatTools(window.SteamClient, getCompatManagerTools, Number(appid));
+    return withoutRemovedTools(await readCompatTools(window.SteamClient, getCompatManagerTools, Number(appid)));
   } catch (error) {
     return [];
   }
@@ -701,7 +713,12 @@ function profileTool(appid: string): string | undefined {
 }
 
 // Steam reports a pin to a removed tool as unset and cannot launch the game; a profile keeps its tool until it returns.
-export async function reconcileToolPins(loadPins: () => Promise<Record<string, string>>): Promise<boolean | "retry"> {
+// A game moved to the default while its pin was missing is remembered in standIns and moves back when the tool returns.
+export async function reconcileToolPins(
+  loadPins: () => Promise<Record<string, string>>,
+  standIns: Record<string, string> = {},
+  saveStandIns?: () => Promise<unknown>,
+): Promise<boolean | "retry"> {
   const [pins, tools] = await Promise.all([loadPins(), getProtonTools()]);
   // Steam can list only some tools early in startup; a repin made then would stick.
   if (!tools.length || windowsCompatDefaults.length && !tools.some((tool) => tool.id === windowsCompatDefaults[0])) return "retry";
@@ -721,6 +738,7 @@ export async function reconcileToolPins(loadPins: () => Promise<Record<string, s
   const queue = new Set([
     ...Object.keys(pins).filter((appid) => appid !== "0" && !runtime(pins[appid]) && !listed(pins[appid])),
     ...[...explicitCompatAppids].filter((appid) => profileTool(appid) && pins[appid] !== profileTool(appid)),
+    ...Object.keys(standIns),
   ]);
   for (const appid of queue) {
     // Runs after the library settles: no overview means the app is not this account's.
@@ -730,20 +748,31 @@ export async function reconcileToolPins(loadPins: () => Promise<Record<string, s
     // Settle before taking the queue so the waits do not serialize.
     await resolveSettledCompatDetails(appid);
     await runGameSettingsMutation(async () => {
-      const wanted = profileTool(appid);
+      const wanted = profileTool(appid) ?? standIns[appid];
       const [state, fallback] = await Promise.all([resolveCompatState(appid), effectiveWindowsCompatTool()]);
       if (!state || !fallback) return;
       let target: string;
       if (available(wanted)) {
         // Only from a dangling pin or the default it was moved to; any other tool is a later choice.
-        if (state.priority >= 250 && (state.tool === wanted || state.tool !== fallback)) return;
+        if (state.priority >= 250 && (state.tool === wanted || state.tool !== fallback)) {
+          if (standIns[appid]) { delete standIns[appid]; changed = true; }
+          return;
+        }
         target = wanted!;
       } else {
         if (state.priority >= 250 || !pins[appid] || runtime(pins[appid]) || available(pins[appid])) return;
+        if (!wanted) {
+          // Saved before the game moves, so an interrupted pass still knows where it came from.
+          standIns[appid] = pins[appid];
+          if (await saveStandIns?.().then(() => false, () => true)) { delete standIns[appid]; return; }
+        }
         target = fallback;
       }
       // A named default is pinned: left unset, Steam would send a game with a Linux build to a new download.
-      if (await repinToTool(appid, target === FOLLOW_STEAM_COMPAT ? "" : target)) changed = true;
+      if (await repinToTool(appid, target === FOLLOW_STEAM_COMPAT ? "" : target)) {
+        changed = true;
+        if (target === wanted) delete standIns[appid];
+      }
     }, "background").catch(() => {});
   }
   return changed;

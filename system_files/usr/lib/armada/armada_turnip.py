@@ -93,6 +93,14 @@ def user_library(home, name):
     return None
 
 
+def is_installed(home, driver):
+    if not isinstance(driver, str) or driver in ("", DEFAULT_DRIVER):
+        return True
+    if driver.startswith(USER_PREFIX):
+        return user_library(home, driver[len(USER_PREFIX):]) is not None
+    return system_manifests(driver) is not None
+
+
 def list_drivers(home):
     drivers = []
     for path in sorted(SYSTEM_DIR.glob("*/variant.json"),

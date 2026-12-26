@@ -1,7 +1,7 @@
 import { definePlugin } from "@decky/api";
 import { getCompatApplied, getCompatMappings, getInitialConfig, getStartupConfig, saveCompatApplied } from "./backend";
 import { Content } from "./Content";
-import type { InstalledGame } from "./types";
+import type { CompatAppliedState, InstalledGame } from "./types";
 import {
   configureCompatPolicy,
   getProtonTools,
@@ -14,6 +14,7 @@ import {
   setPluginLaunchWrappers,
 } from "./lib/steamCompat";
 import { factoryDefaultTransition } from "./lib/protonPolicy";
+import { onComponentsChanged } from "./lib/removedComponents";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
 import { registerLockWatcher } from "./lib/lockWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
@@ -23,6 +24,7 @@ import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
 
 export default definePlugin(() => {
   let unregisterLibraryWatcher = () => {};
+  let unregisterComponentsWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
   const unregisterLockWatcher = registerLockWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
@@ -47,7 +49,7 @@ export default definePlugin(() => {
     })
     .catch(() => {
       initializeHandledGames(null);
-      return { state: { appids: [] as string[], protonDefault: "" }, loaded: false };
+      return { state: { appids: [], protonDefault: "" } as CompatAppliedState, loaded: false };
     });
   const services = (window as any).App?.WaitForServicesInitialized?.();
   Promise.all([getStartupConfig().catch(() => null), handledRequest, services])
@@ -100,6 +102,11 @@ export default definePlugin(() => {
             if (!cancelled) persist();
           }
         };
+        const standIns = { ...handled.state.standIns };
+        const reconcilePins = () => reconcileToolPins(
+          getCompatMappings, standIns,
+          () => persistCompatHandledGames(appids => saveCompatApplied(appids, undefined, standIns)),
+        ).catch(() => "retry" as const);
         // A retry for the pin check must not run the migration again and lose its result.
         let migration: { result: Awaited<ReturnType<typeof applyFactoryDefault>> } | undefined;
         // The watcher polls every 2 s; after a minute the migration result must not wait any longer.
@@ -108,11 +115,20 @@ export default definePlugin(() => {
           const result = migration ? migration.result : await applyFactoryDefault(games);
           if (result === "retry" || cancelled) return result;
           migration = { result };
-          const reconciled = await reconcileToolPins(getCompatMappings).catch(() => "retry" as const);
+          const reconciled = await reconcilePins();
           if (reconciled === "retry") return --pinChecks > 0 ? reconciled : result;
-          if (reconciled) persist();
+          if (reconciled) await persistCompatHandledGames(appids => saveCompatApplied(appids, undefined, standIns)).catch(() => {});
           return result;
         }, persist);
+        // Armada Store removes or reinstalls a tool while Steam keeps its old list until it restarts.
+        if (handled.loaded) {
+          unregisterComponentsWatcher = onComponentsChanged(() => {
+            if (!migration) return;
+            void getProtonTools(true).then(reconcilePins).then((reconciled) => {
+              if (reconciled === true) persist();
+            });
+          });
+        }
       }, 3000);
     })
     .catch(() => {});
@@ -123,6 +139,7 @@ export default definePlugin(() => {
       cancelled = true;
       decky?.removeEventListener?.("loader/import_plugin", onPluginLoaded);
       unregisterLibraryWatcher();
+      unregisterComponentsWatcher();
       unregisterProfileLocalization();
       unregisterLockWatcher();
       unregisterLowPowerDownloadEntry();

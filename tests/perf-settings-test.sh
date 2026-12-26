@@ -409,6 +409,12 @@ try:
                   "user:../turnip/Banners.Turnip-1", "user:"):
         check(f"turnip {value!r} falls back to the system driver",
               turnip_env({"turnipDriver": value}) == dict.fromkeys(vk_keys))
+    fallback_tweaks = {"global": {"turnipDriver": "devel"}}
+    for value, resolved in (("user:missing", "devel"), ("no-lib", "devel"),
+                            ("user:Banners.Turnip-1", "user:Banners.Turnip-1"), ("stable", "stable")):
+        picked = {"turnipDriver": value}
+        launch.fall_back_to_default_turnip(picked, fallback_tweaks)
+        check(f"per-game turnip {value!r} resolves to {resolved!r}", picked["turnipDriver"] == resolved)
     # --- Flatpak launches: the driver goes in as `flatpak run` options
     check("flatpak run options go after flatpak's own options and run",
           [launch.flatpak_run_at(cmd) for cmd in (
@@ -1811,20 +1817,22 @@ except ValueError:
 plugin_tweaks.COMPAT_APPLIED_STATE = pathlib.Path(WORK) / "compat-applied.json"
 legacy_state = plugin_tweaks.load_compat_applied()
 check("missing compat state is normalized",
-      legacy_state == {"appids": [], "protonDefault": ""})
+      legacy_state == {"appids": [], "protonDefault": "", "standIns": {}})
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(
     json.dumps({"appids": ["620"]}), encoding="utf-8")
 legacy_state = plugin_tweaks.load_compat_applied()
 check("legacy compat state has no recorded factory default",
-      legacy_state == {"appids": ["620"], "protonDefault": ""})
+      legacy_state == {"appids": ["620"], "protonDefault": "", "standIns": {}})
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
     "appids": ["620", 620, "bad"],
     "protonDefault": "proton-cachyos-11.0-arm64",
+    "standIns": {"620": "armada-proton", "bad": "x", "7": "", "8": 5},
 }), encoding="utf-8")
 loaded_state = plugin_tweaks.load_compat_applied()
-check("compat state loads appids and factory default",
+check("compat state loads appids, factory default and valid stand-ins",
       loaded_state == {"appids": ["620"],
-                       "protonDefault": "proton-cachyos-11.0-arm64"})
+                       "protonDefault": "proton-cachyos-11.0-arm64",
+                       "standIns": {"620": "armada-proton"}})
 for damaged in ("{", "[]"):
     plugin_tweaks.COMPAT_APPLIED_STATE.write_text(damaged, encoding="utf-8")
     try:
@@ -1835,6 +1843,7 @@ for damaged in ("{", "[]"):
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
     "appids": ["620", 620, "bad"],
     "protonDefault": "proton-cachyos-11.0-arm64",
+    "standIns": {"620": "armada-proton"},
 }), encoding="utf-8")
 compat_writes = []
 real_plugin_call = plugin_tweaks.call
@@ -1846,6 +1855,7 @@ try:
           saved_state == saved_payload == {
               "appids": ["2", "9"],
               "protonDefault": "proton-cachyos-11.0-arm64",
+              "standIns": {"620": "armada-proton"},
           })
     saved_state = plugin_tweaks.save_compat_applied(["9"], "proton-experimental-arm64")
     saved_payload = json.loads(compat_writes[-1][1]["text"])
@@ -1853,6 +1863,14 @@ try:
           saved_state == saved_payload == {
               "appids": ["9"],
               "protonDefault": "proton-experimental-arm64",
+              "standIns": {"620": "armada-proton"},
+          })
+    saved_state = plugin_tweaks.save_compat_applied(["9"], None, {"9": "armada-proton", "x": "y"})
+    check("a save records stand-ins and keeps the factory default",
+          saved_state == json.loads(compat_writes[-1][1]["text"]) == {
+              "appids": ["9"],
+              "protonDefault": "proton-cachyos-11.0-arm64",
+              "standIns": {"9": "armada-proton"},
           })
 finally:
     plugin_tweaks.call = real_plugin_call
