@@ -52,6 +52,7 @@ from armada_control.system import (
     set_sleep_logs_enabled,
     set_ssh_enabled,
     set_swipe_gestures_enabled,
+    set_vibration_level,
 )
 from armada_control.tweaks import load_compat_applied, patch_tweaks, save_compat_applied, save_tweaks
 from armada_control.fan_curves import get_state as get_fans_state, save_all as save_fan_curves, save_charging_pwm
@@ -191,6 +192,9 @@ class Plugin:
 
     async def set_controller_type(self, value):
         return await asyncio.to_thread(set_controller_type, value)
+
+    async def set_vibration_level(self, level):
+        return await asyncio.to_thread(set_vibration_level, level)
 
     async def get_rgb(self):
         return await asyncio.to_thread(get_rgb)

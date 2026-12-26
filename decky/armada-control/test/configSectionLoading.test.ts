@@ -57,7 +57,7 @@ function setup(initial: Record<string, any> = {}) {
   };
 }
 
-const controller = { gyro: { supported: false, enabled: false }, controllerType: "deck-uhid", controllerTypes: [], calibratedAt: null, hasCalibration: false };
+const controller = { gyro: { supported: false, enabled: false }, vibration: { supported: false, level: "medium" }, controllerType: "deck-uhid", controllerTypes: [], calibratedAt: null, hasCalibration: false };
 
 test("a failed section offers Retry without fabricated settings and retains confirmed values on refresh errors", async () => {
   const app = setup();

@@ -139,6 +139,8 @@ export interface CalibrationState {
 
 export type GyroOrientation = "default" | "pitch-roll" | "pitch-yaw" | "roll-yaw" | "custom";
 
+export type VibrationLevel = "low" | "medium" | "high" | "strong";
+
 export type StickSide = "left" | "right" | "up" | "down";
 
 export type StickProgress = Record<StickSide, number>;
@@ -231,6 +233,7 @@ export interface ExperimentalConfig {
 
 export interface ControllerConfig {
   gyro: { supported: boolean; enabled: boolean; orientation: GyroOrientation };
+  vibration: { supported: boolean; level: VibrationLevel };
   controllerType: string;
   controllerTypes: DropdownChoice[];
   calibratedAt: string | null;

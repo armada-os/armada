@@ -99,10 +99,11 @@ test("targeted patches retain inheritance masks and safely delete custom environ
 
 test("loaded Controller state distinguishes calibration dates and gates gyro controls", async () => {
   const orientations: string[] = [];
+  const vibrationLevels: string[] = [];
   const { Controller } = loadModule("tabs/Controller.tsx", {
     "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
     react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
-    "../backend": { setGyroOrientation: async (value: string) => { orientations.push(value); return value; } }, "../components/Calibration": {},
+    "../backend": { setGyroOrientation: async (value: string) => { orientations.push(value); return value; }, setVibrationLevel: async (value: string) => { vibrationLevels.push(value); return value; } }, "../components/Calibration": {},
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
     "../lib/configMutation": { createConfigMutation, markConfigFieldChange },
@@ -120,4 +121,19 @@ test("loaded Controller state distinguishes calibration dates and gates gyro con
   assert.deepEqual(Array.from(orientation.props.options, (option: any) => option.data), ["default", "pitch-roll", "pitch-yaw", "roll-yaw", "custom"]);
   await orientation.props.onChange("pitch-roll");
   assert.deepEqual(orientations, ["pitch-roll"]);
+  let config: any = {
+    gyro: { supported: true, enabled: true, orientation: "default" },
+    vibration: { supported: true, level: "medium" },
+  };
+  const setConfig = (update: (current: any) => any) => { config = update(config); };
+  const vibrationRows = elements(Controller({ config, setConfig }));
+  const vibration = vibrationRows.find(row => row.props?.label === "settings.vibrationLevel");
+  assert.deepEqual(Array.from(vibration.props.options, (option: any) => option.data), ["low", "medium", "high", "strong"]);
+  const labels = vibrationRows.map(row => row.props?.label).filter(Boolean);
+  assert.ok(labels.indexOf("settings.vibrationLevel") < labels.indexOf("settings.enableGyro"));
+  await vibration.props.onChange("strong");
+  assert.deepEqual(vibrationLevels, ["strong"]);
+  assert.equal(config.vibration.level, "strong");
+  assert.equal(elements(Controller({ config: { gyro: { supported: true }, vibration: { supported: false, level: "medium" } }, setConfig: () => {} }))
+    .some(row => row.props?.label === "settings.vibrationLevel"), false);
 });

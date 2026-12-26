@@ -281,6 +281,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1000-input-misc-qcom-hv-haptics-sm8750.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1000-input-misc-qcom-hv-haptics-sm8750.patch
   upstream: unknown
+  notes: Armada fixes error cleanup in haptics_set_vmax_mv() and haptics_detect_lra_frequency() so control bits are restored and operation errors survive cleanup, and haptics_set_vmax_mv() reports whether the VMAX write succeeded.
 - `patches/1001-input-qcom-haptics-update-assign-str.patch`
   source: armada
   upstream: local
@@ -300,6 +301,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: The imported periodic-sine compatibility patch changed zero-amplitude updates to gain 1, then stopped the motor five seconds later. The configured brake pattern made that stop a distinct delayed tap. Zero-amplitude updates now erase immediately, a following playback request cannot restart stale motor state when no effect is loaded, and in-place gain updates balance their transient runtime-PM reference.
+- `patches/1009-input-haptics-add-vibration-strength-levels.patch`
+  source: armada
+  upstream: local
 - `patches/1005-input-rsinput-quiesce-the-mcu-across-system-sleep.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/d2544c1481b55e9dec18ff74a8751d4a67b351f8/kernel/sm8550/patches/20-sm8550/1004-input-rsinput-suspend-resume-gamepad-mcu.patch
   upstream: local
@@ -888,7 +892,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Maintained directly by Armada. Shares clocks, regulators, ADSP and CDSP enablement, PMIC-GLINK, speaker I2S wiring and amplifiers, Adreno 830, WCN7860 Wi-Fi, RSInput controller and back paddles, SD, display/touch wiring, keys, fan wiring and USB2 between Odin 3 and Portal. Drops PCIe WAKE# and USB wakeup, following Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c, since both can end suspend.
 - `dts/cq8725s-ayn-odin3.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0047-arm64-dts-qcom-Add-AYN-Odin3.patch
-  notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings.
+  notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings. Haptics VMAX is set to 2200 mV instead of its 1700 mV direct-play value. 2200 mV was selected experimentally by changing `qcom,vmax-mv`, rebooting and testing full-amplitude vibration: 2300 mV rattled the chassis, so 2200 mV is the chosen maximum 100 mV below the observed rattling level. The Odin 3 effect and primitive nodes (`qcom,wf-vmax-mv`) are lowered from 3600 mV (`0xe10`) to 2200 mV (`0x898`) as well, so predefined playback also respects the new device ceiling and the vibration strength presets. The regular Odin 3 has different haptic motor and chassis characteristics from the Odin 3 Portal, so its maximum differs.
 - `dts/qcs8550-ayaneo-pocket-common.dtsi.patch`
   source: armada
   notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, and idles the codec rail in LPM during s2idle after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
@@ -1316,7 +1320,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. Haptics VMAX is set to 2800 mV instead of its 1700 mV direct-play value. Selecting the maximum was not a clean single-threshold measurement: 3600 mV always made the chassis rattle, while 2900-3500 mV could feel clean in one run and rattle later after rest, on the first impulse after idle, or after a reboot. The final value was selected conservatively after repeated full-amplitude tests, series of impulses and reboot/rest cycles, 100 mV below the observed rattling level (2900 mV rattled; 2800 mV remained clean), with a small reserve below the threshold. The Odin 3 Portal has different haptic motor and chassis characteristics from the regular Odin 3 (2200 mV), so its maximum differs.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada
