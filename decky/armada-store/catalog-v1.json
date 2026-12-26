@@ -315,6 +315,24 @@
       }
     },
     {
+      "id": "armor-proton",
+      "name": "Armor Proton",
+      "summary": "Proton Experimental with Armada's fixes and the Armor translator",
+      "note": "Experimental on Armada OS. Choose it under a game's Properties > Compatibility. Switching a game back to Armada Proton in the same prefix is safe.",
+      "category": "compattools",
+      "icon": "https://raw.githubusercontent.com/geeksville/armor/44e58b8757d93365eeb348b31df662bd07210e17/assets/armor-icon.svg",
+      "devices": [["SM7750", "SM8550", "SM8650", "SM8750"]],
+      "install": {
+        "type": "compattool",
+        "from": "windows",
+        "releases": "https://api.github.com/repos/geeksville/armor/releases?per_page=20",
+        "asset": "^armor-proton\\.tar\\.gz$",
+        "checksum": "^armor-proton\\.tar\\.gz\\.sha256$",
+        "path": "armor-proton",
+        "version": "^armor-proton-v(.+)$"
+      }
+    },
+    {
       "id": "droiddeck-proton",
       "name": "DroidDeck Proton 11",
       "summary": "GE-Proton with DroidDeck's fixes",
