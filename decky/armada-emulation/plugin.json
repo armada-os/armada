@@ -2,5 +2,10 @@
   "name": "Armada Emulation",
   "author": "Armada",
   "flags": ["root"],
-  "api_version": 1
+  "api_version": 1,
+  "armada": {
+    "launch": {
+      "wrapper": "py_modules/armada_emulation/rpcs3_launch.py"
+    }
+  }
 }
