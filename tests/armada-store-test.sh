@@ -1436,6 +1436,23 @@ asked.clear()
 rc.refresh()
 rc.fetch = real_fetch
 assert [r for r in asked if r.startswith("icons/")] == ["icons/evil.svg"], asked
+# opened() refreshes in the background while a caller may ask for one directly;
+# overlapping refreshes must all finish and leave the newest catalog cached.
+import threading
+publish([entry("a"), entry("overlap")])
+overlap_errors = []
+def overlap():
+    try:
+        for _ in range(10):
+            rc.refresh()
+    except Exception as error:
+        overlap_errors.append(error)
+workers = [threading.Thread(target=overlap) for _ in range(4)]
+for worker in workers:
+    worker.start()
+for worker in workers:
+    worker.join()
+assert not overlap_errors, overlap_errors
 print("remote catalog: sources, fetch and fallback, schema, categories, filtering, retired and moved apps, icons OK")
 PY
 
