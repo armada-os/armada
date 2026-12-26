@@ -4,3 +4,6 @@ VirtualKeyboardEnabled=true
 
 [Xwayland]
 XwaylandEisNoPromptApps=steam
+
+[Plugins]
+gamecontrollerEnabled=true
