@@ -37,6 +37,15 @@ Subject: [PATCH] arm64: dts: qcom: pocketds: ST7703 lower panel, expander rail s
  
  		pinctrl-names = "default";
  		pinctrl-0 = <&ts2_reset>, <&ts2_irq>;
+@@ -200,7 +220,7 @@
+ };
+ 
+ &display_panel {
+-	compatible = "chipone,icna3512";
++	compatible = "ayaneo,pocketds-panel-top", "chipone,icna3512";
+ 
+ 	vci-supply = <&vreg_l13b_3p0>;
+ 	vddio-supply = <&vreg_l12b_1p8>;
 @@ -219,13 +239,13 @@
  	status = "okay";
  
