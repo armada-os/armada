@@ -36,14 +36,16 @@ VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 BUILTIN_LINK = re.compile(r"^/.*/lib(64)?/wine/")
 # set while the plugin wrappers run, so the pass they exec back into skips them
 WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
-# Apps that need help in Game Mode, where gamescope doesn't resize windows.
 APP_FIXUPS = {
     "firefox": {
+        # gamescope doesn't resize windows.
         "args": ("--width", "{width}", "--height", "{height}"),
         # Firefox's own window frame would make it larger than the screen.
         "env": {"MOZ_GTK_TITLEBAR_DECORATION": "system", "GDK_DPI_SCALE": "{scale}"},
         # Steam sets this for itself, and Firefox ignores touch with it.
         "unset": ("GDK_CORE_DEVICE_EVENTS",),
+        # Video is solid green with the libEGL that Steam ships.
+        "system_libraries": True,
     },
 }
 
@@ -438,9 +440,13 @@ def screen_size():
     return size
 
 
+def app_fixup_at(args):
+    return next((i for i, arg in enumerate(args) if pathlib.Path(arg).name in APP_FIXUPS
+                 and (i == 0 or args[i - 1] == "--")), None)
+
+
 def apply_app_fixup(args):
-    at = next((i for i, arg in enumerate(args) if pathlib.Path(arg).name in APP_FIXUPS
-               and (i == 0 or args[i - 1] == "--")), None)
+    at = app_fixup_at(args)
     if at is None or not os.environ.get("GAMESCOPE_WAYLAND_DISPLAY"):
         return args
     fixup = APP_FIXUPS[pathlib.Path(args[at]).name]
@@ -455,6 +461,17 @@ def apply_app_fixup(args):
         os.environ.pop(name, None)
     options = [option.format(**size) for option in fixup["args"]]
     return [*args[:at + 1], *options, *args[at + 1:]]
+
+
+def drop_steam_libraries(settings, args):
+    # whether an AppImage needs them dropped again after Steam's wrappers
+    env = settings.get("env")
+    chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+    at = app_fixup_at(args)
+    fixup = APP_FIXUPS[pathlib.Path(args[at]).name] if at is not None else {}
+    if fixup.get("system_libraries") and not chosen:
+        armada_appimage.drop_steam_library_path()
+    return armada_appimage.drop_steam_library_path_for(args, chosen)
 
 
 def steam_proton_tool(env):
@@ -563,9 +580,7 @@ def main():
 
     # after apply_perf, so the game's settings can opt out or choose the library path
     try:
-        env = settings.get("env")
-        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
-        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+        filtered = drop_steam_libraries(settings, args)
     except Exception as exc:
         filtered = False
         print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)

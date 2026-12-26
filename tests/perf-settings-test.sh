@@ -607,6 +607,22 @@ with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "GDK_CO
           launch.apply_app_fixup(["/usr/bin/firefox"]) == ["/usr/bin/firefox"]
           and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ)
 
+# --- armada-game-launch: Firefox uses the system's libraries ------------------
+steam_libs = "/steam/ubuntu12_64:/steam/linuxarm64"
+with patch.dict(os.environ, {"STEAM_ROOT": "/steam", "LD_LIBRARY_PATH": steam_libs}):
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY", None)
+    for other in (["/usr/bin/game", "firefox"], ["/usr/bin/flatpak", "run", "org.App"], []):
+        launch.drop_steam_libraries({}, other)
+        check(f"Steam's libraries are kept for {other}", os.environ["LD_LIBRARY_PATH"] == steam_libs)
+    launch.drop_steam_libraries({"env": {"LD_LIBRARY_PATH": steam_libs}}, ["/usr/bin/firefox"])
+    check("a library path from the game's settings wins for firefox",
+          os.environ["LD_LIBRARY_PATH"] == steam_libs)
+    for command in (["/usr/bin/firefox"], [*wrapped, "/usr/bin/firefox"]):
+        os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{steam_libs}"
+        launch.drop_steam_libraries({"env": {"A": "1"}}, command)
+        check(f"only Steam's libraries are dropped for {command}",
+              os.environ["LD_LIBRARY_PATH"] == "/opt/mylibs")
+
 # --- armada-game-launch: prefix links into other compat tools ---------------
 links_root = pathlib.Path(WORK) / "foreign-links"
 current = links_root / "current"
