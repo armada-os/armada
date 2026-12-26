@@ -136,6 +136,7 @@
 0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch
 0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch
 0505-msm_gem-lock-before-put_iova_spaces.patch
+0505b-drm-msm-gem-deal-with-partial-mmaps-in-fault-path.patch
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
 0510-soc-qcom-ice-unwind-clocks-on-resume-failure.patch
 0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch
