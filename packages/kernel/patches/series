@@ -192,6 +192,8 @@
 1090-media-iris-decode-10-bit-streams-on-HFI-gen1-platforms.patch
 1091-media-iris-support-decode-order-on-HFI-gen1.patch
 1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch
+1061-media-iris-don-t-wait-for-the-interrupt-thread-with-the-core-lock-held.patch
+1094-media-iris-always-stop-failed-firmware-before-loading-it-again.patch
 
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
