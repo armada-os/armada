@@ -2,6 +2,7 @@ const ENABLED_KEY = "system_enable_low_power_downloads";
 const BATTERY_KEY = "system_allow_battery_low_power_downloads";
 const AC_DISCONNECTED = 1;
 const MIN_BATTERY_LEVEL = 0.2;
+const TRANSFER_STATES = new Set(["Downloading", "Updating", "Preloading", "Transferring"]);
 const writes = new Map<string, { value: boolean }>();
 const observers = new Set<() => void>();
 let writeTail: Promise<void> = Promise.resolve();
@@ -59,9 +60,9 @@ export const setLowPowerDownloadsEnabled = (value: boolean) => setClientSetting(
 export const setLowPowerDownloadsOnBattery = (value: boolean) => setClientSetting(BATTERY_KEY, value);
 
 function downloading(): boolean {
-  const overview = window.downloadsStore?.m_DownloadOverview;
-  const current = overview?.values ? [...overview.values()][0] : undefined;
-  return current?.update_state === "Downloading" && !current.paused;
+  // Steam keys the local client by "0" alongside remote clients.
+  const current = window.downloadsStore?.m_DownloadOverview?.get?.("0");
+  return TRANSFER_STATES.has(current?.update_state) && !current.paused;
 }
 
 // Same conditions as the Deck: plugged in, or allowed on battery above 20%.
