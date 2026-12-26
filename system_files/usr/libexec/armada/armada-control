@@ -691,6 +691,8 @@ def action_set_companion_locked(request):
     locked = request.get("locked")
     if not isinstance(locked, bool):
         raise ValueError("invalid companion locked state")
+    if not gamescope_running():
+        return {"locked": locked}
     # gamescope sleeps the bottom screen and drops its touch while this is set.
     subprocess.run(
         session_user_command(

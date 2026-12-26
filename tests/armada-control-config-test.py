@@ -342,6 +342,24 @@ class DaemonProbeTest(unittest.TestCase):
     def setUpClass(cls):
         cls.control = load_module("armada_control_service", ROOT / "system_files/usr/libexec/armada/armada-control")
 
+    def test_companion_lock_only_writes_to_gamescope(self):
+        control = self.control
+        with (
+            patch.object(control, "gamescope_running") as running,
+            patch.object(control, "session_user_command", lambda *args: args),
+            patch.object(control.subprocess, "run") as run,
+        ):
+            running.return_value = False
+            for locked in (True, False):
+                self.assertEqual(control.action_set_companion_locked({"locked": locked}), {"locked": locked})
+            run.assert_not_called()
+
+            running.return_value = True
+            for locked in (True, False):
+                self.assertEqual(control.action_set_companion_locked({"locked": locked}), {"locked": locked})
+                self.assertEqual(run.call_args.args[0][-3:], ("-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked))))
+            self.assertEqual(run.call_count, 2)
+
     def test_brightness_and_connector_state_share_one_fresh_environment(self):
         control = self.control
         with tempfile.TemporaryDirectory() as directory:
