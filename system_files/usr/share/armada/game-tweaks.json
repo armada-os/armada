@@ -2,6 +2,7 @@
   "global": {
     "cores": null,
     "fexProfile": "default",
+    "frameGeneration": false,
     "gamescopeCores": null,
     "gamescopeNice": -20,
     "gamescopeVulkanRealtime": true,
