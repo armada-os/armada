@@ -58,49 +58,39 @@ def _refresh(apps, state, refs, force):
     fresh = not force and _cache["at"] is not None and time.monotonic() - _cache["at"] <= TTL
     if fresh:
         # Within the TTL, look up only feeds a catalog change has just added.
-        missing = [app for app in release_apps if _release_key(app["install"]) not in _cache["tags"]]
-        if missing:
-            tags, stamps = dict(_cache["tags"]), dict(_cache["stamps"])
-            for app in missing:
-                found = _lookup(app["install"])
-                if found is None:
-                    continue
-                tag, stamp = found
-                key = _release_key(app["install"])
-                tags[key] = tag
-                if stamp:
-                    stamps[key] = stamp
-            _cache.update({"tags": tags, "stamps": stamps})
-        return
+        release_apps = [app for app in release_apps if _release_key(app["install"]) not in _cache["tags"]]
+        if not release_apps:
+            return
     tried = _check["tried"]
     if not force and tried is not None and _cache["at"] is None and time.monotonic() - tried <= RETRY:
         return
     _check["state"] = "checking"
     complete = False
     try:
-        complete = _fetch(release_apps)
+        complete = _fetch(release_apps, fresh)
     finally:
         _check.update({"state": "done" if complete else "incomplete", "tried": time.monotonic()})
 
 
-def _fetch(release_apps):
+def _fetch(release_apps, fresh):
     # A failed lookup must never cache as "nothing to update", so the TTL
     # starts only when every source answered.
     complete = True
-    try:
-        result = subprocess.run(
-            ["flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application,version,commit", "flathub"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=clean_env(),
-        )
-        if result.returncode != 0:
-            raise OSError(result.stderr.strip() or "flatpak remote-ls failed")
-        flatpak_updates = catalog.parse_flatpak_columns(result.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        complete = False
-        flatpak_updates = dict(_cache["flatpak"])
+    flatpak_updates = _cache["flatpak"]
+    if not fresh:
+        try:
+            result = subprocess.run(
+                ["flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application,version,commit", "flathub"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=clean_env(),
+            )
+            if result.returncode != 0:
+                raise OSError(result.stderr.strip() or "flatpak remote-ls failed")
+            flatpak_updates = catalog.parse_flatpak_columns(result.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            complete = False
     tags = dict(_cache["tags"])
     stamps = dict(_cache["stamps"])
     for app in release_apps:
@@ -113,7 +103,8 @@ def _fetch(release_apps):
         tags[_release_key(install)] = tag
         if stamp:
             stamps[_release_key(install)] = stamp
-    _cache.update({"at": time.monotonic() if complete else None, "flatpak": flatpak_updates,
+    at = _cache["at"] if fresh else time.monotonic()
+    _cache.update({"at": at if complete else None, "flatpak": flatpak_updates,
                    "tags": tags, "stamps": stamps})
     return complete
 

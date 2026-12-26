@@ -1246,6 +1246,21 @@ def grows(*a, **k):
 updates.resolve_release = grows
 updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}, "tags": {}, "stamps": {}})
 assert set(updates.available()) == {"image-a", "image-b"}, updates.available()
+# A newly added feed that times out must back off without hiding other updates.
+failed = []
+def offline(releases, *args):
+    failed.append(releases)
+    raise urllib.error.URLError("down")
+updates.resolve_release = offline
+image_b["install"]["releases"] = "https://example.org/moved"
+publish([image_a, image_b])
+assert set(updates.available()) == {"image-a"}
+updates.available()
+assert failed == ["https://example.org/moved"], failed
+assert updates.state() == "incomplete"
+updates.resolve_release = grows
+assert set(updates.available(force=True)) == {"image-a", "image-b"}
+assert updates.state() == "done"
 for app in (image_a, image_b):
     (home / "Applications" / app["install"]["filename"]).unlink()
     records.clear_pending_shortcut(app["id"])
