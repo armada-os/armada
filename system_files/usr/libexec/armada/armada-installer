@@ -35,6 +35,10 @@ ICON = "armada-installer"
 EFIUPDATE = "/usr/libexec/armada/armada-efi-update"
 RECOVERY = ("To retry from SD, select SD as the boot source in ABL and re-run the installer. "
             "To abandon the internal installation, select UNINSTALL CFW in ABL.")
+UFS_STATE = Path("/run/armada-installer-ufs-governors.json")
+_restore_active = False
+_pending_interrupt = None
+_install_completed = False
 
 
 class Error(Exception):
@@ -49,6 +53,67 @@ class Interrupted(Error):
     def __init__(self, signum):
         self.signum = signum
         super().__init__(f"operation interrupted by signal {signum}")
+
+
+def _warn(message):
+    text = message + "\n"
+    stream = sys.stderr
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        try:
+            stream.write(text)
+        except (OSError, ValueError):
+            pass
+        return
+    if fd != 2:
+        try:
+            stream.write(text)
+        except (OSError, ValueError):
+            pass
+        return
+    blocking = None
+    try:
+        blocking = os.get_blocking(2)
+        if blocking:
+            os.set_blocking(2, False)
+        os.write(2, text.encode())
+    except (OSError, ValueError):
+        pass
+    finally:
+        if blocking:
+            try:
+                os.set_blocking(2, True)
+            except OSError:
+                pass
+
+
+def _interrupt(signum, _frame):
+    global _pending_interrupt
+    if _restore_active:
+        _pending_interrupt = signum
+        return
+    if _install_completed:
+        _warn(f"WARNING: deferred termination signal {signum} ignored after installation completed")
+        return
+    raise Interrupted(signum)
+
+
+def _mark_install_completed():
+    global _install_completed
+    _install_completed = True
+
+
+@contextmanager
+def _signals_deferred():
+    if not _install_completed:
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def run(*args, capture=False, check=True, input=None, **kwargs):
@@ -428,7 +493,8 @@ def locked_source():
             run("mount", "-o", "remount,bind,ro", path)
             yield SourceImage.read(repo, sysroot.get_booted_deployment())
         finally:
-            run("umount", path)
+            with _signals_deferred():
+                run("umount", path)
     finally:
         sysroot.unlock()
 
@@ -592,7 +658,8 @@ def operation(plan):
         raise
     finally:
         try:
-            job.close()
+            with _signals_deferred():
+                job.close()
         except (Error, OSError) as error:
             if failure is None:
                 failure = error
@@ -600,6 +667,163 @@ def operation(plan):
         finally:
             if failure is not None and job.changed:
                 print("ERROR: " + job.recovery(), file=sys.stderr)
+
+
+def _take_pending_interrupt():
+    global _pending_interrupt
+    pending = _pending_interrupt
+    _pending_interrupt = None
+    if pending is not None:
+        raise Interrupted(pending)
+
+
+def _read_ufs_state(path):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("UFS governor state is not a mapping")
+    for key, value in data.items():
+        if (not isinstance(key, str) or "\0" in key
+                or not isinstance(value, str) or not value):
+            raise ValueError("invalid UFS governor state entry")
+    return data
+
+
+def _write_ufs_state(path, state):
+    if not state:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return True
+        except OSError as error:
+            _warn(f"WARNING: could not remove UFS governor state: {error}")
+            return False
+        return True
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError as error:
+        _warn(f"WARNING: could not save UFS governor state: {error}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+@contextmanager
+def ufs_performance(directory=Path("/sys/class/devfreq"), state_path=UFS_STATE):
+    # UFS simple_ondemand can stay at the minimum clock during large writes.
+    global _restore_active, _pending_interrupt, _install_completed
+    _restore_active = True
+    _install_completed = False
+    try:
+        loaded = _read_ufs_state(state_path)
+    except (OSError, ValueError) as error:
+        _warn(f"WARNING: could not restore UFS governor: could not read state: {error}")
+        _restore_active = False
+        _take_pending_interrupt()
+        yield
+        return
+    saved = dict(loaded)
+    body_completed = False
+    try:
+        for key, previous in loaded.items():
+            try:
+                current = Path(key).read_text().strip()
+            except OSError:
+                continue
+            if current != "performance":
+                saved.pop(key, None)
+        if saved != loaded and not _write_ufs_state(state_path, saved):
+            _warn("WARNING: could not restore UFS governor state")
+        paths = {str(path): path for path in
+                 [*directory.glob("*.ufs/governor"), *directory.glob("*.ufshc/governor")]}
+        for key in saved:
+            paths.setdefault(key, Path(key))
+        for key, path in sorted(paths.items()):
+            if key in saved:
+                try:
+                    path.read_text()
+                except OSError as error:
+                    _warn(f"WARNING: could not set UFS governor to performance: {error}")
+                continue
+            try:
+                current = path.read_text().strip()
+                if current != "simple_ondemand":
+                    continue
+                previous = current
+                next_saved = {**saved, key: previous}
+                if not _write_ufs_state(state_path, next_saved):
+                    _warn(f"WARNING: could not save UFS governor baseline for {path}")
+                    continue
+                saved = next_saved
+                try:
+                    if path.read_text().strip() != "simple_ondemand":
+                        saved.pop(key, None)
+                        if not _write_ufs_state(state_path, saved):
+                            _warn("WARNING: could not restore UFS governor state")
+                        continue
+                    path.write_text("performance\n")
+                except OSError:
+                    try:
+                        applied = path.read_text().strip() != "simple_ondemand"
+                    except OSError:
+                        applied = True
+                    if not applied:
+                        saved.pop(key, None)
+                        if not _write_ufs_state(state_path, saved):
+                            _warn("WARNING: could not restore UFS governor state")
+                    raise
+            except OSError as error:
+                _warn(f"WARNING: could not set UFS governor to performance: {error}")
+        _restore_active = False
+        _take_pending_interrupt()
+        yield
+        body_completed = True
+    finally:
+        # Finish restoring every governor before delivering a termination signal.
+        _restore_active = True
+        previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+        try:
+            for key, previous in list(saved.items()):
+                path = Path(key)
+                try:
+                    current = path.read_text().strip()
+                except OSError as error:
+                    _warn(f"WARNING: could not restore UFS governor to {previous}: {error}")
+                    continue
+                if current != "performance":
+                    saved.pop(key, None)
+                    if not _write_ufs_state(state_path, saved):
+                        _warn(f"WARNING: could not restore UFS governor state for {key}")
+                    continue
+                try:
+                    # sysfs has no compare-and-swap; a writer between read and write can still be overwritten.
+                    path.write_text(previous + "\n")
+                except OSError as error:
+                    _warn(f"WARNING: could not restore UFS governor to {previous}: {error}")
+                    continue
+                saved.pop(key, None)
+                if not _write_ufs_state(state_path, saved):
+                    _warn(f"WARNING: could not restore UFS governor state for {key}")
+        finally:
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+            finally:
+                _restore_active = False
+                pending = _pending_interrupt
+                _pending_interrupt = None
+                if pending is not None:
+                    if body_completed:
+                        _warn(f"WARNING: deferred termination signal {pending} ignored after installation completed")
+                    else:
+                        raise Interrupted(pending)
 
 
 @contextmanager
@@ -669,14 +893,15 @@ def execute(args):
         if not args.assume_yes and input("Proceed? [y/N]: ").strip().lower() not in ("y", "yes"):
             raise Cancelled()
         require_idle(plan)
-        with inhibit_sleep():
+        with inhibit_sleep(), ufs_performance():
             kargs = base_kargs()
             with locked_source() as source:
                 with operation(plan) as job:
                     job.partition()
                     job.deploy(source, kargs)
                     os.sync()
-        print("Install complete. Power off, remove the SD card, then power on.", flush=True)
+                    _mark_install_completed()
+    print("Install complete. Power off, remove the SD card, then power on.", flush=True)
 
 
 
@@ -781,6 +1006,29 @@ class Gui:
                 recent = "\n".join(log.read().decode(errors="replace").splitlines()[-12:])
             raise Error(f"Operation failed.\n\n{recent}\n\nFull log (available until reboot): {name}\n\n"
                         "If internal storage was modified: " + RECOVERY)
+        warnings = []
+        try:
+            with open(name, "r", encoding="utf-8", errors="replace") as log:
+                carry = ""
+                while True:
+                    chunk = log.read(65536)
+                    if not chunk:
+                        break
+                    lines = (carry + chunk).splitlines(keepends=True)
+                    carry = ""
+                    if lines and not lines[-1].endswith(("\n", "\r")):
+                        carry = lines.pop()
+                    warnings.extend(line.strip() for line in lines
+                                    if "WARNING: could not restore UFS governor" in line)
+                if carry and "WARNING: could not restore UFS governor" in carry:
+                    warnings.append(carry.strip())
+        except OSError:
+            pass
+        if warnings:
+            return ("Armada was installed, but UFS governor restoration or state cleanup reported warnings:\n\n"
+                    + "\n".join(warnings)
+                    + f"\n\nFull log (available until reboot): {name}")
+        return None
 
     def start(self):
         info = json.loads(output(*self.command, "detect", "--json"))
@@ -803,7 +1051,9 @@ class Gui:
             command = ["install"]
         else:
             raise Error("Unknown internal storage layout")
-        self.progress([*command, "--expect-table", info["table_fingerprint"]])
+        warning = self.progress([*command, "--expect-table", info["table_fingerprint"]])
+        if warning:
+            self.dialog("warning", warning)
         if self.dialog("question", "Operation complete. Power off and remove the SD card before booting internal storage.",
                        "--ok-label=Power off", "--cancel-label=Close").returncode == 0:
             run("sudo", "systemctl", "poweroff")
@@ -822,11 +1072,8 @@ def main(argv=None):
     install.add_argument("-y", "--assume-yes", action="store_true")
     args = parser.parse_args(argv)
 
-    def interrupt(signum, _frame):
-        raise Interrupted(signum)
-
     for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, interrupt)
+        signal.signal(signum, _interrupt)
     try:
         if args.command == "gui":
             Gui(args.device).start()
