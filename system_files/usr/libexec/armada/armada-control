@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/armada")
-import armada_auto_hdr
 import armada_game_tweaks
+import armada_gamescope_switch as gamescope_switch
 import armada_perf
 
 SOCKET = Path("/run/armada/control.sock")
@@ -869,21 +869,29 @@ class PerfManager:
         self.pidfd = None
         self.pidfd_gen = 0
         self.env = armada_perf.device_env()
-        self.auto_hdr = armada_auto_hdr.AutoHdrController(self.env, gamescope_control)
+        self.switches = {
+            "autoHdr": gamescope_switch.GamescopeSwitch(
+                gamescope_switch.AUTO_HDR,
+                gamescope_switch.auto_hdr_supported(self.env), gamescope_control),
+            "frameGeneration": gamescope_switch.GamescopeSwitch(
+                gamescope_switch.FRAME_GENERATION,
+                gamescope_switch.frame_generation_supported(self.env), gamescope_control),
+        }
         state = armada_perf.read_state()
         override = state.get("override")
-        if self.auto_hdr.supported and (
-            state.get("autoHdr") is True
-            or isinstance(override, dict) and override.get("autoHdr") is True
-        ):
-            # Retry pending cleanup even if the old game override is gone.
-            self.auto_hdr.active = None
+        for key, switch in self.switches.items():
+            if switch.supported and (
+                state.get(key) is True
+                or isinstance(override, dict) and override.get(key) is True
+            ):
+                # Retry pending cleanup even if the old game override is gone.
+                switch.active = None
         if (isinstance(override, dict) and self.pid_alive(override.get("pid"))
                 and self.arm_pidfd(override["pid"])):
             self.refresh(keep_override=True)
         else:
             self.refresh()
-        self.retry_auto_hdr()
+        self.retry_switches()
 
     def pid_alive(self, pid):
         return isinstance(pid, int) and os.path.isdir(f"/proc/{pid}")
@@ -908,31 +916,40 @@ class PerfManager:
                 merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
                 override = self.gamescope_layer(merged)
                 override.update({"appid": old.get("appid"), "pid": old["pid"]})
-                if self.auto_hdr_requested(merged):
-                    override["autoHdr"] = True
+                override.update(self.requested_switches(merged))
                 state["override"] = override
-        if self.auto_hdr.active is not False:
-            state["autoHdr"] = True
+        state.update(self.pending_switches())
         armada_perf.write_state(state)
 
-    def auto_hdr_requested(self, settings):
-        return self.auto_hdr.supported and armada_game_tweaks.hdr_mode(settings) == "auto"
+    def requested_switches(self, settings):
+        requested = {
+            "autoHdr": armada_game_tweaks.hdr_mode(settings) == "auto",
+            "frameGeneration": settings.get("frameGeneration") is True,
+        }
+        return {key: True for key, switch in self.switches.items()
+                if switch.supported and requested[key]}
 
-    def retry_auto_hdr(self):
-        if not self.auto_hdr.supported:
+    def pending_switches(self):
+        return {key: True for key, switch in self.switches.items() if switch.active is not False}
+
+    def retry_switches(self):
+        if not any(switch.supported for switch in self.switches.values()):
             return
         override = armada_perf.read_state().get("override")
-        enabled = (self.pidfd is not None and isinstance(override, dict)
-                   and override.get("autoHdr") is True)
-        previous = self.auto_hdr.active
-        if enabled == previous:
-            return
-        if gamescope_running():
-            self.auto_hdr.apply(enabled)
-        else:
-            # Gamescope always starts with Auto HDR off.
-            self.auto_hdr.active = False
-        if self.auto_hdr.active != previous:
+        tracked = self.pidfd is not None and isinstance(override, dict)
+        changed = False
+        for key, switch in self.switches.items():
+            enabled = tracked and override.get(key) is True
+            previous = switch.active
+            if enabled == previous:
+                continue
+            if gamescope_running():
+                switch.apply(enabled)
+            else:
+                # Gamescope always starts with every switch off.
+                switch.active = False
+            changed = changed or switch.active != previous
+        if changed:
             self.refresh(keep_override=True)
 
     def arm_pidfd(self, pid):
@@ -966,8 +983,8 @@ class PerfManager:
     def game_exited(self, generation=None):
         if generation is not None and generation != self.pidfd_gen:
             return
-        if self.auto_hdr.active is not False:
-            self.auto_hdr.clear()
+        for switch in self.switches.values():
+            switch.clear()
         self.disarm_pidfd()
         self.refresh()
 
@@ -1015,17 +1032,17 @@ class PerfManager:
         override.update({"appid": appid, "pid": session_pid})
         state = armada_perf.read_state()
         if self.arm_pidfd(session_pid):
-            if self.auto_hdr_requested(merged):
-                override["autoHdr"] = True
+            override.update(self.requested_switches(merged))
             state["override"] = override
-            if self.auto_hdr.active is not False:
-                state["autoHdr"] = True
+            state.update(self.pending_switches())
             armada_perf.write_state(state)
         else:
             old = state.get("override")
-            if (self.auto_hdr.active is not False
-                    or isinstance(old, dict) and old.get("autoHdr") is True):
-                self.auto_hdr.clear()
+            stale = [switch for key, switch in self.switches.items()
+                     if switch.active is not False or isinstance(old, dict) and old.get(key) is True]
+            for switch in stale:
+                switch.clear()
+            if stale:
                 self.refresh()
         return {"applied": True}
 
@@ -1187,7 +1204,7 @@ def main():
     while True:
         for key, _events in selector.select(BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL):
             key.data()
-        PERF.retry_auto_hdr()
+        PERF.retry_switches()
         restore_bottom_screen_brightness(bottom_screen_backlight)
 
 

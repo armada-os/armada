@@ -57,6 +57,7 @@ export interface GameTweak {
   steamCompatTool?: string;
   steamResolution?: string;
   hdr?: "game" | "auto" | "off";
+  frameGeneration?: boolean;
   turnipDriver?: string;
   thunks?: Record<string, boolean>;
   [key: string]: any;
@@ -191,6 +192,7 @@ export interface InitialConfig {
   rgbSupported: boolean;
   hdrSupported: boolean;
   autoHdrSupported: boolean;
+  frameGenerationSupported: boolean;
   protonDefaults: string[];
   game?: GameRef | null;
   selectedGame?: GameRef | null;

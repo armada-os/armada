@@ -162,10 +162,11 @@ check("global survives where override silent", eff["gamescopeNice"] == -5)
 factory_tweaks = gt.load()
 factory_global = factory_tweaks["global"]
 check("factory declares every displayed default", set(factory_global) == {
-    "hdr", "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
+    "hdr", "cores", "fexProfile", "frameGeneration", "gamescopeCores", "gamescopeNice",
     "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "wineTopology",
 })
 check("factory HDR is set by game", factory_global["hdr"] == "game")
+check("factory frame generation is off", factory_global["frameGeneration"] is False)
 check("factory FEX profile loaded", factory_global["fexProfile"] == "default")
 check("factory core masks are unset",
       factory_global["cores"] is None and factory_global["gamescopeCores"] is None)
@@ -1298,45 +1299,49 @@ control = load_script("armada-control")
 gt.OVERRIDES_CONFIG = pathlib.Path(os.path.join(WORK, "game-tweaks.json"))
 ap.STATE_FILE = ap.pathlib.Path(os.path.join(WORK, "perf-state.json"))
 ap.device_env = lambda: dict(ENV)
-AUTO_HDR_CONTROL = control.armada_auto_hdr.CONTROL
+AUTO_HDR_CONTROL = control.gamescope_switch.AUTO_HDR
 AUTO_HDR_ENABLE = (AUTO_HDR_CONTROL, "1")
 AUTO_HDR_DISABLE = (AUTO_HDR_CONTROL, "0")
+FRAME_GENERATION_CONTROL = control.gamescope_switch.FRAME_GENERATION
+FRAME_GENERATION_ENABLE = (FRAME_GENERATION_CONTROL, "1")
+FRAME_GENERATION_DISABLE = (FRAME_GENERATION_CONTROL, "0")
 
 def auto_hdr_command(commands, supported=True):
     def command(*args, timeout=2):
         commands.append(args)
-        output = f"{AUTO_HDR_CONTROL}: Armada Auto HDR\n" if supported and args == ("help",) else ""
+        output = (f"{AUTO_HDR_CONTROL}: Armada Auto HDR\n{FRAME_GENERATION_CONTROL}: Frame generation\n"
+                  if supported and args == ("help",) else "")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr=output)
     return command
 
 
+def auto_hdr_switch(env, command):
+    return control.gamescope_switch.GamescopeSwitch(
+        AUTO_HDR_CONTROL, control.gamescope_switch.auto_hdr_supported(env), command)
+
+
 auto_hdr_commands = []
-auto_hdr = control.armada_auto_hdr.AutoHdrController(
-    AUTO_HDR_ENV, auto_hdr_command(auto_hdr_commands))
+auto_hdr = auto_hdr_switch(AUTO_HDR_ENV, auto_hdr_command(auto_hdr_commands))
 auto_hdr.apply(True)
 auto_hdr.clear()
 check("auto hdr probes Gamescope before setting",
       auto_hdr_commands == [("help",), AUTO_HDR_ENABLE, AUTO_HDR_DISABLE])
 
 off_commands = []
-off_auto_hdr = control.armada_auto_hdr.AutoHdrController(
-    AUTO_HDR_ENV, auto_hdr_command(off_commands),
-)
+off_auto_hdr = auto_hdr_switch(AUTO_HDR_ENV, auto_hdr_command(off_commands))
 off_auto_hdr.clear()
 off_auto_hdr.apply(False)
 check("disabled auto hdr is inert", not off_commands)
 
 for nits in ("0", "not-a-number", None):
     commands = []
-    controller = control.armada_auto_hdr.AutoHdrController(
+    controller = auto_hdr_switch(
         {**AUTO_HDR_ENV, "ARMADA_HDR_NITS": nits}, lambda *args: commands.append(args))
     controller.apply(True)
     check(f"auto hdr rejects unsupported nits {nits!r}", not commands)
 
 unknown_commands = []
-unknown_auto_hdr = control.armada_auto_hdr.AutoHdrController(
-    AUTO_HDR_ENV, auto_hdr_command(unknown_commands, supported=False),
-)
+unknown_auto_hdr = auto_hdr_switch(AUTO_HDR_ENV, auto_hdr_command(unknown_commands, supported=False))
 unknown_auto_hdr.apply(True)
 unknown_auto_hdr.apply(True)
 check("auto hdr caches an unavailable Gamescope control", unknown_commands == [("help",)])
@@ -1349,14 +1354,15 @@ def failing_auto_hdr_command(*args):
     raise subprocess.TimeoutExpired("gamescopectl", 2)
 
 
-control.armada_auto_hdr.AutoHdrController(
-    AUTO_HDR_ENV, failing_auto_hdr_command).apply(True)
+auto_hdr_switch(AUTO_HDR_ENV, failing_auto_hdr_command).apply(True)
 check("auto hdr command failures stay best effort", failed_commands == [("help",)])
 
-for soc in ("SM8550", "SM8650", "SM8750", "SM8250", None):
+for soc in ("SM8550", "SM8650", "SM8750", "SM8250", "SM7750", None):
     env = {**AUTO_HDR_ENV, "ARMADA_SOC_CLASS": soc}
-    check(f"hdr is offered on {soc}", control.armada_auto_hdr.hdr_supported(env))
-    check(f"auto hdr support on {soc}", control.armada_auto_hdr.auto_hdr_supported(env))
+    check(f"hdr is offered on {soc}", control.gamescope_switch.hdr_supported(env))
+    check(f"auto hdr support on {soc}", control.gamescope_switch.auto_hdr_supported(env))
+    check(f"frame generation support on {soc}",
+          control.gamescope_switch.frame_generation_supported(env) == (soc in ("SM8550", "SM8650")))
 
 restart_calls = []
 real_control_run = control.run
@@ -1396,7 +1402,7 @@ try:
     check("override tracks pid", override.get("pid") == child.pid)
     check("cosmos domain from cores", override.get("schedulerDomain") == [3, 4, 5, 6, 7])
     check("pidfd armed", manager.pidfd is not None)
-    manager.retry_auto_hdr()
+    manager.retry_switches()
     check("per-game auto hdr overrides global", not startup_auto_hdr_commands)
 
     # live tweaks edit rebuilds the override instead of dropping it
@@ -1415,7 +1421,7 @@ try:
         manager.game_launched(None, child2.pid)
         override = ap.read_state().get("override", {})
         check("launch replies before talking to Gamescope", not startup_auto_hdr_commands)
-        manager.retry_auto_hdr()
+        manager.retry_switches()
         check("plain launch still tracked", override.get("pid") == child2.pid)
         check("global auto hdr applies to games without an override",
               startup_auto_hdr_commands == [("help",), AUTO_HDR_ENABLE])
@@ -1488,17 +1494,17 @@ finally:
 untracked_auto_hdr = Mock(supported=True, active=False)
 untracked_child = subprocess.Popen(["sleep", "30"])
 real_arm_pidfd = manager.arm_pidfd
-real_auto_hdr = manager.auto_hdr
+real_auto_hdr = manager.switches["autoHdr"]
 try:
     manager.arm_pidfd = lambda _pid: False
-    manager.auto_hdr = untracked_auto_hdr
+    manager.switches["autoHdr"] = untracked_auto_hdr
     check("untracked launch still returns applied",
           manager.game_launched("620", untracked_child.pid) == {"applied": True})
     check("untracked launch does not enable auto hdr", not untracked_auto_hdr.apply.called)
     check("untracked launch leaves disabled auto hdr alone", not untracked_auto_hdr.clear.called)
 finally:
     manager.arm_pidfd = real_arm_pidfd
-    manager.auto_hdr = real_auto_hdr
+    manager.switches["autoHdr"] = real_auto_hdr
     untracked_child.terminate()
     untracked_child.wait()
 
@@ -1552,7 +1558,7 @@ with auto_hdr_session(auto_hdr_command(live_commands)) as (child, restart):
         live_commands.clear()
         gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"620": {"hdr": mode}}}))
         live_manager.refresh(keep_override=True)
-        live_manager.retry_auto_hdr()
+        live_manager.retry_switches()
         check(f"live edit to hdr {mode}", live_commands == expected)
     live_manager.game_exited()
 
@@ -1568,9 +1574,53 @@ with auto_hdr_session(auto_hdr_command(live_commands)) as (child, restart):
         live_commands.clear()
         unsupported = restart({"global": {}})
         unsupported.game_launched("620", child.pid)
-        unsupported.retry_auto_hdr()
+        unsupported.retry_switches()
         check("auto runs as game without hdr nits",
               not live_commands and "autoHdr" not in ap.read_state()["override"])
+
+frame_commands = []
+with auto_hdr_session(auto_hdr_command(frame_commands)) as (child, restart):
+    gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {}}))
+    frame_manager = restart({"global": {}})
+    frame_manager.game_launched("620", child.pid)
+    for settings, expected in (
+            ({"frameGeneration": True}, [("help",), FRAME_GENERATION_ENABLE]),
+            ({"frameGeneration": True, "hdr": "auto"}, [("help",), AUTO_HDR_ENABLE]),
+            ({"frameGeneration": False, "hdr": "auto"}, [FRAME_GENERATION_DISABLE]),
+            ({"frameGeneration": "on", "hdr": "game"}, [AUTO_HDR_DISABLE])):
+        frame_commands.clear()
+        gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"620": settings}}))
+        frame_manager.refresh(keep_override=True)
+        frame_manager.retry_switches()
+        check(f"live edit to {settings} only touches what changed", frame_commands == expected)
+
+    frame_commands.clear()
+    gt.OVERRIDES_CONFIG.write_text(json.dumps({
+        "global": {"frameGeneration": True}, "games": {"620": {"frameGeneration": False}}}))
+    frame_manager.game_launched("620", child.pid)
+    frame_manager.retry_switches()
+    check("per-game frame generation overrides global", not frame_commands)
+    frame_manager.game_launched("730", child.pid)
+    frame_manager.retry_switches()
+    check("global frame generation applies to games without an override",
+          frame_commands == [FRAME_GENERATION_ENABLE])
+    frame_commands.clear()
+    frame_manager.disarm_pidfd()
+    frame_manager = restart()
+    check("restart keeps frame generation on for the running game",
+          frame_commands == [("help",), FRAME_GENERATION_ENABLE])
+    frame_commands.clear()
+    frame_manager.game_exited()
+    check("game exit turns frame generation off",
+          frame_commands == [FRAME_GENERATION_DISABLE] and "frameGeneration" not in ap.read_state())
+
+    with patch.object(ap, "device_env", lambda: {**ENV, "ARMADA_SOC_CLASS": "SM8750"}):
+        frame_commands.clear()
+        unsupported = restart({"global": {}})
+        unsupported.game_launched("730", child.pid)
+        unsupported.retry_switches()
+        check("frame generation stays off on an unsupported SoC",
+              not frame_commands and "frameGeneration" not in ap.read_state()["override"])
 gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"gamescopeNice": -5, "hdr": "auto"}}))
 
 retry_commands = []
@@ -1594,28 +1644,28 @@ with auto_hdr_session(retry_auto_hdr_command) as (retry_child, restart_auto_hdr_
     for _ in range(2):
         retry_manager = restart_auto_hdr_manager()
         check("failed cleanup survives daemon restart",
-              retry_manager.auto_hdr.active is None and ap.read_state().get("autoHdr") is True)
+              retry_manager.switches["autoHdr"].active is None and ap.read_state().get("autoHdr") is True)
     fail_control = False
-    retry_manager.retry_auto_hdr()
+    retry_manager.retry_switches()
     check("retry confirms disable before removing cleanup intent",
           retry_commands[-1] == AUTO_HDR_DISABLE and
-          retry_manager.auto_hdr.active is False and "autoHdr" not in ap.read_state())
+          retry_manager.switches["autoHdr"].active is False and "autoHdr" not in ap.read_state())
     command_count = len(retry_commands)
-    retry_manager.retry_auto_hdr()
+    retry_manager.retry_switches()
     check("completed cleanup stops retrying", len(retry_commands) == command_count)
 
     ap.write_state(active_game)
     fail_control = True
     retry_manager = restart_auto_hdr_manager()
     check("failed restore retains the running game's request",
-          retry_manager.auto_hdr.active is None and
+          retry_manager.switches["autoHdr"].active is None and
           ap.read_state().get("override", {}).get("autoHdr") is True)
     retry_manager.disarm_pidfd()
     retry_manager = restart_auto_hdr_manager()
     fail_control = False
-    retry_manager.retry_auto_hdr()
+    retry_manager.retry_switches()
     check("restore retries after another daemon restart",
-          retry_manager.auto_hdr.active is True and retry_commands[-1] == AUTO_HDR_ENABLE)
+          retry_manager.switches["autoHdr"].active is True and retry_commands[-1] == AUTO_HDR_ENABLE)
     retry_manager.game_exited()
     check("restored game still clears auto hdr on exit",
           retry_commands[-1] == AUTO_HDR_DISABLE and "autoHdr" not in ap.read_state())
@@ -1626,9 +1676,9 @@ with auto_hdr_session(retry_auto_hdr_command) as (retry_child, restart_auto_hdr_
     retry_commands.clear()
     with patch.object(control, "gamescope_running", lambda: False):
         for _ in range(3):
-            retry_manager.retry_auto_hdr()
+            retry_manager.retry_switches()
     check("auto hdr stops retrying once Gamescope is gone",
-          not retry_commands and retry_manager.auto_hdr.active is False
+          not retry_commands and retry_manager.switches["autoHdr"].active is False
           and "autoHdr" not in ap.read_state())
 
 # --- armada-control: socket protocol ----------------------------------------

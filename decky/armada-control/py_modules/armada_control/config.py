@@ -23,6 +23,7 @@ from .system import (
 from .tweaks import (
     auto_hdr_supported,
     fex_profile_labels,
+    frame_generation_supported,
     hdr_supported,
     launch_plugins,
     load_env_presets,
@@ -48,6 +49,7 @@ def build_initial_config(env=None):
         "rgbSupported": rgb_supported(),
         "hdrSupported": hdr_supported(env),
         "autoHdrSupported": auto_hdr_supported(env),
+        "frameGenerationSupported": frame_generation_supported(env),
         "protonDefaults": [
             default.strip()
             for default in env.get("ARMADA_PROTON_DEFAULTS", "").split(":")

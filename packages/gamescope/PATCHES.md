@@ -123,3 +123,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0050-steamcompmgr-resize-on-fullscreen-request-before-acknowledging-it.patch`
   source: https://github.com/ValveSoftware/gamescope/commit/d175688ad4ec490dc7b0695c5c62f8807684a1f1.patch
   notes: Context refreshed so the new function lands after the declaration it needs.
+
+- `patches/0051-steamcompmgr-generate-a-frame-between-every-two.patch`
+  source: armada
