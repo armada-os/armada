@@ -108,7 +108,7 @@
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",
-        "asset": "Linux-arm64-4K-pages\\.AppImage$",
+        "asset": "Linux-arm64(-4K-pages)?\\.AppImage$",
         "filename": "ARMSX2.AppImage"
       }
     },
