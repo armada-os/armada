@@ -36,6 +36,7 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 
 _lock = threading.Lock()
 _refreshing = threading.Lock()
+_refresh_lock = threading.Lock()
 _memo = {"key": None, "value": None}
 _gate = {"source": None, "attempt": None, "until": None}
 
@@ -171,13 +172,22 @@ def parse_catalog(data):
 
 def _write_atomic(path, data, mode=0o600):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name("." + path.name + ".tmp")
+    # Named per writer: two writers (another thread or process) must never
+    # truncate or rename away each other's temp file.
+    tmp = path.with_name(".{}.{}.{}.tmp".format(path.name, os.getpid(), threading.get_ident()))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _read_cache():
@@ -266,6 +276,14 @@ def active():
 
 def refresh():
     """Fetch once now. True when the active catalog changed."""
+    # opened() fetches in the background while a panel (or a test) may ask for a
+    # refresh directly. One at a time: the last writer then holds the newest
+    # body, and two writers never race the same temp file.
+    with _refresh_lock:
+        return _refresh_locked()
+
+
+def _refresh_locked():
     base = source()
     cache = _read_cache()
     # The file name too: after an image moves to a new schema, a 304 must not
