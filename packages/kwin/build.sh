@@ -41,6 +41,7 @@ sed -i "$((LAST + 3))a Patch9004: 0004-backends-drm-reset-the-offload-transform-
 sed -i "$((LAST + 4))a Patch9005: 0005-workspace-don-t-offer-display-presets-for-two-intern.patch" "$SPEC"
 sed -i "$((LAST + 5))a Patch9006: 0006-inputmethod-stay-open-when-its-keys-move-the-focus.patch" "$SPEC"
 sed -i "$((LAST + 6))a Patch9007: 0007-inputmethod-open-for-a-text-field-that-an-action-bri.patch" "$SPEC"
+sed -i "$((LAST + 7))a Patch9008: 0008-gamecontroller-improve-using-controllers-as-a-mouse.patch" "$SPEC"
 
 grep -qE "^[[:space:]]*%autosetup" "$SPEC" \
     || { echo "ERROR: kwin.spec does not auto-apply patches; adjust build.sh"; exit 1; }

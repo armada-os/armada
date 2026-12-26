@@ -85,6 +85,7 @@
 0505a-arm64-unaligned-atomics-cover-the-load128-store-exclusive.patch
 0506-usbcore-add-interrupt-interval-override.patch
 1008-HID-uhid-read-the-output-queue-under-qlock.patch
+1009-HID-steam-support-the-InputPlumber-steam-deck.patch
 
 # ============== USB boot hang fix ==============
 0071-HACK-fix-usb-boot-hang.patch
