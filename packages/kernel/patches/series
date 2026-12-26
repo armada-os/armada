@@ -362,3 +362,5 @@
 1316-input-himax-support-vdd-and-label.patch
 1317-input-rsinput-add-digital-triggers.patch
 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+1319-input-rsinput-add-report-period-property.patch
+1320-input-rsinput-discard-partial-frame-on-resume.patch
