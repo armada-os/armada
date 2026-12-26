@@ -95,3 +95,7 @@ copies, so each tracks its own Mesa.
 - `patches/0034-tu-zero-ubwc-flags-when-an-image-leaves-undefined-on-a650.patch`
   source: armada
   affects: A650
+- `patches/0034-tu-autotune-a8xx-hybrid-heuristic.patch`
+  source: https://github.com/portaps/Gungnir/blob/1d613c027b8070d88b77ac2ecdf8bc9a04baaa6a/patches/0001-gungnir-0.03-alpha-adreno-830.patch
+  affects: A8xx (Turnip only; A6xx/A7xx keep BANDWIDTH)
+  notes: extracted HYBRID autotune hunks only, defaulted on A8xx via info->chip >= 8, and computed CCU-fit threshold from info->num_ccu * info->props.sysmem_per_ccu_depth_cache_size

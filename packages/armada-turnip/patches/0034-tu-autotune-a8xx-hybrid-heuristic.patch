@@ -1,0 +1,173 @@
+From 0fc83edd9dc40ed100aef114171ea003cc2f9e9c Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Sun, 20 Dec 2026 22:30:23 +0000
+Subject: [PATCH] tu/autotune: add A8xx HYBRID autotune heuristic
+
+Concurrent binning is off by default on Adreno A8xx in Turnip, so multi-tile GMEM passes either replay vertex shaders per tile (2 tiles) or run a serial hardware binning pass before tile 0 (3+ tiles). With the default BANDWIDTH heuristic, multi-tile LOAD+STORE and vertex-heavy passes are routed to GMEM and pay 2x+ vertex replay and full-screen unresolve/resolve cost.
+
+Port Gungnir's zero-overhead HYBRID autotune heuristic and default to it on A8xx (leaving A6xx/A7xx on BANDWIDTH; TU_AUTOTUNE_ALGO and drirc autotune_algo still override it). CCU-fit threshold is computed from info->num_ccu * info->props.sysmem_per_ccu_depth_cache_size (1.5 MiB on A830).
+---
+ src/freedreno/vulkan/tu_autotune.cc | 119 +++++++++++++++++++++++++++-
+ 1 file changed, 118 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 2af483d..0c71081 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -99,6 +99,7 @@ enum class tu_autotune::algorithm : uint8_t {
+    PROFILED_IMM = 2,  /* Same as PROFILED but immediately resolves the SYSMEM/GMEM probability. */
+    PREFER_SYSMEM = 3, /* Always use SYSMEM unless we have strong evidence that GMEM is better. */
+    PREFER_GMEM = 4,   /* Always use GMEM unless we have strong evidence that SYSMEM is better. */
++   HYBRID = 5,        /* Zero-overhead CCU/GMEM-aware hybrid heuristic for A8xx. */
+ 
+    DEFAULT = BANDWIDTH, /* Default algorithm, used if no other is specified. */
+ };
+@@ -211,6 +212,7 @@ struct PACKED tu_autotune::config_t {
+       ALGO_STR(PROFILED_IMM);
+       ALGO_STR(PREFER_SYSMEM);
+       ALGO_STR(PREFER_GMEM);
++      ALGO_STR(HYBRID);
+ 
+       str += ", Mod Flags: 0x" + std::to_string(mod_flags) + " (";
+       MODF_STR(BIG_GMEM);
+@@ -273,7 +275,15 @@ tu_autotune::get_env_config()
+    static std::once_flag once;
+    static config_t at_config;
+    std::call_once(once, [&] {
+-      algorithm algo = algorithm::DEFAULT;
++      /* On A8xx, concurrent binning is off by default so multi-tile GMEM
++       * either replays vertex shaders per tile or runs a serial HW binning
++       * pass before tile 0. Default to HYBRID on A8xx (leaving A6xx/A7xx on
++       * BANDWIDTH); TU_AUTOTUNE_ALGO or drirc autotune_algo overrides it.
++       */
++      algorithm algo =
++         (device->physical_device->info->chip >= 8)
++            ? algorithm::HYBRID
++            : algorithm::DEFAULT;
+       const char *algo_str = os_get_option("TU_AUTOTUNE_ALGO");
+       std::string_view algo_strv;
+ 
+@@ -293,6 +303,8 @@ tu_autotune::get_env_config()
+             algo = algorithm::PREFER_SYSMEM;
+          } else if (algo_strv == "prefer_gmem") {
+             algo = algorithm::PREFER_GMEM;
++         } else if (algo_strv == "hybrid") {
++            algo = algorithm::HYBRID;
+          } else {
+             mesa_logw("Unknown TU_AUTOTUNE_ALGO '%s', using default", algo_strv.data());
+          }
+@@ -1891,6 +1903,111 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+          early_return_reason = "TU_AUTOTUNE_ALGO=prefer_sysmem";
+          return render_mode::SYSMEM;
+       }
++      if (config.is_enabled(algorithm::HYBRID)) {
++         if (pass->gmem_pixels[TU_GMEM_LAYOUT_FULL] == 0) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (no gmem pixels)";
++            return render_mode::SYSMEM;
++         }
++
++         const struct tu_vsc_config *vsc = &cmd_state->tiling->vsc;
++         const uint32_t tile_count = vsc->tile_count.width * vsc->tile_count.height;
++
++         /* On A8xx, safe occlusion queries emit WFI + CP_BARRIER(1) inside draw_cs.
++          * Multi-tile GMEM replays draw_cs once per tile, multiplying those stalls
++          * by tile_count (2x-6x) and doubling vertex shading. Always use SYSMEM
++          * for multi-tile passes with occlusion queries so each barrier runs once.
++          */
++         if (rp_state->has_zpass_done_sample_count_write_in_rp && tile_count > 1) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (multi-tile oq sysmem)";
++            return render_mode::SYSMEM;
++         }
++
++         uint64_t pass_pixel_count = 0;
++         if (cmd_state->per_layer_render_area) {
++            for (unsigned i = 0; i < pass->num_views; i++) {
++               const VkExtent2D &extent = cmd_state->render_areas[i].extent;
++               pass_pixel_count += static_cast<uint64_t>(extent.width) * extent.height;
++            }
++         } else {
++            const VkExtent2D &extent = cmd_state->render_areas[0].extent;
++            pass_pixel_count = static_cast<uint64_t>(extent.width) * extent.height *
++                               MAX2(pass->num_views, framebuffer->layers);
++         }
++
++         uint32_t gmem_att_cpp = 0;
++         bool has_load = false;
++         for (unsigned i = 0; i < pass->attachment_count; i++) {
++            const struct tu_render_pass_attachment &att = pass->attachments[i];
++            if (!att.gmem)
++               continue;
++            gmem_att_cpp += att.cpp;
++            if (att.load || att.load_stencil)
++               has_load = true;
++         }
++
++         uint64_t working_set_bytes = static_cast<uint64_t>(gmem_att_cpp) * pass_pixel_count;
++         /* Keep small CCU-resident passes in SYSMEM (1.5 MiB on A830:
++          * 6 CCUs * 256 KiB depth CCU).
++          */
++         const struct fd_dev_info *info = device->physical_device->info;
++         const uint64_t ccu_fit_bytes =
++            static_cast<uint64_t>(info->num_ccu) * info->props.sysmem_per_ccu_depth_cache_size;
++         if (working_set_bytes <= ccu_fit_bytes) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (ccu-fit sysmem)";
++            return render_mode::SYSMEM;
++         }
++
++         /* Multi-tile passes (> GMEM size): concurrent binning is off on A8xx,
++          * so 2-tile GMEM runs all vertex shaders twice without binning and 3+ tile
++          * GMEM runs a serial HW binning pass before tile 0. Route split LOAD+STORE
++          * and vertex-heavy (>= 32 draws) multi-tile passes to SYSMEM, keeping only
++          * fresh low-draw fullscreen/lighting passes in GMEM.
++          */
++         if (tile_count > 1) {
++            if (has_load) {
++               early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (multi-tile split sysmem)";
++               return render_mode::SYSMEM;
++            }
++            if (rp_state->drawcall_count >= 32) {
++               early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (multi-tile vertex-heavy sysmem)";
++               return render_mode::SYSMEM;
++            }
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (fresh multi-tile gmem)";
++            return render_mode::GMEM;
++         }
++
++         /* Single-tile passes (<= GMEM size): zero binning overhead, 1x VS,
++          * and 1x OQ barrier. Fresh cleared passes have no unresolve cost and
++          * benefit directly from on-chip GMEM SRAM.
++          */
++         if (!has_load) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (1-tile fresh gmem)";
++            return render_mode::GMEM;
++         }
++
++         /* Single-tile split LOAD+STORE passes: skip full-target unresolve+resolve
++          * on occlusion-queried or light/medium split passes (e.g. compute-emulated
++          * mesh draw RP splits). Only use GMEM when attachments are transient or
++          * overdraw is very high (>= 256 draws).
++          */
++         if (rp_state->has_zpass_done_sample_count_write_in_rp) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (split oq sysmem)";
++            return render_mode::SYSMEM;
++         }
++
++         if (pass->gmem_bandwidth_per_pixel <= pass->sysmem_bandwidth_per_pixel) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (1-tile transient gmem)";
++            return render_mode::GMEM;
++         }
++
++         if (rp_state->drawcall_count >= 256) {
++            early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (1-tile heavy split gmem)";
++            return render_mode::GMEM;
++         }
++
++         early_return_reason = "TU_AUTOTUNE_ALGO=hybrid (split sysmem)";
++         return render_mode::SYSMEM;
++      }
+       return std::nullopt;
+    }();
+ 
+-- 
+2.56.1
+
