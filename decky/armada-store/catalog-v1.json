@@ -232,20 +232,6 @@
       }
     },
     {
-      "id": "quiver-launcher",
-      "name": "Quiver Launcher",
-      "summary": "Installer for GitHub and GitLab apps",
-      "category": "applications",
-      "icon": "https://raw.githubusercontent.com/tgeorgiadis/quiver-launcher/main/apps/launcher/src-tauri/icons/128x128.png",
-      "note": "v3.5.1 and later supported",
-      "install": {
-        "type": "appimage",
-        "releases": "https://api.github.com/repos/tgeorgiadis/quiver-launcher/releases?per_page=15",
-        "asset": "QuiverLauncher-linux-arm64\\.AppImage$",
-        "filename": "QuiverLauncher.AppImage"
-      }
-    },
-    {
       "id": "respec-forever",
       "name": "Respec: Forever",
       "summary": "Launcher and companion for WoW Forever",
