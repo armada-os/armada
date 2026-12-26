@@ -576,6 +576,37 @@ with patch.dict(os.environ, {"DXVK_HDR": "1"}):
     check("hdr off replaces Steam's DXVK_HDR", os.environ["DXVK_HDR"] == "0")
     check("hdr off disables HDR in the WSI layer", os.environ["GAMESCOPE_WSI_DISABLE_HDR"] == "1")
 
+# --- armada-game-launch: Firefox fills the screen in Game Mode ----------------
+size = ["--width", "1280", "--height", "720"]
+wrapped = ["/steam/reaper", "SteamLaunch", "AppId=1", "--"]
+with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "GDK_CORE_DEVICE_EVENTS": "1"}), \
+        patch.object(launch, "screen_size", return_value=(1920, 1080)):
+    os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION", None)
+    os.environ.pop("GDK_DPI_SCALE", None)
+    for other in (["/usr/bin/game", "firefox"], ["/usr/bin/flatpak", "run", "org.App"], []):
+        check(f"no size is added to {other}", launch.apply_app_fixup(other) == other
+              and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ
+              and "GDK_CORE_DEVICE_EVENTS" in os.environ)
+    check("firefox opens at the screen's size",
+          launch.apply_app_fixup(["/usr/bin/firefox", "https://a"])
+          == ["/usr/bin/firefox", *size, "https://a"])
+    check("firefox is found behind Steam's wrappers",
+          launch.apply_app_fixup([*wrapped, "/usr/bin/firefox"])
+          == [*wrapped, "/usr/bin/firefox", *size])
+    check("firefox draws no frame around that",
+          os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION") == "system")
+    check("firefox gets touch input", "GDK_CORE_DEVICE_EVENTS" not in os.environ)
+    check("firefox is scaled up on a 1080p screen", os.environ.pop("GDK_DPI_SCALE") == "1.5")
+    with patch.object(launch, "screen_size", return_value=(1024, 600)):
+        check("firefox is never scaled down", launch.apply_app_fixup(["/usr/bin/firefox"])
+              == ["/usr/bin/firefox", "--width", "1024", "--height", "600"]
+              and os.environ.pop("GDK_DPI_SCALE") == "1")
+    os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION")
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY")
+    check("firefox keeps its own size outside gamescope",
+          launch.apply_app_fixup(["/usr/bin/firefox"]) == ["/usr/bin/firefox"]
+          and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ)
+
 # --- armada-game-launch: prefix links into other compat tools ---------------
 links_root = pathlib.Path(WORK) / "foreign-links"
 current = links_root / "current"
