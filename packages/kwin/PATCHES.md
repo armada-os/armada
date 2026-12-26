@@ -18,3 +18,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0007-inputmethod-open-for-a-text-field-that-an-action-bri.patch`
   source: armada
+- `patches/0008-gamecontroller-improve-using-controllers-as-a-mouse.patch`
+  source: armada

@@ -41,7 +41,7 @@ grep -qx 'exec /usr/libexec/armada/armada-plasma-session nested' "$ROOT/system_f
 [[ "$(<"$ROOT/system_files/usr/share/armada/plasma/nested/kwinrc")" == $'[Wayland]\nVirtualKeyboardMode=2' ]]
 keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
-[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam' ]]
+[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam\n\n[Plugins]\ngamecontrollerEnabled=true' ]]
 
 [[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[InitialStart]\nwizardRun=true' ]]
 
