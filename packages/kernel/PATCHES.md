@@ -519,6 +519,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch`
   source: armada
   upstream: local
+- `patches/1061-media-iris-don-t-wait-for-the-interrupt-thread-with-the-core-lock-held.patch`
+  source: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-6-5eaaf1d8b652@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-6-5eaaf1d8b652@oss.qualcomm.com
+  notes: Rebased onto the carried iris patches; context only.
+- `patches/1094-media-iris-always-stop-failed-firmware-before-loading-it-again.patch`
+  source: armada
+  upstream: local
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0500-ROCKNIX-set-boot-fanspeed.patch
   upstream: unknown
