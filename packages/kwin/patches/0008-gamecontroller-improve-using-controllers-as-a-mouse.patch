@@ -1,0 +1,342 @@
+From 79853cf0214aaf77f7d216909a41a5be75d63500 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 25 Dec 2026 07:22:53 -0500
+Subject: [PATCH] gamecontroller: improve using controllers as a mouse
+
+Scroll with the left stick and move the pointer with the right one,
+which clicks when pressed. Use Select as Tab.
+
+Halve the pointer speed, which is in logical pixels and too fast on
+small screens. Read PointerSpeed and ScrollSpeed from the
+GameController group in kwinrc.
+
+Open the on-screen keyboard when a controller selects a text field, as
+for touch.
+
+Support controllers that report the D-pad as buttons, and make the X
+button show the keyboard. It checked whether the input method was
+active, which it already is when a text field has focus.
+
+Release held buttons when another process opens the controller. A held
+Enter kept repeating in the app that took it.
+
+Don't load in nested sessions, which would react to controllers that
+the games around them use.
+---
+ .../gamecontroller/emulatedinputdevice.cpp    | 96 ++++++++++++++++---
+ .../gamecontroller/emulatedinputdevice.h      | 11 ++-
+ src/plugins/gamecontroller/gamecontroller.cpp | 18 +++-
+ src/plugins/gamecontroller/gamecontroller.h   |  1 +
+ src/plugins/gamecontroller/main.cpp           |  6 ++
+ 5 files changed, 111 insertions(+), 21 deletions(-)
+
+diff --git a/src/plugins/gamecontroller/emulatedinputdevice.cpp b/src/plugins/gamecontroller/emulatedinputdevice.cpp
+index 94859fa..c7eac3b 100644
+--- a/src/plugins/gamecontroller/emulatedinputdevice.cpp
++++ b/src/plugins/gamecontroller/emulatedinputdevice.cpp
+@@ -9,10 +9,14 @@
+ 
+ #include "emulatedinputdevice.h"
+ #include "gamecontroller_logging.h"
++#include "input.h"
+ #include "inputmethod.h"
+ #include "main.h"
++#include "touch_input.h"
+ #include "xkb.h"
+ 
++#include <KConfigGroup>
++
+ #include <QKeySequence>
+ 
+ namespace KWin
+@@ -49,11 +53,14 @@ EmulatedInputDevice::EmulatedInputDevice(libevdev *device)
+     , m_leftStickMax(libevdev_get_abs_maximum(device, ABS_X), libevdev_get_abs_maximum(device, ABS_Y))
+     , m_rightStickMin(libevdev_get_abs_minimum(device, ABS_RX), libevdev_get_abs_minimum(device, ABS_RY))
+     , m_rightStickMax(libevdev_get_abs_maximum(device, ABS_RX), libevdev_get_abs_maximum(device, ABS_RY))
++    , m_pointerSpeed(kwinApp()->config()->group(QStringLiteral("GameController")).readEntry("PointerSpeed", 1.0))
++    , m_scrollSpeed(kwinApp()->config()->group(QStringLiteral("GameController")).readEntry("ScrollSpeed", 1.0))
+ {
+     m_timer.setSingleShot(false);
+     m_timer.setInterval(5);
+     m_timer.setTimerType(Qt::PreciseTimer);
+     connect(&m_timer, &QTimer::timeout, this, &EmulatedInputDevice::handleAnalogStickInput);
++    connect(this, &InputDevice::pointerFrame, this, &EmulatedInputDevice::countAsTouch);
+ }
+ 
+ EmulatedInputDevice::~EmulatedInputDevice()
+@@ -71,6 +78,24 @@ void EmulatedInputDevice::emulateInputDevice(input_event &ev)
+     }
+ }
+ 
++void EmulatedInputDevice::releaseAll()
++{
++    const auto time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    input_event ev{};
++    ev.input_event_sec = time / 1000000;
++    ev.input_event_usec = time % 1000000;
++
++    for (const int type : {EV_KEY, EV_ABS}) {
++        ev.type = type;
++        for (int code = 0; code <= libevdev_event_type_get_max(type); ++code) {
++            if (libevdev_get_event_value(m_device, type, code)) {
++                ev.code = code;
++                emulateInputDevice(ev);
++            }
++        }
++    }
++}
++
+ void EmulatedInputDevice::evkeyMapping(input_event *ev)
+ {
+     KeyboardKeyState state = ev->value ? KWin::KeyboardKeyState::Pressed : KWin::KeyboardKeyState::Released;
+@@ -84,11 +109,9 @@ void EmulatedInputDevice::evkeyMapping(input_event *ev)
+         sendKeySequence(QKeySequence(Qt::Key_Escape), state, time);
+         break;
+     case BTN_NORTH: // X button → Virtual Keyboard
+-        // TO-DO
+-        // toggle Virtual Keyboard not working.. Activated but does not show on-screen
+         if (state == KeyboardKeyState::Pressed) {
+             EmulatedInputDevice::toggleVirtualKeyboard();
+-            qCDebug(KWIN_GAMECONTROLLER) << "On-Screen Keyboard toggled:" << kwinApp()->inputMethod()->isActive();
++            qCDebug(KWIN_GAMECONTROLLER) << "On-Screen Keyboard toggled:" << kwinApp()->inputMethod()->isVisible();
+         }
+         break;
+     case BTN_WEST: // Y button → Space
+@@ -103,7 +126,23 @@ void EmulatedInputDevice::evkeyMapping(input_event *ev)
+     case BTN_START: // START button → Meta
+         sendKeySequence(QKeySequence(Qt::Key_Meta), state, time);
+         break;
+-    case BTN_SELECT: // SELECT
++    case BTN_SELECT: // SELECT button → Tab
++        sendKeySequence(QKeySequence(Qt::Key_Tab), state, time);
++        break;
++    case BTN_THUMBR: // Right stick click → left click
++        updateLeftClick(m_stickClick, ev->value ? PointerButtonState::Pressed : PointerButtonState::Released, time);
++        break;
++    case BTN_DPAD_UP:
++        sendKeySequence(Qt::Key_Up, state, time);
++        break;
++    case BTN_DPAD_DOWN:
++        sendKeySequence(Qt::Key_Down, state, time);
++        break;
++    case BTN_DPAD_LEFT:
++        sendKeySequence(Qt::Key_Left, state, time);
++        break;
++    case BTN_DPAD_RIGHT:
++        sendKeySequence(Qt::Key_Right, state, time);
+         break;
+     // Add more button mappings here as needed
+     default:
+@@ -122,11 +161,7 @@ void EmulatedInputDevice::evabsMapping(input_event *ev)
+     // analog triggers
+     case ABS_RZ: // R2 → left click
+     case ABS_HAT2X: // right trigger on the steam controller
+-        if (pointerState != m_leftClick) {
+-            m_leftClick = pointerState;
+-            Q_EMIT pointerButtonChanged(BTN_LEFT, pointerState, time, this);
+-            Q_EMIT pointerFrame(this);
+-        }
++        updateLeftClick(m_leftClick, pointerState, time);
+         break;
+     case ABS_Z: // L2 → right click
+     case ABS_HAT2Y: // left trigger on the steam controller
+@@ -237,7 +272,18 @@ void EmulatedInputDevice::handleAnalogStickInput()
+     auto time = std::chrono::duration_cast<std::chrono::microseconds>(
+         std::chrono::steady_clock::now().time_since_epoch());
+ 
+-    const QPointF &stick = m_leftStick.manhattanLength() > m_rightStick.manhattanLength() ? m_leftStick : m_rightStick;
++    const QPointF scroll = m_leftStick * std::hypot(m_leftStick.x(), m_leftStick.y()) * SCROLL_MAX_SPEED * m_scrollSpeed;
++    if (scroll.x() != 0) {
++        Q_EMIT pointerAxisChanged(PointerAxis::Horizontal, scroll.x(), 0, PointerAxisSource::Continuous, false, false, time, this);
++    }
++    if (scroll.y() != 0) {
++        Q_EMIT pointerAxisChanged(PointerAxis::Vertical, scroll.y(), 0, PointerAxisSource::Continuous, false, false, time, this);
++    }
++    if (!scroll.isNull()) {
++        Q_EMIT pointerFrame(this);
++    }
++
++    const QPointF &stick = m_rightStick;
+ 
+     // Calculate stick magnitude OR how far from center
+     qreal magnitude = std::hypot(stick.x(), stick.y());
+@@ -247,7 +293,7 @@ void EmulatedInputDevice::handleAnalogStickInput()
+     // Provides more precise control at low speeds
+     // and faster movement at high deflection (magnitude)
+     const qreal speedMultiplier = MOUSE_BASE_SPEED + (MOUSE_MAX_SPEED - MOUSE_BASE_SPEED) * std::pow(magnitude, SPEED_CURVE_EXPONENT);
+-    const QPointF delta = stick * speedMultiplier;
++    const QPointF delta = stick * speedMultiplier * m_pointerSpeed;
+     if (!delta.isNull()) {
+         Q_EMIT pointerMotion(delta, delta, time, this);
+         Q_EMIT pointerFrame(this);
+@@ -270,6 +316,7 @@ bool EmulatedInputDevice::sendKeySequence(const QKeySequence &keys, KeyboardKeyS
+     const auto &key = keys[0];
+     auto sendKey = [this, pressed, time](xkb_keycode_t key) {
+         Q_EMIT keyChanged(key, pressed, time, this);
++        countAsTouch();
+     };
+ 
+     // handle modifier-only keys
+@@ -354,13 +401,34 @@ bool EmulatedInputDevice::sendKeySequence(const QKeySequence &keys, KeyboardKeyS
+     return true;
+ }
+ 
++// R2 and the right stick can be held together.
++void EmulatedInputDevice::updateLeftClick(PointerButtonState &source, PointerButtonState state, std::chrono::microseconds time)
++{
++    const auto held = [this] {
++        return m_leftClick == PointerButtonState::Pressed || m_stickClick == PointerButtonState::Pressed;
++    };
++    const bool wasHeld = held();
++    source = state;
++    if (held() != wasHeld) {
++        Q_EMIT pointerButtonChanged(BTN_LEFT, state, time, this);
++        Q_EMIT pointerFrame(this);
++    }
++}
++
++// The on-screen keyboard opens for touch, but not for a mouse or keyboard.
++void EmulatedInputDevice::countAsTouch()
++{
++    input()->setLastInputHandler(input()->touch());
++}
++
+ void EmulatedInputDevice::toggleVirtualKeyboard()
+ {
+-    if (!kwinApp()->inputMethod()->isActive()) {
++    // A focused text field activates the input method without showing the keyboard.
++    if (kwinApp()->inputMethod()->isVisible()) {
++        kwinApp()->inputMethod()->hide();
++    } else {
+         kwinApp()->inputMethod()->forceActivate();
+-        return;
+     }
+-    kwinApp()->inputMethod()->setActive(false);
+ }
+ 
+ QString EmulatedInputDevice::name() const
+diff --git a/src/plugins/gamecontroller/emulatedinputdevice.h b/src/plugins/gamecontroller/emulatedinputdevice.h
+index c138ec0..62292e3 100644
+--- a/src/plugins/gamecontroller/emulatedinputdevice.h
++++ b/src/plugins/gamecontroller/emulatedinputdevice.h
+@@ -39,6 +39,7 @@ public:
+     bool isLidSwitch() const override;
+ 
+     void emulateInputDevice(input_event &ev);
++    void releaseAll();
+ 
+ private:
+     void evkeyMapping(input_event *ev);
+@@ -46,21 +47,27 @@ private:
+     void handleAnalogStickInput();
+     void updateAnalogStick(input_event *ev);
+     bool sendKeySequence(const QKeySequence &keys, KeyboardKeyState pressed, std::chrono::microseconds time);
++    void updateLeftClick(PointerButtonState &source, PointerButtonState state, std::chrono::microseconds time);
++    void countAsTouch();
+     void toggleVirtualKeyboard();
+ 
+-    static constexpr qreal MOUSE_BASE_SPEED = 3.0f;
+-    static constexpr qreal MOUSE_MAX_SPEED = 20.0f;
++    static constexpr qreal MOUSE_BASE_SPEED = 1.5f;
++    static constexpr qreal MOUSE_MAX_SPEED = 10.0f;
+     static constexpr qreal SPEED_CURVE_EXPONENT = 2.5f;
++    static constexpr qreal SCROLL_MAX_SPEED = 1.5f;
+ 
+     libevdev *const m_device;
+     const QPointF m_leftStickMin;
+     const QPointF m_leftStickMax;
+     const QPointF m_rightStickMin;
+     const QPointF m_rightStickMax;
++    const qreal m_pointerSpeed;
++    const qreal m_scrollSpeed;
+     QTimer m_timer;
+     QPointF m_leftStick;
+     QPointF m_rightStick;
+     PointerButtonState m_leftClick = PointerButtonState::Released;
++    PointerButtonState m_stickClick = PointerButtonState::Released;
+     PointerButtonState m_rightClick = PointerButtonState::Released;
+ };
+ 
+diff --git a/src/plugins/gamecontroller/gamecontroller.cpp b/src/plugins/gamecontroller/gamecontroller.cpp
+index 7d32cf4..630b77e 100644
+--- a/src/plugins/gamecontroller/gamecontroller.cpp
++++ b/src/plugins/gamecontroller/gamecontroller.cpp
+@@ -45,9 +45,7 @@ GameController::GameController(const QString &path, FileDescriptor &&fd, libevde
+ 
+ GameController::~GameController()
+ {
+-    if (m_inputdevice) {
+-        input()->removeInputDevice(m_inputdevice.get());
+-    }
++    disableInputEmulation();
+ }
+ 
+ const QString &GameController::path() const
+@@ -69,8 +67,7 @@ void GameController::increaseUsageCount()
+ {
+     m_usageCount++;
+     if (m_usageCount == 1) {
+-        input()->removeInputDevice(m_inputdevice.get());
+-        m_inputdevice.reset();
++        disableInputEmulation();
+     }
+ }
+ 
+@@ -94,6 +91,17 @@ void GameController::enableInputEmulation()
+     input()->addInputDevice(m_inputdevice.get());
+ }
+ 
++void GameController::disableInputEmulation()
++{
++    if (!m_inputdevice) {
++        return;
++    }
++    // Nothing else releases what is held when another process takes over.
++    m_inputdevice->releaseAll();
++    input()->removeInputDevice(m_inputdevice.get());
++    m_inputdevice.reset();
++}
++
+ int GameController::usageCount()
+ {
+     return m_usageCount;
+diff --git a/src/plugins/gamecontroller/gamecontroller.h b/src/plugins/gamecontroller/gamecontroller.h
+index f27f548..4491c2e 100644
+--- a/src/plugins/gamecontroller/gamecontroller.h
++++ b/src/plugins/gamecontroller/gamecontroller.h
+@@ -45,6 +45,7 @@ private:
+     void handleEvdevEvent();
+     void logEvent(input_event *ev);
+     void enableInputEmulation();
++    void disableInputEmulation();
+ 
+     bool isTestEnvironment = qEnvironmentVariableIsSet("KWIN_GAMECONTROLLER_TEST");
+ 
+diff --git a/src/plugins/gamecontroller/main.cpp b/src/plugins/gamecontroller/main.cpp
+index 9cbcc97..614e9e3 100644
+--- a/src/plugins/gamecontroller/main.cpp
++++ b/src/plugins/gamecontroller/main.cpp
+@@ -4,7 +4,9 @@
+     SPDX-License-Identifier: GPL-2.0-or-later
+ */
+ 
++#include "core/session.h"
+ #include "gamecontrollermanager.h"
++#include "main.h"
+ 
+ #include <KPluginFactory>
+ 
+@@ -25,6 +27,10 @@ public:
+ 
+ std::unique_ptr<Plugin> GameControllerManagerFactory::create() const
+ {
++    // A nested session would react to controllers that the games around it use.
++    if (!kwinApp()->session()->capabilities()) {
++        return nullptr;
++    }
+     return std::make_unique<GameControllerManager>();
+ }
+ 
+-- 
+2.56.1
+
