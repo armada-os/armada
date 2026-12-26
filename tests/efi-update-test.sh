@@ -13,12 +13,8 @@ old_deploy=${sysroot}/ostree/deploy/default/deploy/old.0
 bootdir=${boot}/ostree/default-test
 old_bootdir=${boot}/ostree/default-old
 
-mkdir -p "${esp}" "${boot}/loader/entries" "${deploy}/usr/lib/systemd/boot/efi" \
-    "${deploy}/usr/lib/dtbloader" "${deploy}/usr/libexec/armada" \
-    "${old_deploy}/usr" "${bootdir}/dtb/qcom" "${old_bootdir}/dtb/qcom"
-cp "${UPDATE}" "${deploy}/usr/libexec/armada/armada-efi-update"
-printf loader > "${deploy}/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
-printf dtbloader > "${deploy}/usr/lib/dtbloader/dtbloaderaa64.efi"
+mkdir -p "${esp}" "${boot}/loader/entries" "${deploy}" "${old_deploy}" \
+    "${bootdir}/dtb/qcom" "${old_bootdir}/dtb/qcom"
 printf thor > "${bootdir}/dtb/qcom/qcs8550-ayn-thor.dtb"
 printf x13s > "${bootdir}/dtb/qcom/sc8280xp-lenovo-thinkpad-x13s.dtb"
 printf kernel > "${bootdir}/vmlinuz"
@@ -29,9 +25,13 @@ printf initrd-old > "${old_bootdir}/initramfs"
 
 printf kernel > "${esp}/KERNEL"
 mkdir -p "${esp}/EFI.disabled" "${esp}/EFI/fedora" "${esp}/EFI/BOOT" "${esp}/ostree/stale" \
+    "${esp}/EFI/systemd/drivers" \
     "${esp}/loader/entries" "${esp}/dtbs/qcom"
 printf stale > "${esp}/EFI/fedora/shim.efi"
 printf stale > "${esp}/EFI/BOOT/grubaa64.efi"
+printf stale > "${esp}/EFI/BOOT/BOOTAA64.EFI"
+printf stale > "${esp}/EFI/systemd/systemd-bootaa64.efi"
+printf stale > "${esp}/EFI/systemd/drivers/dtbloaderaa64.efi"
 printf stale > "${esp}/loader/entries/armada-stale.conf"
 printf other > "${esp}/loader/entries/other-os.conf"
 printf stale > "${esp}/dtbs/qcom/removed-device.dtb"
@@ -107,23 +107,22 @@ grep -Fq 'insufficient space' "${work}/error"
 printf kernel | cmp - "${esp}/ostree/default-test/vmlinuz"
 rm "${work}/bin/df"
 
-# Rolling back to a release without EFI sync falls back to /KERNEL.
+# OpenABL 1.3+ can't boot /KERNEL, so a release without EFI sync still needs its entry.
 sed -i 's/^version 2$/version 0/' "${boot}/loader/entries/ostree-2.conf"
 run > "${work}/log"
-grep -Fq 'disabled EFI for older deployment old.0' "${work}/log"
-test ! -e "${esp}/EFI/BOOT/BOOTAA64.EFI"
-test ! -e "${esp}/EFI/systemd/systemd-bootaa64.efi"
-test ! -e "${esp}/loader/entries/armada-ostree-2.conf"
-test ! -e "${esp}/loader/entries/armada-ostree-1.conf"
+grep -Fq 'for old.0' "${work}/log"
+grep -Fxq 'title Armada' "${esp}/loader/entries/armada-ostree-1.conf"
+grep -Fxq 'title Armada (Rollback)' "${esp}/loader/entries/armada-ostree-2.conf"
+cmp "${old_bootdir}/dtb/qcom/qcs8550-ayn-thor.dtb" "${esp}/dtbs/qcom/qcs8550-ayn-thor.dtb"
+test ! -e "${esp}/dtbs/qcom/sc8280xp-lenovo-thinkpad-x13s.dtb"
 printf other | cmp - "${esp}/loader/entries/other-os.conf"
 printf 'timeout 10\n' | cmp - "${esp}/loader/loader.conf"
-test ! -e "${esp}/ostree"
 test -s "${esp}/KERNEL"
 
-# Moving forward again restores the EFI boot files.
+# Moving forward again makes the newer deployment the default.
 sed -i 's/^version 0$/version 2/' "${boot}/loader/entries/ostree-2.conf"
 run > "${work}/log"
-test -s "${esp}/loader/entries/armada-ostree-2.conf"
+grep -Fxq 'title Armada' "${esp}/loader/entries/armada-ostree-2.conf"
 cmp "${bootdir}/vmlinuz" "${esp}/ostree/default-test/vmlinuz"
 
 # A deployment ostree dropped leaves the ESP before the copy, even one that
