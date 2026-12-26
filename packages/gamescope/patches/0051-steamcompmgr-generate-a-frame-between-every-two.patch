@@ -1,0 +1,1345 @@
+From cd5be6f27de94e2592fcbe4bd31360af78c8e97c Mon Sep 17 00:00:00 2001
+From: nesdeq <129054196+nesdeq@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 13:30:35 +0000
+Subject: [PATCH] steamcompmgr: generate a frame between every two of the
+ focused app
+
+Handhelds often run a game at 30 to 55 fps on a panel that could show twice
+that. Adreno a7xx gen2 and gen3 GPUs have a fixed function block matcher,
+exposed as VK_QCOM_image_processing, that finds the motion between two frames
+fast enough to fill the gap.
+
+Once a frame of the app is finished, compute passes build a half size luma
+pyramid, search the motion since the frame before in four levels, coarse to
+fine, and draw the picture halfway between the two in the app's own
+resolution. The generated frame takes the place of the app's own, which
+follows half an interval later. One that is not finished by then is dropped.
+
+A frame limit covers both, so the app gets every other turn. mangoapp gets the
+time of every flip as the app's frame time and shows the same rate.
+
+"gamescopectl frame_generation 1" turns it on. It is off by default and does
+nothing on a GPU without block matching, for HDR content, for Steam itself, for
+frames with child surfaces and below 15 fps. The log scope frame_generation
+reports rates, GPU times and pacing every 10 seconds.
+
+clearState() now clears every lookup table: a pass that binds none read the
+pointers of an earlier one.
+---
+ src/commit.h                        |   8 +
+ src/mangoapp.cpp                    |   5 +-
+ src/meson.build                     |   3 +
+ src/rendervulkan.cpp                | 249 +++++++++++++++++-
+ src/rendervulkan.hpp                |  28 +-
+ src/shaders/cs_framegen_blend.comp  |  72 ++++++
+ src/shaders/cs_framegen_luma.comp   |  46 ++++
+ src/shaders/cs_framegen_motion.comp |  99 +++++++
+ src/steamcompmgr.cpp                | 382 ++++++++++++++++++++++------
+ src/steamcompmgr.hpp                |   1 +
+ src/steamcompmgr_shared.hpp         |   5 +
+ 11 files changed, 816 insertions(+), 82 deletions(-)
+ create mode 100644 src/shaders/cs_framegen_blend.comp
+ create mode 100644 src/shaders/cs_framegen_luma.comp
+ create mode 100644 src/shaders/cs_framegen_motion.comp
+
+diff --git a/src/commit.h b/src/commit.h
+index 05184dec..48ab873a 100644
+--- a/src/commit.h
++++ b/src/commit.h
+@@ -78,6 +78,14 @@ struct commit_t final : public gamescope::RcObject, public gamescope::IWaitable,
+ 	std::shared_ptr<gamescope::CAcquireTimelinePoint> pAcquirePoint;
+ 	bool bOverrideContent = false;
+ 
++	bool bGenerationChecked = false;
++	// Generated commit that shows before this one, 0 for none. It carries this commit's timing and feedback.
++	uint64_t ulGeneratedID = 0;
++	// Only on a generated commit: how long it shows before the app's own frame.
++	uint64_t ulGeneratedLead = 0;
++	// Only on a generated commit: the app's frame before it. Its buffer stays taken, or the app would get one more frame ahead.
++	gamescope::Rc<commit_t> pPrevious;
++
+ 	uint64_t win_seq = 0;
+ 	struct wlr_surface *surf = nullptr;
+ 	std::vector<wlserver_presentation_feedback_ref> presentation_feedbacks;
+diff --git a/src/mangoapp.cpp b/src/mangoapp.cpp
+index 95a502a7..93f19b53 100644
+--- a/src/mangoapp.cpp
++++ b/src/mangoapp.cpp
+@@ -256,6 +256,9 @@ void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow )
+         frametime = ( iter != s_LastFrameTimes.end() ) ? ulNow - iter->second : 0;
+         s_LastFrameTimes[ uMsgType ] = ulNow;
+     }
++    // With generated frames in between, every flip counts instead.
++    if ( uMsgType == k_uMangoappLegacyMsgType && g_bFrameGenerationActive )
++        return;
+     mangoapp_update( uint64_t(~0ull), frametime, uint64_t(~0ull), uMsgType );
+ }
+ 
+@@ -277,7 +280,7 @@ void mangoapp_output_update( uint64_t vblanktime )
+         if ( last_frametime > vblanktime )
+             return;
+ 
+-		mangoapp_update( frametime, uint64_t(~0ull), uint64_t(~0ull) );
++		mangoapp_update( frametime, g_bFrameGenerationActive ? frametime : uint64_t(~0ull), uint64_t(~0ull) );
+ 
+         if ( cv_mangoapp_use_output_timing )
+         {
+diff --git a/src/meson.build b/src/meson.build
+index 498bca64..6fd43d67 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -66,6 +66,9 @@ shader_src = [
+   'shaders/cs_composite_rcas_1px.comp',
+   'shaders/cs_easu.comp',
+   'shaders/cs_easu_fp16.comp',
++  'shaders/cs_framegen_blend.comp',
++  'shaders/cs_framegen_luma.comp',
++  'shaders/cs_framegen_motion.comp',
+   'shaders/cs_gaussian_blur_horizontal.comp',
+   'shaders/cs_nis.comp',
+   'shaders/cs_nis_fp16.comp',
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 9578965b..86b5e658 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -47,6 +47,9 @@
+ #include "cs_composite_rcas_1px.h"
+ #include "cs_easu.h"
+ #include "cs_easu_fp16.h"
++#include "cs_framegen_blend.h"
++#include "cs_framegen_luma.h"
++#include "cs_framegen_motion.h"
+ #include "cs_gaussian_blur_horizontal.h"
+ #include "cs_nis.h"
+ #include "cs_nis_fp16.h"
+@@ -456,6 +459,7 @@ bool CVulkanDevice::createDevice()
+ 	bool hasDrmProps = vulkan_has_drm_props();
+ 	bool supportsForeignQueue = false;
+ 	bool supportsHDRMetadata = false;
++	bool supportsImageProcessing = false;
+ 	for (const auto& ext : m_supportedExts) {
+ 		if ( strcmp(ext.extensionName, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME) == 0 )
+ 			m_bSupportsModifiers = true;
+@@ -465,6 +469,9 @@ bool CVulkanDevice::createDevice()
+ 
+ 		if ( strcmp(ext.extensionName, VK_EXT_HDR_METADATA_EXTENSION_NAME) == 0 )
+ 			supportsHDRMetadata = true;
++
++		if ( strcmp(ext.extensionName, VK_QCOM_IMAGE_PROCESSING_EXTENSION_NAME) == 0 )
++			supportsImageProcessing = true;
+ 	}
+ 
+ 	vk_log.infof( "physical device %s DRM format modifiers", m_bSupportsModifiers ? "supports" : "does not support" );
+@@ -525,8 +532,12 @@ bool CVulkanDevice::createDevice()
+ 	}
+ 
+ 	{
++		VkPhysicalDeviceImageProcessingFeaturesQCOM imageProcessingFeatures = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_PROCESSING_FEATURES_QCOM,
++		};
+ 		VkPhysicalDeviceVulkan12Features vulkan12Features = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
++			.pNext = supportsImageProcessing ? &imageProcessingFeatures : nullptr,
+ 		};
+ 		VkPhysicalDeviceFeatures2 features2 = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+@@ -535,6 +546,7 @@ bool CVulkanDevice::createDevice()
+ 		vk.GetPhysicalDeviceFeatures2( physDev(), &features2 );
+ 
+ 		m_bSupportsFp16 = vulkan12Features.shaderFloat16 && features2.features.shaderInt16;
++		m_bSupportsBlockMatch = imageProcessingFeatures.textureBlockMatch;
+ 	}
+ 
+ 	{
+@@ -599,6 +611,9 @@ bool CVulkanDevice::createDevice()
+ 	enabledExtensions.push_back( VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME );
+ 
+ 	enabledExtensions.push_back( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
++
++	if ( m_bSupportsBlockMatch )
++		enabledExtensions.push_back( VK_QCOM_IMAGE_PROCESSING_EXTENSION_NAME );
+ #if 0
+ 	enabledExtensions.push_back( VK_KHR_MAINTENANCE_5_EXTENSION_NAME );
+ #endif
+@@ -692,6 +707,12 @@ bool CVulkanDevice::createDevice()
+ 		.nullDescriptor = VK_TRUE,
+ 	};
+ 
++	VkPhysicalDeviceImageProcessingFeaturesQCOM imageProcessingFeatures = {
++		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_PROCESSING_FEATURES_QCOM,
++		.pNext = m_bSupportsBlockMatch ? std::exchange(features2.pNext, &imageProcessingFeatures) : nullptr,
++		.textureBlockMatch = VK_TRUE,
++	};
++
+ 	VkResult res = vk.CreateDevice(physDev(), &deviceCreateInfo, nullptr, &m_device);
+ 	if ( res == VK_ERROR_NOT_PERMITTED_KHR && useRealtimeVulkanQueue )
+ 	{
+@@ -998,6 +1019,9 @@ bool CVulkanDevice::createShaders()
+ 	}
+ 	SHADER(RGB_TO_NV12, cs_rgb_to_nv12);
+ 	SHADER(SGSR, cs_sgsr);
++	SHADER(FRAMEGEN_LUMA, cs_framegen_luma);
++	SHADER(FRAMEGEN_MOTION, cs_framegen_motion);
++	SHADER(FRAMEGEN_BLEND, cs_framegen_blend);
+ #undef SHADER
+ 
+ 	for (uint32_t i = 0; i < shaderInfos.size(); i++)
+@@ -1108,6 +1132,7 @@ VkSampler CVulkanDevice::sampler( SamplerState key )
+ 
+ 	VkSamplerCreateInfo samplerCreateInfo = {
+ 		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
++		.flags = key.bBlockMatch ? VkSamplerCreateFlags( VK_SAMPLER_CREATE_IMAGE_PROCESSING_BIT_QCOM ) : 0u,
+ 		.magFilter = key.bNearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR,
+ 		.minFilter = key.bNearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR,
+ 		.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+@@ -1230,6 +1255,9 @@ void CVulkanDevice::compileAllPipelines(std::stop_token st)
+ 	SHADER(NIS_HDR_LINEAR, 1, 1, 1);
+ 	SHADER(RGB_TO_NV12, 1, 1, 1);
+ 	SHADER(SGSR, 1, 1, 1);
++	SHADER(FRAMEGEN_LUMA, 1, 1, 1);
++	SHADER(FRAMEGEN_MOTION, m_bSupportsBlockMatch ? 1u : 0u, 1, 1);
++	SHADER(FRAMEGEN_BLEND, 1, 1, 1);
+ #undef SHADER
+ 
+ 	for (auto& info : pipelineInfos) {
+@@ -1681,6 +1709,13 @@ void CVulkanCmdBuffer::setSamplerUnnormalized(uint32_t slot, bool unnormalized)
+ 	m_samplerState[slot].bUnnormalized = unnormalized;
+ }
+ 
++void CVulkanCmdBuffer::setSamplerBlockMatch(uint32_t slot)
++{
++	m_samplerState[slot].bNearest = true;
++	m_samplerState[slot].bUnnormalized = true;
++	m_samplerState[slot].bBlockMatch = true;
++}
++
+ void CVulkanCmdBuffer::bindTarget(gamescope::Rc<CVulkanTexture> target, bool keepContents)
+ {
+ 	m_target = target.get();
+@@ -1691,8 +1726,9 @@ void CVulkanCmdBuffer::bindTarget(gamescope::Rc<CVulkanTexture> target, bool kee
+ 
+ void CVulkanCmdBuffer::clearState()
+ {
+-	// Reused command buffers must not retain a previous frame's AutoHDR tables.
+-	bindColorMgmtLuts(EOTF_Count, nullptr, nullptr);
++	// A pass that binds no tables must not see those of an earlier one.
++	m_shaperLut.fill( nullptr );
++	m_lut3D.fill( nullptr );
+ 
+ 	for (auto& texture : m_boundTextures)
+ 		texture = nullptr;
+@@ -2157,6 +2193,11 @@ bool CVulkanTexture::BInit( uint32_t width, uint32_t height, uint32_t depth, uin
+ 		usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+ 	}
+ 
++	if ( flags.bBlockMatch == true )
++	{
++		usage |= VK_IMAGE_USAGE_SAMPLE_BLOCK_MATCH_BIT_QCOM;
++	}
++
+ 	if ( flags.bFlippable == true )
+ 	{
+ 		flags.bExportable = true;
+@@ -4414,7 +4455,7 @@ namespace
+ 		}
+ 
+ 		const uint64_t ulNow = get_time_in_nanos();
+-		if ( ulNow - t.ulLastReportNs < 2'000'000'000ull )
++		if ( ulNow - t.ulLastReportNs < 2'000'000'000ull || !composite_timing_log.Enabled( LOG_DEBUG ) )
+ 			return;
+ 		t.ulLastReportNs = ulNow;
+ 		for ( auto &[ pszKey, a ] : t.accum )
+@@ -4426,9 +4467,9 @@ namespace
+ 	}
+ 
+ 	// Returns the slot whose end timestamp the caller writes before submit.
+-	std::optional<uint32_t> CompositeTimingBegin( CVulkanCmdBuffer *pCmdBuffer )
++	std::optional<uint32_t> CompositeTimingBegin( CVulkanCmdBuffer *pCmdBuffer, bool bAlways = false )
+ 	{
+-		if ( !composite_timing_log.Enabled( LOG_DEBUG ) || !CompositeTimingInit() )
++		if ( !( bAlways || composite_timing_log.Enabled( LOG_DEBUG ) ) || !CompositeTimingInit() )
+ 			return std::nullopt;
+ 
+ 		CompositeTiming_t &t = g_CompositeTiming;
+@@ -4807,6 +4848,204 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
+ 	return sequence;
+ }
+ 
++namespace
++{
++	// Motion search on half size luma and below, coarse to fine: 1/2^level size, pixels per vector, edge of the compared blocks.
++	struct FrameGenLevel_t { int32_t nLevel, nCell, nWindow; };
++	constexpr FrameGenLevel_t k_FrameGenLevels[] = { { 4, 4, 12 }, { 3, 4, 8 }, { 2, 8, 8 }, { 1, 8, 8 } };
++	// Frame generation covers whole blocks of this many source pixels, one coarsest level pixel each.
++	constexpr uint32_t k_uFrameGenBlock = 16;
++
++	const char *const k_pszFrameGenKey = "frame generation";
++	const char *const k_pszFrameGenSearchKey = "frame generation search";
++	const char *const k_pszFrameGenBlendKey = "frame generation blend";
++
++	struct FrameGenLumaPushData_t
++	{
++		float flTexelX, flTexelY;
++		int32_t nHalfWidth, nHalfHeight;
++		float flStillStep;
++	};
++
++	struct FrameGenMotionPushData_t
++	{
++		int32_t nOffsetX, nOffsetY;
++		int32_t nWidth, nHeight;
++		int32_t nScale, nCell, nWindow;
++		float flParentCells;
++	};
++
++	struct FrameGenBlendPushData_t
++	{
++		int32_t nWidth, nHeight;
++		float flHistoryScaleX, flHistoryScaleY;
++		float flHistoryTop;
++		float flCell;
++	};
++}
++
++bool vulkan_can_generate_frames( CVulkanTexture *pTexture )
++{
++	// The coarsest level has to hold one block and its neighbor.
++	const uint32_t uMinSize = k_uFrameGenBlock * ( k_FrameGenLevels[0].nWindow + 1 );
++	return g_device.supportsBlockMatch() && g_device.supportsFp16() && !pTexture->isYcbcr() &&
++		pTexture->width() >= uMinSize && pTexture->height() >= uMinSize &&
++		vulkan_format_supports_features( pTexture->format(), VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT );
++}
++
++static bool update_frame_generation_images( uint32_t uHalfWidth, uint32_t uHalfHeight )
++{
++	auto Create = []( uint32_t uWidth, uint32_t uHeight, uint32_t uFormat, bool bBlockMatch )
++	{
++		CVulkanTexture::createFlags createFlags;
++		createFlags.bSampled = true;
++		createFlags.bStorage = true;
++		createFlags.bBlockMatch = bBlockMatch;
++		gamescope::OwningRc<CVulkanTexture> pTexture = new CVulkanTexture();
++		return pTexture->BInit( uWidth, uHeight, 1u, uFormat, createFlags ) ? pTexture : nullptr;
++	};
++
++	for ( auto &pPyramid : g_output.frameGenPyramids )
++	{
++		if ( !( pPyramid = Create( uHalfWidth, uHalfHeight * 5 / 2, DRM_FORMAT_R8, true ) ) )
++			return false;
++	}
++
++	g_output.frameGenMotion.clear();
++	for ( const FrameGenLevel_t &level : k_FrameGenLevels )
++	{
++		g_output.frameGenMotion.push_back( Create( div_roundup( uHalfWidth >> ( level.nLevel - 1 ), level.nCell ),
++			div_roundup( uHalfHeight >> ( level.nLevel - 1 ), level.nCell ), DRM_FORMAT_ABGR16161616F, false ) );
++		if ( !g_output.frameGenMotion.back() )
++			return false;
++	}
++	return true;
++}
++
++std::optional<uint64_t> vulkan_generate_frame( gamescope::Rc<CVulkanTexture> previous, gamescope::Rc<CVulkanTexture> current, gamescope::Rc<CVulkanTexture> target, bool bContinued, std::unique_ptr<CVulkanCmdBuffer> cmdBuffer )
++{
++	const uint32_t uWidth = target->width();
++	const uint32_t uHeight = target->height();
++	const uint32_t uBlocksX = div_roundup( uWidth, k_uFrameGenBlock );
++	const uint32_t uBlocksY = div_roundup( uHeight, k_uFrameGenBlock );
++	const int32_t nHalfWidth = uBlocksX * k_uFrameGenBlock / 2;
++	const int32_t nHalfHeight = uBlocksY * k_uFrameGenBlock / 2;
++
++	auto &pyramids = g_output.frameGenPyramids;
++	auto &motion = g_output.frameGenMotion;
++	if ( !pyramids[0] || motion.size() != std::size( k_FrameGenLevels ) ||
++		 pyramids[0]->width() != uint32_t( nHalfWidth ) || pyramids[0]->height() != uint32_t( nHalfHeight * 5 / 2 ) )
++	{
++		if ( !update_frame_generation_images( nHalfWidth, nHalfHeight ) )
++		{
++			vk_log.errorf( "failed to create the frame generation images" );
++			motion.clear();
++			return std::nullopt;
++		}
++		bContinued = false;
++	}
++
++	auto Bind = [&]( uint32_t uSlot, gamescope::Rc<CVulkanTexture> pTexture )
++	{
++		cmdBuffer->bindTexture( uSlot, std::move( pTexture ) );
++		cmdBuffer->setTextureSrgb( uSlot, true );
++	};
++
++	auto BuildPyramid = [&]( gamescope::Rc<CVulkanTexture> pColor, gamescope::Rc<CVulkanTexture> pBefore )
++	{
++		g_output.uFrameGenPyramid ^= 1;
++		cmdBuffer->clearState();
++		cmdBuffer->bindPipeline( g_device.pipeline( SHADER_TYPE_FRAMEGEN_LUMA, 1, 0, 1 ) );
++		cmdBuffer->uploadConstants<FrameGenLumaPushData_t>( FrameGenLumaPushData_t{
++			.flTexelX = 1.0f / uWidth,
++			.flTexelY = 1.0f / uHeight,
++			.nHalfWidth = nHalfWidth,
++			.nHalfHeight = nHalfHeight,
++			// Standing still counts in full after three frames.
++			.flStillStep = pBefore ? 0.34f : 0.0f,
++		} );
++		Bind( 0, std::move( pColor ) );
++		Bind( 1, std::move( pBefore ) );
++		cmdBuffer->bindTarget( pyramids[ g_output.uFrameGenPyramid ] );
++		cmdBuffer->dispatch( uBlocksX, uBlocksY );
++	};
++
++	const std::optional<uint32_t> oTimingSlot = CompositeTimingBegin( cmdBuffer.get(), true );
++
++	if ( !bContinued )
++		BuildPyramid( previous, nullptr );
++	const gamescope::Rc<CVulkanTexture> pBefore = pyramids[ g_output.uFrameGenPyramid ];
++	BuildPyramid( current, pBefore );
++	const gamescope::Rc<CVulkanTexture> pAfter = pyramids[ g_output.uFrameGenPyramid ];
++
++	for ( size_t i = 0; i < std::size( k_FrameGenLevels ); i++ )
++	{
++		const FrameGenLevel_t &level = k_FrameGenLevels[ i ];
++		const int32_t nScale = 1 << level.nLevel;
++		cmdBuffer->clearState();
++		cmdBuffer->bindPipeline( g_device.pipeline( SHADER_TYPE_FRAMEGEN_MOTION, 1, 0, 1 ) );
++		cmdBuffer->uploadConstants<FrameGenMotionPushData_t>( FrameGenMotionPushData_t{
++			.nOffsetX = level.nLevel > 2 ? nHalfWidth / 2 : 0,
++			.nOffsetY = level.nLevel == 1 ? 0 : level.nLevel == 4 ? nHalfHeight * 5 / 4 : nHalfHeight,
++			.nWidth = nHalfWidth >> ( level.nLevel - 1 ),
++			.nHeight = nHalfHeight >> ( level.nLevel - 1 ),
++			.nScale = nScale,
++			.nCell = level.nCell,
++			.nWindow = level.nWindow,
++			.flParentCells = i ? float( level.nCell * nScale ) / float( k_FrameGenLevels[ i - 1 ].nCell << k_FrameGenLevels[ i - 1 ].nLevel ) : 0.0f,
++		} );
++		Bind( 0, pBefore );
++		cmdBuffer->setSamplerBlockMatch( 0 );
++		Bind( 1, pAfter );
++		cmdBuffer->setSamplerBlockMatch( 1 );
++		if ( i )
++			Bind( 2, motion[ i - 1 ] );
++		cmdBuffer->bindTarget( motion[ i ] );
++		cmdBuffer->dispatch( div_roundup( motion[ i ]->width(), 4 ), div_roundup( motion[ i ]->height(), 4 ) );
++	}
++
++	if ( oTimingSlot )
++		CompositeTimingMid( cmdBuffer.get(), *oTimingSlot );
++
++	const FrameGenLevel_t &finest = k_FrameGenLevels[ std::size( k_FrameGenLevels ) - 1 ];
++	cmdBuffer->clearState();
++	cmdBuffer->bindPipeline( g_device.pipeline( SHADER_TYPE_FRAMEGEN_BLEND, 1, 0, 1 ) );
++	cmdBuffer->uploadConstants<FrameGenBlendPushData_t>( FrameGenBlendPushData_t{
++		.nWidth = int32_t( uWidth ),
++		.nHeight = int32_t( uHeight ),
++		.flHistoryScaleX = 0.5f / nHalfWidth,
++		.flHistoryScaleY = 0.5f / ( nHalfHeight * 5 / 2 ),
++		.flHistoryTop = nHalfHeight * 3.0f,
++		.flCell = float( finest.nCell << finest.nLevel ),
++	} );
++	Bind( 0, std::move( previous ) );
++	Bind( 1, std::move( current ) );
++	Bind( 2, motion.back() );
++	Bind( 3, pAfter );
++	cmdBuffer->bindTarget( std::move( target ) );
++	cmdBuffer->dispatch( div_roundup( uWidth, 16 ), div_roundup( uHeight, 16 ) );
++
++	if ( oTimingSlot )
++		CompositeTimingEnd( cmdBuffer.get(), *oTimingSlot, k_pszFrameGenKey, k_pszFrameGenSearchKey, k_pszFrameGenBlendKey );
++
++	const uint64_t ulSeqNo = g_device.submit( std::move( cmdBuffer ) );
++	if ( oTimingSlot )
++		g_CompositeTiming.pending.back().ulSeqNo = ulSeqNo;
++	return ulSeqNo;
++}
++
++FrameGenerationTimes_t vulkan_take_frame_generation_times()
++{
++	CompositeTimingDrain();
++	auto Take = []( const char *pszKey )
++	{
++		const CompositeTiming_t::Accum_t accum = std::exchange( g_CompositeTiming.accum[ pszKey ], {} );
++		return accum.uCount ? accum.flTotalNs / accum.uCount / 1'000'000.0 : 0.0;
++	};
++	Take( k_pszFrameGenKey );
++	return { .flSearchMs = Take( k_pszFrameGenSearchKey ), .flBlendMs = Take( k_pszFrameGenBlendKey ) };
++}
++
+ void vulkan_wait( uint64_t ulSeqNo, bool bReset )
+ {
+ 	return g_device.wait( ulSeqNo, bReset );
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 2dd5be24..d798a980 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -146,6 +146,7 @@ public:
+ 			bExportable = false;
+ 			bOutputImage = false;
+ 			bColorAttachment = false;
++			bBlockMatch = false;
+ 			imageType = VK_IMAGE_TYPE_2D;
+ 		}
+ 
+@@ -159,6 +160,7 @@ public:
+ 		bool bExportable : 1;
+ 		bool bOutputImage : 1;
+ 		bool bColorAttachment : 1;
++		bool bBlockMatch : 1;
+ 		VkImageType imageType;
+ 	};
+ 
+@@ -481,6 +483,14 @@ gamescope::OwningRc<CVulkanTexture> vulkan_create_texture_from_wlr_buffer( struc
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pScreenshotTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride = nullptr, bool increment = true, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer = nullptr );
+ void vulkan_wait( uint64_t ulSeqNo, bool bReset );
+ bool vulkan_is_done( uint64_t ulSeqNo );
++
++bool vulkan_can_generate_frames( CVulkanTexture *pTexture );
++// Fills target with the picture halfway between two frames of the same size. bContinued: previous was current in the last call.
++std::optional<uint64_t> vulkan_generate_frame( gamescope::Rc<CVulkanTexture> previous, gamescope::Rc<CVulkanTexture> current, gamescope::Rc<CVulkanTexture> target, bool bContinued, std::unique_ptr<CVulkanCmdBuffer> cmdBuffer );
++struct FrameGenerationTimes_t { double flSearchMs = 0.0; double flBlendMs = 0.0; };
++// Average GPU times since the last call.
++FrameGenerationTimes_t vulkan_take_frame_generation_times();
++
+ gamescope::Rc<CVulkanTexture> vulkan_get_last_output_image( bool partial, bool defer );
+ gamescope::Rc<CVulkanTexture> vulkan_acquire_screenshot_texture(uint32_t width, uint32_t height, bool exportable, uint32_t drmFormat, EStreamColorspace colorspace = k_EStreamColorspace_Unknown);
+ gamescope::Rc<CVulkanTexture> vulkan_acquire_capture_texture(uint32_t width, uint32_t height, bool exportable, uint32_t drmFormat, EStreamColorspace colorspace = k_EStreamColorspace_Unknown);
+@@ -627,6 +637,11 @@ struct VulkanOutput_t
+ 	// NIS
+ 	gamescope::OwningRc<CVulkanTexture> nisScalerImage;
+ 	gamescope::OwningRc<CVulkanTexture> nisUsmImage;
++
++	// Frame generation
++	std::array<gamescope::OwningRc<CVulkanTexture>, 2> frameGenPyramids;
++	uint32_t uFrameGenPyramid = 0;
++	std::vector<gamescope::OwningRc<CVulkanTexture>> frameGenMotion;
+ };
+ 
+ 
+@@ -641,6 +656,9 @@ enum ShaderType {
+ 	SHADER_TYPE_NIS_HDR_LINEAR,
+ 	SHADER_TYPE_RGB_TO_NV12,
+ 	SHADER_TYPE_SGSR,
++	SHADER_TYPE_FRAMEGEN_LUMA,
++	SHADER_TYPE_FRAMEGEN_MOTION,
++	SHADER_TYPE_FRAMEGEN_BLEND,
+ 
+ 	SHADER_TYPE_COUNT
+ };
+@@ -651,17 +669,20 @@ struct SamplerState
+ {
+ 	bool bNearest : 1;
+ 	bool bUnnormalized : 1;
++	bool bBlockMatch : 1;
+ 
+ 	SamplerState( void )
+ 	{
+ 		bNearest = false;
+ 		bUnnormalized = false;
++		bBlockMatch = false;
+ 	}
+ 
+ 	bool operator==( const SamplerState& other ) const
+ 	{
+ 		return this->bNearest == other.bNearest
+-			&& this->bUnnormalized == other.bUnnormalized;
++			&& this->bUnnormalized == other.bUnnormalized
++			&& this->bBlockMatch == other.bBlockMatch;
+ 	}
+ };
+ 
+@@ -672,7 +693,7 @@ namespace std
+ 	{
+ 		size_t operator()( const SamplerState& k ) const
+ 		{
+-			return k.bNearest | (k.bUnnormalized << 1);
++			return k.bNearest | (k.bUnnormalized << 1) | (k.bBlockMatch << 2);
+ 		}
+ 	};
+ }
+@@ -888,6 +909,7 @@ public:
+ 	inline bool hasDrmPrimaryDevId() {return m_bHasDrmPrimaryDevId;}
+ 	inline dev_t primaryDevId() {return m_drmPrimaryDevId;}
+ 	inline bool supportsFp16() {return m_bSupportsFp16;}
++	inline bool supportsBlockMatch() {return m_bSupportsBlockMatch;}
+ 	inline std::vector<VkExtensionProperties>& supportedExtensions() {return m_supportedExts;}
+ 
+ 	inline std::pair<void *, uint32_t> uploadBufferData(uint32_t size)
+@@ -950,6 +972,7 @@ protected:
+ 	dev_t m_drmPrimaryDevId = 0;
+ 
+ 	bool m_bSupportsFp16 = false;
++	bool m_bSupportsBlockMatch = false;
+ 	uint32_t m_uVendorID = 0;
+ 	uint32_t m_uUploadAlignment = 16;
+ 	bool m_bHasDrmPrimaryDevId = false;
+@@ -1024,6 +1047,7 @@ public:
+ 	void setTextureSrgb(uint32_t slot, bool srgb);
+ 	void setSamplerNearest(uint32_t slot, bool nearest);
+ 	void setSamplerUnnormalized(uint32_t slot, bool unnormalized);
++	void setSamplerBlockMatch(uint32_t slot);
+ 	void bindTarget(gamescope::Rc<CVulkanTexture> target, bool keepContents = false);
+ 	void clearState();
+ 	template<class PushData, class... Args>
+diff --git a/src/shaders/cs_framegen_blend.comp b/src/shaders/cs_framegen_blend.comp
+new file mode 100644
+index 00000000..334a4d87
+--- /dev/null
++++ b/src/shaders/cs_framegen_blend.comp
+@@ -0,0 +1,72 @@
++#version 460
++
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_scalar_block_layout : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++
++#include "descriptor_set.h"
++
++layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
++
++layout(binding = 0, scalar)
++uniform layers_t {
++    ivec2 u_size;
++    vec2 u_historyScale; // from source pixels to the pyramid image
++    float u_historyTop;  // first history row in source pixels
++    float u_cell;        // source pixels per vector
++};
++
++// 1 where the picture has stood still for a while, as an on-screen display does over a moving scene.
++float16_t still(vec2 pos)
++{
++    pos = vec2(pos.x, max(pos.y, 1.0) + u_historyTop) * u_historyScale;
++    return smoothstep(0.6hf, 0.95hf, float16_t(textureLod(s_samplers[3], pos, 0).r));
++}
++
++void main()
++{
++    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
++    if (any(greaterThanEqual(pos, u_size)))
++        return;
++
++    vec2 texel = 1.0 / vec2(u_size);
++    vec2 center = vec2(pos) + 0.5;
++    vec2 grid = center / u_cell - 0.5;
++    ivec2 base = ivec2(floor(grid));
++    f16vec2 near = f16vec2(grid - vec2(base));
++    ivec2 last = textureSize(s_samplers[2], 0) - 1;
++
++    f16vec3 sum = f16vec3(0.0);
++    float16_t weight = 0.0hf;
++    vec2 known = vec2(1e9);
++    f16vec3 color;
++    float16_t match;
++    for (int i = 0; i < 4; i++)
++    {
++        ivec2 corner = ivec2(i & 1, i >> 1);
++        vec2 motion = texelFetch(s_samplers[2], clamp(base + corner, ivec2(0), last), 0).xy * 0.5;
++        if (motion != known)
++        {
++            known = motion;
++            f16vec3 a = f16vec3(textureLod(s_samplers[0], (center - motion) * texel, 0).rgb);
++            f16vec3 b = f16vec3(textureLod(s_samplers[1], (center + motion) * texel, 0).rgb);
++            // A moving pixel does not come from where the picture stands still.
++            f16vec2 side = f16vec2(1.0);
++            if (motion != vec2(0.0))
++                side = 1.001hf - f16vec2(still(center - motion), still(center + motion));
++            color = (a * side.x + b * side.y) / (side.x + side.y);
++            match = (exp2(-6.0hf * dot(abs(a - b), f16vec3(1.0))) + 0.001hf) * max(side.x, side.y);
++        }
++        f16vec2 share = mix(1.0hf - near, near, f16vec2(corner));
++        float16_t w = (share.x * share.y + 0.001hf) * match;
++        sum += color * w;
++        weight += w;
++    }
++
++    f16vec3 a = f16vec3(textureLod(s_samplers[0], center * texel, 0).rgb);
++    f16vec3 b = f16vec3(textureLod(s_samplers[1], center * texel, 0).rgb);
++    // Without any match, as after a cut, the new frame comes early instead of a mixture.
++    float16_t lost = smoothstep(0.15hf, 0.3hf, float16_t(textureLod(s_samplers[2], center * texel, 0).z));
++    color = mix(sum / weight, b, lost);
++    imageStore(dst, pos, vec4(mix(color, (a + b) * 0.5hf, still(center)), 1.0));
++}
+diff --git a/src/shaders/cs_framegen_luma.comp b/src/shaders/cs_framegen_luma.comp
+new file mode 100644
+index 00000000..bdff5e7d
+--- /dev/null
++++ b/src/shaders/cs_framegen_luma.comp
+@@ -0,0 +1,46 @@
++#version 460
++
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_scalar_block_layout : require
++
++#include "descriptor_set.h"
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(binding = 0, scalar)
++uniform layers_t {
++    vec2 u_texel;
++    ivec2 u_half;
++    float u_step;
++};
++
++shared float s_luma[8][8];
++
++// One image holds the 1/2 level, below it the 1/4, 1/8 and 1/16 levels, and below those how long each 1/2 pixel has stood still.
++void main()
++{
++    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
++    ivec2 local = ivec2(gl_LocalInvocationID.xy);
++
++    float luma = dot(textureLod(s_samplers[0], vec2(pos * 2 + 1) * u_texel, 0).rgb, vec3(0.299, 0.587, 0.114));
++    imageStore(dst, pos, vec4(luma));
++    s_luma[local.y][local.x] = luma;
++
++    ivec2 history = ivec2(pos.x, pos.y + u_half.y * 3 / 2);
++    bool still = abs(luma - texelFetch(s_samplers[1], pos, 0).r) < 1.5 / 255.0;
++    imageStore(dst, history, vec4(still ? texelFetch(s_samplers[1], history, 0).r + u_step : 0.0));
++
++    ivec2 offset = ivec2(0, u_half.y);
++    for (int level = 1, step = 1; level <= 3; level++, step *= 2)
++    {
++        barrier();
++        if (all(equal(local & (step * 2 - 1), ivec2(0))))
++        {
++            luma = (s_luma[local.y][local.x] + s_luma[local.y][local.x + step]
++                  + s_luma[local.y + step][local.x] + s_luma[local.y + step][local.x + step]) * 0.25;
++            s_luma[local.y][local.x] = luma;
++            imageStore(dst, offset + (pos >> level), vec4(luma));
++        }
++        offset += level == 1 ? ivec2(u_half.x / 2, 0) : ivec2(0, u_half.y / 4);
++    }
++}
+diff --git a/src/shaders/cs_framegen_motion.comp b/src/shaders/cs_framegen_motion.comp
+new file mode 100644
+index 00000000..087a4fc6
+--- /dev/null
++++ b/src/shaders/cs_framegen_motion.comp
+@@ -0,0 +1,99 @@
++#version 460
++
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_scalar_block_layout : require
++#extension GL_QCOM_image_processing : require
++
++#include "descriptor_set.h"
++
++// Small groups spread the few vectors of the coarse levels over all texture units.
++layout(local_size_x = 4, local_size_y = 4, local_size_z = 1) in;
++
++layout(binding = 0, scalar)
++uniform layers_t {
++    ivec2 u_offset;      // of the level in the pyramid
++    ivec2 u_size;        // of the level
++    int u_scale;         // source pixels per level pixel
++    int u_cell;          // level pixels per vector
++    int u_window;        // edge of the compared blocks
++    float u_parentCells; // vectors of the coarser level per vector, 0 on the coarsest
++};
++
++// Values from a sweep over film and game scenes with known in-between frames.
++const ivec2 c_halfRange = ivec2(6, 4);
++const float c_detail = 0.6;
++const float c_smoothness = 0.001;
++const float c_length = 0.00005;
++
++// The same descriptors: GLSL allows a block match sampler no other use.
++layout(binding = 3) uniform sampler2D s_blocks[VKR_SAMPLER_SLOTS];
++
++#define difference(first, a, second, b) (textureBlockMatchSADQCOM(first, uvec2(a), second, uvec2(b), uvec2(u_window)).r / float(u_window * u_window))
++
++ivec2 g_origin;
++ivec2 g_expected = ivec2(0);
++ivec2 g_best = ivec2(0);
++float g_cost = 1e9;
++float g_error;
++
++ivec2 inside(ivec2 block)
++{
++    return u_offset + clamp(block, ivec2(0), u_size - u_window - 1);
++}
++
++void consider(ivec2 motion, float bonus)
++{
++    // Half of the motion lies before the generated frame and half after it, so both blocks move.
++    ivec2 a = g_origin - (motion >> 1);
++    float error = difference(s_blocks[0], inside(a), s_blocks[1], inside(a + motion));
++    float cost = error - bonus + c_smoothness * distance(vec2(motion), vec2(g_expected)) + c_length * float(u_scale) * length(vec2(motion));
++    if (cost < g_cost)
++    {
++        g_cost = cost;
++        g_best = motion;
++        g_error = error;
++    }
++}
++
++ivec2 parentVector(ivec2 cell)
++{
++    return ivec2(round(texelFetch(s_samplers[2], clamp(cell, ivec2(0), textureSize(s_samplers[2], 0) - 1), 0).xy / float(u_scale)));
++}
++
++void main()
++{
++    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
++    g_origin = cell * u_cell + (u_cell - u_window) / 2;
++
++    if (u_parentCells == 0.0)
++    {
++        for (int y = -c_halfRange.y; y <= c_halfRange.y; y++)
++            for (int x = -c_halfRange.x; x <= c_halfRange.x; x++)
++            {
++                // Flat blocks match everywhere, so a match counts for more the more detail it has.
++                ivec2 a = inside(g_origin - ivec2(x, y));
++                float bonus = difference(s_blocks[0], a, s_blocks[0], a + 1) * c_detail;
++                for (int odd = 0; odd < 4; odd++)
++                    consider(ivec2(x, y) * 2 + ivec2(odd & 1, odd >> 1), bonus);
++            }
++    }
++    else
++    {
++        ivec2 parent = ivec2((vec2(cell) + 0.5) * u_parentCells);
++        g_expected = parentVector(parent);
++        consider(g_expected, 0.0);
++        consider(ivec2(0), 0.0);
++        for (int i = 0; i < 4; i++)
++        {
++            ivec2 motion = parentVector(parent + (i < 2 ? ivec2(i * 2 - 1, 0) : ivec2(0, i * 2 - 5)));
++            if (motion != g_expected)
++                consider(motion, 0.0);
++        }
++        ivec2 center = g_best;
++        for (int i = 0; i < 9; i++)
++            if (i != 4)
++                consider(center + ivec2(i % 3, i / 3) - 1, 0.0);
++    }
++
++    imageStore(dst, cell, vec4(vec2(g_best * u_scale), g_error, 0.0));
++}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index b0bca399..8af51b8c 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1308,6 +1308,19 @@ uint32_t g_uCurrentBasePlaneAppID = 0;
+ bool g_bCurrentBasePlaneIsFifo = false;
+ 
+ static int g_nSteamCompMgrTargetFPS = 0;
++gamescope::ConVar<bool> cv_frame_generation( "frame_generation", false, "Show a generated frame between every two frames of the focused app." );
++// The focused app's frames are being doubled.
++std::atomic<bool> g_bFrameGenerationActive = false;
++
++static void set_frame_generation_active( bool bActive )
++{
++	if ( g_bFrameGenerationActive == bActive )
++		return;
++
++	g_bFrameGenerationActive = bActive;
++	update_runtime_info();
++}
++
+ static uint64_t g_uDynamicRefreshEqualityTime = 0;
+ static int g_nDynamicRefreshRate[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { 0, 0 };
+ // Delay to stop modes flickering back and forth.
+@@ -7074,7 +7087,8 @@ T bit_cast(const J& src) {
+ static void
+ update_runtime_info()
+ {
+-	uint32_t limiter_enabled = g_nSteamCompMgrTargetFPS != 0 ? 1 : 0;
++	// Doubled frames need the app to wait for its turn, like limited ones.
++	uint32_t limiter_enabled = g_nSteamCompMgrTargetFPS != 0 || g_bFrameGenerationActive ? 1 : 0;
+ 
+ 	// The file is a legacy fallback for clients without gamescope_limiter.
+ 	wlserver_set_frame_limiter_state( limiter_enabled );
+@@ -7139,6 +7153,11 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
+ 
+ static std::optional<uint64_t> s_oLowestFPSLimitScheduleVRR;
+ 
++static void schedule_vrr_wake( uint64_t ulWake )
++{
++	s_oLowestFPSLimitScheduleVRR = std::min( ulWake, s_oLowestFPSLimitScheduleVRR.value_or( UINT64_MAX ) );
++}
++
+ // Display vblank index of the previous vblank pass. The limiter opens when a pass crosses a divisor boundary.
+ static uint64_t s_ulPrevVBlankIdx = 0;
+ 
+@@ -7160,11 +7179,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+ 			if ( now + k_ulVRRScheduleFudge < schedule )
+ 			{
+ 				bSendCallback = false;
+-
+-				if ( !s_oLowestFPSLimitScheduleVRR )
+-					s_oLowestFPSLimitScheduleVRR = schedule;
+-				else
+-					s_oLowestFPSLimitScheduleVRR = std::min( *s_oLowestFPSLimitScheduleVRR, schedule );
++				schedule_vrr_wake( schedule );
+ 			}
+ 		}
+ 	}
+@@ -7172,7 +7187,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+ 	{
+ 		if ( g_nSteamCompMgrTargetFPS && bShouldLimitFPS && nRefreshHz > nTargetFPS )
+ 		{
+-			int nVblankDivisor = nRefreshHz / nTargetFPS;
++			int nVblankDivisor = nRefreshHz / nTargetFPS * ( g_bFrameGenerationActive ? 2 : 1 );
+ 
+ 			if ( vblank_idx / nVblankDivisor == s_ulPrevVBlankIdx / nVblankDivisor )
+ 				bSendCallback = false;
+@@ -8270,6 +8285,20 @@ static uint64_t window_refresh_cycle( steamcompmgr_win_t *w )
+ 		? g_SteamCompMgrLimitedAppRefreshCycle : g_SteamCompMgrAppRefreshCycle;
+ }
+ 
++// Half of the shortest time the window's frames can take, limited or not.
++static uint64_t shortest_generated_lead( steamcompmgr_win_t *w )
++{
++	return std::max( window_refresh_cycle( w ) / 2, g_SteamCompMgrAppRefreshCycle );
++}
++
++// VRR has no vblank to wait for, so wake in time for a scanout at ulTarget.
++static void schedule_vrr_present( uint64_t ulTarget )
++{
++	const auto wake = gamescope::PresentTargetWake( ulTarget, GetVBlankTimer().VRRWakeupOffset() );
++	if ( !s_PredictedRefreshGrid && wake )
++		schedule_vrr_wake( *wake );
++}
++
+ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, const commit_t &commit, uint64_t now )
+ {
+ 	const uint64_t predicted = predicted_present_time( commit );
+@@ -8295,13 +8324,108 @@ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, c
+ 	if ( first )
+ 		present_timing_log.debugf( "hold commit %lu until %lu, next scanout %lu", entry.commitID, target, predicted );
+ 
+-	if ( !s_PredictedRefreshGrid )
++	schedule_vrr_present( target );
++	return true;
++}
++
++static LogScope s_FrameGenerationLog( "frame_generation" );
++
++// What frame generation did since the last report.
++struct FrameGenerationStats_t
++{
++	uint64_t ulSince = 0;
++	uint32_t uFrames = 0;
++	uint32_t uGenerated = 0;
++	uint32_t uLate = 0;
++	// From the app's frame being finished to the generated one being finished.
++	uint64_t ulGeneration = 0;
++	// Scanout of the last frame, and how long the app's and the generated frames stayed on screen.
++	uint64_t ulLastScanout = 0;
++	uint64_t ulFrameShown = 0;
++	uint64_t ulGeneratedShown = 0;
++};
++static FrameGenerationStats_t s_FrameGenerationStats;
++
++static void count_shown_frame( const commit_t &commit, uint64_t now )
++{
++	FrameGenerationStats_t &stats = s_FrameGenerationStats;
++	static constexpr uint64_t k_ulReportInterval = 10'000'000'000ul;
++	if ( !stats.ulSince || now - stats.ulSince > 2 * k_ulReportInterval )
++		stats = { .ulSince = now };
++
++	// The last scanout put up the frame before this one, which ended the time of the one before that.
++	const uint64_t ulScanout = GetVBlankTimer().GetLastVBlank();
++	if ( stats.ulLastScanout )
++		( commit.ulGeneratedLead ? stats.ulGeneratedShown : stats.ulFrameShown ) += ulScanout - stats.ulLastScanout;
++	stats.ulLastScanout = ulScanout;
++	( commit.ulGeneratedLead ? stats.uGenerated : stats.uFrames )++;
++
++	if ( now - stats.ulSince < k_ulReportInterval || !stats.uGenerated )
++		return;
++
++	const double flSeconds = ( now - stats.ulSince ) / 1e9;
++	const double flGenerated = stats.uGenerated * 1e6;
++	const FrameGenerationTimes_t times = vulkan_take_frame_generation_times();
++	s_FrameGenerationLog.infof( "%.1f fps from the app, %.1f fps shown, GPU %.2f ms (search %.2f, blend %.2f), ready after %.2f ms, on screen %.2f ms generated and %.2f ms own, %u late",
++		stats.uFrames / flSeconds, ( stats.uFrames + stats.uGenerated ) / flSeconds,
++		times.flSearchMs + times.flBlendMs, times.flSearchMs, times.flBlendMs,
++		stats.ulGeneration / flGenerated, stats.ulGeneratedShown / flGenerated, stats.ulFrameShown / flGenerated, stats.uLate );
++	stats = { .ulSince = now, .ulLastScanout = ulScanout };
++}
++
++static auto find_commit( steamcompmgr_win_t *w, uint64_t ulCommitID )
++{
++	return std::find_if( w->commit_queue.begin(), w->commit_queue.end(),
++		[ulCommitID]( const auto &commit ) { return commit->commitID == ulCommitID; } );
++}
++
++enum class GeneratedState
++{
++	Absent,
++	Pending,
++	Shown,
++};
++
++// Where the generated frame before a finished commit stands. The commit follows it by its lead, or takes its place if it is late.
++static GeneratedState check_generated_frame( steamcompmgr_win_t *w, CommitDoneEntry_t &entry, const std::vector<CommitDoneEntry_t> &listCommitsDone, uint64_t now )
++{
++	const auto selected = find_commit( w, entry.commitID );
++	if ( selected == w->commit_queue.end() || !(*selected)->ulGeneratedID )
++		return GeneratedState::Absent;
++
++	commit_t &commit = **selected;
++	// Always there: both leave the queue in order.
++	const auto generated = find_commit( w, commit.ulGeneratedID );
++	if ( (*generated)->done )
+ 	{
+-		auto wake = gamescope::PresentTargetWake( target, GetVBlankTimer().VRRWakeupOffset() );
+-		if ( wake && ( !s_oLowestFPSLimitScheduleVRR || *wake < *s_oLowestFPSLimitScheduleVRR ) )
+-			s_oLowestFPSLimitScheduleVRR = wake;
++		const commit_t &shown = **generated;
++		// With VRR, a generated frame that had to wait must not push back the app's own frame as well.
++		entry.desiredPresentTime = s_PredictedRefreshGrid
++			? gamescope::PresentTargetThreshold( shown.predicted_present_time + shown.ulGeneratedLead, gamescope::k_uPresentTimingNearest, s_PredictedRefreshGrid )
++			: std::max( shown.predicted_present_time + shortest_generated_lead( w ), shown.present_time + GetVBlankTimer().VRRWakeupOffset() + shown.ulGeneratedLead );
++		entry.timingFlags = 0;
++		entry.route = nullptr;
++		entry.fifo = true;
++		return GeneratedState::Shown;
+ 	}
+-	return true;
++
++	if ( std::any_of( listCommitsDone.begin(), listCommitsDone.end(), [&]( const auto &done ) { return done.commitID == commit.ulGeneratedID; } ) )
++		return GeneratedState::Pending;
++
++	const uint64_t ulDeadline = commit.present_time + (*generated)->ulGeneratedLead;
++	if ( now < ulDeadline )
++	{
++		if ( !s_PredictedRefreshGrid )
++			schedule_vrr_wake( ulDeadline );
++		return GeneratedState::Pending;
++	}
++
++	s_FrameGenerationStats.uLate++;
++	commit.presentation_feedbacks = std::move( (*generated)->presentation_feedbacks );
++	commit.present_timing = std::exchange( (*generated)->present_timing, {} );
++	commit.ulGeneratedID = 0;
++	w->commit_queue.erase( generated );
++	return GeneratedState::Absent;
+ }
+ 
+ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_win_t *w, CommitDoneEntry_t &entry, uint64_t now )
+@@ -8309,6 +8433,9 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+ 	const auto [status, selected] = gamescope::CommitQueue::Select( w->commit_queue, entry.commitID );
+ 	if ( status != gamescope::CommitQueue::SelectionResult::Ready )
+ 		return status;
++	// A fixed refresh takes one frame per vblank, but VRR would replace the app's last frame before it had its time.
++	if ( (*selected)->ulGeneratedLead && !(*selected)->present_timing.target && !s_PredictedRefreshGrid )
++		entry.desiredPresentTime = (*selected)->pPrevious->predicted_present_time + g_SteamCompMgrAppRefreshCycle;
+ 	if ( hold_done_commit( entry, w, **selected, now ) )
+ 		return gamescope::CommitQueue::SelectionResult::Blocked;
+ 
+@@ -8330,6 +8457,14 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+ 		entry.route->last_expected_refresh_grid = s_PredictedRefreshGrid;
+ 	}
+ 
++	if ( (*selected)->ulGeneratedLead )
++	{
++		s_FrameGenerationStats.ulGeneration += (*selected)->present_time - (*std::next( selected ))->present_time;
++		schedule_vrr_present( (*selected)->predicted_present_time + (*selected)->ulGeneratedLead );
++	}
++	if ( g_bFrameGenerationActive && GetFocusForWindow( w ) )
++		count_shown_frame( **selected, now );
++
+ 	// Window just got a new available commit, determine if that's worth a repaint
+ 
+ 	// If this is a forwarded vr plane, repaint
+@@ -8399,15 +8534,23 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+ 		w->outdatedInteractiveFocus = false;
+ 	}
+ 
++	// The app got its frame callback for the generated commit already.
++	if ( !(*selected)->ulGeneratedID )
++		w->receivedDoneCommit = true;
+ 	w->commit_queue.erase( w->commit_queue.begin(), selected );
+-	w->receivedDoneCommit = true;
+ 	return gamescope::CommitQueue::SelectionResult::Ready;
+ }
+ 
+-// TODO: Merge these two functions.
+-void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vblank_idx )
++static void generate_frames( const std::shared_ptr<CommitDoneList_t> &pDoneCommits, std::function<steamcompmgr_win_t *( uint64_t )> find_window );
++
++static void handle_done_commits( const std::shared_ptr<CommitDoneList_t> &pDoneCommits, std::function<steamcompmgr_win_t *( uint64_t )> find_window, bool vblank, uint64_t vblank_idx )
+ {
+-	std::lock_guard<std::mutex> lock( ctx->doneCommits->listCommitsDoneLock );
++	if ( cv_frame_generation )
++		generate_frames( pDoneCommits, find_window );
++	else
++		set_frame_generation_active( false );
++
++	std::lock_guard<std::mutex> lock( pDoneCommits->listCommitsDoneLock );
+ 
+ 	// commits that were not ready to be presented based on their display timing.
+ 	static std::vector< CommitDoneEntry_t > commits_before_their_time;
+@@ -8422,23 +8565,21 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+ 	uint64_t now = get_time_in_nanos();
+ 
+ 	// very fast loop yes
+-	for ( auto& entry : ctx->doneCommits->listCommitsDone )
++	for ( auto& entry : pDoneCommits->listCommitsDone )
+ 	{
+-		steamcompmgr_win_t *entry_win = nullptr;
+-		for ( steamcompmgr_win_t *w = ctx->list; w; w = w->xwayland().next )
+-		{
+-			if (w->seq != entry.winSeq)
+-				continue;
+-
+-			entry_win = w;
+-			break;
+-		}
+-
++		steamcompmgr_win_t *entry_win = find_window( entry.winSeq );
+ 		if ( !entry_win )
+ 			continue;
+ 
+-		// Only pace windows the FPS limiter covers.
+-		const bool entry_vblank = vblank && steamcompmgr_should_vblank_window( entry_win, vblank_idx, now );
++		const GeneratedState eGenerated = check_generated_frame( entry_win, entry, pDoneCommits->listCommitsDone, now );
++		if ( eGenerated == GeneratedState::Pending )
++		{
++			commits_before_their_time.push_back( entry );
++			continue;
++		}
++
++		// Only pace windows the FPS limiter covers. A generated frame and the app's own share one turn.
++		const bool entry_vblank = vblank && ( eGenerated == GeneratedState::Shown || steamcompmgr_should_vblank_window( entry_win, vblank_idx, now ) );
+ 
+ 		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
+ 		{
+@@ -8453,58 +8594,31 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+ 			fifo_win_seqs.insert(entry.winSeq);
+ 	}
+ 
+-	ctx->doneCommits->listCommitsDone.swap( commits_before_their_time );
++	pDoneCommits->listCommitsDone.swap( commits_before_their_time );
+ }
+ 
+-void handle_done_commits_xdg( bool vblank, uint64_t vblank_idx )
++void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vblank_idx )
+ {
+-	std::lock_guard<std::mutex> lock( g_steamcompmgr_xdg_done_commits->listCommitsDoneLock );
+-
+-	// commits that were not ready to be presented based on their display timing.
+-	static std::vector< CommitDoneEntry_t > commits_before_their_time;
+-	commits_before_their_time.clear();
+-	commits_before_their_time.reserve( 32 );
+-
+-	// windows in FIFO mode we got a new frame to present for this vblank
+-	static std::unordered_set< uint64_t > fifo_win_seqs;
+-	fifo_win_seqs.clear();
+-	fifo_win_seqs.reserve( 32 );
+-
+-	uint64_t now = get_time_in_nanos();
+-
+-	// very fast loop yes
+-	for ( auto& entry : g_steamcompmgr_xdg_done_commits->listCommitsDone )
++	handle_done_commits( ctx->doneCommits, [ctx]( uint64_t ulSeq )
+ 	{
+-		steamcompmgr_win_t *entry_win = nullptr;
+-		for (const auto& xdg_win : g_steamcompmgr_xdg_wins)
+-		{
+-			if (xdg_win->seq != entry.winSeq)
+-				continue;
+-
+-			entry_win = xdg_win.get();
+-			break;
+-		}
+-
+-		if ( !entry_win )
+-			continue;
+-
+-		// Only pace windows the FPS limiter covers.
+-		const bool entry_vblank = vblank && steamcompmgr_should_vblank_window( entry_win, vblank_idx, now );
++		steamcompmgr_win_t *w = ctx->list;
++		while ( w && w->seq != ulSeq )
++			w = w->xwayland().next;
++		return w;
++	}, vblank, vblank_idx );
++}
+ 
+-		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
++void handle_done_commits_xdg( bool vblank, uint64_t vblank_idx )
++{
++	handle_done_commits( g_steamcompmgr_xdg_done_commits, []( uint64_t ulSeq ) -> steamcompmgr_win_t *
++	{
++		for ( const auto &xdg_win : g_steamcompmgr_xdg_wins )
+ 		{
+-			commits_before_their_time.push_back( entry );
+-			continue;
++			if ( xdg_win->seq == ulSeq )
++				return xdg_win.get();
+ 		}
+-		
+-		const auto result = handle_done_commit( entry_win, entry, now );
+-		if ( result == gamescope::CommitQueue::SelectionResult::Blocked )
+-			commits_before_their_time.push_back( entry );
+-		else if ( result == gamescope::CommitQueue::SelectionResult::Ready && entry.fifo )
+-			fifo_win_seqs.insert(entry.winSeq);
+-	}
+-
+-	g_steamcompmgr_xdg_done_commits->listCommitsDone.swap( commits_before_their_time );
++		return nullptr;
++	}, vblank, vblank_idx );
+ }
+ 
+ gamescope::ConVar<bool> cv_mangoapp_use_output_timing{ "mangoapp_use_output_timing", true };
+@@ -8673,6 +8787,122 @@ static PooledImage_t *GetOverrideBlitImage( steamcompmgr_win_t *w, CVulkanTextur
+ 	return GetPooledImage( w->overrideBlitImages, w->uNextOverrideBlitImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "override blit" );
+ }
+ 
++static PooledImage_t *GetGeneratedImage( steamcompmgr_win_t *w, CVulkanTexture *pLike )
++{
++	CVulkanTexture::createFlags imageFlags;
++	imageFlags.bSampled = true;
++	imageFlags.bStorage = true;
++	imageFlags.bFlippable = !GetBackend()->UsesModifiers() || GetBackend()->SupportsFormat( pLike->drmFormat() );
++	return GetPooledImage( w->generatedImages, w->uNextGeneratedImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "generated" );
++}
++
++// Motion begins to look continuous at 30 fps, so doubling to less than that is not worth it.
++static constexpr int k_nMinGeneratedFPS = 30;
++
++// Puts a generated frame before the app's frame that just finished. From then on the generated one stands in for it towards the app.
++static void generate_frame_before( steamcompmgr_win_t *w, uint64_t ulCommitID, const std::shared_ptr<CommitDoneList_t> &pDoneCommits )
++{
++	const auto selected = find_commit( w, ulCommitID );
++	if ( selected == w->commit_queue.end() || (*selected)->bGenerationChecked )
++		return;
++
++	commit_t &commit = **selected;
++	commit.bGenerationChecked = true;
++	if ( commit.ulGeneratedLead )
++		return;
++
++	// A generated commit has no child surfaces, so those would flicker.
++	const bool bSuitable = !commit.is_steam && !w->isSteamStreamingClient && !ColorspaceIsHDR( commit.colorspace() ) && commit.children.empty() &&
++		( !g_nSteamCompMgrTargetFPS || g_nSteamCompMgrTargetFPS >= k_nMinGeneratedFPS ) &&
++		vulkan_can_generate_frames( commit.vulkanTex.get() );
++	set_frame_generation_active( bSuitable );
++	if ( !bSuitable )
++		return;
++
++	const auto previous = std::find_if( std::make_reverse_iterator( selected ), w->commit_queue.rend(),
++		[&]( const auto &other ) { return other->surf == commit.surf && !other->ulGeneratedLead; } );
++	if ( previous == w->commit_queue.rend() )
++		return;
++
++	const uint64_t ulInterval = commit.present_time - (*previous)->present_time;
++	// A limited app gets its next image half a turn earlier after a frame without a generated one, so the gap after that is longer.
++	const uint64_t ulLongestInterval = std::max( 2 * 1'000'000'000ul / k_nMinGeneratedFPS, window_refresh_cycle( w ) * 3 / 2 );
++	// One refresh late is fine.
++	if ( ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
++	{
++		w->ulFrameInterval = 0;
++		return;
++	}
++	// Weight 1/8 for the newest, as for TCP round trips (RFC 6298).
++	w->ulFrameInterval = w->ulFrameInterval ? ( w->ulFrameInterval * 7 + ulInterval ) / 8 : ulInterval;
++
++	gamescope::Rc<CVulkanTexture> pBefore = (*previous)->vulkanTex;
++	gamescope::Rc<CVulkanTexture> pAfter = commit.vulkanTex;
++	const bool bAlike = pBefore != pAfter && pBefore->format() == pAfter->format() && (*previous)->colorspace() == commit.colorspace() &&
++		pBefore->width() == pAfter->width() && pBefore->height() == pAfter->height();
++	// An app that does not wait for its turn would get further and further ahead of the screen.
++	const bool bBehind = !commit.fifo && std::any_of( w->commit_queue.begin(), selected,
++		[&]( const auto &other ) { return other->surf == commit.surf && other->ulGeneratedLead && !other->done; } );
++	if ( !bAlike || bBehind )
++		return;
++
++	PooledImage_t *pImage = GetGeneratedImage( w, pAfter.get() );
++	if ( !pImage )
++		return;
++
++	static uint64_t s_ulLastCommitID = 0;
++	const bool bContinued = s_ulLastCommitID == (*previous)->commitID;
++	const uint64_t ulPoint = ++pImage->ulLastPoint;
++	std::unique_ptr<CVulkanCmdBuffer> pCmdBuffer = g_device.commandBuffer();
++	pCmdBuffer->AddSignal( pImage->pReleaseTimeline->ToVkSemaphore(), ulPoint );
++	const std::optional<uint64_t> oSeqNo = vulkan_generate_frame( std::move( pBefore ), std::move( pAfter ), pImage->pTexture, bContinued, std::move( pCmdBuffer ) );
++	if ( !oSeqNo )
++		return;
++	s_ulLastCommitID = commit.commitID;
++
++	gamescope::Rc<commit_t> generated = new commit_t;
++	generated->win_seq = commit.win_seq;
++	generated->surf = commit.surf;
++	generated->appID = commit.appID;
++	generated->feedback = commit.feedback;
++	generated->pPrevious = *previous;
++	generated->vulkanTex = pImage->pTexture;
++	generated->presentation_feedbacks = std::move( commit.presentation_feedbacks );
++	generated->present_timing = std::exchange( commit.present_timing, {} );
++	generated->ulGeneratedLead = std::max( std::min( ulInterval, w->ulFrameInterval ) / 2, shortest_generated_lead( w ) );
++	commit.ulGeneratedID = generated->commitID;
++	// Both have to show, in this order.
++	generated->fifo = commit.fifo = true;
++	w->commit_queue.insert( selected, generated );
++
++	const std::pair<int32_t, bool> eventFd = gamescope::CAcquireTimelinePoint( pImage->pReleaseTimeline, ulPoint ).CreateEventFd();
++	generated->SetFence( eventFd.first, false, 0, pDoneCommits );
++	if ( eventFd.first >= 0 && g_ImageWaiter.AddWaitable( generated.get() ) )
++		return;
++	if ( !eventFd.second )
++		vulkan_wait( *oSeqNo, true );
++	generated->Signal();
++}
++
++static void generate_frames( const std::shared_ptr<CommitDoneList_t> &pDoneCommits, std::function<steamcompmgr_win_t *( uint64_t )> find_window )
++{
++	// Not under the lock, a generated commit can finish at once and joins the list.
++	static std::vector<std::pair<steamcompmgr_win_t *, uint64_t>> s_Finished;
++	s_Finished.clear();
++	{
++		std::lock_guard<std::mutex> lock( pDoneCommits->listCommitsDoneLock );
++		for ( const auto &entry : pDoneCommits->listCommitsDone )
++		{
++			steamcompmgr_win_t *w = find_window( entry.winSeq );
++			if ( GetFocusForWindow( w ) )
++				s_Finished.emplace_back( w, entry.commitID );
++		}
++	}
++
++	for ( const auto &[ w, ulCommitID ] : s_Finished )
++		generate_frame_before( w, ulCommitID, pDoneCommits );
++}
++
+ static std::optional<VulkanTimelinePoint_t> GetBufferWait( PooledImage_t &image, const std::shared_ptr<gamescope::CAcquireTimelinePoint> &pAcquirePoint, struct wlr_buffer *pBuffer )
+ {
+ 	if ( pAcquirePoint )
+@@ -10937,6 +11167,10 @@ steamcompmgr_main(int argc, char **argv)
+ 
+ 					g_SteamCompMgrLimitedAppRefreshCycle = g_SteamCompMgrAppRefreshCycle * nVblankDivisor;
+ 				}
++
++				// The limit counts the generated frames too, so the app gets every other turn.
++				if ( g_bFrameGenerationActive )
++					g_SteamCompMgrLimitedAppRefreshCycle *= 2;
+ 			}
+ 		}
+ 
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index c1d1ab05..56e4848d 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -187,6 +187,7 @@ Window x11_find_toplevel_for_xid( _XDisplay *dpy, Window xid );
+ struct wlserver_x11_surface_info *lookup_x11_surface_info_from_xid( gamescope_xwayland_server_t *xwayland_server, uint32_t xid );
+ 
+ extern gamescope::VBlankTime g_SteamCompMgrVBlankTime;
++extern std::atomic<bool> g_bFrameGenerationActive;
+ extern pid_t focusWindow_pid;
+ extern std::atomic<std::shared_ptr<std::string>> focusWindow_engine;
+ 
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 9951393e..6f0bb0b0 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -181,6 +181,11 @@ struct steamcompmgr_win_t {
+ 	size_t uNextOverrideBlitImage = 0;
+ 	std::vector<pixman_box32_t> overrideBlitPendingDamage;
+ 
++	std::vector<PooledImage_t> generatedImages;
++	size_t uNextGeneratedImage = 0;
++	// Moving average of the time between two frames of the app.
++	uint64_t ulFrameInterval = 0;
++
+ 	steamcompmgr_win_type_t		type;
+ 
+ 	std::optional<uint64_t> oulTargetVROverlay;
