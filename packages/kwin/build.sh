@@ -38,6 +38,9 @@ sed -i "${LAST}a Patch9001: 0001-input-panel-allow-configuring-output-by-env.pat
 sed -i "$((LAST + 1))a Patch9002: 0002-x11-windowed-select-touch-events.patch" "$SPEC"
 sed -i "$((LAST + 2))a Patch9003: 0003-Match-internal-brightness-devices-to-outputs-by-conn.patch" "$SPEC"
 sed -i "$((LAST + 3))a Patch9004: 0004-backends-drm-reset-the-offload-transform-for-output-.patch" "$SPEC"
+sed -i "$((LAST + 4))a Patch9005: 0005-workspace-don-t-offer-display-presets-for-two-intern.patch" "$SPEC"
+sed -i "$((LAST + 5))a Patch9006: 0006-inputmethod-stay-open-when-its-keys-move-the-focus.patch" "$SPEC"
+sed -i "$((LAST + 6))a Patch9007: 0007-inputmethod-open-for-a-text-field-that-an-action-bri.patch" "$SPEC"
 
 grep -qE "^[[:space:]]*%autosetup" "$SPEC" \
     || { echo "ERROR: kwin.spec does not auto-apply patches; adjust build.sh"; exit 1; }

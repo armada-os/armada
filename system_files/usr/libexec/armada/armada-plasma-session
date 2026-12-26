@@ -94,6 +94,9 @@ if [[ "$surface" == standalone ]]; then
         set -a
         eval "$(/usr/libexec/armada/device-env)"
         set +a
+        # KWin scripts cannot read the environment.
+        /usr/bin/kwriteconfig6 --file kwinrc --group Script-armada-steam-keyboard \
+            --key Screen "${ARMADA_VIRTUAL_KEYBOARD_CONNECTOR:-}" || true
     fi
 
     if [[ "$shell" == mobile ]]; then
@@ -152,18 +155,27 @@ if [[ "$surface" == bottom && ! -e "$kwin_home/kwinoutputconfig.json" && -e "$co
     cp -p "$config_home/kwinoutputconfig.json" "$kwin_home/kwinoutputconfig.json.new"
     mv -f "$kwin_home/kwinoutputconfig.json.new" "$kwin_home/kwinoutputconfig.json"
 fi
-# KWin reconfiguration must read the shared kwinrc.
-for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc; do
+# KWin and the keyboard it starts must read the shared settings.
+for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     ln -sfn "../../../$file" "$kwin_home/$file"
 done
 
+# Steam's keyboard opens in Game Mode, not in the session nested in it.
+export ARMADA_STEAM_KEYBOARD=0
+
+eval "$("${ARMADA_DEVICE_ENV:-/usr/libexec/armada/device-env}")"
+connector=${ARMADA_PRIMARY_CONNECTOR:-}
+[[ "$surface" != bottom ]] || connector=${ARMADA_SECONDARY_CONNECTOR:-}
+scale=$(armada_plasma_scale "$connector")
 first_run=()
+# The marker holds the scale that was set; a new default is set once.
+if [[ "$(cat "$kwin_home/scale.done" 2>/dev/null)" != "$scale" ]]; then
+    # KWin starts this with its private XDG_CONFIG_HOME.
+    first_run=("/usr/bin/sh -c '/usr/bin/kscreen-doctor output.X11-0.scale.$scale && echo $scale >\"\$XDG_CONFIG_HOME/scale.done\"'")
+fi
 if [[ "$surface" == nested ]]; then
     # Mode 2 opens the keyboard for touch delivered as pointer clicks.
     export XDG_CONFIG_DIRS="/usr/share/armada/plasma/nested:$XDG_CONFIG_DIRS"
-    if [[ ! -e "$kwin_home/kwinoutputconfig.json" ]]; then
-        first_run=("/usr/bin/kscreen-doctor output.X11-0.scale.1.5")
-    fi
     exec {lock}>&-
 fi
 

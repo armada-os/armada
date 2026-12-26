@@ -1,0 +1,32 @@
+From eb0f3c4921d7665dee3a1db96d0e2f54cc87c418 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 19:49:41 -0500
+Subject: [PATCH] workspace: don't offer display presets for two internal
+ screens
+
+KWin shows the display preset picker for any new setup with two outputs
+when one is internal. It is meant for connecting an external display,
+but also appears on the first start of a device with two built-in
+screens, where choices like "Only use external screen" make no sense.
+
+Also require an external output.
+---
+ src/workspace.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+index 7f906db..846727a 100644
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -714,7 +714,10 @@ void Workspace::updateOutputConfiguration()
+                 const bool hasInternal = std::any_of(outputs.begin(), outputs.end(), [](BackendOutput *o) {
+                     return o->isInternal();
+                 });
+-                if (hasInternal && outputs.size() == 2 && kwinApp()->supportsGlobalShortcuts()
++                const bool hasExternal = std::ranges::any_of(outputs, [](BackendOutput *o) {
++                    return !o->isInternal();
++                });
++                if (hasInternal && hasExternal && outputs.size() == 2 && kwinApp()->supportsGlobalShortcuts()
+                     && !QStandardPaths::isTestModeEnabled()) {
+                     // show the OSD with output configuration presets
+                     QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kscreen.osdService"),

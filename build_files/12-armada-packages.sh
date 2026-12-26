@@ -57,6 +57,10 @@ pkgs=(
     /packages/kwin/kwin-libs-[0-9]*.rpm
     /packages/wheekboard/wheekboard-[0-9]*.aarch64.rpm
 
+    # Patched Plasma Keyboard: 6.8 has no arrow keys and misjudges the size of a
+    # second screen. Rebase packages/plasma-keyboard on Fedora's once 6.9 ships.
+    /packages/plasma-keyboard/*.rpm
+
     # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
     /packages/powerdevil/powerdevil-*.fc45.armada.*.rpm
 

@@ -38,3 +38,13 @@ armada_plasma_nested_pids() {
         fi
     done
 }
+
+# Leaves 720 logical pixels on the panel's shortest side.
+armada_plasma_scale() {
+    local connector=$1
+
+    { cat "${ARMADA_DRM_PATH:-/sys/class/drm}"/card*-"${connector}"/modes 2>/dev/null || true; } |
+        awk -Fx 'BEGIN { scale = 1.5 }
+            NR == 1 { scale = int(($1 < $2 ? $1 : $2) / 7.2 + 0.5) / 100 }
+            END { print (scale > 1 ? scale : 1) }'
+}

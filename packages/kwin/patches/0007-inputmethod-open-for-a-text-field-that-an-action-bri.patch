@@ -1,0 +1,87 @@
+From 696d892f47720c0b133ab6b1c29d41afe7b51704 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 25 Dec 2026 12:44:08 -0500
+Subject: [PATCH] inputmethod: open for a text field that an action brings up
+
+Clients using text-input-v2 only request the on-screen keyboard for a
+press on a text field. A press that brings up a field and focuses it,
+as on Dolphin's location bar or search button, leaves the keyboard
+closed until the field is pressed too. If another text field had the
+focus before, it even closes an open keyboard, as the client requests to
+hide it.
+
+Show the keyboard when a client reports a newly focused text field after
+a press that is newer than the focus of its window. A field that is
+ready when its window gets the focus still doesn't open it.
+---
+ src/inputmethod.cpp | 18 ++++++++++++++++++
+ src/inputmethod.h   |  3 +++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/src/inputmethod.cpp b/src/inputmethod.cpp
+index ee7153b..c24d803 100644
+--- a/src/inputmethod.cpp
++++ b/src/inputmethod.cpp
+@@ -104,6 +104,10 @@ void InputMethod::init()
+     new TextInputManagerV3Interface(waylandServer()->display(), this);
+ 
+     connect(waylandServer()->seat(), &SeatInterface::focusedKeyboardSurfaceAboutToChange, this, &InputMethod::commitPendingText);
++    // Queued, because a press that moves the focus is only recorded after it has been handled.
++    connect(waylandServer()->seat(), &SeatInterface::focusedKeyboardSurfaceAboutToChange, this, [this]() {
++        m_focusInteractionSerial = input()->lastInteractionSerial();
++    }, Qt::QueuedConnection);
+     connect(waylandServer()->seat(), &SeatInterface::focusedTextInputSurfaceChanged, this, &InputMethod::handleFocusedSurfaceChanged);
+ 
+     TextInputV2Interface *textInputV2 = waylandServer()->seat()->textInputV2();
+@@ -401,6 +405,10 @@ void InputMethod::contentTypeChanged()
+ 
+ void InputMethod::textInputInterfaceV2StateUpdated(quint32 serial, TextInputV2Interface::UpdateReason reason)
+ {
++    if (reason == TextInputV2Interface::UpdateReason::StateEnter) {
++        // Queued, because clients also request to hide the panel when they move the focus to another field.
++        QMetaObject::invokeMethod(this, &InputMethod::showForFocusedField, Qt::QueuedConnection);
++    }
+     auto t2 = waylandServer()->seat()->textInputV2();
+     auto inputContext = waylandServer()->inputMethod()->context();
+     if (!inputContext) {
+@@ -425,6 +433,16 @@ void InputMethod::textInputInterfaceV2StateUpdated(quint32 serial, TextInputV2In
+     }
+ }
+ 
++void InputMethod::showForFocusedField()
++{
++    // Clients only request the panel for a press on a text field, not for one that brings up the field.
++    // A field that is ready when its window gets the focus doesn't open it.
++    if (waylandServer()->seat()->textInputV2()->isEnabled() && shouldShowOnActive()
++        && input()->lastInteractionSerial() != m_focusInteractionSerial) {
++        show();
++    }
++}
++
+ void InputMethod::textInputInterfaceV2EnabledChanged()
+ {
+     refreshActive();
+diff --git a/src/inputmethod.h b/src/inputmethod.h
+index 38764bf..a82a33e 100644
+--- a/src/inputmethod.h
++++ b/src/inputmethod.h
+@@ -249,6 +249,7 @@ private Q_SLOTS:
+     void handleFocusedSurfaceChanged();
+     void surroundingTextChanged();
+     void contentTypeChanged();
++    void showForFocusedField();
+     void textInputInterfaceV2EnabledChanged();
+     void textInputInterfaceV3EnabledChanged();
+     void stateCommitted(uint32_t serial);
+@@ -320,6 +321,8 @@ private:
+      * of the input device that triggered the show request.
+      */
+     bool m_forceShowRequested = false;
++    // The last interaction when the keyboard focus last changed
++    uint32_t m_focusInteractionSerial = 0;
+ };
+ 
+ }
+-- 
+2.56.1
+

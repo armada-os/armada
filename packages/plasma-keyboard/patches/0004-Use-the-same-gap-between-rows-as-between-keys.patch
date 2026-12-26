@@ -1,0 +1,25 @@
+From 917bad853f3b6ceec6147571e78de956cb3b0f77 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 13:47:45 -0500
+Subject: [PATCH 04/12] Use the same gap between rows as between keys
+
+The gap between rows is 1.5 times the gap between the keys of a row. On
+the wide and short screens of handhelds, height is what the keys lack.
+Use the smaller gap for both.
+---
+ virtualkeyboard/components/BreezeConstants.qml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/virtualkeyboard/components/BreezeConstants.qml b/virtualkeyboard/components/BreezeConstants.qml
+index 5035e90..671cb64 100644
+--- a/virtualkeyboard/components/BreezeConstants.qml
++++ b/virtualkeyboard/components/BreezeConstants.qml
+@@ -14,7 +14,7 @@ QtObject {
+ 
+     readonly property string fontFamily: Kirigami.Theme.defaultFont.family
+     readonly property real keyBackgroundHorizontalMargin: Math.round(8 * keyGapScaleHint)
+-    readonly property real keyBackgroundVerticalMargin: Math.round(12 * keyGapScaleHint)
++    readonly property real keyBackgroundVerticalMargin: Math.round(8 * keyGapScaleHint)
+     readonly property real keyContentMargin: Math.round(40 * scaleHint)
+     readonly property real keyIconScale: scaleHint * 0.55
+ 

@@ -1,0 +1,101 @@
+From 466422cb61491590961b57757b066d6a3b5964f9 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 10:07:31 -0500
+Subject: [PATCH 03/12] Use taller keys on a dedicated keyboard screen
+
+KWin can pin the keyboard to the second screen of a dual-screen
+handheld. Keys sized to 30% of that small screen are about 5 mm tall,
+and the application is normally on the other screen, so there is no need
+to keep the panel that short. Use 50% there.
+---
+ virtualkeyboard/components/BreezeConstants.qml | 5 +++--
+ virtualkeyboard/components/Keyboard.qml        | 9 +++++++--
+ virtualkeyboard/keyboardcontroller.cpp         | 5 +++++
+ virtualkeyboard/keyboardcontroller.h           | 6 ++++++
+ 4 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/virtualkeyboard/components/BreezeConstants.qml b/virtualkeyboard/components/BreezeConstants.qml
+index e62ee84..5035e90 100644
+--- a/virtualkeyboard/components/BreezeConstants.qml
++++ b/virtualkeyboard/components/BreezeConstants.qml
+@@ -10,10 +10,11 @@ pragma Singleton
+ QtObject {
+     // Filled in by the style
+     property real scaleHint
++    property real keyGapScaleHint
+ 
+     readonly property string fontFamily: Kirigami.Theme.defaultFont.family
+-    readonly property real keyBackgroundHorizontalMargin: Math.round(8 * scaleHint)
+-    readonly property real keyBackgroundVerticalMargin: Math.round(12 * scaleHint)
++    readonly property real keyBackgroundHorizontalMargin: Math.round(8 * keyGapScaleHint)
++    readonly property real keyBackgroundVerticalMargin: Math.round(12 * keyGapScaleHint)
+     readonly property real keyContentMargin: Math.round(40 * scaleHint)
+     readonly property real keyIconScale: scaleHint * 0.55
+ 
+diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
+index e49c1dd..97cbd6a 100644
+--- a/virtualkeyboard/components/Keyboard.qml
++++ b/virtualkeyboard/components/Keyboard.qml
+@@ -38,8 +38,11 @@ Item {
+     implicitHeight: __keyboardHeight
+     implicitWidth: __keyboardWidth
+ 
+-    // Always have the keyboard panel be 30% of the screen height, or 150px, whichever is larger
+-    readonly property real __baseKeyboardInputAreaHeight: Math.max(Screen.height * 0.3, 150)
++    // Have the keyboard panel be 30% of the screen height, or 150px, whichever is larger.
++    // A screen that does not also show the application has room for taller keys.
++    readonly property bool __onDedicatedScreen: !!keyboardController?.dedicatedScreen && keyboardController.dedicatedScreen === Screen.name
++    readonly property real __heightFactor: __onDedicatedScreen ? 0.5 : 0.3
++    readonly property real __baseKeyboardInputAreaHeight: Math.max(Screen.height * __heightFactor, 150)
+     readonly property real __keyboardInputAreaHeight: __baseKeyboardInputAreaHeight * (layoutLoader.item?.panelHeightFactor ?? 1)
+     readonly property real __contentHeight: __keyboardInputAreaHeight
+         + (candidateStrip.visible ? candidateStrip.implicitHeight : 0)
+@@ -94,6 +97,8 @@ Item {
+             return;
+         }
+         BreezeConstants.scaleHint = panelScaleHint;
++        // Taller keys are no wider, so keep the gaps between them
++        BreezeConstants.keyGapScaleHint = panelScaleHint * 0.3 / __heightFactor;
+     }
+ 
+     Binding {
+diff --git a/virtualkeyboard/keyboardcontroller.cpp b/virtualkeyboard/keyboardcontroller.cpp
+index cc185f9..9d28348 100644
+--- a/virtualkeyboard/keyboardcontroller.cpp
++++ b/virtualkeyboard/keyboardcontroller.cpp
+@@ -140,6 +140,11 @@ QString KeyboardController::layoutType() const
+     return QStringLiteral("main");
+ }
+ 
++QString KeyboardController::dedicatedScreen() const
++{
++    return qEnvironmentVariable("ARMADA_VIRTUAL_KEYBOARD_CONNECTOR");
++}
++
+ void KeyboardController::cycleLayout()
+ {
+     if (m_activeLayoutIds.size() <= 1) {
+diff --git a/virtualkeyboard/keyboardcontroller.h b/virtualkeyboard/keyboardcontroller.h
+index 6a4d6b8..a61bbde 100644
+--- a/virtualkeyboard/keyboardcontroller.h
++++ b/virtualkeyboard/keyboardcontroller.h
+@@ -29,6 +29,7 @@ class KeyboardController : public QObject
+     Q_PROPERTY(bool hasMultipleLayouts READ hasMultipleLayouts NOTIFY activeLayoutIdsChanged)
+     Q_PROPERTY(bool symbolMode READ symbolMode WRITE setSymbolMode NOTIFY symbolModeChanged)
+     Q_PROPERTY(QString layoutType READ layoutType NOTIFY layoutTypeChanged)
++    Q_PROPERTY(QString dedicatedScreen READ dedicatedScreen CONSTANT)
+ 
+ public:
+     explicit KeyboardController(InputEngine *inputEngine, KeyboardPackageResolver *packageResolver, QObject *parent = nullptr);
+@@ -46,6 +47,11 @@ public:
+ 
+     QString layoutType() const;
+ 
++    /**
++     * Name of the screen the compositor always places the keyboard on, if any.
++     */
++    QString dedicatedScreen() const;
++
+     Q_INVOKABLE void cycleLayout();
+     Q_INVOKABLE void setCurrentLayout(const QString &layoutId);
+     Q_INVOKABLE QString layoutDisplayName(const QString &layoutId) const;
