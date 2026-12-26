@@ -1,0 +1,24 @@
+#!/bin/bash
+# Exits quietly without an IMU matrix in the device profile or without the rsinput motion node.
+set -euo pipefail
+
+eval "$(/usr/libexec/armada/device-env)"
+[[ -n "${ARMADA_DIRECT_IMU_MATRIX:-}" ]] || exit 0
+[[ "$(cat /sys/module/rsinput/parameters/motion_sensors 2>/dev/null)" == Y ]] || exit 0
+
+# ARMADA_DIRECT_ACCEL_OFFSET and ARMADA_DIRECT_ACCEL_SCALE from a six-position calibration, sensor axes.
+calibration=/etc/armada/direct-imu.conf
+if [[ -r "$calibration" ]]; then
+    source "$calibration"
+fi
+
+args=(--matrix "$ARMADA_DIRECT_IMU_MATRIX")
+[[ -z "${ARMADA_DIRECT_ACCEL_OFFSET:-}" ]] || args+=(--accel-offset "$ARMADA_DIRECT_ACCEL_OFFSET")
+[[ -z "${ARMADA_DIRECT_ACCEL_SCALE:-}" ]] || args+=(--accel-scale "$ARMADA_DIRECT_ACCEL_SCALE")
+
+# Parsed as armada-ssc parses them. The accelerometer stays on and unturned because it also rotates the desktop.
+gyro=$(sed -n 's/^ARMADA_GYRO=//p' /etc/armada/gyro.conf 2>/dev/null | head -1 || true)
+correction=$(sed -n 's/^ARMADA_GYRO_CORRECTION=//p' /etc/armada/gyro.conf 2>/dev/null | head -1 || true)
+[[ "${gyro:-1}" == 1 ]] || args+=(--no-gyro)
+[[ -z "$correction" ]] || args+=(--gyro-correction "$correction")
+exec /usr/libexec/armada/armada-direct-motion "${args[@]}"

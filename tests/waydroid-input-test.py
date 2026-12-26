@@ -41,6 +41,22 @@ class SelectionTests(unittest.TestCase):
                 patch.object(Path, "stat", node_stat):
             self.assertEqual(module.shared_devices(), {"event1": (os.makedev(13, 65), "/devices/input/input6/event1")})
 
+    def test_direct_mode_gamepad_is_selected_with_its_host_mode(self):
+        records = []
+        for name, props in [("event4", "ARMADA_DIRECT_GAMEPAD=1"), ("event5", "INPUTPLUMBER_SHARED_GAMEPAD=1"),
+                            ("event6", "ARMADA_DIRECT_GAMEPAD=0")]:
+            records.append(f"E: DEVNAME=/dev/input/{name}\nE: MAJOR=13\nE: MINOR=65\n"
+                           f"E: {props}\nE: DEVPATH=/devices/input/input6/{name}")
+
+        class NodeStat:
+            st_rdev = os.makedev(13, 65)
+            st_mode = stat.S_IFCHR | 0o660
+
+        with patch.object(module, "command", return_value="\n\n".join(records)), \
+                patch.object(Path, "stat", lambda path: NodeStat()):
+            # The direct node is taken at 0660; a shared InputPlumber node at 0660 is still refused.
+            self.assertEqual(module.shared_devices(), {"event4": (os.makedev(13, 65), "/devices/input/input6/event4")})
+
     def test_subscription_header_and_input_events_request_reconciliation(self):
         controller = module.ControllerInput()
         with patch.object(controller, "request") as request:

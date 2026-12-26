@@ -362,3 +362,7 @@
 1316-input-himax-support-vdd-and-label.patch
 1317-input-rsinput-add-digital-triggers.patch
 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+1321-input-rsinput-optional-motion-sensors-node.patch
+1322-input-rsinput-optional-xbox-face-codes.patch
+1323-input-rsinput-optionally-forward-the-back-paddles.patch
+1324-input-rsinput-optionally-send-the-quick-access-chord.patch

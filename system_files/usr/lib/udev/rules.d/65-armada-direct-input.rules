@@ -1,0 +1,4 @@
+# BTN_BACK would earn ID_INPUT_MOUSE and let the stick move the cursor.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{phys}=="rsinput-gamepad/input0", TEST=="/etc/armada/direct-input", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_INPUT_MOUSE}="", ENV{INPUTPLUMBER_SHARED_GAMEPAD}="", ENV{ARMADA_DIRECT_GAMEPAD}="1", ENV{LIBINPUT_IGNORE_DEVICE}="1", GROUP="input", MODE="0660", TAG+="uaccess"
+# rsinput forwards the paddles into the gamepad.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="gpio-keys-paddles", TEST=="/etc/armada/direct-input", ENV{ID_INPUT_JOYSTICK}="", ENV{LIBINPUT_IGNORE_DEVICE}="1"

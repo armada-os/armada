@@ -1,0 +1,6 @@
+# KWin wants the panel's native frame; dual-screen devices keep a fixed rotation.
+SUBSYSTEM=="input", ATTRS{phys}=="rsinput-gamepad/input1", IMPORT{program}="/usr/libexec/armada/device-env"
+SUBSYSTEM=="input", ATTRS{phys}=="rsinput-gamepad/input1", ENV{ARMADA_SECONDARY_CONNECTOR}=="", ENV{ARMADA_PANEL_ORIENTATION}=="left", ENV{ACCEL_MOUNT_MATRIX}="0, 1, 0; -1, 0, 0; 0, 0, 1", GOTO="armada_direct_motion_end"
+SUBSYSTEM=="input", ATTRS{phys}=="rsinput-gamepad/input1", ENV{ARMADA_SECONDARY_CONNECTOR}=="", ENV{ARMADA_PANEL_ORIENTATION}=="right", ENV{ACCEL_MOUNT_MATRIX}="0, -1, 0; 1, 0, 0; 0, 0, 1", GOTO="armada_direct_motion_end"
+SUBSYSTEM=="input", ATTRS{phys}=="rsinput-gamepad/input1", ENV{IIO_SENSOR_PROXY_TYPE}=""
+LABEL="armada_direct_motion_end"
