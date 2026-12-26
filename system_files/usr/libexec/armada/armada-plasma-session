@@ -166,10 +166,6 @@ install -d -m 0700 "$kwin_home" "$kwin_cache"
 theme=$("${ARMADA_KREADCONFIG:-/usr/bin/kreadconfig6}" --file kdeglobals --group KDE --key LookAndFeelPackage) || true
 armada_plasma_theme_defaults "$theme" "$kwin_home/theme" || true
 export XDG_CONFIG_DIRS="$kwin_home/theme:$XDG_CONFIG_DIRS"
-if [[ "$surface" == bottom && ! -e "$kwin_home/kwinoutputconfig.json" && -e "$config_home/kwinoutputconfig.json" ]]; then
-    cp -p "$config_home/kwinoutputconfig.json" "$kwin_home/kwinoutputconfig.json.new"
-    mv -f "$kwin_home/kwinoutputconfig.json.new" "$kwin_home/kwinoutputconfig.json"
-fi
 # KWin and the keyboard it starts must read the shared settings.
 for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     # Settings written through a link to a missing file are lost.
