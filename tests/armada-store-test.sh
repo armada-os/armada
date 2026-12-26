@@ -345,7 +345,7 @@ for text in (a + "  other.zip\n", "", "not a digest  x.zip\n", a + "  x.zip\n" +
 
 
 # The checksum file must come from the asset's own release.
-def resolve(releases, asset, checksum):
+def resolve(releases, asset, checksum, tag=None, url="https://example.invalid"):
     payload = io.BytesIO(json.dumps(releases).encode())
     payload.geturl = lambda: "https://example.invalid"
     payload.__enter__ = lambda self=payload: self
@@ -353,7 +353,7 @@ def resolve(releases, asset, checksum):
     real = installers.urllib.request.urlopen
     installers.urllib.request.urlopen = lambda *a, **k: payload
     try:
-        return installers.resolve_release("https://example.invalid", asset, checksum)
+        return installers.resolve_release(url, asset, checksum, tag)
     finally:
         installers.urllib.request.urlopen = real
 
@@ -368,6 +368,155 @@ feed = [rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
 tag, url, stamp, sums = resolve(feed, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
 assert (tag, sums) == ("v1", "https://x/T-v1.zip.sha256"), (tag, sums)
 assert resolve(feed, r"^T-v\d\.zip$", None)[0] == "v2"
+
+# Rolling back: a chosen tag resolves to its own release, and a feed pinned to
+# one release or lacking the tag refuses.
+older = resolve(feed, r"^T-v\d\.zip$", None, "v1")
+assert older[:2] == ("v1", "https://x/T-v1.zip"), older
+for bad_tag, bad_url in (("v9", "https://example.invalid"), ("v1", "https://api.github.com/repos/o/r/releases/42")):
+    try:
+        resolve(feed, r"^T-v\d\.zip$", None, bad_tag, bad_url)
+        raise AssertionError("resolved " + bad_tag + " from " + bad_url)
+    except RuntimeError:
+        pass
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/latest")     == "https://api.github.com/repos/o/r/releases?per_page=15"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases?per_page=10")     == "https://api.github.com/repos/o/r/releases?per_page=10"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/42") is None
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/tags/v1") is None
+
+
+def listed(releases, asset, checksum, url="https://example.invalid"):
+    payload = io.BytesIO(json.dumps(releases).encode())
+    payload.geturl = lambda: url
+    payload.__enter__ = lambda self=payload: self
+    payload.__exit__ = lambda *a: False
+    real = installers.urllib.request.urlopen
+    installers.urllib.request.urlopen = lambda *a, **k: payload
+    try:
+        return installers.list_releases(url, asset, checksum)
+    finally:
+        installers.urllib.request.urlopen = real
+
+
+# Newest first; a release lacking the asset or its checksum is not offered.
+more = [rel("v1", "2026-01-01T00:00:00Z", "T-v1.zip", "T-v1.zip.sha256"),
+        rel("v3", "2026-03-01T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"),
+        rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
+        rel("v0", "2025-12-01T00:00:00Z", "other.zip"),
+        dict(rel("v4", "2026-04-01T00:00:00Z", "T-v4.zip", "T-v4.zip.sha256"), draft=True),
+        dict(rel("v3b", "2026-03-15T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"), prerelease=True)]
+got = listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
+assert [r["tag"] for r in got] == ["v3b", "v3", "v1"], got
+assert got[0]["prerelease"] and not got[1]["prerelease"], got
+assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
+# A feed that answers with a single release has nothing to go back to.
+assert listed(more[0], r"^T-v\d\.zip$", None) == []
+
+
+# Rollback through the jobs layer: it needs an installed app with a release
+# feed and a tag the feed lists, and queues the definition it checked.
+feed_app = {"id": "feed", "name": "Feed", "install": {
+    "type": "compattool", "releases": "https://api.github.com/repos/o/r/releases?per_page=5",
+    "asset": r"^T-v\d\.zip$", "version": "^v(.+)$"}}
+pinned_app = {"id": "pinned", "name": "Pinned", "install": {
+    "type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
+found_apps = {"feed": feed_app, "pinned": pinned_app}
+real_find_app, real_installed_info, real_list_releases = catalog.find_app, catalog.installed_info, installers.list_releases
+real_enqueue = jobs._enqueue
+catalog.find_app = lambda app_id: found_apps.get(app_id)
+# Installed only for the definitions the test lists here.
+installed_defs = [feed_app, pinned_app]
+catalog.installed_info = lambda app, state, refs: {"installed": any(app is d for d in installed_defs)}
+installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False},
+                                       {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False}]
+started = []
+
+
+class Queued:
+    def snapshot(self):
+        return {}
+
+
+jobs._enqueue = lambda app_id, action, app, tag=None: started.append((app_id, action, app, tag)) or Queued()
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
+    try:
+        jobs.rollback(*args)
+        raise AssertionError("rollback accepted " + repr(args))
+    except ValueError:
+        pass
+for blocked in ({**feed_app, "canInstall": False}, {**feed_app, "retired": True}):
+    found_apps["feed"] = blocked
+    try:
+        jobs.rollback("feed", "v1")
+        raise AssertionError("rolled back an app the Store cannot install")
+    except ValueError:
+        pass
+found_apps["feed"] = feed_app
+installed_defs = [pinned_app]
+try:
+    jobs.rollback("feed", "v1")
+    raise AssertionError("rolled back an app that is not installed")
+except ValueError:
+    pass
+# The check follows the definition that gets queued, not whatever the
+# catalog now has under the same id.
+replaced = {**feed_app, "install": {**feed_app["install"], "type": "turnip"}}
+found_apps["feed"] = replaced
+installed_defs = [feed_app]
+real_find = catalog.find_app
+calls = []
+catalog.find_app = lambda app_id: calls.append(app_id) or (feed_app if len(calls) == 1 else replaced)
+jobs.rollback("feed", "v1")
+assert started[-1][2] is feed_app, started
+started.clear()
+catalog.find_app = real_find
+found_apps["feed"] = feed_app
+jobs.rollback("feed", "v1")
+assert started == [("feed", "install", feed_app, "v1")], started
+jobs._jobs["feed"] = jobs.Job("feed", "uninstall")
+try:
+    jobs.rollback("feed", "v3")
+    raise AssertionError("rolled back while another job runs")
+except ValueError:
+    pass
+del jobs._jobs["feed"]
+jobs._enqueue = real_enqueue
+
+# Cancel All leaves a rollback alone, even one queued after it was sent.
+for job in (jobs.Job("feed", "install", tag="v1"), jobs.Job("other", "install")):
+    jobs._jobs[job.app_id] = job
+    jobs._queue.append(job.app_id)
+assert jobs.cancel_updates(["feed", "other"]) == ["other"]
+assert jobs._jobs["feed"].phase == "queued" and jobs._queue == ["feed"]
+jobs._queue.clear()
+jobs._jobs.clear()
+
+# A rollback, like an update, keeps the user's choice of Steam shortcut.
+shortcut_app = {"id": "emu", "name": "Emu", "install": {"type": "appimage", "releases": "x", "asset": "y"}}
+stubbed = {name: getattr(installers, name) for name in ("install_appimage", "write_desktop_entry")}
+stubbed_records = {name: getattr(records, name) for name in ("record_appimage", "record_entry", "add_pending_shortcut")}
+real_launch_spec = catalog.launch_spec
+pending = []
+installers.install_appimage = lambda *a: ("Emu.AppImage", "v1", "")
+installers.write_desktop_entry = lambda *a: None
+records.record_appimage = records.record_entry = lambda *a: None
+records.add_pending_shortcut = pending.append
+catalog.launch_spec = lambda app: {"exe": "x"}
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app, tag="v1"), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == [], pending
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == ["emu"], pending
+for name, value in stubbed.items():
+    setattr(installers, name, value)
+for name, value in stubbed_records.items():
+    setattr(records, name, value)
+catalog.launch_spec = real_launch_spec
+
+assert jobs.list_releases("feed") == [
+    {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "prerelease": False, "version": "3"},
+    {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "prerelease": False, "version": "1"}]
+assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
+catalog.find_app, catalog.installed_info, installers.list_releases = real_find_app, real_installed_info, real_list_releases
 
 
 def serve(path, digest=None):
@@ -467,6 +616,15 @@ assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" 
 assert '"from_oslist" "windows"' in vdf and '"to_oslist" "linux"' in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+
+assert catalog.rollbackable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases?per_page=5"}})
+assert catalog.rollbackable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/42"}})
+assert not catalog.rollbackable({"install": {"type": "appimage", "url": "https://x/a.AppImage", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.rollbackable({"install": {"type": "flatpak", "ref": "x"}})
+# A plugin with a fixed folder refuses anything older than what runs.
+assert not catalog.rollbackable({"install": {"type": "deckyplugin", "dir": "p", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert catalog.rollbackable({"install": {"type": "deckyplugin", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
 
 # A macOS tool keeps its platform, so Steam installs the game's macOS depot.
 mac = work / "machlator.tar.gz"
