@@ -81,7 +81,12 @@ case "$shell" in
 esac
 
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+fedora_defaults=/usr/share/kde-settings/kde-profile/default/xdg
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# A hidden entry would still show on Plasma Mobile's home page.
+[[ "$surface" == bottom ]] || XDG_DATA_DIRS="/usr/share/armada/plasma/switchable:$XDG_DATA_DIRS"
 "${ARMADA_LOGGER:-/usr/bin/logger}" -t armada-plasma-session "starting surface=$surface shell=$shell pid=$$" || true
+armada_plasma_default_wallet || true
 
 if [[ "$surface" == standalone ]]; then
     "$systemctl" --user stop graphical-session.target || true
@@ -101,6 +106,8 @@ if [[ "$surface" == standalone ]]; then
 
     if [[ "$shell" == mobile ]]; then
         export DESKTOP_SESSION=plasma-mobile
+        # Fedora adds this only to an empty list, which startplasmamobile fills first.
+        export XDG_CONFIG_DIRS=$fedora_defaults
         exec "${ARMADA_STARTPLASMA:-/usr/bin/startplasmamobile}"
     fi
     export DESKTOP_SESSION=plasma
@@ -123,14 +130,19 @@ fi
 
 armada_plasma_activate_config "$shell"
 
+# KDE's own startup sets these in a standalone session.
 export XDG_CURRENT_DESKTOP=KDE
+export XDG_MENU_PREFIX=plasma-
 export XDG_SESSION_TYPE=wayland
+export KDE_FULL_SESSION=true
+export KDE_SESSION_VERSION=6
+armada_plasma_load_locale "$config_home/plasma-localerc"
 export QT_QPA_PLATFORMTHEME=KDE
 export DISABLE_GAMESCOPE_WSI=1
 plasmashell=/usr/bin/plasmashell
-export XDG_CONFIG_DIRS=/etc/xdg
+export XDG_CONFIG_DIRS="/etc/xdg:$fedora_defaults"
 # xdg-document-portal has no mount path option and would mount over Game Mode's.
-export XDG_DATA_DIRS="/usr/share/armada/plasma/bus:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export XDG_DATA_DIRS="/usr/share/armada/plasma/bus:$XDG_DATA_DIRS"
 install -d -m 0700 "$XDG_RUNTIME_DIR/armada-plasma"
 # The portal looks up sandboxed callers in Flatpak's instance directory.
 ln -sfn ../.flatpak "$XDG_RUNTIME_DIR/armada-plasma/.flatpak"
@@ -151,12 +163,17 @@ kwin_home="$config_home/armada/plasma/$surface"
 cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
 kwin_cache="$cache_home/armada/plasma/$surface"
 install -d -m 0700 "$kwin_home" "$kwin_cache"
+theme=$("${ARMADA_KREADCONFIG:-/usr/bin/kreadconfig6}" --file kdeglobals --group KDE --key LookAndFeelPackage) || true
+armada_plasma_theme_defaults "$theme" "$kwin_home/theme" || true
+export XDG_CONFIG_DIRS="$kwin_home/theme:$XDG_CONFIG_DIRS"
 if [[ "$surface" == bottom && ! -e "$kwin_home/kwinoutputconfig.json" && -e "$config_home/kwinoutputconfig.json" ]]; then
     cp -p "$config_home/kwinoutputconfig.json" "$kwin_home/kwinoutputconfig.json.new"
     mv -f "$kwin_home/kwinoutputconfig.json.new" "$kwin_home/kwinoutputconfig.json"
 fi
 # KWin and the keyboard it starts must read the shared settings.
 for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
+    # Settings written through a link to a missing file are lost.
+    [[ -e "$config_home/$file" ]] || install -m 0600 /dev/null "$config_home/$file"
     ln -sfn "../../../$file" "$kwin_home/$file"
 done
 
@@ -180,6 +197,8 @@ if [[ "$surface" == nested ]]; then
 fi
 
 child_env="/usr/bin/env XDG_CONFIG_HOME=${config_home@Q} XDG_CACHE_HOME=${cache_home@Q}"
+# Apps that D-Bus starts would otherwise open on Gamescope's display.
+plasmashell="/usr/bin/sh -c '/usr/bin/dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY; exec $plasmashell'"
 exec "${ARMADA_DBUS_RUN_SESSION:-/usr/bin/dbus-run-session}" \
     /usr/bin/env XDG_CONFIG_HOME="$kwin_home" XDG_CACHE_HOME="$kwin_cache" \
     "${ARMADA_KWIN_WAYLAND:-/usr/bin/kwin_wayland}" \

@@ -48,6 +48,14 @@ grep -qx 'Exec=/usr/libexec/armada/launch-steam --desktop %U' "$ENTRY" \
 grep -qx 'MimeType=x-scheme-handler/steam;' "$ENTRY" \
     || fail "steam.desktop does not advertise x-scheme-handler/steam"
 
+add="$ROOT/system_files/usr/bin/steamos-add-to-steam"
+[[ "$(git -C "$ROOT" ls-files -s -- "$add" | cut -c1-6)" == 100755 ]] || fail "steamos-add-to-steam is not executable"
+sed "s#/usr/bin/steam #$stub #; s#/tmp/addnon#$TEST_ROOT/addnon#" "$add" > "$TEST_ROOT/add"
+touch "$TEST_ROOT/My Game & Co.AppImage"
+got="$(cd "$TEST_ROOT" && bash add -ui 'My Game & Co.AppImage')"
+expected="steam://addnonsteamgame/${TEST_ROOT//\//%2F}%2FMy%20Game%20%26%20Co.AppImage"
+[[ "$got" == "$expected" && -e "$TEST_ROOT/addnonsteamgamefile" ]] || fail "unexpected Add to Steam link: $got"
+
 # Advertising the scheme does not make Steam the default; the association does.
 grep -qx 'x-scheme-handler/steam=steam.desktop' "$MIMEAPPS" \
     || fail "mimeapps.list has no default for x-scheme-handler/steam"

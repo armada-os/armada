@@ -1,4 +1,5 @@
 [Default Applications]
+application/pdf=org.mozilla.firefox.desktop
 application/vnd.flatpak.ref=io.github.kolunmi.Bazaar.desktop
 text/html=org.mozilla.firefox.desktop
 x-scheme-handler/http=org.mozilla.firefox.desktop

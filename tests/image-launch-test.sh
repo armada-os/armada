@@ -198,6 +198,10 @@ try:
     linked.unlink()
     check("non-AppImage command left alone",
           ai.run_appimage_mounted([str(not_appimage)]) == [str(not_appimage)])
+    appimage.chmod(0o640)
+    ai.run_appimage_mounted([str(appimage)])
+    check("only an AppImage is made executable",
+          appimage.stat().st_mode & 0o777 == 0o751 and not os.access(not_appimage, os.X_OK))
     mount_calls.clear()
     os.environ[ai.APPIMAGE_DIRECT_ENV] = "1"
     check("opt-out runs the AppImage directly",

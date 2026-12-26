@@ -15,6 +15,16 @@ fail() {
 }
 
 source "$LIB"
+wallet="$ROOT/system_files/usr/share/armada/kwalletd"
+(
+    export XDG_DATA_HOME="$tmp/wallet" ARMADA_WALLET_PATH="$wallet"
+    armada_plasma_default_wallet
+    cmp "$wallet/kdewallet.kwl" "$XDG_DATA_HOME/kwalletd/kdewallet.kwl"
+    cmp "$wallet/kdewallet.salt" "$XDG_DATA_HOME/kwalletd/kdewallet.salt"
+    echo mine >"$XDG_DATA_HOME/kwalletd/kdewallet.kwl"
+    armada_plasma_default_wallet
+    [[ "$(<"$XDG_DATA_HOME/kwalletd/kdewallet.kwl")" == mine ]]
+)
 state="$tmp/state.toml"
 [[ "$(armada_plasma_shell "$state")" == desktop ]]
 printf 'desktop_session = "armada-plasma.desktop"\n' >"$state"
@@ -32,6 +42,8 @@ grep -qx 'exec /usr/libexec/armada/armada-plasma-session nested' "$ROOT/system_f
 keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
 [[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam' ]]
+
+[[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[InitialStart]\nwizardRun=true' ]]
 
 mkdir -p "$tmp/bin" "$tmp/run" "$tmp/drm"/card1-DSI-{1,2}
 echo 1080x1920 >"$tmp/drm/card1-DSI-1/modes"
@@ -70,7 +82,16 @@ printf '%s\n' \
     'env | sort >"$ARMADA_TEST_ENV"' \
     >"$tmp/bin/startplasma"
 printf '%s\n' '#!/usr/bin/env bash' 'echo ARMADA_PRIMARY_CONNECTOR=DSI-1' 'echo ARMADA_SECONDARY_CONNECTOR=DSI-2' >"$tmp/bin/device-env"
+printf '%s\n' '#!/usr/bin/env bash' 'printf '\''%s\n'\'' "$* $XDG_CONFIG_DIRS" >"$ARMADA_TEST_KREADCONFIG"' 'echo test.theme' >"$tmp/bin/kreadconfig"
 chmod +x "$tmp/bin"/*
+theme_defaults="$tmp/data/plasma/look-and-feel/test.theme/contents/defaults"
+mkdir -p "${theme_defaults%/*}"
+printf '%s\n' '# comment' '[kdeglobals][KDE]' 'widgetStyle=Breeze' '' '[kdeglobals][General]' 'ColorScheme=TestLight' \
+    '[Wallpaper]' 'Image=Default' '[plasmarc][Theme]' 'name=breeze-dark' '[kwinrc][org.kde.kdecoration2]' 'theme=Breeze' \
+    '[../escape][x]' 'a=b' >"$theme_defaults"
+mkdir -p "$tmp/data/color-schemes"
+printf '%s\n' '[Colors:Window]' 'BackgroundNormal=1,2,3' '[General]' 'Name=Test' '[KDE]' 'contrast=4' \
+    '[WM]' 'activeBackground=4,5,6' >"$tmp/data/color-schemes/TestLight.colors"
 
 session() {
     local home=$1
@@ -90,13 +111,19 @@ session() {
         ARMADA_LOGGER=/usr/bin/true ARMADA_PLASMA_SESSION_LIB="$LIB" ARMADA_DRM_PATH="$tmp/drm" \
         ARMADA_TEST_LOG="$log" ARMADA_TEST_ARGS="$tmp/args" ARMADA_TEST_ENV="$tmp/env" \
         ARMADA_TEST_ENVMANAGER="$tmp/envmanager" ARMADA_DEVICE_ID=test-device \
-        ARMADA_DEVICE_ENV="$tmp/bin/device-env" \
+        ARMADA_DEVICE_ENV="$tmp/bin/device-env" XDG_DATA_HOME="$tmp/data" \
+        ARMADA_WALLET_PATH="$wallet" \
+        ARMADA_KREADCONFIG="$tmp/bin/kreadconfig" ARMADA_TEST_KREADCONFIG="$tmp/kreadconfig" \
         "${extra[@]}" \
         "$SESSION" "$@"
 }
 display=(DISPLAY=:7)
 cache=(XDG_CACHE_HOME="$tmp/cache")
 extra=()
+switchable=/usr/share/armada/plasma/switchable
+shell_command() {
+    echo "/usr/bin/sh -c '/usr/bin/dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY; exec /usr/bin/plasmashell${*:+ $*}'"
+}
 args() {
     mapfile -d '' -t actual <"$tmp/args"
 }
@@ -120,8 +147,12 @@ if session "$tmp/none" bottom tablet 2>/dev/null; then fail 'accepted an unknown
 home="$tmp/standalone"
 session "$home" standalone
 [[ "$(<"$tmp/args")" == $'plasmashellrc.desktop\nplasma\nwayland\n1' ]]
+[[ -e "$tmp/data/kwalletd/kdewallet.kwl" ]]
 session "$home" standalone mobile
 [[ "$(<"$tmp/args")" == $'plasmashellrc.mobile\nplasma-mobile\nwayland\n1' ]]
+fedora_defaults=/usr/share/kde-settings/kde-profile/default/xdg
+[[ "$(envval XDG_CONFIG_DIRS)" == "$fedora_defaults" ]]
+[[ "$(envval XDG_DATA_DIRS)" == "$switchable:/test/share" ]]
 session "$home" standalone desktop
 [[ "$(<"$tmp/args")" == $'plasmashellrc.desktop\nplasma\nwayland\n1' ]]
 [[ ! -e "$home/armada" ]]
@@ -137,15 +168,22 @@ child_env="/usr/bin/env XDG_CONFIG_HOME='$home' XDG_CACHE_HOME='$tmp/cache'"
 expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$home/armada/plasma/bottom" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/bottom" /test/kwin \
     --x11-display :7 --socket armada-plasma-bottom --fullscreen --no-lockscreen --xwayland \
-    --exit-with-session "$child_env /usr/bin/plasmashell -p org.kde.plasma.mobileshell" \
+    --exit-with-session "$child_env $(shell_command -p org.kde.plasma.mobileshell)" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
     "/usr/bin/sh -c '/usr/bin/kscreen-doctor output.X11-0.scale.1.33 && echo 1.33 >\"\$XDG_CONFIG_HOME/scale.done\"'"
 echo 1.33 >"$home/armada/plasma/bottom/scale.done"
 [[ ! -s "$log" ]] || fail "bottom touched other units: $(<"$log")"
 [[ "$(readlink "$home/plasmashellrc")" == plasmashellrc.mobile ]]
-mobile_config_dirs=/usr/share/armada/plasma/keyboard:/test/home/.config/plasma-mobile:/etc/xdg
+mobile_config_dirs=/usr/share/armada/plasma/keyboard:/test/home/.config/plasma-mobile:/etc/xdg:$fedora_defaults
 [[ "$(<"$tmp/envmanager")" == "--apply-settings $mobile_config_dirs offscreen" ]]
-[[ "$(envval XDG_CONFIG_DIRS)" == "$mobile_config_dirs" ]]
+[[ "$(<"$tmp/kreadconfig")" == "--file kdeglobals --group KDE --key LookAndFeelPackage $mobile_config_dirs" ]]
+[[ -f "$ROOT/system_files$switchable/applications/armada-return-to-gamemode.desktop" ]]
+theme="$home/armada/plasma/bottom/theme"
+[[ "$(envval XDG_CONFIG_DIRS)" == "$theme:$mobile_config_dirs" ]]
+[[ "$(cd "$theme" && echo *)" == 'kdeglobals kwinrc plasmarc' ]]
+[[ "$(<"$theme/kdeglobals")" == $'[KDE]\nwidgetStyle=Breeze\n\n[General]\nColorScheme=TestLight\n[Colors:Window]\nBackgroundNormal=1,2,3\n[WM]\nactiveBackground=4,5,6' ]]
+[[ "$(<"$theme/plasmarc")" == $'[Theme]\nname=breeze-dark' && "$(<"$theme/kwinrc")" == $'[org.kde.kdecoration2]\ntheme=Breeze' ]]
+[[ "$(envval XDG_MENU_PREFIX)" == plasma- && "$(envval KDE_FULL_SESSION)" == true && "$(envval KDE_SESSION_VERSION)" == 6 ]]
 [[ "$(envval PATH)" == /test/home/.local/bin:/test/home/bin:/usr/local/bin:/usr/bin ]]
 [[ "$(envval XDG_CURRENT_DESKTOP)" == KDE && "$(envval XDG_SESSION_TYPE)" == wayland ]]
 [[ "$(envval PLASMA_PLATFORM)" == phone:handset && "$(envval DISABLE_GAMESCOPE_WSI)" == 1 ]]
@@ -166,6 +204,7 @@ for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc p
     [[ "$(readlink "$kwin/$file")" == "../../../$file" ]]
 done
 [[ "$(<"$kwin/kwinrc")" == 'shared kwin settings' ]]
+[[ "$(stat -c '%a %s' "$home/kglobalshortcutsrc")" == '600 0' ]] || fail 'a shared settings file was not created'
 
 printf 'bottom scale\n' >"$kwin/kwinoutputconfig.json"
 printf 'changed later\n' >"$home/kwinoutputconfig.json"
@@ -191,9 +230,9 @@ args
 
 session "$home" bottom desktop
 args
-[[ "${actual[12]}" == "$child_env /usr/bin/plasmashell" ]]
+[[ "${actual[12]}" == "$child_env $(shell_command)" ]]
 [[ "$(readlink "$home/plasmashellrc")" == plasmashellrc.desktop ]]
-[[ "$(envval XDG_CONFIG_DIRS)" == /etc/xdg ]]
+[[ "$(envval XDG_CONFIG_DIRS)" == "$theme:/etc/xdg:$fedora_defaults" ]]
 ! grep -q '^PLASMA_PLATFORM=' "$tmp/env"
 
 display=()
@@ -213,7 +252,7 @@ kwin="$home/armada/plasma/nested"
 expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$kwin" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/nested" /test/kwin \
     --x11-display :7 --socket armada-plasma-nested --fullscreen --no-lockscreen --xwayland \
-    --exit-with-session "$child_env /usr/bin/plasmashell" \
+    --exit-with-session "$child_env $(shell_command)" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1" \
     "/usr/bin/sh -c '/usr/bin/kscreen-doctor output.X11-0.scale.1.5 && echo 1.5 >\"\$XDG_CONFIG_HOME/scale.done\"'"
 echo 1.5 >"$home/armada/plasma/nested/scale.done"
@@ -222,7 +261,7 @@ nested_id="$(envval ARMADA_PLASMA_NESTED)"
 [[ "$(<"$log")" == "systemctl --user is-active --quiet armada-plasma-nested-*.service
 systemd-run --user --quiet --collect --unit=armada-plasma-nested-$nested_id $SESSION --restore-bottom $nested_id
 systemctl --user stop armada-bottom-screen.service" ]] || fail "unexpected handoff: $(<"$log")"
-[[ "$(envval XDG_CONFIG_DIRS)" == /usr/share/armada/plasma/nested:/etc/xdg ]]
+[[ "$(envval XDG_CONFIG_DIRS)" == "/usr/share/armada/plasma/nested:$kwin/theme:/etc/xdg:$fedora_defaults" ]]
 ! grep -q '^QT_QPA_PLATFORM=\|^SteamAppId=' "$tmp/env"
 for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     [[ "$(readlink "$kwin/$file")" == "../../../$file" ]]
@@ -233,12 +272,28 @@ session "$home" nested
 expect_args \
     /usr/bin/env "XDG_CONFIG_HOME=$kwin" "XDG_CACHE_HOME=$tmp/cache/armada/plasma/nested" /test/kwin \
     --x11-display :7 --socket armada-plasma-nested --fullscreen --no-lockscreen --xwayland \
-    --exit-with-session "$child_env /usr/bin/plasmashell -p org.kde.plasma.mobileshell" \
+    --exit-with-session "$child_env $(shell_command -p org.kde.plasma.mobileshell)" \
     "$child_env /usr/libexec/kf6/polkit-kde-authentication-agent-1"
-[[ "$(envval XDG_CONFIG_DIRS)" == "/usr/share/armada/plasma/nested:$mobile_config_dirs" ]]
+[[ "$(envval XDG_CONFIG_DIRS)" == "/usr/share/armada/plasma/nested:$kwin/theme:$mobile_config_dirs" ]]
 session "$home" nested desktop
 args
-[[ "${#actual[@]}" == 14 && "${actual[12]}" == "$child_env /usr/bin/plasmashell" ]]
+[[ "${#actual[@]}" == 14 && "${actual[12]}" == "$child_env $(shell_command)" ]]
+
+[[ "$(envval XDG_DATA_DIRS)" == "/usr/share/armada/plasma/bus:$switchable:/test/share" ]]
+
+home="$tmp/locale"
+mkdir -p "$home/armada/plasma/bottom/theme"
+: >"$home/armada/plasma/bottom/theme/kcminputrc"
+printf '%s\n' '[Formats]' 'LANG=POSIX' 'LC_TIME=POSIX' 'PATH=/bad' 'LC_TIME[$i]=bad' 'LC_NUMERIC=' '[Translations]' 'LANGUAGE=pt:en' >"$home/plasma-localerc"
+session "$home" bottom desktop
+[[ "$(envval LANG) $(envval LC_TIME) $(envval LANGUAGE)" == 'POSIX POSIX pt:en' && "$(envval PATH)" != /bad ]]
+[[ ! -e "$home/armada/plasma/bottom/theme/kcminputrc" ]] || fail 'an old theme file was kept'
+! grep -q '^LC_NUMERIC=' "$tmp/env" || fail 'an empty locale setting was exported'
+rm "$tmp/data/color-schemes/TestLight.colors"
+session "$home" bottom desktop || fail 'a missing color scheme kept the session from starting'
+extra=(ARMADA_KREADCONFIG=/usr/bin/false)
+session "$home" bottom desktop || fail 'an unknown theme kept the session from starting'
+extra=()
 
 home="$tmp/default-cache-config"
 cache=()
@@ -246,7 +301,7 @@ extra=(HOME="$tmp/default-cache-home")
 session "$home" bottom desktop
 args
 [[ "${actual[2]}" == "XDG_CACHE_HOME=$tmp/default-cache-home/.cache/armada/plasma/bottom" ]]
-[[ "${actual[12]}" == "/usr/bin/env XDG_CONFIG_HOME='$home' XDG_CACHE_HOME='$tmp/default-cache-home/.cache' /usr/bin/plasmashell" ]]
+[[ "${actual[12]}" == "/usr/bin/env XDG_CONFIG_HOME='$home' XDG_CACHE_HOME='$tmp/default-cache-home/.cache' $(shell_command)" ]]
 [[ -d "$tmp/default-cache-home/.cache/armada/plasma/bottom" ]]
 
 cache_home="$tmp/cache path 'quoted'"
@@ -255,7 +310,7 @@ extra=()
 session "$home" bottom desktop
 args
 [[ "${actual[2]}" == "XDG_CACHE_HOME=$cache_home/armada/plasma/bottom" ]]
-child_command=${actual[12]% /usr/bin/plasmashell}
+child_command=${actual[12]% "$(shell_command)"}
 [[ "$(XDG_CACHE_HOME="$cache_home/armada/plasma/bottom" bash -c "$child_command /usr/bin/printenv XDG_CACHE_HOME")" == "$cache_home" ]]
 [[ "$(stat -c %a "$cache_home/armada/plasma/bottom")" == 700 ]]
 cache=(XDG_CACHE_HOME="$tmp/cache")

@@ -1,0 +1,4 @@
+# KDE's own service keeps the session open for a minute after logging out.
+[D-BUS Service]
+Name=org.kde.KSplash
+Exec=/usr/bin/false
