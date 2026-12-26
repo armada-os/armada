@@ -115,3 +115,11 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0048-backend-libinput-add-support-for-v1.33.patch`
   source: https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/34faf7a8f48513729856b505324b9dcefc5247c9.patch
   notes: Paths moved under subprojects/wlroots.
+
+- `patches/0049-steamcompmgr-write-back-NET_WM_STATE-on-state-changes.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/5f071dcc60d8f96b0ef80f7c5ef5d181a6309ff9.patch
+  notes: Also checks the property's format, so a malformed one is not read past its end.
+
+- `patches/0050-steamcompmgr-resize-on-fullscreen-request-before-acknowledging-it.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/d175688ad4ec490dc7b0695c5c62f8807684a1f1.patch
+  notes: Context refreshed so the new function lands after the declaration it needs.
