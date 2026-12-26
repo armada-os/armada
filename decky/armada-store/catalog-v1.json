@@ -286,6 +286,21 @@
       }
     },
     {
+      "id": "rp5-speaker-tune",
+      "name": "RP5 Speaker Tune",
+      "summary": "Speaker correction for the Retroid Pocket 5 and Flip 2",
+      "category": "plugins",
+      "icon": "https://raw.githubusercontent.com/OunissiDhiaEddine/RP5-AOSAF/main/docs/logo.png",
+      "devices": [["retroid-pocket-5", "retroid-pocket-5-visionox", "retroid-pocket-flip2", "retroid-pocket-flip2-visionox"]],
+      "install": {
+        "type": "deckyplugin",
+        "releases": "https://api.github.com/repos/OunissiDhiaEddine/RP5-AOSAF/releases/latest",
+        "asset": "^rp5-speaker-tune\\.zip$",
+        "checksum": "^rp5-speaker-tune\\.zip\\.sha256$",
+        "dir": "rp5-speaker-tune"
+      }
+    },
+    {
       "id": "armada-emulation",
       "name": "Armada Emulation",
       "summary": "Emulator installation, updates and setup",
