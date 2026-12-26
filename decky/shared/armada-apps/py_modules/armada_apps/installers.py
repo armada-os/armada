@@ -17,6 +17,7 @@ import zipfile
 from . import paths, userfs
 from .proc import clean_env
 from .profile import profile
+from .text import english
 
 DOWNLOAD_CHUNK = 262144
 # Decky's bundled Python has no termios module to provide this.
@@ -112,9 +113,9 @@ def resolve_release(releases_url, asset_pattern, checksum_pattern=None):
                 continue
             assets = _release_assets(release)
             for name, url, asset_date in assets:
-                if url and pattern.search(name):
+                if url and pattern.fullmatch(name):
                     sums = [sum_url for sum_name, sum_url, _ in assets
-                            if checksum and sum_url and checksum.search(sum_name)]
+                            if checksum and sum_url and checksum.fullmatch(sum_name)]
                     if checksum and not sums:
                         break
                     # RPCS3's arm64 feed is ordered by tag string, so taking
@@ -384,8 +385,8 @@ def write_desktop_entry(app, exec_path):
     lines = [
         "[Desktop Entry]",
         "Type=Application",
-        "Name=" + _desktop_value(app.get("name") or app_id),
-        "Comment=" + _desktop_value(app.get("summary")),
+        "Name=" + _desktop_value(english(app.get("name")) or app_id),
+        "Comment=" + _desktop_value(english(app.get("summary"))),
         'Exec="{}"'.format(exec_path),
         "Terminal=false",
         "Categories=" + DESKTOP_CATEGORIES.get(app.get("category") or "", "Game;"),

@@ -7,6 +7,8 @@ on:
       - main
     paths:
       - decky/armada-store/catalog-v*.json
+      # Checked with it, so a problem fails the commit that made it.
+      - decky/armada-emulation/catalog.json
   workflow_dispatch:
 
 permissions:

@@ -3,8 +3,8 @@
   "categories": [
     {
       "id": "emulators",
-      "name": "Emulators",
-      "nameTranslations": {
+      "name": {
+        "en": "Emulators",
         "zh-CN": "模拟器",
         "pt-BR": "Emuladores",
         "pt-PT": "Emuladores"
@@ -13,8 +13,8 @@
     },
     {
       "id": "frontends",
-      "name": "Frontends",
-      "nameTranslations": {
+      "name": {
+        "en": "Frontends",
         "zh-CN": "前端",
         "pt-BR": "Frontends",
         "pt-PT": "Frontends"
@@ -23,8 +23,8 @@
     },
     {
       "id": "tools",
-      "name": "Tools",
-      "nameTranslations": {
+      "name": {
+        "en": "Tools",
         "zh-CN": "工具",
         "pt-BR": "Ferramentas",
         "pt-PT": "Ferramentas"
@@ -104,11 +104,10 @@
       "summary": "PlayStation 2",
       "category": "emulators",
       "icon": "https://github.com/ARMSX2.png",
-      "note": "Nightly builds",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",
-        "asset": "Linux-arm64(-4K-pages)?\\.AppImage$",
+        "asset": "^ARMSX2-.*-Linux-arm64(-4K-pages)?\\.AppImage$",
         "filename": "ARMSX2.AppImage"
       }
     },
@@ -305,7 +304,6 @@
       "summary": "ROM importer and artwork manager",
       "category": "tools",
       "icon": "https://github.com/SteamGridDB.png",
-      "note": "Needs Steam closed; run it from desktop mode",
       "desktopOnly": true,
       "install": {
         "type": "appimage",

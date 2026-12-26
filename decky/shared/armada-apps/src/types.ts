@@ -7,6 +7,9 @@ export interface LaunchSpec {
   controllerTemplate?: string;
 }
 
+// Catalog text: a plain string, or one per UI language with "en" present.
+export type CatalogText = string | Record<string, string>;
+
 export interface CatalogApp {
   id: string;
   name: string;
@@ -14,6 +17,8 @@ export interface CatalogApp {
   category: string;
   icon: string;
   note: string;
+  // Empty when installing asks nothing.
+  confirmation: string;
   installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
   imported: boolean;
   canInstall?: boolean;
@@ -25,11 +30,13 @@ export interface CatalogApp {
   launch: LaunchSpec | null;
 }
 
+type AppText = "name" | "summary" | "confirmation";
+export type CatalogAppData = Omit<CatalogApp, AppText> & Record<AppText, CatalogText>;
+
 export interface CatalogCategory {
   id: string;
-  // A plain string, or text per UI language with "en" always present. Empty
-  // for the Store's own "other" section.
-  name: string | Record<string, string>;
+  // Empty for the Store's own "other" section.
+  name: CatalogText;
   // The section icon as an SVG data: URI, or empty when there is none.
   icon: string;
 }
@@ -42,6 +49,8 @@ export interface Catalog {
   home?: string;
   revision?: string;
 }
+
+export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
 
 export interface Job {
   appId: string;

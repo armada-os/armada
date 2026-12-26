@@ -1,14 +1,14 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { ConfirmModal, Menu, MenuItem, Router, showContextMenu, showModal } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, isActive, isCompatTool, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
-import type { Catalog, CatalogApp, Job, Status } from "./types";
-import { t, type TranslationKey } from "./i18n";
-import { forgetMenuFocus, type PageFocus } from "./lib/focus";
+import type { Catalog, CatalogApp, CatalogData, Job, Status } from "./types";
+import { catalogText, t, type TranslationKey } from "./i18n";
+import { forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { useLocale } from "./hooks/useLocale";
 
 // Catalog, status and job handling shared by every Armada app panel: polling,
@@ -34,7 +34,7 @@ function takePageFocus() {
   return pending;
 }
 let catalogInFlight: Promise<void> | null = null;
-let cachedCatalog: Catalog | null = null;
+let cachedCatalog: CatalogData | null = null;
 let cachedStatus: Status | null = null;
 // Finished rows stay listed so focus does not jump.
 const keptUpdates = new Set<string>();
@@ -48,6 +48,18 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+
+function localizeCatalog(data: CatalogData, locale: string): Catalog {
+  return {
+    ...data,
+    apps: data.apps.map((app) => ({
+      ...app,
+      name: catalogText(app.name, locale),
+      summary: catalogText(app.summary, locale),
+      confirmation: catalogText(app.confirmation, locale),
+    })),
+  };
+}
 
 // Steam's minimum menu width; CSS cannot follow the menu, a sibling of the title.
 const MENU_WIDTH = "280px";
@@ -63,12 +75,13 @@ export function useAppManager(title: string) {
       {text}
     </span>
   );
-  const [catalog, setCatalogState] = useState<Catalog | null>(cachedCatalog);
+  const [catalogData, setCatalogState] = useState<CatalogData | null>(cachedCatalog);
+  const catalog = useMemo(() => catalogData && localizeCatalog(catalogData, locale), [catalogData, locale]);
   const [status, setStatus] = useState<Status | null>(cachedStatus);
   const staleStatus = useRef(cachedStatus);
   const [view, setViewState] = useState<string | null>(rememberedView);
   const [message, setMessage] = useState<string | null>(null);
-  const setCatalog = useCallback((next: Catalog | null) => {
+  const setCatalog = useCallback((next: CatalogData | null) => {
     cachedCatalog = next;
     setCatalogState(next);
   }, []);
@@ -304,6 +317,25 @@ export function useAppManager(title: string) {
     await backend.uninstallApp(app.id);
   };
 
+  const confirmInstall = (app: CatalogApp, install: () => void) => {
+    if (!app.confirmation) return install();
+    // The menu already handed focus back, so the dialog sends it to the row.
+    const close = (accepted: boolean) => {
+      returnFocusAfterMenu(app.id);
+      if (accepted) install();
+    };
+    showModal(
+      <ConfirmModal
+        strTitle={menuText(app.name)}
+        strDescription={<span style={{ whiteSpace: "pre-line" }}>{menuText(app.confirmation)}</span>}
+        strOKButtonText={menuText(t("actions.install"))}
+        strCancelButtonText={menuText(t("common.cancel"))}
+        onOK={() => close(true)}
+        onCancel={() => close(false)}
+      />,
+    );
+  };
+
   const openMenu = (app: CatalogApp) => {
     const job = jobs.get(app.id) || null;
     const active = isActive(job);
@@ -361,14 +393,16 @@ export function useAppManager(title: string) {
         // this replaces the Install action rather than sitting next to it.
         const kind = conflicts[0].type === "appimage" ? "AppImage" : "Flatpak";
         items.push(
-          <MenuItem key="replace" onSelected={() => run(backend.replaceApp(app.id))}>
+          <MenuItem key="replace" onSelected={() => confirmInstall(app, () => run(backend.replaceApp(app.id)))}>
             {menuText(t("actions.replaceVersion", { kind }))}
           </MenuItem>,
         );
       } else if ((!installed || update) && app.canInstall !== false) {
         // The status line above names the version.
+        const install = () => run(backend.installApp(app.id));
+        // Updates don't ask again: the app is already there.
         items.push(
-          <MenuItem key="install" onSelected={() => run(backend.installApp(app.id))}>
+          <MenuItem key="install" onSelected={() => installed ? install() : confirmInstall(app, install)}>
             {menuText(installed ? t("actions.updateLatest") : t("actions.install"))}
           </MenuItem>,
         );

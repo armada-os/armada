@@ -2,12 +2,13 @@ import asyncio
 
 import armada_store  # configures the shared engine before anything uses it
 from armada_apps import catalog, installers, jobs, session, records, updates, userfs
+from armada_apps.text import english
 from armada_store import android, remote_catalog, shortcuts
 
 
 def _rename_compat_tools():
     try:
-        installers.rename_compat_tools({app["id"]: app.get("name") for app in catalog.all_apps()
+        installers.rename_compat_tools({app["id"]: english(app.get("name")) for app in catalog.all_apps()
                                         if (app.get("install") or {}).get("type") == "compattool"})
     except Exception as error:
         print("armada-store: compatibility tool names not updated: {}".format(error))
