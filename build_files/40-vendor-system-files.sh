@@ -6,6 +6,13 @@ cp -a /ctx/system_files/. /
 sed -i 's|^export XDG_CONFIG_DIRS="|&/usr/share/armada/plasma/keyboard:|' /usr/bin/startplasmamobile
 grep -q '^export XDG_CONFIG_DIRS="/usr/share/armada/plasma/keyboard:' /usr/bin/startplasmamobile
 
+# Colors are shared with the desktop session, so both default to dark.
+mobile_defaults=/usr/share/plasma/look-and-feel/org.fedoraproject.fedora.mobile/contents/defaults
+sed -i 's/^ColorScheme=BreezeLight$/ColorScheme=BreezeDark/; s/^Theme=breeze$/Theme=breeze-dark/' "${mobile_defaults}"
+grep -qx 'ColorScheme=BreezeDark' "${mobile_defaults}"
+grep -qx 'Theme=breeze-dark' "${mobile_defaults}"
+test -f "/usr/share/plasma/look-and-feel/$(sed -n 's/^LookAndFeelPackage=//p' /etc/xdg/kdeglobals)/contents/defaults"
+
 # The SSC registry is only valid for the ADSP firmware it was captured with;
 # see packages/armada-ssc/README.md.
 for source in /usr/share/armada/ssc/*/SOURCE; do
@@ -63,6 +70,9 @@ chmod 0755 /usr/libexec/os-session-select
 
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
+
+# Terminal-only tools
+sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop}.desktop
 
 # plasma-mobile's task switcher does not load with Qt 6.12
 # (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).

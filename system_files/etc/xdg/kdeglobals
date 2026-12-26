@@ -1,0 +1,7 @@
+[KDE]
+LookAndFeelPackage=org.fedoraproject.fedoradark.desktop
+
+# There is one user, who is signed in automatically.
+[KDE Action Restrictions]
+action/switch_user=false
+action/start_new_session=false

@@ -27,6 +27,57 @@ armada_plasma_activate_config() {
     ln -sfn "plasmashellrc.${shell}" "${config}"
 }
 
+# Automatic login has no password for KWallet, so apps would open its setup.
+armada_plasma_default_wallet() {
+    local dir="${XDG_DATA_HOME:-$HOME/.local/share}/kwalletd" file
+
+    [[ ! -e "${dir}/kdewallet.kwl" ]] || return 0
+    for file in kdewallet.salt kdewallet.kwl; do
+        install -Dm 0600 "${ARMADA_WALLET_PATH:-/usr/share/armada/kwalletd}/${file}" "${dir}/${file}" || return
+    done
+}
+
+armada_plasma_load_locale() {
+    local file=$1 name value
+
+    [[ -r "${file}" ]] || return 0
+    while IFS='=' read -r name value; do
+        [[ ! "${name}" =~ ^(LANG|LANGUAGE|LC_[A-Z_]+)$ || -z "${value}" ]] || export "${name}=${value}"
+    done <"${file}"
+}
+
+armada_plasma_data_file() {
+    local dir
+
+    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/share; do
+        [[ ! -r "${dir}/$1" ]] || { printf '%s\n' "${dir}/$1"; return; }
+    done
+    return 1
+}
+
+# A global theme lists its defaults as [file][group] sections in one file.
+armada_plasma_theme_defaults() {
+    local theme=$1 dir=$2 file
+
+    rm -rf -- "${dir}"
+    install -d -m 0700 "${dir}"
+    file=$(armada_plasma_data_file "plasma/look-and-feel/${theme}/contents/defaults") || return 0
+    awk -v dir="${dir}" '
+        /^\[/ {
+            file = ""
+            if (match($0, /^\[(kdeglobals|plasmarc|kcminputrc|kwinrc)\]\[/)) {
+                file = dir "/" substr($0, 2, RLENGTH - 3)
+                $0 = substr($0, RLENGTH)
+            }
+        }
+        file { print >file }' "${file}"
+
+    # Apps read the colors themselves, not the name of the scheme.
+    file=$(sed -n 's/^ColorScheme=//p' "${dir}/kdeglobals" 2>/dev/null) || return 0
+    file=$(armada_plasma_data_file "color-schemes/${file}.colors") || return 0
+    awk '/^\[/ { keep = /^\[(Color|WM)/ } keep' "${file}" >>"${dir}/kdeglobals"
+}
+
 armada_plasma_nested_pids() {
     local id=$1 environ pid
 

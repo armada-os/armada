@@ -151,9 +151,17 @@ def appimage_arg(args):
     return index if index is not None and appimage_type(args[index]) == 2 else None
 
 
+def make_appimage_executable(args):
+    # browsers save downloads without the execute permission
+    index = command_arg(args)
+    if index is not None and is_appimage(args[index]) and not os.access(args[index], os.X_OK):
+        os.chmod(args[index], os.stat(args[index]).st_mode | 0o111)
+
+
 def run_appimage_mounted(args, before_apprun=True):
     # the command with its AppImage swapped for AppRun in a mount the helper keeps
     # until nothing uses it; unchanged when there's none or the mount fails
+    make_appimage_executable(args)
     index = appimage_arg(args)
     if index is None or direct():
         return args

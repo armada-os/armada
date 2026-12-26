@@ -103,6 +103,8 @@ dnf5 -y install --refresh --setopt=install_weak_deps=False "${pkgs[@]}"
 
 # KDE Plasma Desktop
 kde_excludes=(
+    'abrt*'
+    gnome-abrt
     # Login Manager - we use SDDM
     plasma-login-manager
     kcm-plasmalogin
@@ -144,8 +146,10 @@ kde_excludes=(
     # Unwanted apps
     akonadi-server-mysql
     firewall-config
+    kaccounts-fedora
     kcharselect
     kde-partitionmanager
+    kdebugsettings
     plasma-drkonqi
     plasma-setup
     plasma-welcome
@@ -171,6 +175,7 @@ desktop_pkgs=(
     gtk2
     gtk4
     gwenview
+    kcalc
     kio-extras
     libadwaita
     libappindicator
@@ -233,6 +238,9 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gstreamer1-plugin-openh264 \
     gstreamer1-plugins-bad-free \
     gstreamer1-plugins-good
+
+# Use the FFmpeg libraries installed above.
+dnf5 -y install --setopt=install_weak_deps=False haruna
 
 #
 # Flatpak setup
