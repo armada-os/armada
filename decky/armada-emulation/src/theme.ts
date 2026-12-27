@@ -15,6 +15,9 @@ export const theme = {
   track: color("track", "rgba(255, 255, 255, 0.15)"),
   separator: color("separator", "rgba(255, 255, 255, 0.1)"),
   muted: color("muted", "rgba(255, 255, 255, 0.35)"),
+  storageBios: color("storage-bios", "#c98500"),
+  storageData: color("storage-data", "#3987e5"),
+  storageRoms: color("storage-roms", "#199e70"),
   supportingText: color("supporting-text", "#c7d5e0"),
 };
 

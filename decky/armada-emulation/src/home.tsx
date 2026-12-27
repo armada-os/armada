@@ -22,13 +22,14 @@ export interface HomeJob {
 
 interface HomeView {
   home: backend.EmulationHomeState | null;
+  space: backend.EmulationHomeState["space"];
   job: HomeJob | null;
   // What the last change left to read: files that did not move, clashes.
   notice: string | null;
 }
 
 // Module scope: a page or panel that started a change may be gone by the time it ends.
-let view: HomeView = { home: null, job: null, notice: null };
+let view: HomeView = { home: null, space: null, job: null, notice: null };
 const listeners = new Set<(next: HomeView) => void>();
 
 const update = (changes: Partial<HomeView>) => {
@@ -38,7 +39,8 @@ const update = (changes: Partial<HomeView>) => {
 
 export const refresh = async () => {
   try {
-    update({ home: await backend.getHomeSummary() });
+    const home = await backend.getHomeSummary();
+    update({ home, space: home.space });
   } catch (error) {
     console.error("Failed to load Emulation home state", error);
   }
@@ -49,14 +51,15 @@ const POLL_MS = 2000;
 // Free space changes all the time; a new state makes the Data tab scan every emulator's folders.
 const withoutSpace = (home: backend.EmulationHomeState | null) => JSON.stringify({ ...home, space: undefined });
 
-// Picks up a card inserted or removed while a page is open.
+// Picks up a card inserted or removed, and files added, while a page is open.
 const poll = async () => {
   const before = view.home;
   if (view.job || !before) return;
   try {
     const home = await backend.getHomeSummary();
-    if (view.job || view.home !== before || withoutSpace(home) === withoutSpace(before)) return;
-    update({ home });
+    if (view.job || view.home !== before) return;
+    if (withoutSpace(home) !== withoutSpace(before)) update({ home, space: home.space });
+    else if (home.space?.free !== view.space?.free || home.space?.total !== view.space?.total) update({ space: home.space });
   } catch {
     // The next poll tries again.
   }

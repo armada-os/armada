@@ -32,17 +32,132 @@ const LOCATIONS: Array<{ data: "home" | "own"; label: Key }> = [
 
 type NavRef = { current: { TakeFocus?: () => void } | null };
 
-type Health = "ok" | "bad" | "off";
+type Health = "ok" | "wait" | "bad" | "off";
 
-// The Emulation home at a glance: whether it is in use and where, and how full its drive is.
-function Dashboard({ health, status, place, lines, space }: {
+const FOLDERS: Array<{ id: backend.HomeFolder; label: Key }> = [
+  { id: "bios", label: "data.folderBios" },
+  { id: "data", label: "app.data" },
+  { id: "roms", label: "data.folderRoms" },
+];
+
+// Module scope: counting a big ROM folder on a card is slow, so the last sizes show while it runs
+// again, and reopening the page joins the count already running.
+let counted: { path: string; sizes: backend.FolderSizes } | null = null;
+let counting: { path: string; sizes: Promise<backend.FolderSizes> } | null = null;
+
+const countFolders = (path: string, changed: boolean) => {
+  if (counting?.path === path && !changed) return counting.sizes;
+  const before = counting?.sizes.catch(() => undefined) ?? Promise.resolve(undefined);
+  const mine = {
+    path,
+    sizes: before.then(() => backend.getFolderSizes()).then((sizes) => {
+      counted = { path, sizes };
+      return sizes;
+    }).finally(() => {
+      if (counting === mine) counting = null;
+    }),
+  };
+  counting = mine;
+  return mine.sizes;
+};
+
+const RECOUNT_MS = 30000;
+
+// undefined while counting, null when it failed. Counted again after a change ends, after a
+// failure, and when the free space shows that files came or went.
+function useFolderSizes(path: string | null, busy: boolean, free: number | undefined) {
+  const [found, setFound] = useState<{ path: string; sizes: backend.FolderSizes | null } | null>(counted);
+  const wasBusy = useRef(false);
+  const latestFree = useRef(free);
+  latestFree.current = free;
+  useEffect(() => {
+    if (busy) {
+      wasBusy.current = true;
+      return;
+    }
+    if (!path) return;
+    let current = true;
+    let timer: number | undefined;
+    const count = async (changed: boolean) => {
+      const before = latestFree.current;
+      const sizes = await countFolders(path, changed).catch(() => null);
+      if (!current) return;
+      setFound({ path, sizes });
+      const check = () => {
+        if (!sizes || latestFree.current !== before) void count(true);
+        else timer = window.setTimeout(check, RECOUNT_MS);
+      };
+      timer = window.setTimeout(check, RECOUNT_MS);
+    };
+    void count(wasBusy.current);
+    wasBusy.current = false;
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [path, busy]);
+  return found && found.path === path ? found.sizes : undefined;
+}
+
+function StorageTile({ space, sizes }: { space: { free: number; total: number }; sizes?: backend.FolderSizes | null }) {
+  const usedBytes = Math.max(0, space.total - space.free);
+  const used = space.total ? Math.min(1, usedBytes / space.total) : 0;
+  const here = sizes ? FOLDERS.filter(({ id }) => sizes[id].sameDrive) : [];
+  const other = Math.max(0, usedBytes - here.reduce((sum, { id }) => sum + (sizes?.[id].bytes ?? 0), 0));
+  const segments = [...here.map(({ id }) => ({ id: id as string, bytes: sizes?.[id].bytes ?? 0 })), { id: "other", bytes: other }];
+  const rows = [
+    ...FOLDERS.map(({ id, label }) => {
+      const size = sizes?.[id];
+      return {
+        id: size && !size.sameDrive ? "" : id as string,
+        label,
+        text: !size ? "..." : size.sameDrive ? formatSize(size.bytes) : t("data.otherDrive", { size: formatSize(size.bytes) }),
+      };
+    }),
+    { id: "other", label: "data.folderOther" as Key, text: sizes ? formatSize(other) : "..." },
+  ];
+  return (
+    <Focusable className={`${panelClass} armada-emulation-dash-tile`} onActivate={() => {}}>
+      <div className="armada-emulation-dash-columns">
+        <div>
+          <div className="armada-emulation-dash-label">{t("data.storage")}</div>
+          <div className={`armada-emulation-dash-free ${used > 0.9 ? "armada-emulation-dash-full" : ""}`}>{t("data.free", { free: formatSize(space.free) })}</div>
+          <div className="armada-emulation-dash-bar">
+            <div className="armada-emulation-dash-used" style={{ width: `${used * 100}%` }}>
+              {segments.filter(({ bytes }) => bytes > 0).map(({ id, bytes }) => (
+                <div key={id} className={`armada-emulation-dash-${id}`} style={{ flex: `${bytes} 1 0` }} />
+              ))}
+            </div>
+          </div>
+          <div className="armada-emulation-dash-line">
+            {t("data.usedOf", { used: formatSize(usedBytes), total: formatSize(space.total) })}
+          </div>
+          {sizes === null ? <div className="armada-emulation-dash-line">{t("data.foldersFailed")}</div> : null}
+        </div>
+        {sizes === null ? null : (
+          <div className="armada-emulation-dash-legend">
+            {rows.map(({ id, label, text }) => (
+              <div key={label}>
+                {id ? <span className={`armada-emulation-dash-swatch armada-emulation-dash-${id}`} /> : null}
+                {t(label)}
+                <span className="armada-emulation-dash-size">{text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Focusable>
+  );
+}
+
+// The Emulation home at a glance: where it is, and what fills its drive.
+function Dashboard({ health, status, lines, space, sizes }: {
   health: Health;
   status: string;
-  place?: string | null;
   lines: string[];
   space?: { free: number; total: number } | null;
+  sizes?: backend.FolderSizes | null;
 }) {
-  const used = space && space.total ? Math.min(1, Math.max(0, (space.total - space.free) / space.total)) : 0;
   return (
     // Focusable tiles, so the d-pad stops here and scrolls them into view on the way up.
     <Focusable className="armada-emulation-dash" flow-children="row">
@@ -52,21 +167,9 @@ function Dashboard({ health, status, place, lines, space }: {
           <span className={`armada-emulation-dash-dot armada-emulation-dash-${health}`} />
           {status}
         </div>
-        {place ? <div className="armada-emulation-dash-place">{place}</div> : null}
         {lines.map((line) => <div key={line} className="armada-emulation-dash-line">{line}</div>)}
       </Focusable>
-      {space ? (
-        <Focusable className={`${panelClass} armada-emulation-dash-tile`} onActivate={() => {}}>
-          <div className="armada-emulation-dash-label">{t("data.storage")}</div>
-          <div className="armada-emulation-dash-free">{t("data.free", { free: formatSize(space.free) })}</div>
-          <div className="armada-emulation-dash-bar">
-            <div className={used > 0.9 ? "armada-emulation-dash-full" : ""} style={{ width: `${Math.round(used * 100)}%` }} />
-          </div>
-          <div className="armada-emulation-dash-line">
-            {t("data.usedOf", { used: formatSize(space.total - space.free), total: formatSize(space.total) })}
-          </div>
-        </Focusable>
-      ) : null}
+      {space ? <StorageTile space={space} sizes={sizes} /> : null}
     </Focusable>
   );
 }
@@ -168,7 +271,7 @@ function MoveModal({ target, closeModal }: { target: Target; closeModal?: () => 
       strMiddleButtonText={target.existing ? t("data.useExisting") : undefined}
       strCancelButtonText={t("common.cancel")}
       onOK={() => go("move")}
-      onMiddleButton={() => go("link")}
+      onMiddleButton={target.existing ? () => go("link") : undefined}
       onCancel={() => closeModal?.()}
     />
   );
@@ -200,14 +303,14 @@ function StopModal({ emulators, closeModal }: { emulators: string[]; closeModal?
       strMiddleButtonText={reachable ? t("data.leaveData") : undefined}
       strCancelButtonText={t("common.cancel")}
       onOK={() => go(reachable)}
-      onMiddleButton={() => go(false)}
+      onMiddleButton={reachable ? () => go(false) : undefined}
       onCancel={() => closeModal?.()}
     />
   );
 }
 
 export function DataPage() {
-  const { home: shared, job, notice } = useHome();
+  const { home: shared, space: sharedSpace, job, notice } = useHome();
   const saveJob = useSaveJob();
   const prefs = usePrefs();
   const [overview, setOverview] = useState<backend.DataOverview | null>(null);
@@ -238,6 +341,8 @@ export function DataPage() {
   const busy = !!job || !!saveJob.running;
   const on = home?.state === "info";
   const unavailable = cardMissing(home);
+  const space = sharedSpace ?? overview?.space;
+  const folderSizes = useFolderSizes(on && !unavailable ? home?.physicalPath ?? null : null, busy, space?.free);
 
   // The focused button can go with the rows a change replaces.
   useEffect(() => {
@@ -250,7 +355,7 @@ export function DataPage() {
   const otherTargets = (home?.targets ?? []).filter((target) => target.path !== home?.activeTarget);
   const stopRow = (
     <Field label={t("data.stop")} description={t("data.stopDescription")} childrenContainerWidth="fixed">
-      <DialogButton disabled={busy} onClick={() => showModal(<StopModal emulators={emulators.filter((emulator) => emulator.mode === "home").map((emulator) => emulator.name)} />)}>{t("data.stopButton")}</DialogButton>
+      <DialogButton disabled={busy || !!home?.cardChecking} onClick={() => showModal(<StopModal emulators={emulators.filter((emulator) => emulator.mode === "home").map((emulator) => emulator.name)} />)}>{t("data.stopButton")}</DialogButton>
     </Field>
   );
   const homeRows = home === null ? (
@@ -266,17 +371,19 @@ export function DataPage() {
     </>
   ) : unavailable ? (
     <>
-      <Dashboard health="bad" status={t("data.statusUnavailable")} lines={[t("data.unavailable", { path: home.physicalPath ?? "" })]} />
+      {home.cardChecking
+        ? <Dashboard health="wait" status={t("data.statusChecking")} lines={[]} />
+        : <Dashboard health="bad" status={t("data.statusUnavailable")} lines={[t("data.unavailable", { path: home.physicalPath ?? "" })]} />}
       {stopRow}
     </>
   ) : (
     <>
       <Dashboard
         health="ok"
-        status={t("data.statusInUse")}
-        place={home.location ? t(home.location === "external" ? "home.external" : "home.internal") : null}
+        status={t(home.location === "external" ? "home.external" : "home.internal")}
         lines={[home.currentPath ?? "~/Emulation", ...(home.isSymlink && home.physicalPath ? [t("data.linksTo", { path: home.activeTarget ?? home.physicalPath })] : [])]}
-        space={home.space ?? overview?.space}
+        space={space}
+        sizes={folderSizes}
       />
       {otherTargets.map((target) => (
         <Field key={target.path} label={t("data.changeTo", { label: targetLabel(target) })} description={<span className="armada-emulation-settings-app-lines">{where(target)}</span>} childrenContainerWidth="fixed">

@@ -87,13 +87,13 @@ export function AppsTab() {
                 <PanelSectionRow>
                   <ButtonItem
                     layout="below"
-                    description={t("apps.homeMissing", { path: status.homeMissing })}
+                    description={status.homeChecking ? undefined : t("apps.homeMissing", { path: status.homeMissing })}
                     onClick={() => openSettings("data")}
                   >
                     <div className="armada-store-row">
                       <span style={{ color: theme.warning }}>{tabIcons.Warning}</span>
                       <div className="armada-store-row-text">
-                        <div className="armada-store-row-name">{t("data.statusUnavailable")}</div>
+                        <div className="armada-store-row-name">{t(status.homeChecking ? "data.statusChecking" : "data.statusUnavailable")}</div>
                       </div>
                     </div>
                   </ButtonItem>

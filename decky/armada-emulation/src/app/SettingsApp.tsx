@@ -107,13 +107,12 @@ const styles = `
     background: ${theme.error};
     box-shadow: 0 0 8px ${theme.error};
   }
+  .armada-emulation-dash-wait {
+    background: ${theme.warning};
+    box-shadow: 0 0 8px ${theme.warning};
+  }
   .armada-emulation-dash-off {
     background: ${theme.muted};
-  }
-  .armada-emulation-dash-place {
-    margin-top: 6px;
-    font-size: 16px;
-    font-weight: 600;
   }
   .armada-emulation-dash-line {
     margin-top: 4px;
@@ -127,6 +126,9 @@ const styles = `
     font-weight: 700;
     line-height: 1.1;
   }
+  .armada-emulation-dash-free.armada-emulation-dash-full {
+    color: ${theme.errorText};
+  }
   .armada-emulation-dash-bar {
     height: 10px;
     margin-top: 10px;
@@ -134,12 +136,61 @@ const styles = `
     background: ${theme.track};
     overflow: hidden;
   }
-  .armada-emulation-dash-bar > div {
+  .armada-emulation-dash-used {
+    display: flex;
+    gap: 2px;
     height: 100%;
-    background: ${theme.accent};
   }
-  .armada-emulation-dash-bar > div.armada-emulation-dash-full {
-    background: ${theme.error};
+  .armada-emulation-dash-used > div {
+    min-width: 3px;
+  }
+  .armada-emulation-dash-bios {
+    background: ${theme.storageBios};
+  }
+  .armada-emulation-dash-data {
+    background: ${theme.storageData};
+  }
+  .armada-emulation-dash-roms {
+    background: ${theme.storageRoms};
+  }
+  .armada-emulation-dash-other {
+    background: ${theme.muted};
+  }
+  /* The sizes go below the bar where the tile is too narrow for both. */
+  .armada-emulation-dash-columns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+  }
+  .armada-emulation-dash-columns > div {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+  .armada-emulation-dash-columns > div:first-child {
+    flex-basis: 170px;
+  }
+  .armada-emulation-dash-legend {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .armada-emulation-dash-legend > div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .armada-emulation-dash-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .armada-emulation-dash-size {
+    margin-left: auto;
+    text-align: right;
+    opacity: 0.7;
   }
   .armada-emulation-settings-app-page .DialogButton.armada-emulation-delete-button:enabled:hover,
   .armada-emulation-settings-app-page .DialogButton.armada-emulation-delete-button:enabled.gpfocus {

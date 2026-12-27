@@ -121,6 +121,7 @@ export interface Status {
   reload?: string[];
   // Where the Emulation home should be, while its card is not inserted.
   homeMissing?: string | null;
+  homeChecking?: boolean;
 }
 
 export interface AndroidPage {
