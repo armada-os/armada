@@ -192,6 +192,31 @@ test("resetting a shortcut to the default keeps its compatibility tool", async (
   assert.deepEqual(writes, []);
 });
 
+test("Follow Steam writes nothing for a shortcut without a tool", async () => {
+  const shortcut = 1073741824;
+  const { FOLLOW_STEAM_COMPAT: follow, USE_DEFAULT_COMPAT: useDefault } = setup().api;
+  for (const [type, tool, priority, saved, written] of [
+    [shortcut, "", 0, undefined, false],
+    [shortcut, "", 0, useDefault, false],
+    [shortcut, stable, 75, follow, false],
+    [shortcut, stable, 250, undefined, true],
+    [shortcut, "", 0, "removed", true],
+    [1, "", 0, undefined, true],
+  ] as const) {
+    const { api, game, writes } = setup();
+    game(1, tool, priority, type);
+    await api.selectCompatTool("1", follow, saved);
+    assert.deepEqual(writes, written ? [[1, ""]] : []);
+  }
+});
+
+test("Follow Steam fails for a shortcut while Steam's compatibility state is unavailable", async () => {
+  const { api, game, writes } = setup();
+  game(1, null as any, 0, 1073741824);
+  await assert.rejects(api.selectCompatTool("1", api.FOLLOW_STEAM_COMPAT), /Steam compatibility settings are unavailable/);
+  assert.deepEqual(writes, []);
+});
+
 test("resetting a game under Follow Steam clears its pin without discovery or a known pin state", async () => {
   const { api, game, writes } = setup([]);
   game(1, experimental, 250);
