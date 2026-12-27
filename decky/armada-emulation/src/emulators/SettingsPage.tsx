@@ -1,5 +1,5 @@
 import { findModuleExport, Focusable, GamepadButton, Navigation, SidebarNavigation, SteamSpinner, ToggleField, type SidebarNavigationPage } from "@decky/ui";
-import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { useLocale } from "../armada-apps/hooks/useLocale";
 import { localeStyle, t } from "../i18n";
 import { tabIcons } from "../icons";
@@ -156,7 +156,7 @@ const byTitle = (listBy: ListBy) => (a: EmulatorEntry, b: EmulatorEntry) =>
 export function SettingsPage({ id }: { id?: string }) {
   const locale = useLocale();
   // Once per visit, before any pane reads the cache.
-  useState(() => void reloadAllSettings().catch(() => {}));
+  useState(() => void reloadAllSettings(true).catch(() => {}));
   const { emulators, error } = useEmulatorCatalog();
   const prefs = usePrefs();
   const listBy: ListBy = prefs?.listBy ?? "name";
@@ -165,27 +165,30 @@ export function SettingsPage({ id }: { id?: string }) {
   const shown = useRef(id ?? GENERAL);
   const toggleNav = useRef<{ TakeFocus?: () => void } | null>(null);
   const refocusToggle = useRef(false);
-  const [mount, setMount] = useState({ key: 0, start: id ?? GENERAL });
+  const [mount, setMount] = useState(0);
+  // An emulator installed or removed since the list was last loaded moves the others too.
+  const listed = (emulators ?? []).map((emulator) => `${emulator.id}:${isEditable(emulator)}`).sort().join();
+  const start = useMemo(() => shown.current, [mount, listed]);
   // The pages in sidebar order, for L2 and R2.
   const order = useRef<string[]>([]);
 
   useEffect(() => {
     shown.current = id ?? GENERAL;
-    setMount((current) => ({ key: current.key + 1, start: id ?? GENERAL }));
+    setMount((current) => current + 1);
   }, [id]);
 
   useEffect(() => {
     if (!refocusToggle.current) return;
     refocusToggle.current = false;
     window.requestAnimationFrame(() => toggleNav.current?.TakeFocus?.());
-  }, [mount.key]);
+  }, [mount]);
 
   // From Y, focus stays with the page as L2 and R2 leave it.
   const toggleList = (refocus = true) => {
     savePrefs({ listBy: listBy === "system" ? "name" : "system" })
       .then(() => {
         refocusToggle.current = refocus;
-        setMount((current) => ({ key: current.key + 1, start: shown.current }));
+        setMount((current) => current + 1);
       })
       .catch(() => {});
   };
@@ -194,7 +197,7 @@ export function SettingsPage({ id }: { id?: string }) {
     const next = order.current[order.current.indexOf(shown.current) + by];
     if (!next) return;
     shown.current = next;
-    if (PagedSettings) setMount((current) => ({ key: current.key + 1, start: next }));
+    if (PagedSettings) setMount((current) => current + 1);
     else Navigation.Navigate(emulatorRoute(next));
   };
 
@@ -248,11 +251,11 @@ export function SettingsPage({ id }: { id?: string }) {
         <>
           <style>{missingCss}</style>
           <PagedSettings
-            key={mount.key}
+            key={`${mount} ${listed}`}
             title={t("editor.title")}
             showTitle={false}
             pages={pages}
-            startingPage={mount.start}
+            startingPage={start}
             onPageRequested={(page) => {
               shown.current = page;
             }}

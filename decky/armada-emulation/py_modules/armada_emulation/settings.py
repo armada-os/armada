@@ -156,6 +156,26 @@ def _appimage_files(app_ids: set[str]) -> dict[str, str]:
     return files
 
 
+# Reading a version opens the AppImage: once per file, until it is replaced.
+_embedded: dict[str, tuple[tuple[int, int], str | None]] = {}
+
+
+def _embedded_versions(files: dict[str, str]) -> dict[str, str | None]:
+    stamps = {}
+    for app_id, path in files.items():
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        stamps[app_id] = (info.st_mtime_ns, info.st_size)
+    unread = {app_id: files[app_id] for app_id, stamp in stamps.items() if _embedded.get(files[app_id], (None,))[0] != stamp}
+    if unread:
+        found = useros.call("appimage_versions", {"paths": unread})
+        for app_id, path in unread.items():
+            _embedded[path] = (stamps[app_id], found.get(app_id))
+    return {app_id: _embedded[files[app_id]][1] for app_id in stamps}
+
+
 def _versions(emulators: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The version and date the Store shows, from the first of the emulator's
     apps installed with one; without one, the version inside its AppImage."""
@@ -173,7 +193,7 @@ def _versions(emulators: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if unknown:
         try:
             files = _appimage_files({app_id for ids in unknown.values() for app_id in ids})
-            embedded = useros.call("appimage_versions", {"paths": files}) if files else {}
+            embedded = _embedded_versions(files)
         except Exception:  # noqa: BLE001 - as above
             embedded = {}
         for entry, emulator in zip(found, emulators):

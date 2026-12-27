@@ -14,16 +14,26 @@ import { CUSTOM_VALUE, isEditable, systemName, toSettingEntries, type EmulatorEn
 
 type Values = Record<string, SettingValue>;
 
-// Values per emulator for one visit to the settings page, read in one go when
-// it opens, so switching emulators shows them at once instead of a spinner.
+// Values per emulator, read in one go when the settings page opens, so
+// switching emulators shows them at once instead of a spinner.
 const loaded = new Map<string, Values>();
 let loadingAll: Promise<void> | null = null;
+// Emulators changed since the last read of all began: its values for them are older.
+let changed = new Set<string>();
+const panes = new Set<() => void>();
 
-export function reloadAllSettings(): Promise<void> {
-  loaded.clear();
+// keep: the earlier values show until the new ones arrive.
+export function reloadAllSettings(keep = false): Promise<void> {
+  if (!keep) loaded.clear();
+  const newer = new Set<string>();
+  changed = newer;
   const request: Promise<void> = readAllEmulatorSettings().then((all) => {
     if (loadingAll !== request) return;
-    Object.entries(all ?? {}).forEach(([name, values]) => loaded.set(name, values ?? {}));
+    Object.entries(all ?? {}).forEach(([name, values]) => !newer.has(name) && loaded.set(name, values ?? {}));
+    panes.forEach((show) => show());
+  }).catch((error) => {
+    if (loadingAll === request) loaded.clear();
+    throw error;
   });
   loadingAll = request;
   return request;
@@ -161,7 +171,19 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
     };
   }, [emulator.name, reads]);
 
+  useEffect(() => {
+    const show = () => {
+      const next = loaded.get(emulator.name);
+      if (next) setValues(next);
+    };
+    panes.add(show);
+    return () => {
+      panes.delete(show);
+    };
+  }, [emulator.name]);
+
   const reread = () => {
+    changed.add(emulator.name);
     loaded.delete(emulator.name);
     setValues(null);
     setReads((count) => count + 1);
@@ -244,6 +266,7 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
   };
 
   const update = (apply: (current: Values) => Values) => {
+    changed.add(emulator.name);
     setValues((current) => {
       const next = apply(current ?? {});
       loaded.set(emulator.name, next);

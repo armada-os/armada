@@ -22,21 +22,37 @@ export function emulatorDefinitions(): Promise<EmulatorMetadata[]> {
   return definitions;
 }
 
-// Which configs exist changes as emulators are installed and run, so this loads fresh.
+// The last one loaded: the page opens with it while a fresh one loads.
+let last: EmulatorCatalog | null = null;
+
+const loadCatalog = async (): Promise<EmulatorCatalog> => {
+  const loaded = await getEmulatorCatalog();
+  const emulators = (loaded.emulators as EmulatorEntry[])
+    .filter((emulator) => emulator?.id && emulator.name)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const next = { emulators, common: loaded.common as CommonSetting[], error: null };
+  if (!last || JSON.stringify(next) !== JSON.stringify(last)) last = next;
+  return last;
+};
+
+let preloaded = false;
+
+// Once per session, ahead of the first time the settings page opens.
+export function preloadCatalog() {
+  if (preloaded || last) return;
+  preloaded = true;
+  void loadCatalog().catch(() => {});
+}
+
+// Which configs exist changes as emulators are installed and run, so every visit loads it again.
 export function useEmulatorCatalog(): EmulatorCatalog {
-  const [catalog, setCatalog] = useState<EmulatorCatalog>({ emulators: null, common: [], error: null });
+  const [catalog, setCatalog] = useState<EmulatorCatalog>(() => last ?? { emulators: null, common: [], error: null });
 
   useEffect(() => {
     let cancelled = false;
-    getEmulatorCatalog()
-      .then((loaded) => {
-        if (cancelled) return;
-        const emulators = (loaded.emulators as EmulatorEntry[])
-          .filter((emulator) => emulator?.id && emulator.name)
-          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-        setCatalog({ emulators, common: loaded.common as CommonSetting[], error: null });
-      })
-      .catch((error) => !cancelled && setCatalog({ emulators: [], common: [], error: errorText(error) }));
+    loadCatalog()
+      .then((loaded) => !cancelled && setCatalog(loaded))
+      .catch((error) => !cancelled && setCatalog((current) => (current.emulators ? current : { emulators: [], common: [], error: errorText(error) })));
     return () => {
       cancelled = true;
     };
