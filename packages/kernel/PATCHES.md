@@ -154,7 +154,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch
   upstream: unknown
-  notes: Ported to the managed DRM panel allocator and drm_of_get_panel_orientation().
+  notes: Ported to the managed DRM panel allocator and drm_of_get_panel_orientation(). Armada drops get_brightness, since a brightness read sent while the panel powers up makes its init fail, and returns 0 from disable, since an error there makes drm_panel_enable() skip the next enable.
 - `patches/0104a-drm-panel-visionox-vtdr6130-add-sm8250.patch`
   source: https://github.com/armada-os/armada/issues/327
   upstream: unknown
@@ -1335,7 +1335,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1305-drm-panel-vtdr6130-allow-calibrating-the-odin3portal-frame-length.patch`
   source: https://github.com/ROCKNIX/distribution/blob/abfdcfb57ff42180a50fca60a2a150641608d57e/projects/ROCKNIX/devices/SM8550/patches/linux/0508-ROCKNIX-rp6-panel-frame-length-calibration.patch
   upstream: local
-  notes: Armada reimplements the RP6 interface for the Odin 3 Portal, whose init sequence reaches B1 through offset writes.
+  notes: Armada reimplements the RP6 interface for the Odin 3 Portal, whose init sequence reaches B1 through offset writes. Its init-done flag also keeps brightness writes and the disable sequence away from a panel that is not up, where they time out.
 
 - `patches/1308-drm-panel-vtdr6130-add-odin2portal.patch`
   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch
