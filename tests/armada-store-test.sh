@@ -15,7 +15,7 @@ export PYTHONPATH="$SHARED${PYTHONPATH:+:$PYTHONPATH}"
 python3 -m compileall -q "$STORE/main.py" "$STORE/py_modules/armada_store" "$SHARED/armada_apps"
 
 # The catalog is data the backend trusts; a typo here breaks every install.
-python3 - "$STORE" <<'PY'
+DECKY_PLUGIN_DIR="$STORE" python3 - "$STORE" <<'PY'
 import json, re, sys, pathlib
 store = pathlib.Path(sys.argv[1])
 doc = json.loads((store / "catalog-v1.json").read_text())
@@ -33,6 +33,10 @@ remote_catalog.parse_catalog((store / "catalog-v1.json").read_bytes())
 ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
+offered = {a["id"] for a in catalog.catalog_apps(dict(doc, revision="test"))}
+assert "heroic-appimage" in offered, offered
+# /usr/bin/heroic still exists as a forwarder, so only this hides the entry.
+assert "heroic" in catalog.profile.hidden_ids
 
 # Categories: every one shown here. A name in a language the UI lacks is
 # ignored, but English is required and no name may be empty.
@@ -750,7 +754,7 @@ for app in apps:
         assert catalog.LAUNCH_WRAPPER in options, (app["id"], options)
         assert options.count(catalog.LAUNCH_WRAPPER) == 1, (app["id"], options)
 
-heroic = catalog.launch_spec(next(a for a in apps if a["id"] == "heroic"))
+heroic = catalog.launch_spec(next(a for a in apps if a["id"] == "heroic-appimage"))
 assert heroic["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS + " --no-sandbox", heroic
 flat = catalog.launch_spec({"name": "x", "install": {
     "type": "flatpak", "ref": "org.example.App", "launchOptions": "--foo"}})
