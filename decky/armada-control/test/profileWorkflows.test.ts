@@ -232,42 +232,74 @@ test("deletion requires confirmation and cannot remove an assigned custom curve"
   assert.equal(assigned.control("DialogButton", "fanCurve.delete").disabled, true);
 });
 
-test("Fan Stop keeps graph edits when the threshold moves and restores the original low speeds", async () => {
+function fanStopDraft(curve: string) {
   const app = setup();
-  app.initial.fanCurves.moderate.curve = "40:50,40:90,70:100,90:255";
+  app.initial.fanCurves.moderate.curve = curve;
   app.fan();
   app.control("ToggleField", "fanCurve.stop").onChange(true);
   app.render();
-  const graph = app.control("FanCurveGraph");
-  graph.onChange(graph.points.map((point: fanCurve.CurvePoint) => point.temp === 70 ? { ...point, pwm: 180 } : point));
-  app.render();
+  const edit = (index: number, patch: Partial<fanCurve.CurvePoint>) => {
+    const graph = app.control("FanCurveGraph");
+    graph.onChange(graph.points.map((point: fanCurve.CurvePoint, i: number) => i === index ? { ...point, ...patch } : point));
+    app.render();
+  };
+  const disable = () => {
+    app.control("ToggleField", "fanCurve.stop").onChange(false);
+    app.render();
+    assert.equal(app.control("ToggleField", "fanCurve.stop").checked, false);
+    return fanCurve.formatCurve(app.control("FanCurveGraph").points);
+  };
+  return { app, edit, disable };
+}
+
+test("Fan Stop keeps graph edits when the threshold moves and restores the original low speeds", async () => {
+  const { app, edit, disable } = fanStopDraft("40:50,40:90,70:100,90:255");
+  edit(3, { pwm: 180 });
   app.control("TextEdit", "fanCurve.stopUntil").onChange("55");
   app.render();
   app.control("TextEdit", "fanCurve.stopUntil").onBlur();
   app.render();
   assert.equal(fanCurve.formatCurve(app.control("FanCurveGraph").points), "40:0,40:0,55:0,70:180,90:255");
-  app.control("ToggleField", "fanCurve.stop").onChange(false);
-  app.render();
+  disable();
   app.control("DialogButton", "common.saveChanges").onClick();
   await app.settle();
   assert.equal(app.fanWrites[0].changes.moderate.curve, "40:50,40:90,70:180,90:255");
 });
 
 test("Fan Stop restores an existing threshold point and keeps point insertions and deletions", () => {
-  const app = setup();
-  app.initial.fanCurves.moderate.curve = "40:50,60:80,70:100,90:255";
-  app.fan();
-  app.control("ToggleField", "fanCurve.stop").onChange(true);
-  app.render();
+  const { app, disable } = fanStopDraft("40:50,60:80,70:100,90:255");
   app.control("DialogButton", "fanCurve.editPoints").onClick();
   app.render();
   app.control("DialogButton", "fanCurve.addPoint").onClick();
   app.render();
   app.control("CompactButton", "common.delete").onClick();
   app.render();
-  app.control("ToggleField", "fanCurve.stop").onChange(false);
+  assert.equal(disable(), "60:80,61:128,70:100,90:255");
+});
+
+test("Fan Stop follows moved points even when they cross other masked points", () => {
+  const { app, edit, disable } = fanStopDraft("40:50,50:70,70:100");
+  app.control("DialogButton", "fanCurve.editPoints").onClick();
   app.render();
-  assert.equal(fanCurve.formatCurve(app.control("FanCurveGraph").points), "60:80,61:128,70:100,90:255");
+  app.control("TextEdit", "P1: fanCurve.temperature").onChange("55");
+  app.render();
+  app.control("TextEdit", "P1: fanCurve.temperature").onBlur();
+  app.render();
+  edit(0, { temp: 45 });
+  assert.equal(disable(), "45:70,55:50,70:100");
+});
+
+test("Fan Stop distinguishes manual zeros from masked speeds after the visible threshold changes", () => {
+  const { edit, disable } = fanStopDraft("40:50,50:70,60:90,70:100,90:255");
+  edit(1, { pwm: 80 });
+  edit(3, { pwm: 0 });
+  assert.equal(disable(), "40:50,50:80,60:90,70:0,90:255");
+});
+
+test("turning Fan Stop off clears only leading zeros when the threshold was the first point", () => {
+  const { edit, disable } = fanStopDraft("65:50,70:100,80:0,90:255");
+  edit(1, { pwm: 0 });
+  assert.equal(disable(), "65:100,70:100,80:0,90:255");
 });
 
 test("Fan Stop persists locally and restores the configured minimum after reopening", async () => {
