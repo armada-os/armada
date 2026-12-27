@@ -30,7 +30,7 @@ const LOCATIONS: Array<{ data: "home" | "own"; label: Key }> = [
   { data: "own", label: "data.locationOwn" },
 ];
 
-type NavRef = { current: { TakeFocus?: () => void } | null };
+type NavRef = { current: { TakeFocus?: () => void; Node?: () => { ForceMeasureFocusRing?: () => void } } | null };
 
 type Health = "ok" | "wait" | "bad" | "off";
 
@@ -158,9 +158,21 @@ function Dashboard({ health, status, lines, space, sizes }: {
   space?: { free: number; total: number } | null;
   sizes?: backend.FolderSizes | null;
 }) {
+  const element = useRef<HTMLDivElement>(null);
+  const nav: NavRef = useRef(null);
+  const tiles = space ? 2 : 1;
+  // Steam measures the focus ring only when focus moves.
+  useEffect(() => {
+    const dash = element.current;
+    if (!dash) return;
+    const Observer = dash.ownerDocument.defaultView?.ResizeObserver || ResizeObserver;
+    const observer = new Observer(() => nav.current?.Node?.().ForceMeasureFocusRing?.());
+    [dash, ...Array.from(dash.children)].forEach((item) => observer.observe(item));
+    return () => observer.disconnect();
+  }, [tiles]);
   return (
     // Focusable tiles, so the d-pad stops here and scrolls them into view on the way up.
-    <Focusable className="armada-emulation-dash" flow-children="row">
+    <Focusable className="armada-emulation-dash" flow-children="row" ref={element} {...{ navRef: nav }}>
       <Focusable className={`${panelClass} armada-emulation-dash-tile`} onActivate={() => {}}>
         <div className="armada-emulation-dash-label">{t("data.status")}</div>
         <div className="armada-emulation-dash-status">
