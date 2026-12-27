@@ -1,0 +1,259 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gerry Hernandez <gerry@gerryhernandez.com>
+Date: Sat, 26 Dec 2026 17:54:50 -0800
+Subject: [PATCH] drm/msm/dpu: queue the next command mode frame while one is
+ sent
+
+A command mode panel is sent each frame as one transfer that starts on
+the panel's tearing effect signal. On the Retroid Pocket Nova the
+transfer takes 8 ms of the 8.34 ms between two signals at 120 Hz.
+
+A kickoff waits for the pingpong done interrupt of the frame before it.
+The CPU then has about 0.4 ms to program and start the next frame, but
+leaving deep idle takes 1.3 to 1.9 ms on SM8550. A commit thread that
+sleeps while it waits often misses the signal and the panel shows the
+old frame for another refresh. A client that draws moving bars got 87
+new frames per second instead of 120.
+
+The CTL can hold a second frame. Flush and start it while the first is
+still being sent. The hardware then takes it as soon as the transfer
+ends without the CPU: a flip queue with room for one frame. The vendor
+driver calls this a posted start and uses it on these SoCs. The same
+client then gets 119.9 frames per second and the CPUs still enter deep
+idle 500 times a second.
+
+Post a frame only if exactly one is being sent and the CTL has taken it
+and a single physical encoder drives the panel. The commit then waits
+for the CTL start interrupt. It comes when the hardware takes the new
+frame, so the buffers of the old one are not released early. The encoder
+stays busy at the end of a transfer if another frame is queued behind
+it. The DSC blocks keep their setup because the frame being sent still
+uses it. It only changes with the mode.
+
+This is not specific to 120 Hz. The 60 Hz mode of this panel has half the
+link rate and leaves about 0.9 ms. That is still less than a wakeup
+takes. The client got 50 to 53 of 60 new frames per second there and now
+gets 59.9.
+
+Nothing here depends on the SoC or the panel. Only SM8550 with an
+uncompressed panel has been tested though, so it is off unless the
+cmd_posted_start parameter turns it on. If a posted frame times out, the
+encoder goes back to waiting for each transfer. The read only
+cmd_mode parameter tells if the display uses command mode at all.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 21 +++++-
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h  |  4 ++
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c  | 64 +++++++++++++++++--
+ 3 files changed, 84 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 3ef503b..6eb4e8c 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -1637,6 +1637,16 @@ void dpu_encoder_frame_done_callback(
+ 			return;
+ 		}
+ 
++		/* The encoder stays busy with the posted frame after this one */
++		if (ready_phys->intf_mode == INTF_MODE_CMD &&
++		    atomic_read(&ready_phys->pending_kickoff_cnt) > 1) {
++			trace_dpu_enc_frame_done_cb(DRMID(drm_enc), 0,
++					dpu_enc->frame_busy_mask[0]);
++			if (dpu_enc->crtc)
++				dpu_crtc_frame_event_cb(dpu_enc->crtc, event);
++			return;
++		}
++
+ 		/* One of the physical encoders has become idle */
+ 		for (i = 0; i < dpu_enc->num_phys_encs; i++) {
+ 			if (dpu_enc->phys_encs[i] == ready_phys) {
+@@ -2112,6 +2122,14 @@ static void dpu_encoder_prep_dsc(struct dpu_encoder_virt *dpu_enc,
+ 					 dsc, dsc_common_mode, initial_lines);
+ }
+ 
++static bool dpu_encoder_sends_cmd_frame(struct dpu_encoder_virt *dpu_enc)
++{
++	struct dpu_encoder_phys *phys = dpu_enc->cur_master;
++
++	return phys && phys->intf_mode == INTF_MODE_CMD &&
++	       atomic_read(&phys->pending_kickoff_cnt) > 0;
++}
++
+ /**
+  * dpu_encoder_prepare_for_kickoff - schedule double buffer flip of the ctl
+  *	path (i.e. ctl flush and start) at next appropriate time.
+@@ -2151,7 +2169,8 @@ void dpu_encoder_prepare_for_kickoff(struct drm_encoder *drm_enc)
+ 		}
+ 	}
+ 
+-	if (dpu_enc->dsc)
++	/* The frame being sent still uses the DSC setup */
++	if (dpu_enc->dsc && !dpu_encoder_sends_cmd_frame(dpu_enc))
+ 		dpu_encoder_prep_dsc(dpu_enc, dpu_enc->dsc);
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+index 10fd143..da15a14 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -238,6 +238,8 @@ struct dpu_encoder_phys_wb {
+  * @pp_timeout_report_cnt: number of pingpong done irq timeout errors
+  * @pending_vblank_cnt: Atomic counter tracking pending wait for VBLANK
+  * @pending_vblank_wq: Wait queue for blocking until VBLANK received
++ * @posted: The last kickoff was made while the previous frame was being sent
++ * @posted_start_failed: A posted kickoff timed out, do not post again
+  */
+ struct dpu_encoder_phys_cmd {
+ 	struct dpu_encoder_phys base;
+@@ -246,6 +248,8 @@ struct dpu_encoder_phys_cmd {
+ 	int pp_timeout_report_cnt;
+ 	atomic_t pending_vblank_cnt;
+ 	wait_queue_head_t pending_vblank_wq;
++	bool posted;
++	bool posted_start_failed;
+ };
+ 
+ /**
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+index cafbfaa..2ac189d 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+@@ -5,6 +5,7 @@
+ 
+ #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
+ #include <linux/delay.h>
++#include <linux/moduleparam.h>
+ #include <linux/string_choices.h>
+ #include "dpu_encoder_phys.h"
+ #include "dpu_hw_interrupts.h"
+@@ -42,6 +43,15 @@
+ 
+ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc);
+ 
++static bool cmd_posted_start;
++module_param(cmd_posted_start, bool, 0644);
++MODULE_PARM_DESC(cmd_posted_start,
++		 "Queue the next command mode frame while one is sent");
++
++static bool cmd_mode;
++module_param(cmd_mode, bool, 0444);
++MODULE_PARM_DESC(cmd_mode, "A command mode display is in use (read only)");
++
+ static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
+ {
+ 	return (phys_enc->split_role != ENC_ROLE_SLAVE);
+@@ -102,10 +112,10 @@ static void dpu_encoder_phys_cmd_pp_tx_done_irq(void *arg)
+ 		return;
+ 
+ 	DPU_ATRACE_BEGIN("pp_done_irq");
++	/* The callback must see the same count that is decremented below */
++	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	/* notify all synchronous clients first, then asynchronous clients */
+ 	dpu_encoder_frame_done_callback(phys_enc->parent, phys_enc, event);
+-
+-	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	new_cnt = atomic_add_unless(&phys_enc->pending_kickoff_cnt, -1, 0);
+ 	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 
+@@ -170,6 +180,17 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
+ 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
+ }
+ 
++static void dpu_encoder_phys_cmd_posted_start_failed(
++		struct dpu_encoder_phys_cmd *cmd_enc)
++{
++	if (!cmd_enc->posted)
++		return;
++
++	DPU_ERROR_CMDENC(cmd_enc, "posted start timed out, not used again\n");
++	cmd_enc->posted_start_failed = true;
++	cmd_enc->posted = false;
++}
++
+ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
+@@ -184,6 +205,8 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
+ 
+ 	drm_enc = phys_enc->parent;
+ 
++	dpu_encoder_phys_cmd_posted_start_failed(cmd_enc);
++
+ 	cmd_enc->pp_timeout_report_cnt++;
+ 	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS) {
+ 		frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
+@@ -580,9 +603,26 @@ static void dpu_encoder_phys_cmd_disable(struct dpu_encoder_phys *phys_enc)
+ 
+ 	dpu_encoder_helper_phys_cleanup(phys_enc);
+ 
++	cmd_enc->posted = false;
+ 	phys_enc->enable_state = DPU_ENC_DISABLED;
+ }
+ 
++/* The CTL holds one frame being sent and one queued behind it */
++static bool dpu_encoder_phys_cmd_can_post(struct dpu_encoder_phys *phys_enc)
++{
++	struct dpu_encoder_phys_cmd *cmd_enc =
++			to_dpu_encoder_phys_cmd(phys_enc);
++
++	return READ_ONCE(cmd_posted_start) &&
++	       !cmd_enc->posted_start_failed &&
++	       phys_enc->split_role == ENC_ROLE_SOLO &&
++	       phys_enc->enable_state == DPU_ENC_ENABLED &&
++	       phys_enc->irq[INTR_IDX_CTL_START] &&
++	       atomic_read(&phys_enc->pending_kickoff_cnt) == 1 &&
++	       atomic_read(&phys_enc->pending_ctlstart_cnt) == 0 &&
++	       !phys_enc->hw_ctl->ops.is_started(phys_enc->hw_ctl);
++}
++
+ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
+@@ -600,9 +640,11 @@ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
+ 
+ 	/*
+ 	 * Mark kickoff request as outstanding. If there are more than one,
+-	 * outstanding, then we have to wait for the previous one to complete
++	 * outstanding, then we have to wait for the previous one to complete,
++	 * unless the CTL can start this one by itself
+ 	 */
+-	ret = _dpu_encoder_phys_cmd_wait_for_idle(phys_enc);
++	cmd_enc->posted = dpu_encoder_phys_cmd_can_post(phys_enc);
++	ret = cmd_enc->posted ? 0 : _dpu_encoder_phys_cmd_wait_for_idle(phys_enc);
+ 	if (ret) {
+ 		/* force pending_kickoff_cnt 0 to discard failed kickoff */
+ 		atomic_set(&phys_enc->pending_kickoff_cnt, 0);
+@@ -688,10 +730,23 @@ static int dpu_encoder_phys_cmd_wait_for_tx_complete(
+ static int dpu_encoder_phys_cmd_wait_for_commit_done(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
++	struct dpu_encoder_phys_cmd *cmd_enc =
++			to_dpu_encoder_phys_cmd(phys_enc);
++
+ 	/* only required for master controller */
+ 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
+ 		return 0;
+ 
++	/* The CTL takes a posted frame once the one before it has been sent */
++	if (cmd_enc->posted) {
++		if (!_dpu_encoder_phys_cmd_wait_for_ctl_start(phys_enc))
++			return 0;
++
++		dpu_encoder_phys_cmd_posted_start_failed(cmd_enc);
++		atomic_set(&phys_enc->pending_ctlstart_cnt, 0);
++		return dpu_encoder_phys_cmd_wait_for_tx_complete(phys_enc);
++	}
++
+ 	if (phys_enc->irq[INTR_IDX_CTL_START] &&
+ 	    !phys_enc->hw_ctl->ops.is_started(phys_enc->hw_ctl))
+ 		return _dpu_encoder_phys_cmd_wait_for_ctl_start(phys_enc);
+@@ -782,6 +837,7 @@ struct dpu_encoder_phys *dpu_encoder_phys_cmd_init(struct drm_device *dev,
+ 
+ 	atomic_set(&cmd_enc->pending_vblank_cnt, 0);
+ 	init_waitqueue_head(&cmd_enc->pending_vblank_wq);
++	cmd_mode = true;
+ 
+ 	DPU_DEBUG_CMDENC(cmd_enc, "created\n");
+ 
+-- 
+2.56.1
