@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 from urllib.parse import quote, unquote
 
-from . import configs, defs, layout
+from . import configs, defs, fileops, layout
 from .report import ProgressCallback, display_path, timestamp
 
 PREFIX = "saves_"
@@ -46,11 +46,12 @@ def _items(emulator: dict[str, Any]) -> list[tuple[dict[str, Any], layout.Entry]
 def _location(entry: layout.Entry, own: bool) -> Path:
     """Where the emulator keeps this entry's data now: own is for an emulator
     whose config does not point at the Emulation home. An entry still waiting
-    for its data to move is in the own folder either way."""
+    for its data to move is in the own folder either way, or where the user
+    linked that to."""
     if entry.own is None:
         return entry.target
-    if own or not layout.has_data(entry.target, entry) and layout.has_data(entry.own, entry):
-        return entry.own
+    if own or layout.waits(entry):
+        return layout.source(entry) or entry.own
     return entry.target
 
 
@@ -304,23 +305,34 @@ def restore(*, backup_path: str, emulators: list[str], own: list[str], replace: 
     restored = 0
     for index, (emulator, archive, items, members) in enumerate(plans):
         on_own = emulator["id"] in own
-        if replace:
-            for _, current in collect(emulator, on_own, states):
-                current.unlink()
+        # Worked out before anything changes: _location follows where the data is.
+        bases = {key: _location(entry, on_own) for key, (_, entry) in items.items()}
+        current = [found for _, found in collect(emulator, on_own, states)] if replace else []
+        written = []
         with tarfile.open(archive, "r:gz") as tar:
             for member, key, relative in members:
-                base = _location(items[key][1], on_own)
+                base = bases[key]
                 target = base / relative if relative else base
                 target.parent.mkdir(parents=True, exist_ok=True)
                 source = tar.extractfile(member)
                 if source is None:
                     continue
                 scratch = target.with_name(f".{target.name}.restoring")
-                with source, open(scratch, "wb") as out:
-                    shutil.copyfileobj(source, out)
-                os.utime(scratch, (member.mtime, member.mtime))
-                scratch.replace(target)
+                try:
+                    with source, open(scratch, "wb") as out:
+                        shutil.copyfileobj(source, out)
+                    os.utime(scratch, (member.mtime, member.mtime))
+                    scratch.replace(target)
+                finally:
+                    scratch.unlink(missing_ok=True)
+                written.append(target)
                 restored += 1
+        fileops.sync(written)
+        # A card's file system may not tell names apart by case.
+        names = {str(target).casefold() for target in written}
+        for found in current:
+            if str(found).casefold() not in names:
+                found.unlink(missing_ok=True)
         if progress:
             progress(10 + int((index + 1) * 90 / len(plans)), f"Restored {emulator.get('name') or emulator['id']}")
     names = [emulator.get("name") or emulator["id"] for emulator in chosen]

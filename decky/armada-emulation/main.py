@@ -28,6 +28,7 @@ def _status():
     esde.follow_emulators()
     status = setup.mark_missing_cores(jobs.status_payload())
     status["homeMissing"] = home.missing_target()
+    status["homeChecking"] = bool(status["homeMissing"]) and home.card_checking()
     return status
 
 
@@ -175,9 +176,6 @@ class Plugin:
     async def get_home_summary(self):
         return await asyncio.to_thread(setup.home_summary)
 
-    async def use_home_paths(self):
-        return await asyncio.to_thread(_guarded(setup.use_home_paths))
-
     async def get_migration_plan(self, root=None):
         """root: where an Emulation home still to be set up would be."""
         return await asyncio.to_thread(useros.call, "migration_plan", {"root": root if isinstance(root, str) and root else None})
@@ -187,6 +185,9 @@ class Plugin:
 
     async def get_data_sizes(self, emulators, own=None):
         return await asyncio.to_thread(setup.data_sizes, list(emulators), None if own is None else list(own))
+
+    async def get_folder_sizes(self):
+        return await asyncio.to_thread(setup.folder_sizes)
 
     async def get_save_backups(self):
         return await asyncio.to_thread(lambda: saves.backups(str(prefs.backup_dir())))

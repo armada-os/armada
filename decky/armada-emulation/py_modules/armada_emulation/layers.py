@@ -18,7 +18,7 @@ from typing import Any, Container, Iterable
 
 from armada_apps.paths import state_root, user_home
 
-from . import cores, defs, downloads, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
+from . import cores, datalock, defs, downloads, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
 from .report import display_path
 from .stock import names as stock_names, relative as _relative, text as _stock
 
@@ -96,10 +96,10 @@ def run(emulators: list[str], *, layers: tuple[str, ...] | None = None, overwrit
     """From the plugin. overwrite is for when the user asked: it replaces their
     changes, keeping the old file as .bak; reset starts every file over from
     stock. An open emulator is left for run_pending and has no result; so is the
-    home layer without its folder, unless defer is off."""
+    home layer without its folder or while data moves, unless defer is off."""
     if layers is None:
         layers = LAYERS if reset else (*LAYERS, CORES)
-    with _lock:
+    with _lock, datalock.hold(wait=False) as free:
         state = _state()
         waiting = _running(emulators)
         if waiting and (overwrite or reset):
@@ -107,7 +107,7 @@ def run(emulators: list[str], *, layers: tuple[str, ...] | None = None, overwrit
         for app_id in waiting:
             _defer(state, app_id, layers)
         ready = [app_id for app_id in emulators if app_id not in waiting]
-        usable = _usable(layers)
+        usable = _usable(layers, free)
         results = _apply(state, ready, usable, overwrite or reset, reset, switches) if ready else {}
         for app_id in ready if defer else ():
             _defer(state, app_id, [layer for layer in layers if layer not in usable])
@@ -115,8 +115,8 @@ def run(emulators: list[str], *, layers: tuple[str, ...] | None = None, overwrit
         return results
 
 
-def _usable(layers: Iterable[str]) -> tuple[str, ...]:
-    ready = home.in_use()
+def _usable(layers: Iterable[str], free: bool) -> tuple[str, ...]:
+    ready = free and home.in_use()
     return tuple(layer for layer in layers if layer != "home" or ready)
 
 
@@ -132,7 +132,7 @@ def has_pending() -> bool:
 
 def run_pending(installed: Container[str]) -> dict[str, Any]:
     """One uninstalled while it waited is forgotten."""
-    with _lock:
+    with _lock, datalock.hold(wait=False) as free:
         state = _state()
         pending, state["pending"] = state["pending"], {}
         results: dict[str, Any] = {}
@@ -140,7 +140,7 @@ def run_pending(installed: Container[str]) -> dict[str, Any]:
         for app_id, layers in pending.items():
             if app_id not in installed:
                 continue
-            usable = () if app_id in waiting else _usable(layers)
+            usable = () if app_id in waiting else _usable(layers, free)
             if usable:
                 results.update(_apply(state, [app_id], usable, False))
             _defer(state, app_id, [layer for layer in layers if layer not in usable])
@@ -195,18 +195,6 @@ def _restore(state: dict[str, Any], emulators: list[str], dry_run: bool) -> dict
 def home_in_use() -> list[str]:
     """Emulators whose config has the Emulation home's paths."""
     return _restore(_state(), [emulator["id"] for emulator in defs.emulators() if has(emulator["id"], "home")], True)["changed"]
-
-
-def restore_paths() -> dict[str, Any]:
-    """Back to the stock paths, for when the user asked."""
-    with _lock:
-        state = _state()
-        emulators = home_in_use()
-        require_closed(emulators)
-        outcome = _restore(state, emulators, False)
-        state["owned"].update(outcome["owned"])
-        _save(state)
-        return outcome
 
 
 def leave_home(emulators: list[str], move_back: bool, progress=None) -> dict[str, Any]:
@@ -528,12 +516,31 @@ def restore(emulators: list[str], owned: dict[str, Any], dry_run: bool) -> dict[
     return {"changed": changed, "failed": failed, "owned": records}
 
 
+def _off(emulator: dict[str, Any], linked: list[layout.Entry], failed: list[str]) -> bool:
+    """Whether its links are all folders again. If not, those that are link in again: their data has not moved."""
+    if all(entry.own.is_dir() and not entry.own.is_symlink() for entry in linked):
+        return True
+    _link_again(emulator, linked, failed)
+    return False
+
+
+def _link_again(emulator: dict[str, Any], linked: list[layout.Entry], failed: list[str]) -> None:
+    others = {entry.relative for entry in layout.entries(emulator)} - {entry.relative for entry in linked}
+    try:
+        _, left = layout.link(emulator, others)
+        failed += left
+    except OSError as error:
+        failed.append(f"{emulator['id']}: {error}")
+
+
 def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress=None) -> dict[str, Any]:
     """In the user's process. Setting entries' data moves back before their
     paths do, linked entries' once their link is a folder again, so a failure
-    before the paths change leaves the emulator on the Emulation home."""
+    before the paths change leaves the emulator on the Emulation home. One with
+    linked entries that fail gets its links again."""
     chosen = [emulator for emulator in migrate.emulators() if emulator["id"] in emulators]
-    work = {emulator["id"]: [entry for entry in layout.entries(emulator) if entry.by != "link" or entry in layout.linked(emulator)]
+    work = {emulator["id"]: [entry for entry in layout.entries(emulator) if entry.by != "link" or entry in layout.linked(emulator)
+                                or entry.own is not None and not entry.own.is_symlink()]
             for emulator in chosen} if move_back else {}
     total = max(1, sum(migrate.back_count(entries) for entries in work.values()))
     done = [0, -1]
@@ -548,6 +555,7 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
     changed, failed, stayed, records = [], [], [], {}
     moved = conflicts = 0
     left: list[str] = []
+    aside = layout.conflicts_folder()
     for emulator in chosen:
         app_id = emulator["id"]
         record = owned.get(app_id) or {}
@@ -558,19 +566,27 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
             own = next((entry.own for entry in entries if entry.own is not None), None)
             if needed and own is not None and shutil.disk_usage(migrate._existing(own)).free < needed:
                 raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
-            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by != "link"], step)
+            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by != "link"], aside, step)
             moved, conflicts = moved + count, conflicts + clashes
             if problems:
                 failed += problems
                 stayed.append(app_id)
                 continue
+            linked = layout.linked(emulator)
             if emulator is layout.PICO8:
-                done_any = bool(layout.linked(emulator))
+                done_any = bool(linked)
                 layout.unlink(emulator)
             else:
                 done_any = _restore_one(emulator, record, False, failed)
-            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by == "link"], step)
+            if not _off(emulator, linked, failed):
+                stayed.append(app_id)
+                continue
+            count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by == "link"], aside, step)
             moved, conflicts, failed = moved + count, conflicts + clashes, failed + problems
+            if problems:
+                _link_again(emulator, linked, failed)
+                stayed.append(app_id)
+                continue
             left += [str(entry.target) for entry in layout.entries(emulator) if entry.own is None and layout.has_data(entry.target, entry)]
             if done_any:
                 changed.append(app_id)
@@ -579,9 +595,8 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
             stayed.append(app_id)
     if progress:
         progress(100, f"Moved {moved} files")
-    emulation = layout.emulation()
     return {"changed": changed, "failed": failed, "stayed": stayed, "owned": records, "moved": moved, "conflicts": conflicts,
-            "conflictsPath": display_path(emulation / migrate.CONFLICTS) if conflicts else None,
+            "conflictsPath": display_path(aside) if conflicts else None,
             "left": [display_path(Path(path)) for path in left]}
 
 

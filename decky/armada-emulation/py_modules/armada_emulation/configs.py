@@ -199,15 +199,21 @@ def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None
         # All checked before anything is written, so a bad member cannot leave a
         # half-restored home: that includes a path through a link out of it.
         real_home = home.resolve()
+        # Configs beside an emulator's data are in the Emulation home, maybe on a card.
+        emulation = home / "Emulation"
+        roots = [real_home, *([emulation.resolve()] if emulation.is_dir() else [])]
+        places = []
         for member in members:
             parts = Path(member.name).parts
             if Path(member.name).is_absolute() or ".." in parts or not (member.isfile() or member.isdir()):
                 raise ValueError(f"Unsafe archive member: {member.name}")
             destination = (home / member.name).resolve()
-            if destination != real_home and real_home not in destination.parents:
+            root = next((root for root in roots if root in (destination, *destination.parents)), None)
+            if root is None:
                 raise ValueError(f"{member.name} links outside your home folder. Nothing was restored.")
-        for index, member in enumerate(members, start=1):
-            tar.extract(member, home, filter="data")
+            places.append((member, root, destination.relative_to(root).as_posix()))
+        for index, (member, root, relative) in enumerate(places, start=1):
+            tar.extract(member.replace(name=relative, deep=False), root, filter="data")
             if progress is not None:
                 progress(10 + int(index * 85 / max(1, len(members))), f"Restored: {member.name}")
 

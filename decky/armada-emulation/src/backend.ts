@@ -13,7 +13,6 @@ export type SetupAction =
   | "homeMove"
   | "homeStop"
   | "emulatorLocation"
-  | "removeEmulationHomeLink"
   | "restoreEmulatorConfigs"
   | "installEmulatorConfigs"
   | "installRetroArchConfigs"
@@ -109,6 +108,8 @@ export interface EmulationHomeState {
   location: "internal" | "external" | null;
   isSymlink: boolean;
   isSymlinkValid: boolean;
+  // Its card is inserted, but the system is still checking or mounting it.
+  cardChecking?: boolean;
   activeTarget: string | null;
   targets: Array<{
     kind: "internal" | "external";
@@ -126,6 +127,10 @@ export interface EmulationHomeState {
   // Only from getHomeSummary, which leaves saves empty.
   space?: { free: number; total: number } | null;
 }
+
+export type HomeFolder = "bios" | "data" | "roms";
+// sameDrive: false for a folder that links to another drive.
+export type FolderSizes = Record<HomeFolder, { bytes: number; sameDrive: boolean }>;
 
 export interface MigrationPlanItem {
   id: string;
@@ -190,6 +195,7 @@ export const getEmulatorConfigBackups = () =>
 export const getHomeSummary = () => call<[], EmulationHomeState>("get_home_summary");
 export const getDataOverview = () => call<[], DataOverview>("get_data_overview");
 export const getDataSizes = (emulators: string[], own: string[]) => call<[string[], string[]], Record<string, DataSizes>>("get_data_sizes", emulators, own);
+export const getFolderSizes = () => call<[], FolderSizes>("get_folder_sizes");
 export const getSaveBackups = () => call<[], SaveBackup[]>("get_save_backups");
 // root: where an Emulation home still to be set up would be.
 export const getMigrationPlan = (root?: string) => call<[string | null], MigrationPlanItem[]>("get_migration_plan", root ?? null);

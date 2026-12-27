@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from armada_apps import records
 
-from . import configs, defs, home, layers, migrate, migrations, prefs, retroarch, saves, setup, useros
+from . import configs, datalock, defs, home, layers, migrate, migrations, prefs, retroarch, saves, setup, useros
 from .report import ProgressCallback
 
 # Each takes the panel's options and a progress callback; all run as the user.
@@ -29,7 +29,6 @@ ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], dict[str,
     "restoreSaves": lambda o, p: saves.restore(backup_path=_required(o, "archivePath"), emulators=o["emulators"], own=o["own"],
                                                replace=o["replace"], backup_dir=o["backupDir"], progress=p),
     "deleteBackup": lambda o, p: _delete_backup(_required(o, "archivePath"), o["backupDir"]),
-    "removeEmulationHomeLink": lambda o, p: home.remove_emulation_home_link(dry_run=o["dryRun"], progress=p),
     "moveHome": lambda o, p: home.move_home(emulation_root=o["emulationRoot"], mode=o["mode"], dry_run=o["dryRun"], progress=p),
     "updateRetroArchAssets": lambda o, p: retroarch.update_retroarch_assets(dry_run=o["dryRun"], progress=p),
     "updateRetroArchCores": lambda o, p: retroarch.update_retroarch_cores(dry_run=o["dryRun"], progress=p),
@@ -103,6 +102,11 @@ def run_action(options: dict[str, Any], progress: ProgressCallback | None = None
 def run(options: Any, progress: ProgressCallback | None = None) -> dict[str, Any]:
     """From the plugin: hand the work to the user's process and wait."""
     options = _normalize(options)
+    with datalock.hold():
+        return _run(options, progress)
+
+
+def _run(options: dict[str, Any], progress: ProgressCallback | None) -> dict[str, Any]:
     if options["action"] in PLUGIN_ACTIONS:
         return PLUGIN_ACTIONS[options["action"]](options, progress)
     if options["action"] == "restoreEmulatorConfigs" and not options["dryRun"]:
@@ -201,13 +205,15 @@ def _execute(job: Job) -> None:
             job.messages.append(message)
 
     try:
-        result = run(job.options, progress)
+        try:
+            result = run(job.options, progress)
+        finally:
+            setup.apply_pending()
         if job.options["action"] == "restoreEmulatorConfigs" and not job.options["dryRun"]:
             # A backup can hold configs from any def version.
             migrations.run(rerun_all=True)
         if job.options["action"] == "createFolder" and not job.options["dryRun"]:
             setup.refresh_sync_patterns()
-            setup.apply_pending()
         with _lock:
             job.status, job.result = "ok", result
     except Exception as error:  # noqa: BLE001 - shown in the panel

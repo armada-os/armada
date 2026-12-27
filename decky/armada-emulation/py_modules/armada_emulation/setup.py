@@ -4,7 +4,7 @@ import shutil
 from armada_apps import catalog, installers, records, userfs
 from armada_apps.paths import user_home
 
-from . import defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, settings, useros
+from . import datalock, defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, settings, useros
 from .report import ProgressCallback, SetupReport, display_path
 
 # Setup each emulator gets after every install or update. Updates reinstall,
@@ -181,21 +181,6 @@ def _names(app_ids):
     return [emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in app_ids]
 
 
-def use_home_paths():
-    """After migrating: emulators already configured get their Emulation home
-    paths where theirs are still the emulator's own."""
-    if not home.in_use():
-        raise RuntimeError("Set up the Emulation home first")
-    known = {emulator["id"]: emulator.get("name") or emulator["id"] for emulator in defs.emulators()
-             if defs.config_exists(emulator) and layers.has(emulator["id"], "home")}
-    results = layers.run(list(known), layers=("home",))
-    return {
-        "changed": [known[app_id] for app_id, files in results.items() if any(file.get("changed") for file in files.values())],
-        "waiting": [known[app_id] for app_id in known if app_id not in results],
-        "failed": layers.failures(results),
-    }
-
-
 def home_state(saves=None):
     """The Emulation home, with the emulators the user chose to keep on their
     own folders apart from those still to decide on."""
@@ -271,6 +256,10 @@ def data_overview():
 def data_sizes(emulators, own=None):
     """own: data_overview's, so the configs are not read again."""
     return useros.call("save_sizes", {"emulators": emulators, "own": on_own_folders() if own is None else own}, timeout=None)
+
+
+def folder_sizes():
+    return useros.call("folder_sizes", timeout=None)
 
 
 def refresh_sync_patterns():
@@ -430,13 +419,17 @@ def emulator_location(options, progress=None):
 
 
 def apply_pending():
-    """Configs that were waiting for their emulator to close or the Emulation home."""
+    """Configs that were waiting for their emulator to close or the Emulation
+    home. While another thread's action moves data, they wait on for its end."""
     if not layers.has_pending():
         return
-    try:
-        failed = layers.failures(layers.run_pending(_installed()))
-    except (OSError, RuntimeError, ValueError) as error:
-        failed = [str(error)]
+    with datalock.hold(wait=False) as free:
+        if not free:
+            return
+        try:
+            failed = layers.failures(layers.run_pending(_installed()))
+        except (OSError, RuntimeError, ValueError) as error:
+            failed = [str(error)]
     for failure in failed:
         print("armada-emulation: " + failure, flush=True)
 

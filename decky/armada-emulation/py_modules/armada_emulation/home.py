@@ -10,7 +10,7 @@ from typing import Any, Iterable
 
 from armada_apps.paths import user_home
 
-from . import defs, layout, migrate
+from . import defs, fileops, layout, migrate, running
 from .report import ProgressCallback, SetupReport, display_path, timestamp
 
 TOP_LEVEL = ("bios", "roms", "data")
@@ -38,6 +38,30 @@ def _link_broken() -> bool:
         return current.is_symlink() and not current.exists()
     except OSError:  # a card pulled out while mounted
         return True
+
+
+RUN = Path("/run")
+LOCKS = Path("/proc/locks")
+DEVICES = Path("/sys/class/block")
+
+
+def card_checking() -> bool:
+    """Whether a card is inserted but still being checked or mounted. The
+    automounter (block-device-event.sh) holds a lock file meanwhile."""
+    try:
+        locks = [path for path in RUN.glob("jupiter-automount-*.lock")
+                 if (DEVICES / path.stem.removeprefix("jupiter-automount-")).exists()]
+        if not locks:
+            return False
+        # Read, never taken: the automounter gives up on a card whose lock is held.
+        held = {field for line in LOCKS.read_text().splitlines() for field in line.split() if field.count(":") == 2}
+        for path in locks:
+            info = path.stat()
+            if f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}" in held:
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def missing_target() -> str | None:
@@ -128,6 +152,7 @@ def get_emulation_home_state(saves: list[str] | None = None) -> dict[str, Any]:
         "location": _location(current),
         "isSymlink": is_symlink,
         "isSymlinkValid": not broken,
+        "cardChecking": broken and card_checking(),
         "targets": targets,
         "activeTarget": None if broken else _active_target(current, targets),
         "setUp": not broken,
@@ -136,21 +161,41 @@ def get_emulation_home_state(saves: list[str] | None = None) -> dict[str, Any]:
     }
 
 
-def remove_emulation_home_link(*, dry_run: bool = False, progress: ProgressCallback | None = None) -> dict[str, Any]:
-    link = default_home()
-    report = SetupReport("remove_emulation_home_link", progress=progress)
+def _size_on_disk(folder: Path) -> int:
+    """Without following links or entering other drives. A drive that stops
+    answering raises, rather than leaving a size that is too low."""
+    total = 0
+    drive = folder.stat().st_dev
+    waiting = [str(folder)]
+    while waiting:
+        try:
+            with os.scandir(waiting.pop()) as entries:
+                for entry in entries:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except (FileNotFoundError, PermissionError):
+                        continue
+                    if info.st_dev != drive:
+                        continue
+                    total += info.st_blocks * 512
+                    if entry.is_dir(follow_symlinks=False):
+                        waiting.append(entry.path)
+        except (FileNotFoundError, PermissionError):
+            continue
+    return total
 
-    if not link.is_symlink() and not link.is_file():
-        report.add("No Emulation symlink to remove")
-        report.update(summary="No Emulation symlink to remove")
-        return report.as_dict()
 
-    report.add(f"Removing Emulation symlink: {display_path(link)}", percent=50)
-    if not dry_run:
-        link.unlink(missing_ok=True)
-    report.add("Removed Emulation symlink", percent=100)
-    report.update(summary="Removed Emulation symlink")
-    return report.as_dict()
+def folder_sizes() -> dict[str, dict[str, Any]]:
+    """Each folder's size, and whether it is on the Emulation home's drive: a
+    folder can be a link to another one."""
+    root = default_home()
+    drive = root.stat().st_dev
+    sizes = {name: {"bytes": _size_on_disk(root / name), "sameDrive": (root / name).stat().st_dev == drive}
+             for name in TOP_LEVEL}
+    # On an unmounted card everything is only missing.
+    if not is_set_up() or root.stat().st_dev != drive:
+        raise RuntimeError("The Emulation home went away while its folders were counted")
+    return sizes
 
 
 def _old_layout(current: Path | None) -> bool:
@@ -217,14 +262,7 @@ def _walk(root: Path) -> Iterable[tuple[Path, list[str], list[str]]]:
 
 
 def _copy_file(path: Path, target: Path) -> None:
-    scratch = target.with_name(f".{target.name}.armada-{os.getpid()}")
-    try:
-        shutil.copy2(path, scratch)
-        if scratch.stat().st_size != path.stat().st_size:
-            raise OSError(f"copy of {path.name} is incomplete")
-        os.replace(scratch, target)
-    finally:
-        scratch.unlink(missing_ok=True)
+    fileops.copy(path, target)
 
 
 def _same_file(left: Path, right: Path) -> bool:
@@ -232,42 +270,95 @@ def _same_file(left: Path, right: Path) -> bool:
     return left.stat().st_size == right.stat().st_size and filecmp.cmp(left, right, shallow=False)
 
 
-def _copy_tree(source: Path, target: Path, conflicts: Path, step: Any) -> tuple[int, list[str]]:
+class _Copy:
     """Every file of source into target, which may hold files already: where
     both have a file and they differ, the newer one is used and the other goes
-    to conflicts. Returns the clashes and what failed."""
-    clashes, problems = 0, []
-    for folder, _dirs, names in _walk(source):
-        there = target / folder.relative_to(source)
-        try:
-            there.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            problems.append(f"ERROR {display_path(there)}: {error}")
-            continue
-        for name in names:
-            path, dest = folder / name, there / name
+    to conflicts."""
+
+    def __init__(self, source: Path, target: Path, conflicts: Path, step: Any) -> None:
+        self.source, self.target, self.conflicts, self.step = source, target, conflicts, step
+        self.seen: dict[Path, Any] = {}
+        self.made: set[Path] = set()
+        self.placed: set[Path] = set()
+        self.clashes = 0
+        self.problems: list[str] = []
+
+    def finish(self) -> list[str]:
+        """Copies until nothing changes any more. Returns what failed."""
+        fileops.clear_scratch(self.target)
+        self._pass()
+        self.step = lambda count: None
+        for _ in range(5):
+            if self.problems:
+                return self.problems
+            opened = running.among(defs.emulators())
+            if opened:
+                names = sorted(emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in opened)
+                return ["ERROR Close first: " + ", ".join(names)]
+            if not self._pass():
+                try:
+                    fileops.sync(self.placed)
+                except OSError as error:
+                    return [f"ERROR {display_path(self.target)}: {error}"]
+                if not self._pass():
+                    return self.problems
+        return self.problems or ["ERROR Files in the Emulation home keep changing"]
+
+    def _pass(self) -> int:
+        """Files that are new or changed since the last pass. Returns how many."""
+        copied = 0
+        for folder, dirs, names in _walk(self.source):
+            there = self.target / folder.relative_to(self.source)
             try:
-                if path.is_symlink():
-                    if not (dest.exists() or dest.is_symlink()):
-                        os.symlink(os.readlink(path), dest)
-                elif path.is_file():
-                    if dest.is_file() and not dest.is_symlink() and _same_file(path, dest):
-                        pass
-                    elif dest.exists() or dest.is_symlink():
-                        parked = conflicts / dest.relative_to(target)
-                        parked.parent.mkdir(parents=True, exist_ok=True)
-                        if path.stat().st_mtime > dest.stat().st_mtime:
-                            os.replace(dest, parked)
-                            _copy_file(path, dest)
-                        else:
-                            _copy_file(path, parked)
-                        clashes += 1
-                    else:
-                        _copy_file(path, dest)
+                fileops.make_folder(there, folder)
+                real = there.resolve()
+                if self.source in (real, *real.parents) or fileops.same_place(folder, there):
+                    raise OSError("it links back to the Emulation home")
             except OSError as error:
-                problems.append(f"ERROR {display_path(path)}: {error}")
-            step(1)
-    return clashes, problems
+                self.problems.append(f"ERROR {display_path(there)}: {error}")
+                dirs[:] = []
+                continue
+            for name in names:
+                path = folder / name
+                if fileops.is_scratch(path):
+                    continue
+                stamp = fileops.stamp(path)
+                if stamp is not None and self.seen.get(path) != stamp:
+                    try:
+                        self._file(path, there / name)
+                        self.seen[path] = stamp
+                        copied += 1
+                    except OSError as error:
+                        if fileops.stamp(path) is not None:
+                            self.problems.append(f"ERROR {display_path(path)}: {error}")
+                self.step(1)
+        return copied
+
+    def _file(self, path: Path, dest: Path) -> None:
+        if path.is_symlink():
+            if not (dest.exists() or dest.is_symlink()):
+                os.symlink(os.readlink(path), dest)
+                self.placed.add(dest)
+        elif not path.is_file():
+            return
+        elif dest in self.made or not (dest.exists() or dest.is_symlink()):
+            _copy_file(path, dest)
+            self.made.add(dest)
+            self.placed.add(dest)
+        elif dest.is_symlink() or not dest.is_file() or not _same_file(path, dest):
+            parked = fileops.free_name(self.conflicts / dest.relative_to(self.target))
+            parked.parent.mkdir(parents=True, exist_ok=True)
+            if path.stat().st_mtime > dest.lstat().st_mtime:
+                os.replace(dest, parked)
+                _copy_file(path, dest)
+                self.made.add(dest)
+                self.placed.add(dest)
+            else:
+                _copy_file(path, parked)
+            self.placed.add(parked)
+            self.clashes += 1
+        else:
+            self.placed.add(dest)
 
 
 def _remove(path: Path) -> bool:
@@ -282,9 +373,9 @@ def _remove(path: Path) -> bool:
 
 
 def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, progress: ProgressCallback | None = None) -> dict[str, Any]:
-    """~/Emulation to another location. move copies everything there, checks
-    it and only then points ~/Emulation at it and deletes the old copy; a
-    failure leaves the old one in use. link points ~/Emulation at a card's
+    """~/Emulation to another location. move copies everything there, with
+    what changes meanwhile, and once it is all on the drive points ~/Emulation
+    at it and deletes the old copy; a failure leaves the old one in use. link points ~/Emulation at a card's
     Emulation folder that is there already, as create_emulation_folder does."""
     targets = _targets()
     chosen = next((target for target in targets if target["path"] == emulation_root), None)
@@ -305,8 +396,11 @@ def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, p
     if internal and not current.is_symlink():
         raise ValueError("The Emulation home is already on internal storage.")
     dest = user_home() / MOVE_SCRATCH if internal else Path(chosen["path"])
-    if not internal and dest.resolve(strict=False) == source:
+    real = dest.resolve(strict=False)
+    if not internal and real == source:
         raise ValueError("The Emulation home is already there.")
+    if source in real.parents or real in source.parents:
+        raise ValueError("The Emulation home cannot move there: one of the two folders is inside the other.")
 
     report = SetupReport("move_emulation_home", progress=progress)
     report.add("Counting files", percent=0)
@@ -334,8 +428,8 @@ def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, p
         _remove(dest)
         made = True
     conflicts = Path(migrate.CONFLICTS) / f"move-{timestamp()}"
-    conflicts_root = dest / conflicts
-    clashes, problems = _copy_tree(source, dest, conflicts_root, step)
+    work = _Copy(source, dest, dest / conflicts, step)
+    problems = work.finish()
     if problems:
         if made:
             _remove(dest)
@@ -363,5 +457,5 @@ def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, p
     left = [] if _remove(source) else [display_path(source)]
     report.add("Done", percent=100)
     report.update(summary=f"Moved to {display_path(Path(chosen['path']))}", path=chosen["path"], source=str(source),
-                  conflicts=clashes, conflictsPath=display_path(current / conflicts) if clashes else None, left=left)
+                  conflicts=work.clashes, conflictsPath=display_path(current / conflicts) if work.clashes else None, left=left)
     return report.as_dict()

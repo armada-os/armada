@@ -99,12 +99,22 @@ export const formatSize = (bytes: number) => {
 export const toastDone = (title: string, body?: string) =>
   toaster.toast({ title, body: body ?? t("common.done"), duration: 3000, showToast: true });
 
+const POLL_FAILURES = 5;
+
 // Starts a setup action and polls it to the end.
 export async function runSetupJob(options: backend.SetupActionOptions, onProgress?: (percent: number, status: backend.SetupActionJobStatus) => void) {
   let status = await backend.startSetupAction(options);
+  let failures = 0;
   while (status.status === "running") {
-    await new Promise((resolve) => window.setTimeout(resolve, 300));
-    status = await backend.getSetupActionStatus(status.jobId);
+    await new Promise((resolve) => window.setTimeout(resolve, failures ? 1000 : 300));
+    try {
+      status = await backend.getSetupActionStatus(status.jobId);
+      failures = 0;
+    } catch (error) {
+      // The job runs on in the backend whether or not one poll reaches it.
+      if (++failures >= POLL_FAILURES) throw error;
+      continue;
+    }
     onProgress?.(Math.max(0, Math.min(100, status.percent)), status);
   }
   return status;

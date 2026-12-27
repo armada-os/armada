@@ -344,6 +344,7 @@ export function GuidedSetupPage() {
   const targets = home?.targets ?? [];
   const pickedTarget = targets.find((target) => target.path === draft.homeTarget);
   const plan = pickedTarget ? plans[pickedTarget.path] : undefined;
+  const counting = pickedTarget !== undefined && home?.state === "setup" && plan === undefined;
   const moving = Array.isArray(plan) ? plan.filter((item) => draft.homeMoves === null || draft.homeMoves.includes(item.id)) : [];
 
   const leave = () => {
@@ -613,7 +614,7 @@ export function GuidedSetupPage() {
         {pickedTarget && home?.state === "setup" ? (
           <>
             <div>{t("setup.moveIn")}</div>
-            <div>{moving.length ? moving.map((item) => item.name).join(", ") : t("setup.none")}</div>
+            <div>{counting ? t("home.counting") : moving.length ? moving.map((item) => item.name).join(", ") : t("setup.none")}</div>
           </>
         ) : null}
         <div>{t("settings.autoApply")}</div>
@@ -635,7 +636,7 @@ export function GuidedSetupPage() {
         </div>
       ) : null}
       {phase.kind === "failed" ? <div className="armada-setup-intro armada-setup-error">{phase.message}</div> : null}
-      <Action label={busy ? t("setup.applying") : t("setup.apply")} onClick={() => void apply()} disabled={busy} />
+      <Action label={busy ? t("setup.applying") : t("setup.apply")} onClick={() => void apply()} disabled={busy || counting} />
     </>
   );
 

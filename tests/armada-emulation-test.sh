@@ -820,6 +820,30 @@ assert [target["path"] for target in unlinked["targets"] if target.get("existing
 (home / "Emulation").symlink_to(work / "gone/Emulation")
 broken = emu_home.get_emulation_home_state()
 assert broken["state"] == "info" and not broken["setUp"] and not broken["isSymlinkValid"], broken
+assert broken["cardChecking"] is False
+# Its card is back in, and the automounter still has it locked for the check.
+import fcntl
+system = work / "system"
+(system / "block/mmcblk0p1").mkdir(parents=True)
+lock_file = system / "jupiter-automount-mmcblk0p1.lock"
+real_system = emu_home.RUN, emu_home.DEVICES
+emu_home.RUN, emu_home.DEVICES = system, system / "block"
+with lock_file.open("w") as lock:
+    assert not emu_home.card_checking()
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    listed = f":{lock_file.stat().st_ino} " in emu_home.LOCKS.read_text()
+    if listed:
+        assert emu_home.get_emulation_home_state()["cardChecking"] is True
+    (system / "block/mmcblk0p1").rmdir()
+    assert not emu_home.card_checking()
+    (system / "block/mmcblk0p1").mkdir()
+    info = lock_file.stat()
+    (system / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 42 {os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino} 0 EOF\n")
+    real_locks, emu_home.LOCKS = emu_home.LOCKS, system / "locks"
+    assert emu_home.card_checking()
+    emu_home.LOCKS = real_locks
+emu_home.RUN, emu_home.DEVICES = real_system
+shutil.rmtree(system)
 real_supported, main.takeover.supported = main.takeover.supported, lambda: True
 assert asyncio.run(plugin.get_status())["homeMissing"] == str(work / "gone/Emulation")
 main.takeover.supported = real_supported
@@ -876,14 +900,14 @@ result = run("migrateData", emulators=["retroarch", "flycast", "xenia-edge", "do
 assert (result["failed"], result["conflicts"]) == (0, 1), result
 data = home / "Emulation/data"
 assert (data / "retroarch/saves/Snes9x/game.srm").read_text() == "mine" and (data / "retroarch/saves/Snes9x/other.srm").read_text() == "other"
-assert (home / "Emulation/conflicts/retroarch/saves/Snes9x/game.srm").read_text() == "old"
+assert [p.read_text() for p in (home / "Emulation/conflicts").glob("*/retroarch/saves/Snes9x/game.srm")] == ["old"]
 assert (data / "retroarch/states/Snes9x/game.state1").read_text() == "state" and not (home / retroarch / "saves").exists()
 assert (data / "flycast/vmu_save_A1.bin").read_text() == "vmu" and (data / "flycast/game.state").read_text() == "state"
 assert (home / ".var/app/org.flycast.Flycast/data/flycast/other.bin").is_file() and not (data / "flycast/other.bin").exists()
 assert (data / "xenia/content/0000000000000000/dlc/pack").read_text() == "dlc"
 # Xenia Edge's data folder was named after its id; what is there moves in.
 save("Emulation/data/xenia-edge/content/E1/save", "old name")
-assert "xenia-edge" in migrate.old_data()
+assert "xenia-edge" in {plan.id for plan in migrate.plans() if plan.earlier}
 migrate.reorganize(next(e for e in defs.emulators() if e["id"] == "xenia-edge"))
 assert (data / "xenia/content/E1/save").read_text() == "old name" and not (data / "xenia-edge").exists()
 assert (data / "dolphin/GC/JAP/Card A/01-GALJ-x.gci").read_text() == "gci" and (data / "dolphin/GC/USA/IPL.bin").is_file(), sorted(str(p.relative_to(data)) for p in (data / "dolphin").rglob("*"))
@@ -949,7 +973,7 @@ result = run("migrateData", emulators=["armsx2", "cemu", "flycast", "mame"])
 assert result["failed"] == 0 and result["left"] == ["~/Emulation/storage"], result
 assert (data / "pcsx2/memcards/Mcd003.ps2").read_text() == "stranded card"
 assert (data / "cemu/mlc01/usr/save/00050000/1010ed00/user/80000001/save.dat").read_text() == "wii u"
-assert (data / "flycast/vmu_save_A1.bin").read_text() == "vmu" and (home / "Emulation/conflicts/flycast/vmu_save_A1.bin").read_text() == "old vmu"
+assert (data / "flycast/vmu_save_A1.bin").read_text() == "vmu" and [p.read_text() for p in (home / "Emulation/conflicts").glob("*/flycast/vmu_save_A1.bin")] == ["old vmu"]
 assert (home / ".var/app/org.flycast.Flycast/data/flycast/dc_nvmem.bin").read_text() == "nvmem"
 assert (data / "mame/artwork/a.zip").is_file() and (data / "mame/hash/b.xml").is_file()
 assert not (home / "Emulation/saves").exists() and sorted(p.name for p in (home / "Emulation/storage").iterdir()) == ["azahar", "rpcs3"]
@@ -1298,7 +1322,7 @@ assert not [path for path in home.iterdir() if ".armada-" in path.name], "scratc
 blocker = actions.Job(actions._normalize({"action": "backup"}))
 actions._jobs[blocker.job_id] = blocker
 try:
-    asyncio.run(plugin.start_setup_action({"action": "removeEmulationHomeLink"}))
+    asyncio.run(plugin.start_setup_action({"action": "createFolder", "dryRun": True}))
     raise AssertionError("started a second action while one was running")
 except RuntimeError:
     pass
@@ -1312,7 +1336,7 @@ spec = asyncio.run(plugin.prepare_shortcut(str(tool)))
 assert spec["name"] == "my tool" and spec["exe"] == str(tool) and os.access(tool, os.X_OK), spec
 
 # Jobs: the panel starts one and polls it to the end.
-job = asyncio.run(plugin.start_setup_action({"action": "removeEmulationHomeLink"}))
+job = asyncio.run(plugin.start_setup_action({"action": "createFolder", "dryRun": True}))
 for _ in range(200):
     snapshot = asyncio.run(plugin.get_setup_action_status(job["jobId"]))
     if snapshot["status"] != "running":
@@ -1613,7 +1637,7 @@ assert not layers.failures(layers.run(["cemu", "dolphin"]))
 assert f"<mlc_path>{data}/cemu/mlc01</mlc_path>" in settings_xml.read_text()
 assert os.readlink(states) == str(data / "dolphin/StateSaves") and (data / "dolphin/StateSaves/GALE01.s01").read_text() == "state"
 # Default folders again: the links go, the data stays, and a config beside it comes back.
-assert not layers.restore_paths()["failed"]
+assert not layers.leave_home(layers.home_in_use(), False)["failed"]
 assert not bigpemu.is_symlink() and (bigpemu / "BigPEmuConfig.bigpcfg").is_file() and not (data / "bigpemu/BigPEmuConfig.bigpcfg").exists()
 assert not states.is_symlink() and (data / "dolphin/StateSaves/GALE01.s01").is_file()
 # An install makes its ROM folders.
@@ -1683,8 +1707,73 @@ retroarch = next(e for e in defs.emulators() if e["id"] == "retroarch")
 collected = [name for name, _ in saves.collect(retroarch, False, False)]
 assert collected == ["saves/Game.srm", "saves/PPSSPP/PSP/SAVEDATA/ULUS10064/DATA.BIN", "saves/Snes9x/Game.srm", "saves/hakuX/hdd/E/UDATA/save.xbx"], collected
 shutil.rmtree(data / "retroarch")
+from armada_emulation import settings as emulator_settings
+image = data.parent / "Test.AppImage"
+image.write_text("one")
+reads = []
+real_call = emulator_settings.useros.call
+def counted_call(op, kwargs=None, *args, **options):
+    reads.append(dict(kwargs["paths"]))
+    return {"eden": f"v{len(reads)}"}
+try:
+    emulator_settings.useros.call = counted_call
+    files = {"eden": str(image), "mgba": str(image.with_name("Missing.AppImage"))}
+    assert emulator_settings._embedded_versions(files) == {"eden": "v1"}
+    assert emulator_settings._embedded_versions(files) == {"eden": "v1"} and len(reads) == 1, reads
+    image.write_text("replaced")
+    assert emulator_settings._embedded_versions(files) == {"eden": "v2"} and len(reads) == 2, reads
+finally:
+    emulator_settings.useros.call = real_call
+    image.unlink()
 overview = setup.data_overview()
 assert overview["home"]["setUp"] and overview["space"]["free"] > 0, overview
+before = setup.folder_sizes()
+assert set(before) == {"bios", "data", "roms"} and all(entry["sameDrive"] for entry in before.values()), before
+game = data.parent / "roms/size-test/game.bin"
+game.parent.mkdir()
+game.write_bytes(b"x" * 1048576)
+os.sync()
+(data / "size-link").symlink_to(game.parent)
+after = setup.folder_sizes()
+assert after["roms"]["bytes"] - before["roms"]["bytes"] >= 1048576, (before, after)
+assert after["data"]["bytes"] - before["data"]["bytes"] < 1048576 and after["bios"] == before["bios"], (before, after)
+(data / "size-link").unlink()
+real_scandir = os.scandir
+def failing_scandir(error):
+    def scan(path):
+        if str(path).endswith("size-test"):
+            raise error
+        return real_scandir(path)
+    return scan
+try:
+    os.scandir = failing_scandir(PermissionError(13, "no access"))
+    assert setup.folder_sizes()["roms"]["bytes"] < after["roms"]["bytes"]
+    os.scandir = failing_scandir(OSError(5, "card pulled out"))
+    try:
+        setup.folder_sizes()
+    except OSError as error:
+        assert error.errno == 5, error
+    else:
+        raise AssertionError("a partial count was reported")
+finally:
+    os.scandir = real_scandir
+real_size = emulation_home._size_on_disk
+def vanishing(folder):
+    if folder.name == "roms":
+        folder.rename(folder.with_name("roms-gone"))
+    return 0
+try:
+    emulation_home._size_on_disk = vanishing
+    try:
+        setup.folder_sizes()
+    except (OSError, RuntimeError):
+        pass
+    else:
+        raise AssertionError("a count of a missing home was reported")
+finally:
+    emulation_home._size_on_disk = real_size
+    (data.parent / "roms-gone").rename(data.parent / "roms")
+shutil.rmtree(game.parent)
 assert [(entry["id"], entry["installed"], entry["mode"]) for entry in overview["emulators"]] == [("dolphin", False, "home"), ("duckstation", False, "home")], overview["emulators"]
 duckstation_saves = next(entry["saves"] for entry in overview["emulators"] if entry["id"] == "duckstation")
 assert duckstation_saves and all("Emulation/data/duckstation" in path for path in duckstation_saves), duckstation_saves
@@ -1780,7 +1869,10 @@ assert emulation_home.get_emulation_home_state()["oldLayout"]
 emulation_home._media_mounts = lambda: [card.parent]
 emulation_home.create_emulation_folder(emulation_root=str(card))
 assert (home / "Emulation").is_symlink() and (card / "data").is_dir()
-assert migrate.old_data() == ["armsx2", "ymir"], migrate.old_data()
+def earlier():
+    migrate._clean_old(home / "Emulation", ())
+    return sorted(plan.id for plan in migrate.plans() if plan.earlier)
+assert earlier() == ["armsx2", "ymir"], earlier()
 # Blank cards made in the new folder before the move give way to the real ones.
 save(card / "data/pcsx2/memcards/Mcd001.ps2/_pcsx2_superblock", "")
 # Nothing points at the new folders while the earlier layout still holds data.
@@ -1791,12 +1883,12 @@ pcsx2 = home / ".config/ARMSX2/inis/PCSX2.ini"
 assert "data/pcsx2" not in pcsx2.read_text() and (card / "saves/pcsx2/saves/Mcd001.ps2/BASLUS-20151/save").is_file()
 # Starting up moves nothing: the Data tab offers it, Ymir too though it is not installed.
 setup.refresh_sync_patterns()
-assert migrate.old_data() == ["armsx2", "ymir"] and {"armsx2", "ymir"} <= {plan.id for plan in migrate.offered()}
+assert earlier() == ["armsx2", "ymir"] and {"armsx2", "ymir"} <= {plan.id for plan in migrate.offered()}
 def move_in(ids):
     migrate.run(ids, [])
     setup.data_moved(ids)
 move_in(["armsx2", "ymir"])
-assert migrate.old_data() == [] and not (card / "saves").exists()
+assert earlier() == [] and not (card / "saves").exists()
 assert (card / "data/pcsx2/memcards/Mcd001.ps2/_pcsx2_superblock").read_text() == "formatted"
 assert (card / "data/pcsx2/memcards/Mcd001.ps2/BASLUS-20151/save").read_text() == "game"
 assert (card / "data/ymir/backup/bup.bin").read_text() == "saturn"
@@ -1824,14 +1916,14 @@ assert f"<mlc_path>{home}/Emulation/data/cemu/mlc01</mlc_path>" in cemu_xml.read
 save(card / "saves/pcsx2/saves/Mcd002.ps2/_pcsx2_superblock", "")
 (card / "storage/rpcs3").mkdir(parents=True)
 (card / "storage/rpcs3/dev_hdd0").symlink_to(work)
-assert migrate.old_data() == [] and not (card / "saves").exists() and (card / "storage/rpcs3/dev_hdd0").is_symlink()
+assert earlier() == [] and not (card / "saves").exists() and (card / "storage/rpcs3/dev_hdd0").is_symlink()
 # Cards an earlier version kept by region without Card A, or all in one
 # folder, go back to Dolphin's own layout, and the setting that did it goes.
 save(card / "data/dolphin/GC/JPN/01-GALJ-a.gci", "dolphin card")
 save(card / "data/primehack/GC/01-GM8E-b.gci", "prime card")
 dolphin_ini = home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"
 save(dolphin_ini, f"[Core]\nGCIFolderAPath = {home}/Emulation/data/dolphin/GC\n")
-assert migrate.old_data() == ["dolphin", "primehack"], migrate.old_data()
+assert earlier() == ["dolphin", "primehack"], earlier()
 own_gc = home / ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC"
 save(own_gc / "USA/IPL.bin", "bios")
 (own_gc / "JAP/Card A").mkdir(parents=True)
@@ -1842,9 +1934,9 @@ assert "GCIFolderAPath" not in dolphin_ini.read_text()
 # The setting alone, with no cards to move, is reason enough.
 prime_ini = home / ".var/app/io.github.shiiion.primehack/config/dolphin-emu/Dolphin.ini"
 save(prime_ini, "[Core]\nGCIFolderAPathOverride = " + str(home / "Emulation/data/primehack/GC") + "\n")
-assert migrate.old_data() == ["primehack"], migrate.old_data()
+assert earlier() == ["primehack"], earlier()
 move_in(["primehack"])
-assert "GCIFolderAPathOverride" not in prime_ini.read_text() and migrate.old_data() == []
+assert "GCIFolderAPathOverride" not in prime_ini.read_text() and earlier() == []
 # Dolphin's own GC merges into the one in the Emulation home, nested folders and all.
 assert os.readlink(own_gc) == str(home / "Emulation/data/dolphin/GC") and (card / "data/dolphin/GC/USA/IPL.bin").read_text() == "bios"
 # Sync patterns: one file per data folder or one for all, matching what is
@@ -2287,7 +2379,7 @@ edit("[GPU]", "ResolutionScale", "1")
 edit("[Pad1]", "Cross", "SDL-0/Y")
 assert layers.run(["duckstation"])["duckstation"]["settings.ini"] == {"created": False, "changed": False, "kept": 2}
 assert value("[GPU]", "ResolutionScale") == "1" and value("[Pad1]", "Cross") == "SDL-0/Y"
-# A new value from us replaces the old one only where it is still ours.
+# A new value replaces the old one only where that is still Armada's.
 real = layers.patches
 def newer(app_id, chosen, *switched):
     found = real(app_id, chosen, *switched)
@@ -2409,7 +2501,7 @@ assert screens(eDP_1="", DP_1="1280x960\n") == ("true", None)
 assert screens(DSI_1="2560x1440\n") == ("true", "2560x1440")
 core_layer.DRM, core_optimize.screen = real_drm, stubbed_screen
 
-# Nothing we wrote reads back as a change of the user's.
+# Nothing Armada wrote reads back as a change of the user's.
 for emulator in defs.emulators():
     layers.run([emulator["id"]], overwrite=True)
     for name, result in layers.run([emulator["id"]]).get(emulator["id"], {}).items():
@@ -2533,16 +2625,12 @@ layers._save({"owned": {}, "pending": {}})
 layers.run(["duckstation", "azahar"])
 layers.drop_pending()
 edit("[MemoryCards]", "Directory", "/cards")
-try:
-    setup.use_home_paths()
-    raise AssertionError("set paths into a missing Emulation home")
-except RuntimeError:
-    pass
+assert "data" not in layers.run(["duckstation"], layers=("home",), defer=False)["duckstation"]
 emulation_home.create_emulation_folder()
 (proc / "14/environ").write_bytes(b"APPIMAGE=/home/x/Azahar.AppImage\0")
 
-used = setup.use_home_paths()
-assert "DuckStation" in used["changed"] and "Azahar" in used["waiting"] and not used["failed"], used
+used = layers.run(["duckstation", "azahar"], layers=("home",))
+assert used["duckstation"]["settings.ini"]["changed"] and "azahar" not in used and not layers.failures(used), used
 assert value("[BIOS]", "SearchDirectory") == str(home / "Emulation/bios") and value("[MemoryCards]", "Directory") == "/cards"
 (proc / "14/environ").write_bytes(b"")
 setup.apply_pending()
@@ -2591,7 +2679,7 @@ actions.run({"action": "createFolder"})
 assert set(layers._state()["kept"]) == set(own)
 actions.run({"action": "migrateData", "emulators": sorted(own)})
 assert layers._state()["kept"] == {} and migrate.pending() == [], (layers._state()["kept"], migrate.pending())
-setup.use_home_paths()
+layers.run([emulator["id"] for emulator in defs.emulators() if defs.config_exists(emulator)], layers=("home",))
 for app_id, name in (("duckstation", "settings.ini"), ("retroarch", "retroarch.cfg"), ("armsx2", "PCSX2.ini"), ("cemu", "settings.xml"),
                      ("xenia-edge", "xenia-edge.config.toml"), ("xemu", "xemu.toml")):
     assert all(home_paths(app_id, name).values()), (app_id, home_paths(app_id, name))
@@ -2608,7 +2696,7 @@ ids = [emulator["id"] for emulator in defs.emulators()]
 managed = [app_id for app_id in ids if layers.has(app_id, "home")]
 layers.run(ids, layers=("home",))
 assert layers.home_in_use() == managed, (layers.home_in_use(), managed)
-done = layers.restore_paths()
+done = layers.leave_home(layers.home_in_use(), False)
 assert done["changed"] == managed and not done["failed"], done
 assert layers.home_in_use() == [], layers.home_in_use()
 for emulator in defs.emulators():
@@ -2659,7 +2747,7 @@ edit("[MemoryCards]", "Directory", "/cards")
 dolphin_ini = dolphin / "Dolphin.ini"
 dolphin_ini.write_text(dolphin_ini.read_text().replace("ISOPaths = 2", "ISOPaths = 3\nISOPath2 = /mine"))
 azahar.write_text(azahar.read_text().replace(str(home / "Emulation/roms/n3ds"), "/elsewhere"))
-done = layers.restore_paths()
+done = layers.leave_home(layers.home_in_use(), False)
 assert value("[MemoryCards]", "Directory") == "/cards" and value("[BIOS]", "SearchDirectory") is None
 assert "ISOPaths = 3" in dolphin_ini.read_text() and str(home / "Emulation/roms/gc") in dolphin_ini.read_text()
 assert "/elsewhere" in azahar.read_text() and "NANDRootPath" not in dolphin_ini.read_text(), done
@@ -2670,7 +2758,7 @@ running.PROC = proc
 process(16, appimage="/home/x/DuckStation.AppImage")
 before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
 try:
-    layers.restore_paths()
+    layers.leave_home(layers.home_in_use(), False)
     raise AssertionError("restored an open emulator's paths")
 except RuntimeError as error:
     assert "DuckStation" in str(error), error
@@ -3025,7 +3113,7 @@ os.utime(data / "duckstation/memcards/b.mcd", (1000, 1000))
 save(home / ".local/share/duckstation/memcards/b.mcd", "newer")
 run("emulatorLocation", emulators=["duckstation"], mode="own")
 assert (home / ".local/share/duckstation/memcards/b.mcd").read_text() == "newer" and duck.read_text() == "duck"
-assert (emulation / "conflicts/duckstation/memcards/b.mcd").read_text() == "home copy" and memcards() != str(data / "duckstation/memcards")
+assert [p.read_text() for p in (emulation / "conflicts").glob("*/duckstation/memcards/b.mcd")] == ["home copy"] and memcards() != str(data / "duckstation/memcards")
 run("emulatorLocation", emulators=["duckstation"], mode="home")
 assert memcards() == str(data / "duckstation/memcards") and (data / "duckstation/memcards/a.mcd").is_file() and not duck.exists()
 
@@ -3066,5 +3154,332 @@ assert layers.home_in_use() == [] and (data / "duckstation/memcards/a.mcd").is_f
 assert not gci.parents[2].is_symlink() and (data / "dolphin/GC/USA/Card A/x.gci").is_file()
 print("emulation home lifecycle: set up, own folders both ways, conflicts, to a card and back, a failed move, stop with and without moving back")
 PY
+
+# Moving never costs a file: folders that are one place through a link, copies
+# that stop partway, files in both, and the panel opened meanwhile.
+mkdir -p "$WORK/safe"
+cat > "$WORK/safe.py" <<'PY'
+import os, pathlib, shutil, sys, threading
+emu, work, case = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / "safe" / sys.argv[3], sys.argv[3]
+home, card = work / "home", work / "card"
+home.mkdir(parents=True)
+card.mkdir()
+os.environ.update({"DECKY_USER_HOME": str(home), "HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
+                   "ARMADA_EMULATION_STATE_DIR": str(work / "state")})
+sys.path.insert(0, str(emu))
+from armada_apps import catalog
+from armada_emulation import actions, configs, defs, fileops, home as emu_home, layers, layout, migrate, prefs, running, saves, setup
+running.PROC = work / "proc"
+running.PROC.mkdir()
+catalog.installed_map = lambda current=None: {app_id: {"installed": True} for app_id in ("duckstation", "dolphin", "ppsspp", "bigpemu")}
+emu_home._media_mounts = lambda: [card]
+emulation, data = home / "Emulation", home / "Emulation/data"
+def run(action, **options):
+    return actions.run({"action": action, **options})
+def save(path, text, mtime=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if mtime:
+        os.utime(path, (mtime, mtime))
+    return path
+def own(app_id):
+    return defs.user_path(defs.emulator_variant(defs.get(app_id))[1]["data"])
+def found(text):
+    return [p for root in (home, card) for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p.read_text(errors="ignore") == text]
+def set_up(root=None):
+    run("createFolder", emulationRoot=root)
+    prefs.update({"emulationHome": True})
+def offered():
+    return [plan.id for plan in migrate.offered()]
+def uses(path):
+    return f"Directory = {path}\n" in (own("duckstation") / "settings.ini").read_text()
+def across_drives():
+    # The card is another drive to everything that asks.
+    real = fileops.device
+    def device(path):
+        return 1 if card in (resolved := path.resolve(), *resolved.parents) else real(path)
+    fileops.device = migrate._device = device
+
+if case == "own-links-in":
+    set_up()
+    (data / "ppsspp").mkdir()
+    own("ppsspp").parent.mkdir(parents=True)
+    own("ppsspp").symlink_to(data / "ppsspp")
+    save(own("ppsspp") / "PSP/SAVEDATA/U1/DATA.BIN", "save")
+    (data / "duckstation").mkdir()
+    own("duckstation").parent.mkdir(parents=True, exist_ok=True)
+    own("duckstation").symlink_to(data / "duckstation")
+    save(own("duckstation") / "memcards/a.mcd", "card")
+    assert offered() == [], offered()
+    layers.run(["ppsspp", "duckstation"], layers=("home",))
+    assert migrate.run(["duckstation", "ppsspp"], [])["failed"] == 0
+    layers.leave_home(["duckstation", "ppsspp"], True)
+    assert found("save") and found("card")
+elif case == "data-links-out":
+    set_up()
+    save(own("ppsspp") / "PSP/SAVEDATA/U1/DATA.BIN", "save")
+    (data / "ppsspp").symlink_to(own("ppsspp"))
+    layers.run(["ppsspp"], layers=("home",))
+    migrate.run(["ppsspp"], [])
+    layers.leave_home(["ppsspp"], True)
+    assert found("save")
+elif case == "panel-opened":
+    from armada_emulation import takeover
+    import main
+    takeover.supported = lambda: True
+    takeover.run = lambda apps: None
+    across_drives()
+    prefs.update({"autoApplyConfigs": True, "emulationHome": True})
+    layers.run(["ppsspp"])
+    assert "home" in layers._state()["pending"]["ppsspp"]
+    for number in range(6):
+        save(own("ppsspp") / f"PSP/SAVEDATA/U{number}/D.BIN", f"s{number}")
+    real, calls = migrate._place, []
+    def place(*args):
+        real(*args)
+        calls.append(args)
+        if len(calls) == 3:
+            for work_done in (main._catalog, lambda: setup.after_install({"id": "ppsspp"})):
+                thread = threading.Thread(target=work_done)
+                thread.start()
+                thread.join(60)
+                assert not thread.is_alive(), "waits for the move"
+            assert not (own("ppsspp") / "PSP/SAVEDATA").is_symlink() and "home" in layers._state()["pending"]["ppsspp"]
+    migrate._place = place
+    result = run("homeSetUp", emulationRoot=str(card / "Emulation"), emulators=["ppsspp"])
+    assert (result["moved"], result["failed"]) == (6, 0), result
+    assert all([p.is_relative_to(card) for p in found(f"s{number}")] == [True] for number in range(6))
+    assert (own("ppsspp") / "PSP/SAVEDATA").is_symlink() and not layers.has_pending()
+elif case == "conflicts-kept":
+    set_up()
+    save(emulation / "saves/pcsx2/saves/Mcd001.ps2", "old", 1000)
+    save(emulation / "storage/pcsx2/saves/Mcd001.ps2", "mid", 2000)
+    save(home / ".config/ARMSX2/memcards/Mcd001.ps2", "new", 3000)
+    assert migrate.run(["armsx2"], [])["conflicts"] == 2
+    assert all(len(found(text)) == 1 for text in ("old", "mid", "new"))
+    card_file = own("duckstation") / "memcards/x.mcd"
+    save(data / "duckstation/memcards/x.mcd", "v1", 1000)
+    for number in (2, 3):
+        save(card_file, f"v{number}", number * 1000)
+        migrate.run(["duckstation"], [])
+    save(card_file, "v4", 4000)
+    layers.leave_home(["duckstation"], True)
+    assert card_file.read_text() == "v4" and all(len(found(f"v{number}")) == 1 for number in range(1, 5))
+elif case == "interrupted":
+    across_drives()
+    set_up(str(card / "Emulation"))
+    for number in range(4):
+        save(own("duckstation") / f"memcards/g{number}.mcd", f"s{number}")
+    real, calls = migrate._place, []
+    def place(*args):
+        calls.append(args)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        real(*args)
+    migrate._place = place
+    try:
+        migrate.run(["duckstation"], [])
+        raise AssertionError("not interrupted")
+    except KeyboardInterrupt:
+        pass
+    assert len(list((data / "duckstation/memcards").iterdir())) == 2 and len(list((own("duckstation") / "memcards").iterdir())) == 4
+    # Its own folder has everything, so it stays in use and is offered again. Half a copy is not data.
+    half = save(data / "duckstation/memcards/.g2.mcd.armada-123", "s")
+    layers.run(["duckstation"], layers=("home",))
+    assert not uses(data / "duckstation/memcards") and offered() == ["duckstation"]
+    migrate._place = real
+    # A save written after its copy is taken along; the originals go only once all is on the drive.
+    order, real_sync = [], fileops.sync
+    def changing(path, target, cross, keep):
+        real(path, target, cross, keep)
+        if path.name == "g3.mcd" and not order:
+            order.append("changed")
+            save(path, "played")
+    def sync(path):
+        order.append("sync")
+        assert len(list((own("duckstation") / "memcards").iterdir())) == 4
+        real_sync(path)
+    migrate._place, fileops.sync = changing, sync
+    assert run("migrateData", emulators=["duckstation"])["failed"] == 0 and order == ["changed", "sync"]
+    assert (data / "duckstation/memcards/g3.mcd").read_text() == "played" and not (own("duckstation") / "memcards").exists()
+    assert not half.exists()
+    assert uses(data / "duckstation/memcards") and offered() == []
+    # The drive reports that it did not take the copies: nothing is deleted.
+    save(own("duckstation") / "memcards/late.mcd", "late")
+    assert offered() == ["duckstation"]
+    def broken(path):
+        raise OSError("input/output error")
+    fileops.sync = broken
+    assert migrate.run(["duckstation"], [])["failed"] == 1 and (own("duckstation") / "memcards/late.mcd").is_file()
+elif case == "own-linked-elsewhere":
+    save(card / "mysaves/a.mcd", "card")
+    save(card / "psp/U1/DATA.BIN", "psp")
+    for link, target in ((own("duckstation") / "memcards", card / "mysaves"), (own("ppsspp") / "PSP/SAVEDATA", card / "psp")):
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+    set_up()
+    layers.run(["duckstation", "ppsspp"], layers=("home",))
+    assert not uses(data / "duckstation/memcards") and sorted(offered()) == ["duckstation", "ppsspp"]
+    assert [path for _, path in saves.collect(defs.get("duckstation"), False, False)] == [card / "mysaves/a.mcd"]
+    assert run("migrateData", emulators=["duckstation", "ppsspp"])["failed"] == 0
+    # Copied: what the user linked to stays theirs.
+    assert (card / "mysaves/a.mcd").is_file() and (data / "duckstation/memcards/a.mcd").read_text() == "card"
+    assert (card / "psp/U1/DATA.BIN").is_file() and os.readlink(own("ppsspp") / "PSP/SAVEDATA") == str(data / "ppsspp/PSP/SAVEDATA")
+    assert uses(data / "duckstation/memcards") and offered() == []
+elif case == "unlink-fails":
+    set_up()
+    folder, texts = own("dolphin"), ("GC/USA/Card A/a.gci", "StateSaves/s.sav", "GameSettings/g.ini")
+    folder.mkdir(parents=True)
+    for text in texts:
+        save(data / "dolphin" / text, text)
+    layers.run(["dolphin"], layers=("home",))
+    links = [entry.own for entry in layout.linked(defs.get("dolphin"))]
+    assert len(links) >= 3
+    real = pathlib.Path.mkdir
+    def mkdir(self, *args, **kwargs):
+        if self == folder / "StateSaves" and not self.exists():
+            raise OSError(28, "No space left on device")
+        return real(self, *args, **kwargs)
+    pathlib.Path.mkdir = mkdir
+    prefs.update({"emulationHome": True})
+    outcome = layers.leave_home(["dolphin"], True)
+    pathlib.Path.mkdir = real
+    assert outcome["stayed"] == ["dolphin"] and outcome["failed"], outcome
+    assert all(found(text) for text in texts) and all(link.is_symlink() for link in links)
+    # Once there is room it leaves whole.
+    assert not layers.leave_home(["dolphin"], True)["stayed"]
+    assert all((folder / text).read_text() == text for text in texts)
+elif case == "private-folders":
+    set_up()
+    mode = lambda path: path.stat().st_mode & 0o777
+    save(data / "retroarch/saves/core/hdd/a.srm", "private")
+    save(data / "retroarch/saves/open/b.srm", "open")
+    for folder, bits in (("core/hdd", 0o700), ("core", 0o700), ("open", 0o755)):
+        (data / "retroarch/saves" / folder).chmod(bits)
+    (card / "Emulation/data/retroarch/saves/open").mkdir(parents=True)
+    (card / "Emulation/data/retroarch/saves/open").chmod(0o750)
+    emu_home.move_home(emulation_root=str(card / "Emulation"), mode="move")
+    saves_there = card / "Emulation/data/retroarch/saves"
+    assert emulation.is_symlink() and found("private") and found("open")
+    assert (mode(saves_there / "core"), mode(saves_there / "core/hdd"), mode(saves_there / "open")) == (0o700, 0o700, 0o750)
+    own_folder = home / "private-own"
+    save(own_folder / "sub/c.bin", "c")
+    (own_folder / "sub").chmod(0o500)
+    (home / "private-target").mkdir()
+    layout._copy_missing(own_folder, home / "private-target")
+    assert mode(home / "private-target/sub") == 0o700
+    (own_folder / "sub").chmod(0o700)
+    across_drives()
+    save(own("ppsspp") / "PSP/SAVEDATA/U9/D.BIN", "psp")
+    (own("ppsspp") / "PSP/SAVEDATA/U9").chmod(0o700)
+    assert migrate.run(["ppsspp"], [])["failed"] == 0
+    moved_to = [path for path in found("psp") if path.is_relative_to(card)]
+    assert moved_to and mode(moved_to[0].parent) == 0o700, moved_to
+elif case == "home-inside-card":
+    for name in ("bios", "roms/psx", "data"):
+        (card / name).mkdir(parents=True)
+    save(card / "Pictures/p.jpg", "picture")
+    emulation.symlink_to(card)
+    prefs.update({"emulationHome": True})
+    try:
+        emu_home.move_home(emulation_root=str(card / "Emulation"), mode="move")
+        raise AssertionError("moved into itself")
+    except ValueError as error:
+        assert "inside the other" in str(error), error
+    assert found("picture") and not (card / "Emulation").exists()
+elif case == "played-while-moving":
+    set_up()
+    save(data / "a/save.bin", "old")
+    save(emulation / "roms/z/rom.bin", "rom")
+    real = emu_home._copy_file
+    def copy(path, target):
+        real(path, target)
+        if path.name == "rom.bin":
+            save(data / "a/save.bin", "played")
+            save(data / "a/new.bin", "new")
+    emu_home._copy_file = copy
+    real_among, opened = running.among, {"duckstation"}
+    running.among = lambda emulators: opened
+    def move():
+        return emu_home.move_home(emulation_root=str(card / "Emulation"), mode="move")
+    try:
+        move()
+        raise AssertionError("moved under an open emulator")
+    except RuntimeError as error:
+        assert "Close first: DuckStation" in str(error), error
+    assert not emulation.is_symlink() and not (card / "Emulation").exists() and found("played")
+    running.among = real_among
+    save(data / "a/save.bin", "old")
+    (data / "a/new.bin").unlink()
+    move()
+    assert (card / "Emulation/data/a/save.bin").read_text() == "played" and (card / "Emulation/data/a/new.bin").read_text() == "new"
+    # A folder at the new place that links back to the old one is not a copy of it.
+    save(home / "other/Emulation/keep", "keep")
+    emu_home._media_mounts = lambda: [card, home / "other"]
+    (home / "other/Emulation/roms").symlink_to(card / "Emulation/roms")
+    try:
+        emu_home.move_home(emulation_root=str(home / "other/Emulation"), mode="move")
+        raise AssertionError("deleted the ROMs")
+    except RuntimeError as error:
+        assert "links back" in str(error), error
+    assert (emulation / "roms/z/rom.bin").read_text() == "rom" and found("keep")
+elif case == "restore-config-on-card":
+    set_up(str(card / "Emulation"))
+    layers.run(["bigpemu"], layers=("base", "home", "controls"))
+    config = next((data / "bigpemu").glob("*.bigpcfg"))
+    before = config.read_text()
+    run("backup")
+    config.write_text("changed")
+    run("restoreEmulatorConfigs", archivePath=configs.get_emulator_config_backups()[0]["path"])
+    assert (home / ".bigpemu_userdata").is_symlink() and config.read_text() == before
+elif case == "restore-saves":
+    set_up()
+    save(data / "duckstation/memcards/new.mcd", "backed up")
+    layers.run(["duckstation"], layers=("home",))
+    run("backupSaves", emulators=["duckstation"])
+    archive = saves.backups()[0]["path"]
+    save(own("duckstation") / "memcards/left.mcd", "left")
+    extra = save(data / "duckstation/memcards/extra.mcd", "extra")
+    current = save(data / "duckstation/memcards/new.mcd", "current")
+    real = saves.shutil.copyfileobj
+    def full(*args):
+        raise OSError("no space")
+    saves.shutil.copyfileobj = full
+    try:
+        run("restoreSaves", archivePath=archive, emulators=["duckstation"], replace=True)
+        raise AssertionError("restored without room")
+    except OSError:
+        pass
+    assert extra.is_file() and current.read_text() == "current"
+    assert len(list(current.parent.iterdir())) == 2
+    saves.shutil.copyfileobj = real
+    run("restoreSaves", archivePath=archive, emulators=["duckstation"], replace=True)
+    assert current.read_text() == "backed up" and not extra.exists()
+    assert sorted(p.name for p in (own("duckstation") / "memcards").iterdir()) == ["left.mcd"]
+elif case == "config-in-both":
+    # A config that differs does not keep the saves in the Emulation home out of sight.
+    set_up()
+    for name, folder in (("used", own("bigpemu")), ("unused", data / "bigpemu")):
+        save(folder / "BigPEmuConfig.bigpcfg", '{"mark": "%s"}' % name)
+    eeprom = save(data / "bigpemu/game1_eeprom.bigpeep", "eeprom")
+    assert not layers.failures(layers.run(["bigpemu"], layers=("home",)))
+    assert own("bigpemu").is_symlink() and '"used"' in (data / "bigpemu/BigPEmuConfig.bigpcfg").read_text() and eeprom.read_text() == "eeprom"
+    assert len(list((emulation / "conflicts").glob("*/bigpemu/BigPEmuConfig.bigpcfg"))) == 1
+    layers.leave_home(["bigpemu"], True)
+    assert (own("bigpemu") / eeprom.name).read_text() == "eeprom" and '"used"' in (own("bigpemu") / "BigPEmuConfig.bigpcfg").read_text()
+    # A save that differs does, so the emulator is offered.
+    save(data / "bigpemu" / eeprom.name, "other")
+    layers.run(["bigpemu"], layers=("home",))
+    assert not own("bigpemu").is_symlink() and offered() == ["bigpemu"]
+    assert run("migrateData", emulators=["bigpemu"])["conflicts"] == 1 and own("bigpemu").is_symlink() and offered() == []
+    assert found("eeprom") and found("other")
+else:
+    raise SystemExit("unknown case " + case)
+PY
+for name in own-links-in data-links-out panel-opened conflicts-kept interrupted own-linked-elsewhere unlink-fails \
+            private-folders home-inside-card played-while-moving restore-config-on-card restore-saves config-in-both; do
+    python3 "$WORK/safe.py" "$EMU" "$WORK" "$name" || { printf 'case %s failed\n' "$name" >&2; exit 1; }
+done
+printf 'emulation data safety: one place through links, the panel opened, conflicts, interruptions, failures and restores\n'
 
 printf 'Armada Emulation test passed\n'

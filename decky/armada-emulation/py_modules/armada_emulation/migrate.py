@@ -3,9 +3,10 @@ and storage/, also made by an earlier setup script) and from the emulators' own
 folders. Runs in the user worker.
 
 On one file system a move is a rename. Across file systems it is a copy,
-checked by size, after which the original is deleted, or kept beside its link
-when the user asked. Where both places have a file and they differ, the newer
-one is used and the other goes to ~/Emulation/conflicts."""
+checked by size; the originals go once every copy is on the drive, or stay
+beside their link when the user asked. A folder the user linked elsewhere is
+copied, never emptied. Where both places have a file and they differ, the newer
+one is used and the other goes to ~/Emulation/conflicts/<time>/<id>."""
 
 from __future__ import annotations
 
@@ -16,10 +17,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from . import defs, layout, memcards
+from . import defs, fileops, layout, memcards
 from .report import ProgressCallback, SetupReport, display_path
 
-CONFLICTS = "conflicts"
+CONFLICTS = layout.CONFLICTS
 KEPT_SUFFIX = ".before-emulation-home"
 
 # (folder under the Emulation home in the earlier layout, emulator, where it goes
@@ -68,7 +69,7 @@ OLD: tuple[tuple[str, str, str], ...] = (
     ("saves/ymir/states", "ymir", "savestates"),
     ("storage/pico-8", "pico-8", "."),
 )
-OLD_ROOTS = ("saves", "storage")
+OLD_ROOTS = layout.EARLIER
 # Links the earlier layout made in it, to the emulators' own folders or to other
 # folders in it. Only these go; one the user made stays.
 OLD_LINKS = (
@@ -94,6 +95,10 @@ class Move:
     only: tuple[str, ...] = ()
     # From the emulator's own folder: kept beside the link when asked.
     own: bool = False
+    # From where the user linked the own folder: the files there stay.
+    copy: bool = False
+    # That link, when the emulator needs one into the Emulation home in its place.
+    link: Path | None = None
 
 
 @dataclass
@@ -147,7 +152,7 @@ def _find_all(root: Path, relative: str) -> list[Path]:
 def _files(source: Path, only: Iterable[str] = ()) -> Iterator[Path]:
     """Regular files, links never followed."""
     for path in _all_files(source, only):
-        if not _blank(path):
+        if not _blank(path) and not fileops.is_scratch(path):
             yield path
 
 
@@ -188,12 +193,12 @@ def _old(emulation: Path) -> dict[str, list[Move]]:
 def _own(emulator: dict[str, Any]) -> list[Move]:
     moves = []
     for entry in layout.entries(emulator):
-        if entry.own is None or entry.own.is_symlink() or not layout.has_data(entry.own, entry):
+        source = layout.source(entry)
+        if source is None or not layout.has_data(source, entry):
             continue
-        if entry.file or entry.path != ".":
-            moves.append(Move(entry.own, entry.target, (), True))
-        else:
-            moves.append(Move(entry.own, entry.target, entry.files if entry.by == "setting" else (), True))
+        only = entry.files if entry.path == "." and not entry.file and entry.by == "setting" else ()
+        linked = entry.own.is_symlink()
+        moves.append(Move(source, entry.target, only, True, linked, entry.own if linked and entry.by == "link" else None))
     return moves
 
 
@@ -236,14 +241,15 @@ def plans(only: Iterable[str] | None = None, before: bool = False) -> list[Plan]
 
 def offered(in_home: Iterable[str] | None = None, before: bool = False) -> list[Plan]:
     """The plans to offer: not for an emulator already on the Emulation home's
-    paths, unless the home layer left some of its entries for data still to move
-    or there is data in the earlier layout."""
+    paths, unless its own folders have data the Emulation home lacks or could not be
+    linked, or there is data in the earlier layout."""
     found = plans(before=before)
     if found and in_home is None:
         from . import layers  # Imports this module.
         in_home = layers.home_in_use()
     mapped = set(in_home or ())
-    return [plan for plan in found if plan.id not in mapped or plan.earlier or layout.waiting(plan.emulator)]
+    return [plan for plan in found if plan.id not in mapped or plan.earlier
+            or any(layout.lacking(entry) or layout.unlinked(entry) for entry in layout.entries(plan.emulator))]
 
 
 def pending(found: Iterable[Plan] | None = None) -> list[str]:
@@ -252,14 +258,11 @@ def pending(found: Iterable[Plan] | None = None) -> list[str]:
     return sorted((plan.emulator.get("name") or plan.id for plan in (offered() if found is None else found)), key=str.lower)
 
 
-def _device(path: Path) -> int:
-    while not path.exists():
-        path = path.parent
-    return path.stat().st_dev
+_device = fileops.device
 
 
 def _crosses(move: Move) -> bool:
-    return _device(move.source) != _device(move.target)
+    return move.copy or _device(move.source) != _device(move.target)
 
 
 def _relative(move: Move, path: Path) -> Path:
@@ -284,7 +287,7 @@ def preview(root: str | None = None) -> list[dict[str, Any]]:
     for plan in offered(before=root is not None):
         item = summary(plan)
         if device is not None:
-            item["copies"] = any(_device(move.source) != device for move in plan.moves)
+            item["copies"] = any(move.copy or _device(move.source) != device for move in plan.moves)
         found.append(item)
     return sorted(found, key=lambda item: item["name"].lower())
 
@@ -295,22 +298,46 @@ def _same(left: Path, right: Path) -> bool:
 
 def _place(path: Path, target: Path, cross: bool, keep: bool) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not cross:
-        if keep:
-            shutil.copy2(path, target)
-        else:
-            os.replace(path, target)
-        return
-    scratch = target.with_name(f".{target.name}.armada-{os.getpid()}")
-    try:
-        shutil.copy2(path, scratch)
-        if scratch.stat().st_size != path.stat().st_size:
-            raise OSError(f"copy of {path.name} is incomplete")
-        os.replace(scratch, target)
-    finally:
-        scratch.unlink(missing_ok=True)
-    if not keep:
-        path.unlink()
+    if keep:
+        fileops.copy(path, target)
+    elif cross:
+        fileops.move(path, target)
+    else:
+        os.replace(path, target)
+
+
+class _Originals:
+    """Files whose copies are made. They are deleted together, once every copy
+    is on the drive: a move that stops before that leaves them all in place."""
+
+    def __init__(self) -> None:
+        self.copied: list[tuple[Path, Path, tuple[int, int] | None]] = []
+
+    def add(self, path: Path, target: Path, stamp: tuple[int, int] | None) -> None:
+        """stamp: the file's from before it was copied."""
+        self.copied.append((path, target, stamp))
+
+    def delete(self, name: str) -> list[str]:
+        problems = []
+        try:
+            for index, (path, target, stamp) in enumerate(self.copied):
+                now = fileops.stamp(path)
+                if now is not None and now != stamp:
+                    _place(path, target, True, True)
+                    self.copied[index] = (path, target, now)
+            fileops.sync(target for _, target, _ in self.copied)
+        except OSError as error:
+            return [f"ERROR {name}: {error}"]
+        for path, _, stamp in self.copied:
+            now = fileops.stamp(path)
+            if now is not None and now != stamp:
+                problems.append(f"ERROR {name} {path.name}: it changed while it was moving")
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                problems.append(f"ERROR {name} {path.name}: {error}")
+        return problems
 
 
 def _prune(folder: Path, stop: Path) -> None:
@@ -329,12 +356,14 @@ def _prune(folder: Path, stop: Path) -> None:
         pass
 
 
-def _move(plan: Plan, move: Move, keep: bool, emulation: Path, step: Callable[[int], None]) -> tuple[int, int, list[str]]:
+def _move(plan: Plan, move: Move, keep: bool, emulation: Path, aside: Path, step: Callable[[int], None]) -> tuple[int, int, list[str]]:
     moved = conflicts = 0
     problems = []
+    name = plan.emulator.get("name") or plan.id
+    if fileops.same_place(move.source, move.target):
+        return 0, 0, []
     cross = _crosses(move)
-    keep = keep and move.own and cross
-    conflict_root = emulation / CONFLICTS / plan.id
+    keep = move.copy or (keep and move.own and cross)
     # A whole folder on one file system, with nothing yet where it goes: one rename.
     if not cross and not move.only and move.source.is_dir() and not move.target.exists():
         files = sum(1 for _ in _files(move.source))
@@ -342,9 +371,15 @@ def _move(plan: Plan, move: Move, keep: bool, emulation: Path, step: Callable[[i
         os.rename(move.source, move.target)
         step(files)
         return files, 0, []
+    fileops.clear_scratch(move.target)
+    originals = _Originals()
     for path in list(_files(move.source, move.only)):
         target = move.target / _relative(move, path) if move.source.is_dir() else move.target
         try:
+            if target.exists() and fileops.same_place(path, target):
+                step(1)
+                continue
+            stamp = fileops.stamp(path)
             # A blank folder card gives way to a card file; a used one does not.
             if target.is_dir() and not target.is_symlink() and memcards.is_blank(target):
                 shutil.rmtree(target)
@@ -352,25 +387,29 @@ def _move(plan: Plan, move: Move, keep: bool, emulation: Path, step: Callable[[i
                 raise OSError(f"a folder by that name is already in {display_path(target.parent)}")
             if _regular(target) and _blank(target):
                 target.unlink()
+            there, copied = target, cross
             if target.exists() and _same(path, target):
-                if not keep:
-                    path.unlink()
-            elif target.exists():
-                loser, winner = (target, path) if path.stat().st_mtime > target.stat().st_mtime else (path, target)
-                parked = conflict_root / target.relative_to(emulation / layout.DATA / layout.folder(plan.emulator))
-                parked.parent.mkdir(parents=True, exist_ok=True)
-                if loser == target:
-                    os.replace(target, parked) if _device(target) == _device(parked) else _place(target, parked, True, False)
-                    _place(path, target, cross, keep)
-                else:
-                    _place(path, parked, _device(path) != _device(parked), keep)
-                conflicts += 1
+                copied = True
             else:
-                _place(path, target, cross, keep)
+                if target.exists():
+                    parked = fileops.free_name(aside / plan.id / target.relative_to(emulation / layout.DATA / layout.folder(plan.emulator)))
+                    if path.stat().st_mtime > target.stat().st_mtime:
+                        _place(target, parked, _device(target) != _device(parked), False)
+                    else:
+                        there, copied = parked, _device(path) != _device(parked)
+                    conflicts += 1
+                if there == target and move.source.is_dir():
+                    for parent in reversed(_relative(move, path).parents):
+                        fileops.make_folder(move.target / parent, move.source / parent)
+                _place(path, there, copied, keep or copied)
+            if copied and not keep:
+                originals.add(path, there, stamp)
             moved += 1
         except OSError as error:
-            problems.append(f"ERROR {plan.emulator.get('name')} {path.name}: {error}")
+            problems.append(f"ERROR {name} {path.name}: {error}")
         step(1)
+    if not problems:
+        problems += originals.delete(name)
     # Only what was taken: a folder that keeps other files keeps its empty folders too.
     if not keep and not move.only and move.source.is_dir():
         _prune(move.source, emulation if emulation in move.source.parents else move.source.parent)
@@ -384,7 +423,7 @@ def _flycast_rest(emulation: Path) -> None:
     for path in _files(old, ("*.bin",)) if old and own else ():
         if not path.match("*vmu_save_*.bin") and not (own / path.name).exists():
             own.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(path), str(own / path.name))
+            fileops.move(path, own / path.name)
 
 
 def _find_link(root: Path, relative: str) -> Path | None:
@@ -449,6 +488,7 @@ def run(chosen: list[str], keep: list[str], *, dry_run: bool = False, progress: 
         raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
     moved = conflicts = 0
     problems: list[str] = []
+    aside = layout.conflicts_folder()
     if "flycast" in chosen:
         _flycast_rest(emulation)
     for plan in work:
@@ -456,26 +496,31 @@ def run(chosen: list[str], keep: list[str], *, dry_run: bool = False, progress: 
         kept = []
         earlier = _old(emulation).get(plan.id, []) if plan.earlier else []
         if plan.earlier:
-            found = reorganize(plan.emulator)
+            found = reorganize(plan.emulator, aside)
             moved, conflicts, problems = moved + found["moved"], conflicts + found["conflicts"], problems + found["failed"]
         for move in plan.moves:
             if move in earlier:
                 continue
             crosses = _crosses(move)
-            count, clashes, failed = _move(plan, move, plan_keep, emulation, step)
+            count, clashes, failed = _move(plan, move, plan_keep, emulation, aside, step)
             moved, conflicts, problems = moved + count, conflicts + clashes, problems + failed
             # Set aside only an original that copied in full: the link would hide the rest.
-            if plan_keep and move.own and crosses and not failed:
+            if plan_keep and move.own and crosses and not move.copy and not failed:
                 kept.append(move)
+            if move.link is not None and not failed:
+                move.link.unlink()
         _set_aside(kept)
         if plan.emulator is layout.PICO8:
-            layout.link(plan.emulator, set())
+            try:
+                layout.link(plan.emulator, layout.waiting(plan.emulator))
+            except OSError as error:
+                problems.append(f"ERROR {plan.emulator['name']}: {error}")
     left = _clean_old(emulation, chosen)
     for line in problems:
         report.add(line)
     report.add(f"Moved {moved} files" + (f", {len(problems)} failed" if problems else ""), percent=100)
     report.update(moved=moved, failed=len(problems), conflicts=conflicts,
-                  conflictsPath=display_path(emulation / CONFLICTS) if conflicts else None, left=left,
+                  conflictsPath=display_path(aside) if conflicts else None, left=left,
                   emulators=[plan.emulator.get("name") or plan.id for plan in work])
     return report.as_dict()
 
@@ -526,17 +571,6 @@ def _gci_back(emulator: dict[str, Any], emulation: Path) -> int:
     return moved
 
 
-def old_data() -> list[str]:
-    """Emulators with data still in the earlier layout, after clearing what
-    of it is only links and empty folders now."""
-    emulation = layout.emulation()
-    if not (emulation / layout.DATA).is_dir():
-        return []
-    _clean_old(emulation, ())
-    gci = {emulator["id"] for emulator in defs.emulators() if emulator["id"] in GCI_SETTINGS and _gci_left(emulator, emulation)}
-    return sorted(set(_old(emulation)) | gci)
-
-
 def _gci_left(emulator: dict[str, Any], emulation: Path) -> bool:
     """Cards outside the default layout, or the setting that put them there."""
     gc = emulation / layout.DATA / layout.folder(emulator) / "GC"
@@ -547,7 +581,7 @@ def _gci_left(emulator: dict[str, Any], emulation: Path) -> bool:
     return any(line.split("=")[0].strip() == GCI_SETTINGS[emulator["id"]] and f"/{layout.DATA}/" in line for line in text.splitlines())
 
 
-def reorganize(emulator: dict[str, Any]) -> dict[str, Any]:
+def reorganize(emulator: dict[str, Any], aside: Path | None = None) -> dict[str, Any]:
     """The earlier layout's data of one emulator, into its data folder. It is
     Armada's own folder on the same drive, so nothing is asked: a rename."""
     emulation = layout.emulation()
@@ -560,7 +594,7 @@ def reorganize(emulator: dict[str, Any]) -> dict[str, Any]:
     if moves and emulator["id"] == "flycast":
         _flycast_rest(emulation)
     for move in moves:
-        count, clashes, failed = _move(plan, move, False, emulation, lambda count: None)
+        count, clashes, failed = _move(plan, move, False, emulation, aside or layout.conflicts_folder(), lambda count: None)
         moved, conflicts, problems = moved + count, conflicts + clashes, problems + failed
     if moves:
         _clean_old(emulation, [emulator["id"]])
@@ -570,7 +604,7 @@ def reorganize(emulator: dict[str, Any]) -> dict[str, Any]:
 def _back_files(entry: layout.Entry) -> list[tuple[Path, Path]]:
     """(file in the Emulation home, where it goes in the own folder) for one entry.
     A setting's whole folder takes back only its globs; Syncthing's files stay."""
-    if entry.own is None:
+    if entry.own is None or fileops.same_place(entry.own, entry.target):
         return []
     if entry.file:
         return [(entry.target, entry.own)] if _regular(entry.target) else []
@@ -589,40 +623,48 @@ def back_size(entries: Iterable[layout.Entry]) -> int:
     return sum(path.stat().st_size for entry in entries for path, own in _back_files(entry) if _device(path) != _device(own))
 
 
-def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], step: Callable[[int], None]) -> tuple[int, int, list[str]]:
+def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], aside: Path, step: Callable[[int], None]) -> tuple[int, int, list[str]]:
     """These entries' data from the Emulation home to the own folders. Where
     both have a file and they differ, the newer one is used and the other goes
-    to ~/Emulation/conflicts. Returns the files moved, the clashes and what failed."""
+    to aside. Returns the files moved, the clashes and what failed."""
     emulation = layout.emulation()
     base = emulation / layout.DATA / layout.folder(emulator)
-    conflict_root = emulation / CONFLICTS / emulator["id"]
+    name = emulator.get("name") or emulator["id"]
     moved = conflicts = 0
     problems = []
     for entry in entries:
+        originals, failed = _Originals(), []
+        if not entry.file and entry.own is not None:
+            fileops.clear_scratch(entry.own)
         for path, own in _back_files(entry):
             try:
-                cross = _device(path) != _device(own)
+                if own.exists() and fileops.same_place(path, own):
+                    step(1)
+                    continue
+                stamp = fileops.stamp(path)
                 if own.is_dir() and not own.is_symlink():
                     raise OSError(f"a folder by that name is already in {display_path(own.parent)}")
                 if _regular(own) and _blank(own):
                     own.unlink()
+                there, copied = own, _device(path) != _device(own)
                 if own.exists() and _same(path, own):
-                    path.unlink()
-                elif own.exists():
-                    parked = conflict_root / path.relative_to(base) if base in path.parents else conflict_root / path.name
-                    parked.parent.mkdir(parents=True, exist_ok=True)
-                    if path.stat().st_mtime > own.stat().st_mtime:
-                        _place(own, parked, _device(own) != _device(parked), False)
-                        _place(path, own, cross, False)
-                    else:
-                        os.replace(path, parked)
-                    conflicts += 1
+                    copied = True
                 else:
-                    _place(path, own, cross, False)
+                    if own.exists():
+                        parked = fileops.free_name(aside / emulator["id"] / (path.relative_to(base) if base in path.parents else path.name))
+                        if path.stat().st_mtime > own.stat().st_mtime:
+                            _place(own, parked, _device(own) != _device(parked), False)
+                        else:
+                            there, copied = parked, _device(path) != _device(parked)
+                        conflicts += 1
+                    _place(path, there, copied, copied)
+                if copied:
+                    originals.add(path, there, stamp)
                 moved += 1
             except OSError as error:
-                problems.append(f"ERROR {emulator.get('name') or emulator['id']} {path.name}: {error}")
+                failed.append(f"ERROR {name} {path.name}: {error}")
             step(1)
+        problems += failed or originals.delete(name)
         if not entry.file:
             _prune(entry.target, emulation / layout.DATA)
         if not entry.target.exists():

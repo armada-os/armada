@@ -36,6 +36,9 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
     if op == "save_sizes":
         from . import saves
         return saves.sizes(kwargs["emulators"], kwargs["own"])
+    if op == "folder_sizes":
+        from . import home
+        return home.folder_sizes()
     if op == "migration_plan":
         from . import migrate
         return migrate.preview(kwargs.get("root"))
