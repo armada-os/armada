@@ -202,6 +202,7 @@ RUN --mount=from=armada-rootfs,target=/chunkah,ro \
         start=${SECONDS}; \
         chunkah build --verbose --compressed --compression-level 6 \
             --arch arm64 --max-layers 128 --source-date-epoch 0 \
+            --annotation "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \
             --config-str "${CHUNKAH_CONFIG_STR}" \
