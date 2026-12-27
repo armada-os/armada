@@ -1313,6 +1313,20 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/1188-dt-bindings-media-qcom-sm8550-iris-document-eliza.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-1-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-1-02a55a9272ef@oss.qualcomm.com
+
+- `patches/1189-media-iris-add-support-for-eliza.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-2-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-2-02a55a9272ef@oss.qualcomm.com
+  notes: Sets slice_caps, wd_intr_mask and icc_ib_multiplier in the Eliza platform data to the values of the other VPU3x platforms; as posted they are unset, so an encode with more than one slice per frame dereferences NULL, a firmware watchdog interrupt is never reported and the peak bandwidth vote is zero.
+
+- `patches/1191-arm64-dts-qcom-eliza-add-iris-video-codec-node.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-3-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-3-02a55a9272ef@oss.qualcomm.com
+  notes: Uses one iommus property, as sm8650.dtsi does, in place of the non-pixel and pixel subnodes and their #address-cells, #size-cells and dma-ranges, because the subnodes need the context bank series (https://lore.kernel.org/r/20261120-vpu_iommu_iova_handling-v7-0-25a771235a7f@oss.qualcomm.com), which is not merged. Lists each required-opps pair in the order of the power domains, MX then CX; as posted the pairs are reversed, which leaves CX at svs_l1 where the top clock needs turbo.
+
 - `patches/0515a-input-rsinput-accept-large-uart-batches.patch`
   source: armada
   upstream: local
