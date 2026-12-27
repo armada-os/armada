@@ -178,8 +178,8 @@ armada_filesystem_bytes() {
 }
 
 armada_available_bytes() {
-    # OSTree enforces its reserve against f_bfree, not non-root f_bavail.
-    armada_filesystem_bytes %f
+    # bootc checks f_bavail, which Btrfs reports lower than the f_bfree OSTree checks.
+    armada_filesystem_bytes %a
 }
 
 armada_total_bytes() {

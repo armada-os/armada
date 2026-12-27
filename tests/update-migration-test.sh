@@ -118,7 +118,11 @@ assert_no_target testing \
 )
 
 UPDATE="$ROOT/system_files/usr/libexec/armada/armada-update"
-grep -Fq 'if armada_steam_channels_apply "$repository" "$desired"; then' "$UPDATE"
+# A failed download must not move the user off the channel they chose.
+if grep -Fq ARMADA_CHANNEL_STATE "$UPDATE"; then
+    printf 'armada-update changes the update channel\n' >&2
+    exit 1
+fi
 
 python3 - "$ROOT" <<'PY'
 import json
