@@ -140,7 +140,7 @@ kde_excludes=(
     plasma-x11
     plasma-workspace-x11
 
-    # Wallpapers - can be reconsidered when heroic has a flatpak, its over double the wallpaper package size.
+    # Wallpapers
     plasma-workspace-wallpapers
 
     # Unwanted apps
@@ -197,7 +197,6 @@ desktop_pkgs=(
     # Miscellaneous
     cage
     firefox
-    heroic-games-launcher
     waydroid
     wl-clipboard
     wlr-randr

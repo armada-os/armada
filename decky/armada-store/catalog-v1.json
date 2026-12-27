@@ -152,6 +152,21 @@
       }
     },
     {
+      "id": "heroic-appimage",
+      "minStoreVersion": "0.3.0",
+      "name": "Heroic Games Launcher",
+      "summary": "Launcher for Epic, GOG and Amazon games",
+      "category": "applications",
+      "icon": "https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/59fd6cc39418415dec5c99339d63fd4d62f1d584/flatpak/com.heroicgameslauncher.hgl.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest",
+        "asset": "^Heroic-[0-9.]+-linux-arm64\\.AppImage$",
+        "filename": "Heroic.AppImage",
+        "launchOptions": "--no-sandbox"
+      }
+    },
+    {
       "id": "firefox",
       "name": "Firefox",
       "summary": "Web browser",
