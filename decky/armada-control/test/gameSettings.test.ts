@@ -1442,3 +1442,50 @@ test("a failed Reset to Default save restores launch options, compatibility and 
   assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 });
   assert.equal(app.resolutions.get(1), "960x540");
 });
+
+const pacingPerf = { governors: [], schedulers: ["eevdf"], cpuCount: 8, corePresets: [{ data: "all", label: "All Cores" }], flipQueue: true, commitOnCpu: true };
+const pacing = ["compatibility.flipQueue", "compatibility.sameCoreCommit", "compatibility.kernelWorkers"];
+
+test("Frame pacing defaults name no default and start as before", () => {
+  const app = setup({ perf: pacingPerf, tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, gamescopeRedZoneUs: 1650,
+    hardwareFlipQueue: false, sameCoreDisplayCommit: false, kernelWorkerCores: false }, games: {} } });
+  app.openDefault();
+  app.control(null, "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  const select = (label: string) => app.modalControl("SelectEdit", label).props;
+  assert.deepEqual(pacing.map((label) => select(label).value), [false, false, false]);
+  assert.ok(pacing.every((label) => !select(label).options.some((option: any) => option.data === "")));
+  const slider = () => app.modalControl("SliderEdit", "compatibility.redZone").props;
+  assert.deepEqual([slider().value, slider().min, slider().max, slider().description], [1.65, 0, 3, "compatibility.redZoneDescription"]);
+  slider().onChange(1.6);
+  app.render();
+  assert.deepEqual([slider().value, slider().description], [1.6, "compatibility.redZoneShort"]);
+  select("compatibility.flipQueue").onChange(true);
+  app.render();
+  assert.equal(select("compatibility.flipQueue").value, true);
+  app.unmount();
+});
+
+test("Games name the frame pacing they inherit and can return to it", () => {
+  const app = setup({ perf: pacingPerf, tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, cores: "auto",
+    gamescopeRedZoneUs: 2500, hardwareFlipQueue: true, sameCoreDisplayCommit: true, kernelWorkerCores: "auto" }, games: { "1": { enabled: true } } } });
+  app.select("1");
+  app.control("1", "ButtonRow", "compatibility.advancedSettings").props.onClick();
+  app.render();
+  const select = (label: string) => app.modalControl("SelectEdit", label).props;
+  assert.deepEqual(["compatibility.redZone", ...pacing, "compatibility.gameCpuCores"].map((label) => [select(label).value, select(label).options[0].label]), [
+    ["", "gameSettings.inherit:2.50 ms"], ["", "gameSettings.inherit:options.on"],
+    ["", "gameSettings.inherit:options.on"], ["", "gameSettings.inherit:options.auto"], ["", "gameSettings.inherit:options.auto"]]);
+  const automatic = (label: string) => select(label).options.find((option: any) => option.data === "auto")?.label;
+  assert.deepEqual([automatic("compatibility.gameCpuCores"), automatic("compatibility.gamescopeCpuCores")], ["options.autoExperimental", undefined]);
+  for (const [label, choice] of [["compatibility.redZone", "custom"], ["compatibility.flipQueue", false], ["compatibility.sameCoreCommit", false], ["compatibility.kernelWorkers", true]] as const) {
+    select(label).onChange(choice);
+    app.render();
+    assert.equal(select(label).value, choice);
+    if (choice === "custom") assert.equal(app.modalControl("SliderEdit", "compatibility.redZoneTime").props.value, 2.5);
+    select(label).onChange("");
+    app.render();
+    assert.equal(select(label).value, "");
+  }
+  app.unmount();
+});

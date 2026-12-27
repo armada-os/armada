@@ -20,7 +20,7 @@ import { useModalView } from "../components/useModalView";
 import { LoadingState } from "../components/LoadingState";
 import type { BackendState } from "../hooks/useBackendState";
 import type { InitialGameSettings } from "../hooks/useGameSettingsState";
-import { getCurrentLocale, t, translateLabel } from "../i18n";
+import { getCurrentLocale, t, translateLabel, type TranslationKey } from "../i18n";
 import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../lib/envPresets";
 import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
@@ -55,6 +55,9 @@ import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } 
 
 // Settings the live re-apply uses; the scheduler decides whether the CPU mask applies.
 const LIVE_PERF_KEYS = ["cores", "nice", "scheduler"];
+
+// Gamescope's own red zone in microseconds.
+const RED_ZONE_US = 1650;
 
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
@@ -1178,23 +1181,38 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   // Performance knobs: flat keys in the same merge as the FEX settings.
   // "" in a dropdown means unset (fall back to global default / built-in).
   const perf = config.perf;
-  const presetIds = ["all", ...(perf?.corePresets || []).map((option) => option.data)];
+  const presetIds = ["all", "auto", ...(perf?.corePresets || []).map((option) => option.data)];
   const corePresetOptions = (perf?.corePresets || [{ data: "all", label: "All Cores" }]).map((option) => ({ ...option, label: translateLabel(option.label) }));
   // An unset default launches on all cores under EEVDF.
-  const defaultOption = (options: { data: string; label: string }[], value: unknown, unset: string) => {
+  const defaultOption = (options: { data: any; label: string }[], value: unknown, unset: string) => {
     if (editingDefault) return { data: "", label: t("common.default") };
     const id = String(value ?? "");
-    const label = id ? options.find((option) => option.data === id)?.label ?? id : unset;
+    const label = id ? options.find((option) => String(option.data) === id)?.label ?? id : unset;
     return { data: "", label: t("gameSettings.inherit", { value: label }) };
   };
   const unsetCoresLabel = corePresetOptions.find((option) => option.data === "all")?.label || translateLabel("All Cores");
-  const coreOptionsFor = (inherited: unknown) => [
-    defaultOption(corePresetOptions, inherited, unsetCoresLabel),
+  const coreOptionsFor = (inherited: unknown, automatic = false) => [
+    defaultOption([{ data: "auto", label: t("options.auto") }, ...corePresetOptions], inherited, unsetCoresLabel),
+    ...(automatic ? [{ data: "auto", label: t("options.autoExperimental") }] : []),
     ...corePresetOptions,
     { data: "custom", label: t("common.custom") },
   ];
-  const coreOptions = coreOptionsFor(tweaks.global.cores);
+  const coreOptions = coreOptionsFor(tweaks.global.cores, true);
   const gsCoreOptions = coreOptionsFor(tweaks.global.gamescopeCores);
+  const onOff = [{ data: true, label: t("options.on") }, { data: false, label: t("options.off") }];
+  const redZone = Number(advancedValues.gamescopeRedZoneUs);
+  const milliseconds = (value: number) => `${value.toFixed(2)} ms`;
+  const redZoneOwn = draft.gamescopeRedZoneUs !== undefined;
+  const pacingSelect = (key: string, label: TranslationKey, description: TranslationKey, options: { data: any; label: string }[] = onOff) => (
+    <SelectEdit
+      label={t(label)}
+      description={t(description)}
+      value={draft[key] ?? ""}
+      options={editingDefault ? options : [defaultOption(options, tweaks.global[key], ""), ...options]}
+      disabled={advancedSaving}
+      onChange={(choice) => patchAdvanced({ [key]: choice === "" ? undefined : choice })}
+    />
+  );
   const coresValue = String(draft.cores ?? "");
   const coresIsCustom = customCores || (coresValue !== "" && !presetIds.includes(coresValue));
   const cpuCount = perf?.cpuCount || 8;
@@ -1280,7 +1298,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const cpuControls = (
     <>
-      <SelectEdit label={t("compatibility.gameCpuCores")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
+      <SelectEdit label={t("compatibility.gameCpuCores")} description={t("compatibility.gameCpuCoresDescription")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
       {coresIsCustom ? (
         <TextEdit
           label={t("compatibility.customCoresDescription")}
@@ -1294,7 +1312,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         />
       ) : null}
       {coresError ? <SupportingText className="armada-note-error">{coresError}</SupportingText> : null}
-      {advancedValues.cores ? (
+      {advancedValues.cores && advancedValues.cores !== "auto" ? (
         <ToggleRow
           label={t("compatibility.wineCpuTopology")}
           value={advancedValues.wineTopology !== false}
@@ -1365,10 +1383,38 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
         />
       ) : null}
+      {pacingSelect("kernelWorkerCores", "compatibility.kernelWorkers", "compatibility.kernelWorkersDescription", [{ data: "auto", label: t("options.auto") }, ...onOff])}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");
   const ownEnvEntries = Object.entries(ownEnv).filter(([, value]) => typeof value === "string") as [string, string][];
+  const pacingControls = (
+    <>
+      {editingDefault ? null : (
+        <SelectEdit
+          label={t("compatibility.redZone")}
+          description={t("compatibility.redZoneDescription")}
+          value={redZoneOwn ? "custom" : ""}
+          options={[defaultOption([], milliseconds(tweaks.global.gamescopeRedZoneUs / 1000), ""), { data: "custom", label: t("common.custom") }]}
+          disabled={advancedSaving}
+          onChange={(choice) => patchAdvanced({ gamescopeRedZoneUs: choice === "" ? undefined : redZone })}
+        />
+      )}
+      {editingDefault || redZoneOwn ? (
+        <SliderEdit
+          label={t(editingDefault ? "compatibility.redZone" : "compatibility.redZoneTime")}
+          description={redZone < RED_ZONE_US ? t("compatibility.redZoneShort") : editingDefault ? t("compatibility.redZoneDescription") : undefined}
+          value={redZone / 1000}
+          min={0} max={3} step={0.05}
+          renderValue={milliseconds}
+          disabled={advancedSaving}
+          onChange={(value) => patchAdvanced({ gamescopeRedZoneUs: Math.round(value * 1000) })}
+        />
+      ) : null}
+      {perf?.flipQueue ? pacingSelect("hardwareFlipQueue", "compatibility.flipQueue", "compatibility.flipQueueDescription") : null}
+      {perf?.commitOnCpu ? pacingSelect("sameCoreDisplayCommit", "compatibility.sameCoreCommit", "compatibility.sameCoreCommitDescription") : null}
+    </>
+  );
   const envControls = (
     <>
       <ButtonRow variant="primary" layout="below" onClick={() => openEnvVar(null)}>
@@ -1461,6 +1507,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           {thunkModules.map((thunk) => (
             <ToggleRow key={thunk.module} label={translateLabel(thunk.label)} value={thunks[thunk.module] !== false} disabled={advancedSaving} onChange={(value) => setThunk(thunk.module, value)} />
           ))}
+        </DialogControlsSection>
+        <DialogControlsSection>
+          <DialogControlsSectionHeader>{t("compatibility.framePacing")}</DialogControlsSectionHeader>
+          {pacingControls}
         </DialogControlsSection>
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>

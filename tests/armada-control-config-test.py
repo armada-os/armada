@@ -327,6 +327,26 @@ class SharedProbeTest(unittest.TestCase):
         self.assertEqual(result["governors"], ["schedutil"])
         self.assertIn({"data": "big", "label": "Big Cores (2-7)"}, result["corePresets"])
 
+    def test_display_settings_need_a_snapdragon_display(self):
+        with tempfile.TemporaryDirectory() as root:
+            parameters, displays = Path(root, "parameters"), Path(root, "msm_dpu")
+            parameters.mkdir()
+            displays.mkdir()
+            (parameters / "cmd_mode").write_text("Y\n")
+            (parameters / "commit_on_cpu").write_text("N\n")
+            with patch.object(system, "MSM_PARAMETERS", parameters), patch.object(system, "MSM_DISPLAYS", displays):
+                result = system.perf_info({})
+                self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (False, False))
+                (displays / "ae01000.display-controller").mkdir()
+                result = system.perf_info({})
+                self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (True, True))
+                (parameters / "cmd_mode").write_text("N\n")
+                result = system.perf_info({})
+                self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (False, True))
+                (parameters / "commit_on_cpu").unlink()
+                result = system.perf_info({})
+                self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (False, False))
+
     def test_brightness_payload_is_read_once_and_failures_remain_safe(self):
         with patch.object(system, "call", return_value={"supported": True, "brightness": 40, "active": True, "sync": True}) as call:
             self.assertEqual(system.bottom_screen_status(), {"supported": True, "brightness": 40, "active": True, "sync": True})
