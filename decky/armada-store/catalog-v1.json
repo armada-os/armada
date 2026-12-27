@@ -164,7 +164,7 @@
         "releases": "https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest",
         "asset": "^Heroic-[0-9.]+-linux-arm64\\.AppImage$",
         "filename": "Heroic.AppImage",
-        "launchOptions": "--no-sandbox"
+        "launchOptions": "--no-sandbox --force-device-scale-factor=%scale%"
       }
     },
     {
