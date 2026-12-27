@@ -129,3 +129,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0052-drm-use-coverage-for-the-partial-overlay-image-when-a-look-raises-black.patch`
   source: armada
+- `patches/0030-edid-clamp-synthetic-pixel-clock-above-the-dtd-limit.patch`
+  source: armada
