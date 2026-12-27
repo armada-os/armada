@@ -163,7 +163,8 @@ factory_tweaks = gt.load()
 factory_global = factory_tweaks["global"]
 check("factory declares every displayed default", set(factory_global) == {
     "hdr", "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
-    "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "wineTopology",
+    "gamescopeRedZoneUs", "gamescopeVulkanRealtime", "hardwareFlipQueue",
+    "sameCoreDisplayCommit", "kernelWorkerCores", "nice", "scheduler", "thunks", "wineTopology",
 })
 check("factory HDR is set by game", factory_global["hdr"] == "game")
 check("factory FEX profile loaded", factory_global["fexProfile"] == "default")
@@ -171,6 +172,7 @@ check("factory core masks are unset",
       factory_global["cores"] is None and factory_global["gamescopeCores"] is None)
 check("factory game policy loaded",
       factory_global["nice"] == 0 and factory_global["wineTopology"] is True)
+check("automatic cores are not a fixed list", ap.sanitize_perf({"cores": "auto"}, ENV) == {})
 check("factory gamescope policy loaded",
       factory_global["gamescopeNice"] == -20 and
       factory_global["gamescopeVulkanRealtime"] is True)
@@ -987,6 +989,24 @@ full_mask = sum(1 << c for c in ALL)
 check("irq auto empty = all", power.irq_mask() == full_mask)
 power.system_config = {"irq_cores": "garbage!"}
 check("irq bad falls back to all", power.irq_mask() == full_mask)
+power.system_config = {}
+power.kernel_settings = {}
+kernel_files = [pathlib.Path(WORK, name) for name in ("cpumask", "posted-start", "commit-on-cpu")]
+powerd.WORKQUEUE_CPUMASK = kernel_files[0]
+ap.DISPLAY_SWITCHES.update(zip(ap.DISPLAY_SWITCHES, kernel_files[1:]))
+pacing_on = {"workerCores": [3, 4, 5, 6, 7], "hardwareFlipQueue": True, "sameCoreDisplayCommit": True}
+power.apply_frame_pacing(pacing_on)
+check("frame pacing skipped without kernel support", not any(f.exists() for f in kernel_files))
+for f in kernel_files:
+    f.touch()
+with patch.object(powerd.Path, "write_text", side_effect=OSError):
+    power.apply_frame_pacing(pacing_on)
+# The first row also shows that a failed write is tried again.
+for state, expected in ((pacing_on, ["f8", "1", "1"]), (pacing_on, ["old"] * 3), ({}, [f"{full_mask:x}", "0", "0"])):
+    for f in kernel_files:
+        f.write_text("old")
+    power.apply_frame_pacing(state)
+    check(f"kernel settings for {state}", [f.read_text().strip() for f in kernel_files] == expected)
 
 factory_parser = configparser.ConfigParser()
 factory_parser.read(factory)
@@ -1397,6 +1417,26 @@ with gt.OVERRIDES_CONFIG.open("w") as f:
 
 sel = selectors.DefaultSelector()
 startup_auto_hdr_commands = []
+with patch.dict(os.environ, {"ARMADA_SESSION_USER": "no-such-user"}):
+    check("a missing session user means no gamescope", control.gamescope_running() is False)
+with patch.object(control, "session_user_command", lambda *command: ["env", *command[2:]]), \
+        patch.object(control.subprocess, "run") as command_run:
+    control.gamescope_control("vblank_redzone_us", "1650", timeout=3)
+    check("a hung gamescopectl is stopped before runuser", command_run.call_args.args[0]
+          == ["env", "3", "/usr/bin/gamescopectl", "vblank_redzone_us", "1650"] and command_run.call_args.kwargs["timeout"] > 3)
+
+with patch.object(control, "PerfManager") as perf_manager, patch.object(control, "FrameRateWatcher") as rate_watcher, \
+        patch.object(control, "secondary_backlight"), patch.object(control, "restore_bottom_screen_brightness"), \
+        patch.object(control, "bind_socket"), patch.object(control, "SOCKET", pathlib.Path(WORK, "control.sock")), \
+        patch.object(control.selectors, "DefaultSelector") as loop_selector:
+    loop_selector.return_value.select.side_effect = [[], KeyboardInterrupt]
+    try:
+        control.main()
+    except KeyboardInterrupt:
+        pass
+    check("the main loop sends the red zone and follows the frame rate",
+          perf_manager.return_value.apply_red_zone.called and rate_watcher.return_value.tick.called)
+
 control.gamescope_running = lambda: True
 with patch.object(control, "gamescope_control", auto_hdr_command(startup_auto_hdr_commands)), \
         patch.object(ap, "device_env", lambda: {**ENV, **AUTO_HDR_ENV}):
@@ -1411,6 +1451,101 @@ check("no override at startup", "override" not in state)
 
 child = subprocess.Popen(["sleep", "30"])
 try:
+    saved_overrides = gt.OVERRIDES_CONFIG.read_text()
+    big, sent = [3, 4, 5, 6, 7], []
+
+    def pacing():
+        state = ap.read_state()
+        return manager.red_zone, *(state[key] for key in ap.DISPLAY_SWITCHES), state.get("workerCores")
+
+    def cores():
+        return sorted(os.sched_getaffinity(child.pid))
+
+    with patch.object(control, "gamescope_control", lambda _name, value: sent.append(int(value))):
+        for value, expected in ((0, 0), (9000, 3000), (-5, 0), (True, 1650), ("x", 1650), (1650, 1650)):
+            gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": {"gamescopeRedZoneUs": value}}))
+            manager.refresh()
+            manager.apply_red_zone()
+            check(f"red zone for {value!r}", sent[-1] == expected)
+        defaults = (1650, False, False, None)
+        # game settings, what applies at a high and a lower frame rate, the game's cores at both
+        for settings, high, low, high_cores, low_cores in (
+                ({}, defaults, defaults, [0, 1], [0, 1]),
+                ({"gamescopeRedZoneUs": 2500}, (2500, False, False, None), (2500, False, False, None), [0, 1], [0, 1]),
+                ({"hardwareFlipQueue": True}, (1650, True, False, None), (1650, True, False, None), [0, 1], [0, 1]),
+                ({"sameCoreDisplayCommit": True}, (1650, False, True, None), (1650, False, True, None), [0, 1], [0, 1]),
+                ({"kernelWorkerCores": True}, (1650, False, False, big), (1650, False, False, big), [0, 1], [0, 1]),
+                ({"kernelWorkerCores": "auto"}, (1650, False, False, big), defaults, [0, 1], [0, 1]),
+                ({"cores": "auto", "scheduler": "cosmos"}, defaults, defaults, [0, 1], [0, 1]),
+                ({"cores": "auto"}, defaults, defaults, big, ALL)):
+            gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"100": settings}}))
+            os.sched_setaffinity(child.pid, [0, 1])
+            manager.set_high_frame_rate(True)
+            sent.clear()
+            manager.game_launched("100", child.pid)
+            check(f"launch does not wait for gamescope: {settings}", not sent)
+            manager.apply_red_zone()
+            check(f"game setting applies: {settings}", (pacing(), cores()) == (high, high_cores))
+            manager.set_high_frame_rate(False)
+            check(f"game setting at a lower frame rate: {settings}", (pacing(), cores()) == (low, low_cores))
+            manager.game_exited()
+            manager.apply_red_zone()
+            check(f"game setting ends with the game: {settings}", pacing() == defaults)
+
+        manager.game_launched("100", child.pid)
+        manager.set_high_frame_rate(True)
+        os.sched_setaffinity(child.pid, [0])
+        with patch.object(control, "PERF", manager, create=True), \
+                patch.object(control, "atomic_write", lambda path, text: gt.OVERRIDES_CONFIG.write_text(text)):
+            control.action_write_config({"name": "tweaks", "text": json.dumps({"games": {"100": {
+                "cores": "auto", "gamescopeRedZoneUs": 2000, "kernelWorkerCores": "auto"}}})})
+        manager.apply_red_zone()
+        check("a saved setting applies to the running game", pacing() == (2000, False, False, big))
+        manager.gamescope_stopped()
+        check("a stopped gamescope frees the kernel workers", pacing() == (None, False, False, None))
+        manager.set_high_frame_rate(True)
+        check("cores a game picked survive saving and frame rate changes", cores() == [0])
+        manager.reapply()
+        check("re-apply keeps automatic cores", cores() == big)
+        sent.clear()
+        manager.apply_red_zone()
+        check("a new gamescope gets the red zone again", sent == [2000])
+        with patch.dict(manager.env, {"ARMADA_BIG_CORES": "900"}):
+            check("a bad big core list means all cores", manager.big_cores() == ap.online_cpus())
+
+        original, manager = manager, control.PerfManager(sel)
+        manager.apply_red_zone()
+        manager.set_high_frame_rate(False)
+        check("a restarted service frees the running game", cores() == ALL)
+        manager.game_exited()
+        with patch.object(control, "gamescope_control", side_effect=subprocess.TimeoutExpired("gamescopectl", 2)):
+            manager.apply_red_zone()
+        manager.apply_red_zone()
+        check("a restarted service undoes the red zone even after a failure", pacing() == defaults)
+        manager = original
+    gt.OVERRIDES_CONFIG.write_text(saved_overrides)
+
+    perf = Mock()
+    read_end, write_end = os.pipe()
+    watcher = control.FrameRateWatcher(sel, perf)
+    with patch.object(control.subprocess, "Popen") as start, \
+            patch.object(control, "session_user_command", lambda *command: list(command)):
+        start.return_value.stdout = os.fdopen(read_end, "rb", 0)
+        watcher.tick()
+        for value in (b" = 1", b" = 0", b":  not found."):
+            os.write(write_end, b"GAMESCOPE_HIGH_FRAME_RATE_FEEDBACK(CARDINAL)" + value + b"\n")
+            watcher.read()
+        os.close(write_end)
+        watcher.read()
+        check("frame rate watcher follows gamescope", [c.args for c in perf.set_high_frame_rate.call_args_list]
+              == [(True,), (False,), (False,)] and perf.gamescope_stopped.called)
+        start.side_effect = OSError
+        watcher.tick()
+        check("frame rate watcher waits before a restart", start.call_count == 1)
+        watcher.retry_at = 0
+        watcher.tick()
+        check("frame rate watcher restarts after gamescope", start.call_count == 2)
+
     manager.game_launched("620", child.pid)
     state = ap.read_state()
     override = state.get("override", {})
@@ -1754,12 +1889,36 @@ finally:
     powerd.subprocess.Popen = real_popen
     powerd.os.path.exists = real_exists
 
+cut_name = pathlib.Path(WORK, "The Legend of \u00e9.exe")
+cut_name.symlink_to(sys.executable)
+xwayland = subprocess.Popen([str(cut_name), "-c", "import time; time.sleep(30)"])
+try:
+    time.sleep(0.2)
+    comm = pathlib.Path(f"/proc/{xwayland.pid}/comm").read_bytes()
+    check("the fixture has a name cut inside a character", comm == b"The Legend of \xc3\n")
+    check("such a name does not stop the search", xwayland.pid not in ap.gamescope_pids())
+    with patch.object(ap, "pids_named", return_value=[1, os.getpid()]), \
+            patch("builtins.open", lambda path, **_: io.StringIO(str(path).split("/")[2])):
+        check("Xwayland of another session is left alone", ap.xwayland_pids(os.getpid()) == [os.getpid()])
+    with patch.object(ap, "gamescope_pids", return_value=[os.getpid()]), \
+            patch.object(ap, "pids_named", return_value=[xwayland.pid]), \
+            patch.object(ap, "process_tids", lambda pid: [pid] if pid == xwayland.pid else []):
+        ap.apply_gamescope({"gamescopeCores": [3, 4]})
+        check("Xwayland uses gamescope's cores", os.sched_getaffinity(xwayland.pid) == {3, 4})
+finally:
+    xwayland.kill()
+    xwayland.wait()
+
 # --- armada-powerd: perf_tick never leaks (it runs inside the fan loop) -----
 tick = powerd.ArmadaPower.__new__(powerd.ArmadaPower)
 tick.scx_child = None
 tick.scx_spec = None
 tick.scx_failed = None
 tick.scx_warned = set()
+tick.kernel_settings = {}
+ap.write_state(pacing_on)
+tick.perf_tick()
+check("perf_tick applies frame pacing", [f.read_text().strip() for f in kernel_files] == ["f8", "1", "1"])
 with ap.STATE_FILE.open("w") as f:
     f.write("{ not json")
 tick.perf_tick()  # corrupt state file: read_state -> {}

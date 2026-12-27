@@ -41,6 +41,7 @@ PPD_NAMES = {profile: name for name, profile in PPD_PROFILES.items()}
 STATE_FILE = Path("/var/lib/armada/powerd.state")
 FACTORY_CONFIG_FILE = Path("/usr/share/armada/power-profiles.conf")
 CONFIG_FILE = Path("/etc/armada/power-profiles.conf")
+WORKQUEUE_CPUMASK = Path("/sys/devices/virtual/workqueue/cpumask")
 FAN_SAFE_PWM = 128
 
 
@@ -306,6 +307,7 @@ def fan_safe_once():
 
 class ArmadaPower:
     def __init__(self):
+        self.kernel_settings = {}
         self.env = shell_env()
         self.profile_config = {}
         self.profile_labels = {}
@@ -533,6 +535,20 @@ class ArmadaPower:
             cpus = armada_perf.online_cpus()
         return sum(1 << c for c in cpus)
 
+    def apply_frame_pacing(self, state):
+        # Game frames pass through unbound workqueues, for example to the GPU.
+        cores = state.get("workerCores") or armada_perf.online_cpus()
+        wanted = {WORKQUEUE_CPUMASK: f"{sum(1 << c for c in cores):x}"}
+        wanted.update((path, int(state.get(key, False))) for key, path in armada_perf.DISPLAY_SWITCHES.items())
+        for path, value in wanted.items():
+            if value == self.kernel_settings.get(path) or not path.exists():
+                continue
+            try:
+                path.write_text(f"{value}\n")
+                self.kernel_settings[path] = value
+            except OSError as exc:
+                print(f"armada-powerd: {path} failed: {exc}", file=sys.stderr)
+
     def apply_irq_affinity(self):
         # runtime replacement for the irqaffinity= karg; chained/per-cpu IRQs
         # refuse the write, ignored
@@ -616,8 +632,10 @@ class ArmadaPower:
 
     def perf_tick(self):
         try:
-            values = armada_perf.effective_state(armada_perf.read_state())
+            state = armada_perf.read_state()
+            values = armada_perf.effective_state(state)
             armada_perf.apply_gamescope(values)
+            self.apply_frame_pacing(state)
             self.enforce_scheduler(values)
         except Exception as exc:
             print(f"armada-powerd: perf tick failed: {exc}", file=sys.stderr)

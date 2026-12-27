@@ -4,9 +4,13 @@
     "fexProfile": "default",
     "gamescopeCores": null,
     "gamescopeNice": -20,
+    "gamescopeRedZoneUs": 1650,
     "gamescopeVulkanRealtime": true,
+    "hardwareFlipQueue": false,
     "hdr": "game",
+    "kernelWorkerCores": false,
     "nice": 0,
+    "sameCoreDisplayCommit": false,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,

@@ -15,6 +15,10 @@ SCHEDULERS = ("eevdf", "cosmos", "lavd")
 GAMESCOPE_COMMS = ("gamescope", "gamescope-wl")
 NICE_MIN, NICE_MAX = -20, 19
 GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX = -20, 19
+DISPLAY_SWITCHES = {
+    "hardwareFlipQueue": pathlib.Path("/sys/module/msm/parameters/cmd_posted_start"),
+    "sameCoreDisplayCommit": pathlib.Path("/sys/module/msm/parameters/commit_on_cpu"),
+}
 
 def parse_cpulist(text):
     # Order preserved: feeds WINE_CPU_TOPOLOGY (reported CPU i = host list[i]).
@@ -174,19 +178,46 @@ def effective_state(state):
     return values
 
 
-def gamescope_pids():
+def pids_named(names):
     pids = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
         try:
-            with open(f"/proc/{entry}/comm", encoding="utf-8") as f:
+            # The kernel can cut a name inside a character.
+            with open(f"/proc/{entry}/comm", encoding="utf-8", errors="replace") as f:
                 comm = f.read().strip()
         except OSError:
             continue
-        if comm in GAMESCOPE_COMMS:
+        if comm in names:
             pids.append(int(entry))
     return pids
+
+
+def gamescope_pids():
+    return pids_named(GAMESCOPE_COMMS)
+
+
+def xwayland_pids(gamescope_pid):
+    # Xwayland is not always gamescope's child but shares its cgroup.
+    def cgroup(pid):
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    session = cgroup(gamescope_pid)
+    return [pid for pid in pids_named(("Xwayland",)) if cgroup(pid) == session]
+
+
+def set_affinity(pid, cpus, movable=None):
+    for tid in process_tids(pid):
+        try:
+            if movable is None or os.sched_getaffinity(tid) in map(set, movable):
+                os.sched_setaffinity(tid, cpus)
+        except OSError:
+            continue
 
 
 def process_tids(pid):
@@ -249,13 +280,12 @@ def apply_gamescope(values):
         if mask != all_cpus:
             for child in child_pids(pid):
                 try:
-                    with open(f"/proc/{child}/comm", encoding="utf-8") as f:
+                    with open(f"/proc/{child}/comm", encoding="utf-8", errors="replace") as f:
                         if f.read().strip() in GAMESCOPE_COMMS:
                             continue
                 except OSError:
                     continue
-                for tid in process_tids(child):
-                    try:
-                        os.sched_setaffinity(tid, all_cpus)
-                    except OSError:
-                        continue
+                set_affinity(child, all_cpus)
+        # X11 games wait on Xwayland for every frame.
+        for xwayland in xwayland_pids(pid):
+            set_affinity(xwayland, mask)
