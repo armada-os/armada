@@ -133,3 +133,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0053-wlserver-hold-the-wlserver-lock-while-closing-the-KMS-device.patch`
   source: https://github.com/ValveSoftware/gamescope/commit/a0e8076aca41f026de26d5f9e56c2eba28d075aa.patch
   notes: Also covers the lease client's early return from patch 0013.
+
+- `patches/0054-vblankmanager-allow-for-CPU-wakeups-before-scanout.patch`
+  source: armada
