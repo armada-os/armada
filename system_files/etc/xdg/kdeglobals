@@ -5,3 +5,9 @@ LookAndFeelPackage=org.fedoraproject.fedoradark.desktop
 [KDE Action Restrictions]
 action/switch_user=false
 action/start_new_session=false
+
+# KDE's Game Controller page opens every controller when System Settings
+# starts, which stops KWin's controller pointer (see KDE bug 530563).
+# Remove once the page opens controllers only while it is shown.
+[KDE Control Module Restrictions]
+kcm_gamecontroller=false
