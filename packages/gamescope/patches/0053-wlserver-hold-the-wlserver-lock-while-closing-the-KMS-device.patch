@@ -1,0 +1,58 @@
+From a0e8076aca41f026de26d5f9e56c2eba28d075aa Mon Sep 17 00:00:00 2001
+From: William Brockhus <pickeringw@gmail.com>
+Date: Fri, 6 Nov 2026 13:18:42 +1100
+Subject: [PATCH] wlserver: hold the wlserver lock while closing the KMS device
+
+steamcompmgr_exit() destroys the DRM backend on the steamcompmgr thread,
+and finish_drm() ends in wlsession_close_kms(). wlr_session_close_file()
+then makes libseat's logind backend do a blocking ReleaseDevice call on
+its sd_bus connection, while the wlserver thread keeps dispatching
+libseat events from the same connection under the wlserver lock. sd_bus
+isn't thread-safe, so the shutdown races:
+
+- The wlserver thread reads the ReleaseDevice reply first, sd_bus_call()
+  on the steamcompmgr thread never sees it, and gamescope hangs until
+  the session manager kills it (SIGKILL after systemd's stop timeout).
+- Both threads read into the same bus buffer and glibc aborts in
+  realloc() from bus_socket_read_message().
+
+Either way the process dies with the KMS device still open, which on
+"Switch to Desktop" delays or breaks the handoff to the desktop
+compositor.
+
+Taking the wlserver lock keeps the wlserver thread off the bus until the
+device is released.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wlserver.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2587,6 +2587,8 @@ int wlsession_open_kms( const char *devi
+ 
+ void wlsession_close_kms()
+ {
++	// The session's libseat and udev events are dispatched under this lock.
++	wlserver_lock();
+ 	if ( g_sDrmLeaseClientSocket )
+ 	{
+ 		if ( g_pDrmLeaseEventSource )
+@@ -2598,6 +2600,7 @@ void wlsession_close_kms()
+ 		g_pDrmLeaseEventSource = nullptr;
+ 		g_nDrmLeaseFd = -1;
+ 		g_nDrmLeaseSocketFd = -1;
++		wlserver_unlock();
+ 		return;
+ 	}
+ 
+@@ -2607,6 +2610,7 @@ void wlsession_close_kms()
+ 	}
+ 	wlr_session_close_file( wlserver.wlr.session, wlserver.wlr.device );
+ 	wlserver.wlr.device = nullptr;
++	wlserver_unlock();
+ }
+ 
+ #endif
