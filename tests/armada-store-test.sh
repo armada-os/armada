@@ -755,7 +755,8 @@ for app in apps:
         assert options.count(catalog.LAUNCH_WRAPPER) == 1, (app["id"], options)
 
 heroic = catalog.launch_spec(next(a for a in apps if a["id"] == "heroic-appimage"))
-assert heroic["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS + " --no-sandbox", heroic
+assert heroic["launchOptions"] == (
+    catalog.DEFAULT_LAUNCH_OPTIONS + " --no-sandbox --force-device-scale-factor=%scale%"), heroic
 flat = catalog.launch_spec({"name": "x", "install": {
     "type": "flatpak", "ref": "org.example.App", "launchOptions": "--foo"}})
 assert flat["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS + " run org.example.App --foo", flat
