@@ -157,6 +157,7 @@
       "name": "Heroic Games Launcher",
       "summary": "Launcher for Epic, GOG and Amazon games",
       "category": "applications",
+      "desktopCategory": "Game",
       "icon": "https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/59fd6cc39418415dec5c99339d63fd4d62f1d584/flatpak/com.heroicgameslauncher.hgl.png",
       "install": {
         "type": "appimage",
@@ -230,6 +231,7 @@
       "name": "Plezy",
       "summary": "Media player for Plex, Jellyfin and Emby",
       "category": "applications",
+      "desktopCategory": "AudioVideo",
       "icon": "https://raw.githubusercontent.com/edde746/plezy/671a0d7b7bf7dacf37dc4a6086b6a9c0734904f7/assets/plezy.png",
       "install": {
         "type": "appimage",
@@ -244,6 +246,7 @@
       "name": "Respec: Forever",
       "summary": "Launcher and companion for WoW Forever",
       "category": "applications",
+      "desktopCategory": "Game",
       "icon": "https://raw.githubusercontent.com/JPyke3/Respec-Forever/df01bc00ec22078c34eb251b4a650b253d6f2fb3/armada/io.github.JPyke3.Respec.png",
       "install": {
         "type": "appimage",

@@ -317,9 +317,12 @@ installers.write_desktop_entry(app, str(home / "Applications/Quiver.AppImage"))
 entry = home / ".local/share/applications/armada-quiver.desktop"
 text = entry.read_text()
 assert 'Exec="%s"' % (home / "Applications/Quiver.AppImage") in text, text
-assert "Categories=Game;" in text and "X-Armada-Store=quiver" in text, text
+assert "Categories=" not in text and "X-Armada-Store=quiver" in text, text
 installers.remove_desktop_entry("quiver")
 assert not entry.exists()
+installers.write_desktop_entry(dict(app, desktopCategory="AudioVideo"), "/x")
+assert "Categories=AudioVideo;\n" in entry.read_text(), entry.read_text()
+installers.remove_desktop_entry("quiver")
 # Desktop entries and Steam shortcuts don't follow the UI language.
 localized = dict(app, name={"en": "Quiver", "pt-BR": "Aljava"}, summary={"en": "Arrows", "pt-BR": "Flechas"},
                  install={"type": "flatpak", "ref": "org.example.Quiver"})
@@ -974,6 +977,11 @@ for ref in ("--all", "-y", "org", ""):
     assert catalog.entry_problem(entry("f", install={"type": "flatpak", "ref": ref})), ref
 assert catalog.entry_problem(entry("f", install={"type": "flatpak", "ref": "org.example.App"})) is None
 assert catalog.entry_problem(entry("f", conflicts=[{"type": "flatpak", "ref": "--all"}]))
+assert catalog.entry_problem(entry("f", desktopCategory="AudioVideo")) is None
+for menu in ("", 1, ["Game"], "Game;", "Game\nExec=x", "Game\n"):
+    bad = entry("f", desktopCategory=menu)
+    assert catalog.entry_problem(bad) == "bad desktopCategory", menu
+    assert catalog.entry_problem(bad, removal=True) is None, menu
 assert catalog.entry_problem(entry("f", install={"type": "deckyplugin", "releases": "https://x",
                                                  "asset": "x", "dir": "../up"}))
 # Versions compare as numbers, trailing zeros aside.
@@ -1607,6 +1615,11 @@ assert fmt([ok]) == []
 assert fmt([dict(ok, confimation="Sure?")]) == ["app ok: unknown key confimation"]
 assert fmt([dict(ok, name={"en": "Ok", "pt_BR": "Sim"})]) == ["app ok: name has languages the UI lacks: pt_BR"]
 flat = lambda app_id, ref: dict(entry(app_id), install={"type": "flatpak", "ref": ref})
+image = dict(ok, install={"type": "appimage"})
+assert fmt([dict(image, desktopCategory="AudioVideo")]) == []
+for bad in (image, dict(image, desktopCategory="Player"), dict(image, desktopCategory=["Game"])):
+    assert [p.split(" AudioVideo")[0] for p in fmt([bad])] == ["app ok: desktopCategory must be one of"], bad
+assert fmt([dict(flat("f", "org.F"), desktopCategory="Game")]) == ["app f: desktopCategory is only for AppImages"]
 docs = [{"apps": [flat("a", "org.A"), flat("a", "org.A"), flat("b", "org.B")]}, {"apps": [flat("c", "org.A"), flat("b", "org.C")]}]
 assert checker.owned_problems(docs) == ["app c: ref org.A is also app a's", "app b: in more than one catalog"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
