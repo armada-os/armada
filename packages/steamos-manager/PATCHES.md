@@ -26,3 +26,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0008-user-Keep-running-when-the-screen-reader-can-t-start.patch`
   source: armada
+- `patches/0009-remote-Export-configured-remotes-once.patch`
+  source: armada
