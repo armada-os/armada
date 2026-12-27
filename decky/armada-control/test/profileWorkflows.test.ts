@@ -79,7 +79,7 @@ function setup() {
       if (id === "../lib/configMutation") return load("lib/configMutation.ts");
       if (id === "../hooks/useCurrentTemp") return { useCurrentTemp: () => 55 };
       if (id === "./FanCurveGraph") return { FanCurveGraph: "FanCurveGraph" };
-      if (id.endsWith("/widgets")) return Object.fromEntries(["ButtonRow", "SectionDescription", "FormattedSliderField", "SliderEdit", "TextEdit", "SupportingText"].map((name) => [name, name]));
+      if (id.endsWith("/widgets")) return Object.fromEntries(["ButtonRow", "CompactButton", "SectionDescription", "FormattedSliderField", "SliderEdit", "TextEdit", "SupportingText"].map((name) => [name, name]));
       if (id.endsWith("/LoadingState")) return { LoadingState: "LoadingState" };
       if (id.endsWith("/modalFocusView")) return { showArmadaModal: (modal: Element) => modals.push(modal) };
       if (id.endsWith("/ArmadaModalRoot")) return { ArmadaModalRoot: "ArmadaModalRoot", ArmadaConfirmModal: "ArmadaConfirmModal", ArmadaDialogBody: "DialogBody", ArmadaDialogHeader: "ArmadaDialogHeader", ArmadaDialogFooter: "ArmadaDialogFooter" };
@@ -230,6 +230,44 @@ test("deletion requires confirmation and cannot remove an assigned custom curve"
   assigned.initial.profiles.balanced.fan_curve = "custom";
   assigned.fan("custom");
   assert.equal(assigned.control("DialogButton", "fanCurve.delete").disabled, true);
+});
+
+test("Fan Stop keeps graph edits when the threshold moves and restores the original low speeds", async () => {
+  const app = setup();
+  app.initial.fanCurves.moderate.curve = "40:50,40:90,70:100,90:255";
+  app.fan();
+  app.control("ToggleField", "fanCurve.stop").onChange(true);
+  app.render();
+  const graph = app.control("FanCurveGraph");
+  graph.onChange(graph.points.map((point: fanCurve.CurvePoint) => point.temp === 70 ? { ...point, pwm: 180 } : point));
+  app.render();
+  app.control("TextEdit", "fanCurve.stopUntil").onChange("55");
+  app.render();
+  app.control("TextEdit", "fanCurve.stopUntil").onBlur();
+  app.render();
+  assert.equal(fanCurve.formatCurve(app.control("FanCurveGraph").points), "40:0,40:0,55:0,70:180,90:255");
+  app.control("ToggleField", "fanCurve.stop").onChange(false);
+  app.render();
+  app.control("DialogButton", "common.saveChanges").onClick();
+  await app.settle();
+  assert.equal(app.fanWrites[0].changes.moderate.curve, "40:50,40:90,70:180,90:255");
+});
+
+test("Fan Stop restores an existing threshold point and keeps point insertions and deletions", () => {
+  const app = setup();
+  app.initial.fanCurves.moderate.curve = "40:50,60:80,70:100,90:255";
+  app.fan();
+  app.control("ToggleField", "fanCurve.stop").onChange(true);
+  app.render();
+  app.control("DialogButton", "fanCurve.editPoints").onClick();
+  app.render();
+  app.control("DialogButton", "fanCurve.addPoint").onClick();
+  app.render();
+  app.control("CompactButton", "common.delete").onClick();
+  app.render();
+  app.control("ToggleField", "fanCurve.stop").onChange(false);
+  app.render();
+  assert.equal(fanCurve.formatCurve(app.control("FanCurveGraph").points), "60:80,61:128,70:100,90:255");
 });
 
 test("Fan Stop persists locally and restores the configured minimum after reopening", async () => {
