@@ -349,6 +349,9 @@
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
 1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
 1186-remoteproc-qcom-add-the-eliza-cdsp.patch
+1188-dt-bindings-media-qcom-sm8550-iris-document-eliza.patch
+1189-media-iris-add-support-for-eliza.patch
+1191-arm64-dts-qcom-eliza-add-iris-video-codec-node.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch

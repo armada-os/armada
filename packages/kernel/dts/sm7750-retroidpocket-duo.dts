@@ -720,6 +720,10 @@
 	};
 };
 
+&iris {
+	status = "okay";
+};
+
 &lpass_tlmm {
 	quat_mi2s_active: quat-mi2s-active-state {
 		sck-pins {
@@ -1434,9 +1438,4 @@
 	vdda12-supply = <&vreg_l4b>;
 	phys = <&pm7550ba_eusb2_repeater>;
 	status = "okay";
-};
-
-/* Nothing on this board uses these clocks */
-&videocc {
-	status = "disabled";
 };
