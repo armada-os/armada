@@ -33,8 +33,11 @@ FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
 # Stores skip what they don't know, so a misspelled key would pass unnoticed.
 CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
 APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
-            "desktopOnly", "controllerTemplate", "minStoreVersion", "devices"}
+            "desktopOnly", "desktopCategory", "controllerTemplate", "minStoreVersion", "devices"}
 TEXT_KEYS = ("name", "summary", "confirmation")
+# Desktop menus have no section for an entry with any other category.
+MAIN_CATEGORIES = ("AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office",
+                   "Science", "Settings", "System", "Utility")
 # Each one names something on the device, so two entries must not share it.
 OWNED = {"flatpak": "ref", "appimage": "filename", "deckyplugin": "dir"}
 
@@ -139,6 +142,11 @@ def format_problems(doc):
             text = item.get(key)
             if isinstance(text, dict) and set(text) - languages:
                 errors.append("{} has languages the UI lacks: {}".format(key, ", ".join(sorted(set(text) - languages))))
+        if (item.get("install") or {}).get("type") == "appimage":
+            if item.get("desktopCategory") not in MAIN_CATEGORIES:
+                errors.append("desktopCategory must be one of " + ", ".join(MAIN_CATEGORIES))
+        elif "desktopCategory" in item:
+            errors.append("desktopCategory is only for AppImages")
         found += ["{} {}: {}".format(what, item.get("id"), error) for error in errors]
     return found
 

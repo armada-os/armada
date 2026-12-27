@@ -58,6 +58,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9_+@-][A-Za-z0-9._+@ -]{0,127}")
 # flatpak command line as an option.
 FLATPAK_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+")
 OSLIST = re.compile(r"[a-z0-9]{1,32}")
+DESKTOP_CATEGORY = re.compile(r"[A-Za-z0-9-]{1,64}")
 VERSION = re.compile(r"\d{1,6}(\.\d{1,6}){0,3}")
 
 
@@ -271,6 +272,9 @@ def entry_problem(app, categories=None, removal=False):
     # Hidden rather than installed unasked when the question is malformed.
     if app.get("confirmation") is not None and not _text(app["confirmation"]):
         return "bad confirmation"
+    menu = app.get("desktopCategory")
+    if menu is not None and not (isinstance(menu, str) and DESKTOP_CATEGORY.fullmatch(menu)):
+        return "bad desktopCategory"
     # Well formed; now whether this Store and image can handle it.
     if set(install) - INSTALL_FIELDS[install["type"]]:
         return "unsupported install field " + ", ".join(sorted(set(install) - INSTALL_FIELDS[install["type"]]))

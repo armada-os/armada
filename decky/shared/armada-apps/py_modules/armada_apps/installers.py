@@ -341,7 +341,6 @@ def install_appimage(install, cancel, progress):
 # An AppImage is just a file in ~/Applications, so desktop mode has no other way
 # to launch one. Flatpaks export their own entry.
 ICON_PARTS = (".local", "share", "icons", "hicolor", "128x128", "apps")
-DESKTOP_CATEGORIES = {"emulators": "Game;Emulator;", "applications": "Game;", "plugins": ""}
 
 
 def _desktop_value(text):
@@ -389,10 +388,11 @@ def write_desktop_entry(app, exec_path):
         "Comment=" + _desktop_value(english(app.get("summary"))),
         'Exec="{}"'.format(exec_path),
         "Terminal=false",
-        "Categories=" + DESKTOP_CATEGORIES.get(app.get("category") or "", "Game;"),
         # Tags the entry as armada-store's so uninstall never removes a hand-made one.
         "X-Armada-Store=" + app_id,
     ]
+    if app.get("desktopCategory"):
+        lines.append("Categories={};".format(app["desktopCategory"]))
     if icon:
         lines.insert(5, "Icon=" + icon)
     desktop_fd = userfs.open_user_path(list(DESKTOP_PARTS), create=True)
