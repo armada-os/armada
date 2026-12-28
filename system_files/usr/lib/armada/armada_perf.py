@@ -256,7 +256,11 @@ def _policy(tid):
         return -1
 
 
+xwayland_limited = False
+
+
 def apply_gamescope(values):
+    global xwayland_limited
     # RESET_ON_FORK covers negative nice in children but not affinity.
     nice = clamp(values.get("gamescopeNice", 0), GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX)
     cores = values.get("gamescopeCores") or None
@@ -287,5 +291,7 @@ def apply_gamescope(values):
                     continue
                 set_affinity(child, all_cpus)
         # X11 games wait on Xwayland for every frame.
-        for xwayland in xwayland_pids(pid):
-            set_affinity(xwayland, mask)
+        if mask != all_cpus or xwayland_limited:
+            for xwayland in xwayland_pids(pid):
+                set_affinity(xwayland, mask)
+    xwayland_limited = mask != all_cpus

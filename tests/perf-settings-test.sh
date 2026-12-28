@@ -1905,8 +1905,13 @@ try:
     with patch.object(ap, "gamescope_pids", return_value=[os.getpid()]), \
             patch.object(ap, "pids_named", return_value=[xwayland.pid]), \
             patch.object(ap, "process_tids", lambda pid: [pid] if pid == xwayland.pid else []):
+        os.sched_setaffinity(xwayland.pid, [0])
+        ap.apply_gamescope({})
+        check("Xwayland is left alone without a setting", os.sched_getaffinity(xwayland.pid) == {0})
         ap.apply_gamescope({"gamescopeCores": [3, 4]})
         check("Xwayland uses gamescope's cores", os.sched_getaffinity(xwayland.pid) == {3, 4})
+        ap.apply_gamescope({})
+        check("Xwayland gets all cores back", os.sched_getaffinity(xwayland.pid) == set(ALL))
 finally:
     xwayland.kill()
     xwayland.wait()
