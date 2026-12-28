@@ -38,6 +38,7 @@ ARG ARMADA_LOGOS_REF
 ARG OPENABL_UPDATER_REF
 ARG ARMADA_RGB_REF
 ARG ARMADA_SSC_REF
+ARG ARMADA_GAMEPAD_MOTION_REF
 ARG DTBLOADER_REF
 ARG UMTP_RESPONDER_REF
 ARG WHEEKBOARD_REF
@@ -110,6 +111,8 @@ FROM ${ARMADA_RGB_REF} AS armada-rgb
 
 FROM ${ARMADA_SSC_REF} AS armada-ssc
 
+FROM ${ARMADA_GAMEPAD_MOTION_REF} AS armada-gamepad-motion
+
 FROM ${DTBLOADER_REF} AS dtbloader
 
 FROM ${UMTP_RESPONDER_REF} AS umtp-responder
@@ -177,6 +180,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=armada-logos,source=/rpms,target=/packages/armada-logos \
     --mount=type=bind,from=armada-rgb,source=/rpms,target=/packages/armada-rgb \
     --mount=type=bind,from=armada-ssc,source=/rpms,target=/packages/armada-ssc \
+    --mount=type=bind,from=armada-gamepad-motion,source=/rpms,target=/packages/armada-gamepad-motion \
     --mount=type=bind,from=openabl-updater,source=/rpms,target=/packages/openabl-updater \
     --mount=type=bind,from=dtbloader,source=/rpms,target=/packages/dtbloader \
     --mount=type=bind,from=umtp-responder,source=/rpms,target=/packages/umtp-responder \
