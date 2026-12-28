@@ -59,6 +59,9 @@ static double nominal_gyro_interval = 1.0 / 200.0;
 /* Fixed noise floors (StillnessGyroDelta, StillnessAccelDelta) from Odin 3 Portal still captures, deg/s and g. */
 #define CAL_STILL_GYRO_DELTA        4.0
 #define CAL_STILL_ACCEL_DELTA       0.01
+/* Slow turning hides under the noise floor but moves the gyro's short averages; at rest theirs span 0.8 deg/s. */
+#define CAL_AVERAGE_SECS            0.25
+#define CAL_STILL_AVERAGE_DELTA     1.2
 /* Without a fresh accelerometer sample stillness cannot be judged. */
 #define CAL_MAX_ACCEL_AGE_SECS      0.1
 
@@ -66,6 +69,8 @@ struct still_window {
     unsigned int samples;
     double secs;
     double min_gyro[3], max_gyro[3], mean_gyro[3], min_accel[3], max_accel[3];
+    unsigned int averages, average_samples;
+    double average_secs, average_sum[3], min_average[3], max_average[3];
 };
 
 struct gyro_calibration {
@@ -93,8 +98,28 @@ static int all_zero(const double v[3])
     return v[0] == 0 && v[1] == 0 && v[2] == 0;
 }
 
+static void window_add_average(struct still_window *w, const double gyro[3], double dt)
+{
+    for (int i = 0; i < 3; i++)
+        w->average_sum[i] += gyro[i];
+    w->average_samples++;
+    w->average_secs += dt;
+    if (w->average_secs < CAL_AVERAGE_SECS)
+        return;
+    for (int i = 0; i < 3; i++) {
+        double average = w->average_sum[i] / w->average_samples;
+        w->min_average[i] = w->averages ? fmin(w->min_average[i], average) : average;
+        w->max_average[i] = w->averages ? fmax(w->max_average[i], average) : average;
+        w->average_sum[i] = 0;
+    }
+    w->averages++;
+    w->average_samples = 0;
+    w->average_secs = 0;
+}
+
 static void window_add(struct still_window *w, const double gyro[3], const double accel[3], double dt)
 {
+    window_add_average(w, gyro, dt);
     w->secs += dt;
     if (w->samples++ == 0) {
         memcpy(w->min_gyro, gyro, sizeof w->min_gyro);
@@ -115,8 +140,7 @@ static void window_add(struct still_window *w, const double gyro[3], const doubl
 
 static void calibration_restart(void)
 {
-    cal.window.samples = 0;
-    cal.window.secs = 0;
+    cal.window = (struct still_window){ 0 };
 }
 
 static void calibration_accel(const double sample[3])
@@ -181,7 +205,8 @@ static void calibration_observe(const double gyro[3], double dt)
     int still = 1;
     for (int i = 0; i < 3; i++)
         still &= gyro_delta[i] <= cal.min_gyro_delta[i] * cal.threshold &&
-                 accel_delta[i] <= cal.min_accel_delta[i] * cal.threshold;
+                 accel_delta[i] <= cal.min_accel_delta[i] * cal.threshold &&
+                 cal.window.max_average[i] - cal.window.min_average[i] <= CAL_STILL_AVERAGE_DELTA;
     if (still) {
         if (cal.window.secs >= CAL_MIN_CORRECTION_SECS)
             calibration_correct(dt);

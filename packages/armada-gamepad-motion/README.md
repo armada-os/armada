@@ -49,7 +49,7 @@ turned by it, because it also turns the desktop. Changing either in Armada
 Control restarts `armada-gamepad-motion` instead of InputPlumber.
 
 Profiles that set `ARMADA_GAMEPAD_GYRO_AUTO_CALIBRATION=1` (Odin 3, Odin 3
-Portal, Thor) learn the gyro's resting offset whenever the device holds still
+Portal) learn the gyro's resting offset whenever the device holds still
 and subtract it, as InputPlumber's `gyro_auto_calibration` did. This is the
 stillness calibration from Julian "Jibb" Smart's
 [GamepadMotionHelpers](https://github.com/JibbSmart/GamepadMotionHelpers)
@@ -57,4 +57,6 @@ stillness calibration from Julian "Jibb" Smart's
 patch 0006. Stillness is judged against fixed noise floors of 4 deg/s and
 0.01 g (GamepadMotionHelpers' `StillnessGyroDelta` and `StillnessAccelDelta`)
 measured on the Odin 3 Portal, because the adaptive floors stop rising once
-calibrated and ended below this sensor's resting noise.
+calibrated and ended below this sensor's resting noise. Turning too slow for
+those floors is told apart by the gyro's 0.25 s averages, which may span at most
+1.2 deg/s (0.8 at rest on the Portal).

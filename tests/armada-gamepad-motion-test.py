@@ -106,6 +106,18 @@ static void feed_portal(double secs, const double offset_dps[3], double noise_sc
         calibration_apply(gyro, DT);
     }
 }
+/* flat turning, 1 deg/s either side of mean_dps once a second, which the accelerometer cannot see */
+static void feed_portal_yaw(double secs, double mean_dps) {
+    for (int i = 0; i < (int)(secs / DT); i++) {
+        double accel[3] = {-4.73, -0.37, 8.58}, gyro[3];
+        for (int a = 0; a < 3; a++) {
+            accel[a] += STANDARD_GRAVITY * 0.0015 * gauss();
+            gyro[a] = (PORTAL_GYRO_SD[a] * gauss() + (a == 2 ? mean_dps + sin(2 * M_PI * i * DT) : 0)) * M_PI / 180;
+        }
+        calibration_accel(accel);
+        calibration_apply(gyro, DT);
+    }
+}
 static double bias_rad(int axis) { return cal.bias[axis] * M_PI / 180; }
 int main(void) {
     double in[3], out[3], learned[3];
@@ -168,6 +180,15 @@ int main(void) {
     feed_portal(20.0, startup, 1, 40);
     feed_portal(45.0, resting, 1, 0);
     for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - resting[a]) < 0.1);
+
+    /* slow turning with the Portal's noise is not learned as an offset, before or after calibrating */
+    reset();
+    feed_portal_yaw(60.0, 2);
+    assert(all_zero(cal.bias));
+    feed_portal(45.0, resting, 1, 0);
+    memcpy(learned, cal.bias, sizeof learned);
+    feed_portal_yaw(60.0, 2);
+    for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - learned[a]) < 0.15);
 
     /* end to end: --gyro-auto-calibration removes the learned offset before the motion node */
     int ends[2];
