@@ -33,12 +33,12 @@ InputPlumber SDL would otherwise swap X and Y) and `forward_paddles=1` (patch
 1324), with the paddle buttons from
 `/etc/armada/direct-paddles.conf`. `/usr/libexec/armada/controller-type paddles <left> <right>`
 sets them by name (a, b, x, y, lb, rb, select, start, guide, l3, r3, up, down,
-left, right, l4, r4; default a and b) and reloads rsinput when direct mode is on.
-With a and b the paddles work in every game and app, with or without Steam
-Input. With l4 and r4 Steam Input remaps each paddle on its own, and with Steam
-Input off most games ignore them. Either of those two also sets `xbox_elite=1`
-(patch 1325), because Steam lists back paddles only for controllers it knows to
-have them. It adds `motion_sensors=1` on devices
+left, right; default a and b) and reloads rsinput when direct mode is on.
+On devices with back paddles it also sets `xbox_elite=1` (patch 1325), because
+Steam Input remaps back paddles only on controllers it knows to have them. When
+a game starts with Steam Input on, armada-control writes 1 to rsinput's
+`paddle_grips` and the paddles become two back buttons for Steam Input to remap.
+With Steam Input off, and outside games, they send the buttons set above. It adds `motion_sensors=1` on devices
 whose profile sets `ARMADA_DIRECT_IMU_MATRIX`. That row-major matrix rotates the sensor axes into SDL's (X right, Y top, Z
 toward the player). Run `/usr/libexec/armada/armada-direct-motion --raw` with the device flat,
 upright and on its left edge to measure it for a new board.

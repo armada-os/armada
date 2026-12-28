@@ -34,6 +34,9 @@ INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
 DIRECT_INPUT_FLAG = Path("/etc/armada/direct-input")
+PADDLE_GRIPS = Path("/sys/module/rsinput/parameters/paddle_grips")
+# The Xbox bit of EnableConfiguratorSupport, the controller types Steam Input handles for a game.
+STEAM_INPUT_XBOX = 2
 SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
@@ -863,6 +866,22 @@ def action_write_config(request):
     return {"ok": True}
 
 
+def steam_input_on(pid):
+    """Whether Steam Input handles the direct mode gamepad for the game, from the environment Steam gave it."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return False
+    match = re.search(rb"(?:^|\0)EnableConfiguratorSupport=(\d+)", environ)
+    return bool(match and int(match[1]) & STEAM_INPUT_XBOX)
+
+
+def set_paddle_grips(on):
+    """Back buttons for Steam Input to remap, or the buttons the paddles copy. Only direct mode uses it."""
+    if PADDLE_GRIPS.exists():
+        PADDLE_GRIPS.write_text("1" if on else "0", encoding="ascii")
+
+
 class PerfManager:
     """Owns the perf state file: global defaults, the per-game override,
     and the pidfd that restores defaults on game exit."""
@@ -885,6 +904,7 @@ class PerfManager:
                 and self.arm_pidfd(override["pid"])):
             self.refresh(keep_override=True)
         else:
+            set_paddle_grips(False)
             self.refresh()
         self.retry_auto_hdr()
 
@@ -972,6 +992,7 @@ class PerfManager:
         if self.auto_hdr.active is not False:
             self.auto_hdr.clear()
         self.disarm_pidfd()
+        set_paddle_grips(False)
         self.refresh()
 
     def steam_session_pid(self, pid, appid):
@@ -1017,7 +1038,9 @@ class PerfManager:
         override = self.gamescope_layer(merged)
         override.update({"appid": appid, "pid": session_pid})
         state = armada_perf.read_state()
-        if self.arm_pidfd(session_pid):
+        tracked = self.arm_pidfd(session_pid)
+        set_paddle_grips(tracked and steam_input_on(pid))
+        if tracked:
             if self.auto_hdr_requested(merged):
                 override["autoHdr"] = True
             state["override"] = override

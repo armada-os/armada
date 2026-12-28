@@ -34,15 +34,14 @@ DEFAULT_PADDLES = {"left": "a", "right": "b"}
 PADDLE_BUTTONS = {
     "a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137,
     "select": 0x13A, "start": 0x13B, "guide": 0x13C, "l3": 0x13D, "r3": 0x13E,
-    "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223, "l4": 0x224, "r4": 0x225,
+    "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223,
 }
-# Steam Input remaps these two only on a gamepad it knows to have back paddles.
-BACK_BUTTONS = {"l4", "r4"}
 INPUTPLUMBER_SERVICE = "inputplumber.service"
 # A stopped InputPlumber can leave its hide rules behind until reboot.
 INPUTPLUMBER_RULES = Path("/run/udev/rules.d")
 GAMEPAD_PHYS = "rsinput-gamepad/input0"
 PADDLES_NAME = "gpio-keys-paddles"
+PADDLES_NODE = Path("/sys/firmware/devicetree/base") / PADDLES_NAME
 
 
 def device_env_value(name):
@@ -239,7 +238,7 @@ def direct_options():
     options = {"xbox_face_codes": "1", "forward_paddles": "1", "qam_chord": "1",
                "paddle_left": str(PADDLE_BUTTONS[paddles["left"]]),
                "paddle_right": str(PADDLE_BUTTONS[paddles["right"]])}
-    if BACK_BUTTONS & set(paddles.values()):
+    if PADDLES_NODE.exists():
         options["xbox_elite"] = "1"
     if device_env_value("ARMADA_DIRECT_IMU_MATRIX"):
         options["motion_sensors"] = "1"

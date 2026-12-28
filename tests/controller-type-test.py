@@ -88,6 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ct.DIRECT_PENDING = tmp / "direct-input.pending"
     ct.DIRECT_MODPROBE = tmp / "modprobe.d" / "armada-direct.conf"
     ct.PADDLES_CONFIG = tmp / "direct-paddles.conf"
+    ct.PADDLES_NODE = tmp / "gpio-keys-paddles"
     ct.device_env_value = lambda name: "0,-1,0,1,0,0,0,0,1" if name == "ARMADA_DIRECT_IMU_MATRIX" else ""
     ct.CONFIG = tmp / "controller.conf"
     RSINPUT_DIR = ct.RSINPUT_PARAMETERS = tmp / "rsinput-parameters"
@@ -126,13 +127,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "paddle_left=310 paddle_right=311" in ct.DIRECT_MODPROBE.read_text(encoding="utf-8")
     assert calls.count(["modprobe", "rsinput"]) == 1, calls
     assert ct.main(["controller-type", "paddles", "lb", "nope"]) == 2
-
-    # The back buttons need the Xbox Elite id, any other choice drops it again.
-    assert ct.main(["controller-type", "paddles", "l4", "r4"]) == 0
-    assert "paddle_left=548 paddle_right=549 xbox_elite=1" in ct.DIRECT_MODPROBE.read_text(encoding="utf-8")
-    assert ct.rsinput_runs_with({"xbox_elite": "1"})
     assert ct.main(["controller-type", "paddles", "a", "b"]) == 0
-    assert ct.rsinput_runs_with({"xbox_elite": "0"})
+
+    # Steam Input needs the Xbox Elite id to remap back paddles, so only devices that have them use it.
+    ct.PADDLES_NODE.touch()
+    assert ct.main(["controller-type", "apply"]) == 0
+    assert "paddle_left=304 paddle_right=305 xbox_elite=1" in ct.DIRECT_MODPROBE.read_text(encoding="utf-8")
+    assert ct.rsinput_runs_with({"xbox_elite": "1"})
 
     calls.clear()
     assert ct.main(["controller-type", "set", "deck-uhid"]) == 0
@@ -260,6 +261,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ct.INPUTPLUMBER_RULES.mkdir()
     ct.DIRECT_MODPROBE = tmp / "modprobe.d" / "armada-direct.conf"
     ct.PADDLES_CONFIG = tmp / "direct-paddles.conf"
+    ct.PADDLES_NODE = tmp / "gpio-keys-paddles"
     ct.device_env_value = lambda name: ""
     RSINPUT_DIR = ct.RSINPUT_PARAMETERS = tmp / "rsinput-parameters"
     sim.update(params=dict(ct.DIRECT_OFF), masked=False)
