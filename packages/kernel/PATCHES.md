@@ -1362,6 +1362,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch`
   source: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
   upstream: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
+- `patches/0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch`
+  source: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
+  upstream: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
 
 - `patches/1181-cpufreq-dt-platdev-blocklist-eliza.patch`
   source: Armada
