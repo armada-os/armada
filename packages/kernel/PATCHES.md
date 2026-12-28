@@ -651,6 +651,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch`
   source: armada
   upstream: local
+- `patches/0097-ASoC-qcom-sm8250-let-the-DisplayPort-port-prepare-without-a-display.patch`
+  source: armada
+  reference: https://github.com/pulpoff/linux-gts4lv/commit/939ada8d2e2ec8f263013ad2c737589f94fb2a5e
+  upstream: local
 - `patches/0100-revert-force-16bit-audio.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0100-revert-force-16bit-audio.patch
   upstream: unknown

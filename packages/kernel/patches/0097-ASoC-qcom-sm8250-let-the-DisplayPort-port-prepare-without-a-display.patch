@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:28:49 -0500
+Subject: [PATCH] ASoC: qcom: sm8250: let the DisplayPort port prepare without
+ a display
+
+The AFE DisplayPort port runs on the display's clock. Without a display
+the DSP never answers its start command, so prepare fails after 3
+seconds:
+
+  qcom-q6afe aprsvc:service:4:4: AFE enable for port 0x6020 failed -110
+
+PipeWire prepares every PCM of a UCM verb to see whether the verb works.
+On the Retroid Pocket 5 it tries the HDMI verb five times, which delays
+all sound by 16 seconds, and then drops the verb.
+
+Skip the start command while the DP jack reports no display. Writing to
+such a PCM fails with an I/O error, as nothing consumes the data.
+
+Also mark a port as stopped once it is, so that a skipped start does not
+leave it recorded as running.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/qdsp6/q6afe-dai.c | 17 +++++++++++++++++
+ sound/soc/qcom/sm8250.c          |  7 +++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index ddcae0c..560f644 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -31,6 +31,7 @@ struct q6afe_dai_data {
+ 	struct q6afe_port *port[AFE_PORT_MAX];
+ 	struct q6afe_port_config port_config[AFE_PORT_MAX];
+ 	bool is_port_started[AFE_PORT_MAX];
++	bool no_display_clk[AFE_PORT_MAX];
+ 	struct q6afe_dai_priv_data priv[AFE_PORT_MAX];
+ };
+ 
+@@ -384,6 +385,16 @@ static void q6afe_dai_shutdown(struct snd_pcm_substream *substream,
+ 
+ }
+ 
++static int q6hdmi_set_sysclk(struct snd_soc_dai *dai, int clk_id,
++			     unsigned int freq, int dir)
++{
++	struct q6afe_dai_data *dai_data = dev_get_drvdata(dai->dev);
++
++	dai_data->no_display_clk[dai->id] = !freq;
++
++	return 0;
++}
++
+ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 		struct snd_soc_dai *dai)
+ {
+@@ -397,8 +408,13 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 			dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
+ 			return rc;
+ 		}
++		dai_data->is_port_started[dai->id] = false;
+ 	}
+ 
++	/* The DSP does not answer the start of a port that has no clock. */
++	if (dai_data->no_display_clk[dai->id])
++		return 0;
++
+ 	switch (dai->id) {
+ 	case HDMI_RX:
+ 	case DISPLAY_PORT_RX:
+@@ -732,6 +748,7 @@ static const struct snd_soc_dai_ops q6hdmi_ops = {
+ 	.prepare		= q6afe_dai_prepare,
+ 	.hw_params		= q6hdmi_hw_params,
+ 	.shutdown		= q6afe_dai_shutdown,
++	.set_sysclk		= q6hdmi_set_sysclk,
+ };
+ 
+ static const struct snd_soc_dai_ops q6i2s_ops = {
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 4440c7a..1359184 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -166,6 +166,13 @@ static int sm8250_snd_prepare(struct snd_pcm_substream *substream)
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 
++	/* The port runs on the display's clock. */
++	if (cpu_dai->id == DISPLAY_PORT_RX)
++		snd_soc_dai_set_sysclk(cpu_dai, 0,
++				       data->dp_jack.status & SND_JACK_AVOUT ?
++				       substream->runtime->rate : 0,
++				       SND_SOC_CLOCK_IN);
++
+ 	return qcom_snd_sdw_prepare(substream, &data->stream_prepared[cpu_dai->id]);
+ }
+ 
+-- 
+2.56.1
+
