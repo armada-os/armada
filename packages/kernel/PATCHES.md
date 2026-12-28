@@ -896,7 +896,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8650/linux/dts/qcom/sm8650-konkr-pf.dts
 - `dts/sm8250-retroidpocket-common.dtsi`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-common.dtsi
-  notes: Armada powers the internal microphone of the Retroid Pocket 5 from MIC BIAS4.
+  notes: Armada powers the internal microphones of the Retroid Pocket 5 from MIC BIAS4 and of the Flip 2 and Mini from MIC BIAS3; the Flip 2 wiring comes from https://github.com/ROCKNIX/distribution/commit/a6d5a6a8e6d5ef954d71270bafe4c3fda6c33c1f.
 - `dts/sm8250-ayaneo-pocket-micro2.dts`
   source: armada
   notes: Board file for the AYANEO Pocket MICRO 2; fan is left to armada-powerd (no thermal-zone include).
