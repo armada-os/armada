@@ -345,6 +345,7 @@
 1166-Bluetooth-qca-add-WCN7750-support.patch
 1167-drm-msm-dpu-enable-eliza-inline-rotation.patch
 1168-drm-msm-dpu-enable-eliza-lutdma.patch
+1168a-drm-msm-dpu-leave-the-only-dspp-pair-to-crtcs-that-need-it.patch
 1169-arm64-dts-qcom-eliza-dpu-lutdma.patch
 1174-ASoC-qcom-enable-quaternary-jack.patch
 1175-ASoC-qcom-configure-eliza-mi2s-clocks.patch

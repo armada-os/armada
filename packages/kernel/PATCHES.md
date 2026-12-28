@@ -1288,6 +1288,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
   notes: Enables LUTDMA for Eliza, matching downstream kera (https://git.codelinaro.org/clo/la/platform/vendor/opensource/display-devicetree/-/blob/1c5de2a5c1743f0693d3b0ca5ff7ca158627fc6b/display/kera-sde-common.dtsi). Needs `0068`.
 
+- `patches/1168a-drm-msm-dpu-leave-the-only-dspp-pair-to-crtcs-that-need-it.patch`
+  source: armada
+  upstream: local
+  notes: Workaround until the DPU picks its mixers by their real limits, which Mahadevan P's series does: https://lore.kernel.org/r/20261008-lm_fixes_final-v4-1-fa986071c3c1@oss.qualcomm.com. Drop this patch when that lands. The function name and the clock formula come from it; using one mixer to spare the pair with a DSPP is ours.
+
 - `patches/1169-arm64-dts-qcom-eliza-dpu-lutdma.patch`
   source: armada
   upstream: local
