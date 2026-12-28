@@ -370,3 +370,4 @@
 1322-input-rsinput-optional-xbox-face-codes.patch
 1323-input-rsinput-optionally-forward-the-back-paddles.patch
 1324-input-rsinput-optionally-send-the-quick-access-chord.patch
+1325-input-rsinput-optionally-report-an-xbox-elite.patch

@@ -26,7 +26,7 @@ MOTION_SERVICE = "armada-direct-motion.service"
 DIRECT_MODPROBE = Path("/etc/modprobe.d/armada-direct.conf")
 # A failed modprobe leaves the options file written, so reloads are judged by these.
 RSINPUT_PARAMETERS = Path("/sys/module/rsinput/parameters")
-DIRECT_OFF = {"xbox_face_codes": "0", "forward_paddles": "0", "qam_chord": "0", "motion_sensors": "0"}
+DIRECT_OFF = {"xbox_face_codes": "0", "forward_paddles": "0", "qam_chord": "0", "motion_sensors": "0", "xbox_elite": "0"}
 CALIBRATION = "/usr/libexec/armada/apply-input-calibration"
 PADDLES_CONFIG = Path("/etc/armada/direct-paddles.conf")
 DEFAULT_PADDLES = {"left": "a", "right": "b"}
@@ -34,8 +34,10 @@ DEFAULT_PADDLES = {"left": "a", "right": "b"}
 PADDLE_BUTTONS = {
     "a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137,
     "select": 0x13A, "start": 0x13B, "guide": 0x13C, "l3": 0x13D, "r3": 0x13E,
-    "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223,
+    "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223, "l4": 0x224, "r4": 0x225,
 }
+# Steam Input remaps these two only on a gamepad it knows to have back paddles.
+BACK_BUTTONS = {"l4", "r4"}
 INPUTPLUMBER_SERVICE = "inputplumber.service"
 # A stopped InputPlumber can leave its hide rules behind until reboot.
 INPUTPLUMBER_RULES = Path("/run/udev/rules.d")
@@ -237,6 +239,8 @@ def direct_options():
     options = {"xbox_face_codes": "1", "forward_paddles": "1", "qam_chord": "1",
                "paddle_left": str(PADDLE_BUTTONS[paddles["left"]]),
                "paddle_right": str(PADDLE_BUTTONS[paddles["right"]])}
+    if BACK_BUTTONS & set(paddles.values()):
+        options["xbox_elite"] = "1"
     if device_env_value("ARMADA_DIRECT_IMU_MATRIX"):
         options["motion_sensors"] = "1"
     return options

@@ -1109,6 +1109,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/1325-input-rsinput-optionally-report-an-xbox-elite.patch`
+  source: armada
+  upstream: local
+
 - `patches/1111-drm-panel-vtdr6130-add-pocket-duo.patch`
   source: Armada implementation from the unit's Android panel properties.
   upstream: No.

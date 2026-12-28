@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optionally report the gamepad as an Xbox
+ Elite
+
+Steam Input offers separate back paddles only for controllers it knows to
+have them, and decides that by the USB id. For the usual id it lists no
+paddles, so they could only copy another button.
+
+Add xbox_elite, off by default. When set, the gamepad reports 045e:02e3,
+the Xbox One Elite, and BTN_GRIPL and BTN_GRIPR are always declared. With
+paddle_left=0x224 and paddle_right=0x225 Steam then lists both paddles and
+remaps each on its own.
+
+The D-pad is reported as a hat in this mode, as xpad does for the same
+controller, because the controller databases games ship map it that way.
+---
+ drivers/input/joystick/rsinput.c | 40 ++++++++++++++++++++++++++++----
+ 1 file changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 7b75462..a960f21 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -49,6 +49,13 @@ static unsigned int paddle_right = BTN_EAST;
+ module_param(paddle_right, uint, 0444);
+ MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
+ 
++/* 045e:02e3 is the id Steam Input offers separate back paddles for. */
++#define XBOX_ELITE_VID 0x045e
++#define XBOX_ELITE_PID 0x02e3
++static bool xbox_elite;
++module_param(xbox_elite, bool, 0444);
++MODULE_PARM_DESC(xbox_elite, "Report the gamepad as an Xbox One Elite, with the D-pad as a hat");
++
+ /* SDL maps BTN_BACK to no button. Step order and length as InputPlumber's xpad target. */
+ static bool qam_chord;
+ module_param(qam_chord, bool, 0444);
+@@ -245,7 +252,23 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
+ /* Called with report_lock held. */
+ static void rsinput_report_code(struct rsinput_driver *drv, unsigned int code)
+ {
+-    input_report_key(drv->input, code, rsinput_code_held(drv, code));
++    if (xbox_elite && (code == BTN_DPAD_LEFT || code == BTN_DPAD_RIGHT))
++        input_report_abs(drv->input, ABS_HAT0X,
++                         rsinput_code_held(drv, BTN_DPAD_RIGHT) - rsinput_code_held(drv, BTN_DPAD_LEFT));
++    else if (xbox_elite && (code == BTN_DPAD_UP || code == BTN_DPAD_DOWN))
++        input_report_abs(drv->input, ABS_HAT0Y,
++                         rsinput_code_held(drv, BTN_DPAD_DOWN) - rsinput_code_held(drv, BTN_DPAD_UP));
++    else
++        input_report_key(drv->input, code, rsinput_code_held(drv, code));
++}
++
++static void rsinput_set_code_capability(struct rsinput_driver *drv, unsigned int code)
++{
++    /* Game controller databases map the Elite's D-pad as a hat, as xpad reports it. */
++    if (xbox_elite && code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT)
++        input_set_abs_params(drv->input, code <= BTN_DPAD_DOWN ? ABS_HAT0Y : ABS_HAT0X, -1, 1, 0, 0);
++    else
++        input_set_capability(drv->input, EV_KEY, code);
+ }
+ 
+ /* Called with report_lock held. */
+@@ -979,15 +1002,24 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     drv->input->id.vendor  = (u16)gamepad_vid;
+     drv->input->id.product = (u16)gamepad_pid;
+     drv->input->id.version = (u16)gamepad_rev;
++    if (xbox_elite) {
++        drv->input->id.vendor = XBOX_ELITE_VID;
++        drv->input->id.product = XBOX_ELITE_PID;
++    }
+ 
+     __set_bit(EV_KEY, drv->input->evbit);
++    if (xbox_elite) {
++        /* Steam saves the button numbers per id, so they must not depend on the paddle codes. */
++        input_set_capability(drv->input, EV_KEY, BTN_GRIPL);
++        input_set_capability(drv->input, EV_KEY, BTN_GRIPR);
++    }
+     for (int i = 0; i < ARRAY_SIZE(keymap); i++)
+         if (!(qam_chord && keymap[i] == BTN_BACK))
+-            input_set_capability(drv->input, EV_KEY, keymap[i]);
++            rsinput_set_code_capability(drv, keymap[i]);
+     if (forward_paddles) {
+         rsinput_paddle_codes_check(&serdev->dev);
+-        input_set_capability(drv->input, EV_KEY, paddle_left);
+-        input_set_capability(drv->input, EV_KEY, paddle_right);
++        rsinput_set_code_capability(drv, paddle_left);
++        rsinput_set_code_capability(drv, paddle_right);
+     }
+ 
+     __set_bit(EV_ABS, drv->input->evbit);

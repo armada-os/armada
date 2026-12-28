@@ -126,7 +126,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "paddle_left=310 paddle_right=311" in ct.DIRECT_MODPROBE.read_text(encoding="utf-8")
     assert calls.count(["modprobe", "rsinput"]) == 1, calls
     assert ct.main(["controller-type", "paddles", "lb", "nope"]) == 2
+
+    # The back buttons need the Xbox Elite id, any other choice drops it again.
+    assert ct.main(["controller-type", "paddles", "l4", "r4"]) == 0
+    assert "paddle_left=548 paddle_right=549 xbox_elite=1" in ct.DIRECT_MODPROBE.read_text(encoding="utf-8")
+    assert ct.rsinput_runs_with({"xbox_elite": "1"})
     assert ct.main(["controller-type", "paddles", "a", "b"]) == 0
+    assert ct.rsinput_runs_with({"xbox_elite": "0"})
 
     calls.clear()
     assert ct.main(["controller-type", "set", "deck-uhid"]) == 0
