@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,14 +44,21 @@ class OutputVolumeTest(unittest.TestCase):
         'bluez_card.00:output:headset-output={"channelVolumes":[1.0]}\n'
     )
 
-    def reset(self, root, text, soc):
+    def reset(self, root, text, soc, state=None):
         routes = root / "default-routes"
         if text is not None:
             routes.write_text(text)
         if soc is not None:
             (root / "compatible").write_bytes(b"vendor,board\0" + soc + b"\0")
+        if state is not None:
+            (root / "asound.state").touch()
+            os.utime(root / "asound.state", (state, state))
         with patch.multiple(
-            fixups, AUDIO_ROUTES=routes, DT_COMPATIBLE=root / "compatible", FIXUP_STATE_DIR=root / "fixups"
+            fixups,
+            AUDIO_ROUTES=routes,
+            ALSA_STATE=root / "asound.state",
+            DT_COMPATIBLE=root / "compatible",
+            FIXUP_STATE_DIR=root / "fixups",
         ):
             fixups.reset_sm8250_output_volume()
         return routes.read_text() if routes.exists() else None
@@ -63,14 +71,12 @@ class OutputVolumeTest(unittest.TestCase):
                 self.reset(root, self.OTHER + self.SPEAKER, b"qcom,sm8250"), self.OTHER + self.SPEAKER
             )
 
-    def test_a_failed_write_keeps_the_routes(self):
+    def test_a_failed_write_drops_the_louder_routes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             text = self.OTHER + self.SPEAKER
             with patch.object(fixups.os, "replace", side_effect=OSError):
-                self.assertRaises(OSError, self.reset, root, text, b"qcom,sm8250")
-            self.assertEqual((root / "default-routes").read_text(), text)
-            self.assertFalse((root / "fixups/sm8250-output-volume-reset").exists())
+                self.assertIsNone(self.reset(root, text, b"qcom,sm8250"))
 
     def test_a_failure_does_not_stop_the_other_fixups(self):
         with patch.multiple(
@@ -85,6 +91,20 @@ class OutputVolumeTest(unittest.TestCase):
             fixups.main()
             for mock in mocks.values():
                 mock.assert_called_once()
+
+    def test_a_rollback_resets_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            text = self.OTHER + self.SPEAKER
+            self.assertEqual(self.reset(root, text, b"qcom,sm8250", state=1), self.OTHER)
+            self.assertEqual(self.reset(root, text, b"qcom,sm8250", state=1), text)
+            self.assertEqual(self.reset(root, text, b"qcom,sm8250", state=2), self.OTHER)
+
+    def test_nothing_saves_the_alsa_state(self):
+        units = Path(__file__).parents[1] / "system_files/usr/lib/systemd/system"
+        for unit in ("alsa-restore", "alsa-state"):
+            text = (units / f"{unit}.service.d/10-armada-sm8250.conf").read_text()
+            self.assertIn("ConditionFirmware=!device-tree-compatible(qcom,sm8250)", text)
 
     def test_other_socs_are_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:

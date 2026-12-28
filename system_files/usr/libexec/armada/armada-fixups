@@ -14,6 +14,7 @@ DESKTOP_DIR = HOME_DIR / "Desktop"
 LOCALE_CONF = pathlib.Path("/etc/locale.conf")
 
 AUDIO_ROUTES = HOME_DIR / ".local/state/wireplumber/default-routes"
+ALSA_STATE = pathlib.Path("/var/lib/alsa/asound.state")
 DT_COMPATIBLE = pathlib.Path("/sys/firmware/devicetree/base/compatible")
 
 FIXUP_STATE_DIR = pathlib.Path("/var/lib/armada/fixups")
@@ -136,7 +137,14 @@ def reset_sm8250_output_volume():
         compatible = DT_COMPATIBLE.read_bytes().split(b"\0")
     except FileNotFoundError:
         return
-    if marker.exists() or b"qcom,sm8250" not in compatible:
+    if b"qcom,sm8250" not in compatible:
+        return
+    # Only builds before that fix save the ALSA state, so a new one means a rollback in between.
+    try:
+        state = b"%d" % ALSA_STATE.stat().st_mtime_ns
+    except FileNotFoundError:
+        state = b"none"
+    if marker.exists() and marker.read_bytes() == state:
         return
     try:
         lines = AUDIO_ROUTES.read_bytes().splitlines(keepends=True)
@@ -144,10 +152,14 @@ def reset_sm8250_output_volume():
         lines = []
     kept = [line for line in lines if not line.startswith(b"alsa_card.platform-sound:output:")]
     if kept != lines:
-        replace_file(AUDIO_ROUTES, b"".join(kept))
+        try:
+            replace_file(AUDIO_ROUTES, b"".join(kept))
+        except OSError:
+            # Without the file, the outputs start at their default volume.
+            AUDIO_ROUTES.unlink()
         print("Reset the saved speaker and headphone volume")
     FIXUP_STATE_DIR.mkdir(parents=True, exist_ok=True)
-    marker.touch()
+    marker.write_bytes(state)
 
 
 def main():
