@@ -19,6 +19,7 @@
 0077b-drm-msm-dpu-return-einval-when-no-sspp-is-free.patch
 0078-drm-msm-dpu-fix-vblank-timestamps-on-command-mode-panels.patch
 0078a-drm-msm-dpu-program-merge3d-for-command-mode.patch
+0078b-drm-msm-dpu-finish-queued-vblank-work-before-detaching-the-crtc.patch
 0016-rp5-smooth-brightness-adjustment.patch
 0056_Xm-Plus-XM91080G-panel.patch
 0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
