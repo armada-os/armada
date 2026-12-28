@@ -526,7 +526,8 @@ def slow_grab_ioctl(fd, request, buffer):
 calibration.open_session_device = open_session_device
 calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
 calibration.fcntl.ioctl = slow_grab_ioctl
-begin = threading.Thread(target=calibration.begin_session, args=("modal",), daemon=True)
+begun = []
+begin = threading.Thread(target=lambda: begun.append(calibration.begin_session("modal")), daemon=True)
 begin.start()
 assert starting.wait(5)
 end = threading.Thread(target=lambda: (calibration.end_session("modal"), closing.set()), daemon=True)
@@ -534,6 +535,7 @@ end.start()
 begin.join(5)
 end.join(5)
 assert not begin.is_alive() and not end.is_alive()
+assert begun == [True]
 assert "navigation" not in read_controller_state()
 assert calibration._session_grabbed is False and calibration._session_fd is None
 calibration.calibration_event = find_event
