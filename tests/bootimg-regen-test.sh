@@ -155,11 +155,17 @@ if [[ -z "$stop" ]]; then
     fail "sync unit: no explicit TimeoutStopSec, so the default can kill the regen"
 fi
 (( stop > lock_wait )) || fail "sync unit: TimeoutStopSec ${stop}s does not exceed the ${lock_wait}s lock wait"
+grep -q '^ExecStart=[^-]' "$sync_unit" && fail "sync unit: a failed ExecStart would skip ExecStop"
+grep -q '^ExecStart=.*armada-boot-update' "$sync_unit" && fail "sync unit: a shutdown during the check would skip ExecStop"
+grep -qx 'After=armada-bootimg-sync.service ostree-finalize-staged.service' "${sync_unit%/*}/armada-boot-check.service" ||
+    fail "boot check: must stop before the syncs at shutdown start"
 abl_dropin="$ROOT/packages/openabl-updater/src/armada-bootimg-sync-openabl-updater.conf"
 mapfile -t sync_stops < <(sed -n 's/^ExecStop=//p' "$sync_unit" "$abl_dropin")
 assert_eq "sync bootimg ordering" "${sync_stops[0]:-}" \
     "/usr/libexec/armada/armada-boot-update"
-assert_eq "sync ABL ordering" "${sync_stops[1]:-}" \
+assert_eq "sync mark only after a complete sync" "${sync_stops[1]:-}" \
+    "-/usr/bin/mkdir -p /var/lib/armada/boot-files-synced/%B"
+assert_eq "sync ABL ordering" "${sync_stops[2]:-}" \
     "-/usr/libexec/openabl-updater/armada-abl-finalize"
 
 # OSTree already sets 5m for slow media, and it applies to each ExecStop, so the

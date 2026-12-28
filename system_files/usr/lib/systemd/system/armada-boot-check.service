@@ -1,0 +1,16 @@
+[Unit]
+Description=Complete a boot file sync that the last shutdown left unfinished
+ConditionPathExists=/run/ostree-booted
+# Reads about 350 MB, so skip it when the last shutdown synced everything. A new
+# image checks once, with its own scripts.
+ConditionPathExists=!/run/armada-boot-files-synced/%B
+RequiresMountsFor=/sysroot /boot /boot/efi
+# Stops before the syncs at shutdown start.
+After=armada-bootimg-sync.service ostree-finalize-staged.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ionice -c 2 -n 7 /usr/libexec/armada/armada-boot-update
+
+[Install]
+WantedBy=multi-user.target
