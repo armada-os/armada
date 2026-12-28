@@ -56,9 +56,6 @@ import type { Config, EnvPreset, GameRef, InstalledGame, TurnipDriver, Tweaks } 
 // Settings the live re-apply uses; the scheduler decides whether the CPU mask applies.
 const LIVE_PERF_KEYS = ["cores", "nice", "scheduler"];
 
-// Gamescope's own red zone in microseconds.
-const RED_ZONE_US = 1650;
-
 function cpulistError(text: string, cpuCount: number): string {
   const seen = new Set<number>();
   for (const part of text.split(",")) {
@@ -1181,7 +1178,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   // Performance knobs: flat keys in the same merge as the FEX settings.
   // "" in a dropdown means unset (fall back to global default / built-in).
   const perf = config.perf;
-  const presetIds = ["all", "auto", ...(perf?.corePresets || []).map((option) => option.data)];
+  const presetIds = ["all", ...(perf?.corePresets || []).map((option) => option.data)];
   const corePresetOptions = (perf?.corePresets || [{ data: "all", label: "All Cores" }]).map((option) => ({ ...option, label: translateLabel(option.label) }));
   // An unset default launches on all cores under EEVDF.
   const defaultOption = (options: { data: any; label: string }[], value: unknown, unset: string) => {
@@ -1191,24 +1188,20 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     return { data: "", label: t("gameSettings.inherit", { value: label }) };
   };
   const unsetCoresLabel = corePresetOptions.find((option) => option.data === "all")?.label || translateLabel("All Cores");
-  const coreOptionsFor = (inherited: unknown, automatic = false) => [
-    defaultOption([{ data: "auto", label: t("options.auto") }, ...corePresetOptions], inherited, unsetCoresLabel),
-    ...(automatic ? [{ data: "auto", label: t("options.autoExperimental") }] : []),
+  const coreOptionsFor = (inherited: unknown) => [
+    defaultOption(corePresetOptions, inherited, unsetCoresLabel),
     ...corePresetOptions,
     { data: "custom", label: t("common.custom") },
   ];
-  const coreOptions = coreOptionsFor(tweaks.global.cores, true);
+  const coreOptions = coreOptionsFor(tweaks.global.cores);
   const gsCoreOptions = coreOptionsFor(tweaks.global.gamescopeCores);
-  const onOff = [{ data: true, label: t("options.on") }, { data: false, label: t("options.off") }];
-  const redZone = Number(advancedValues.gamescopeRedZoneUs);
-  const milliseconds = (value: number) => `${value.toFixed(2)} ms`;
-  const redZoneOwn = draft.gamescopeRedZoneUs !== undefined;
-  const pacingSelect = (key: string, label: TranslationKey, description: TranslationKey, options: { data: any; label: string }[] = onOff) => (
+  const onOff: { data: any; label: string }[] = [{ data: true, label: t("options.on") }, { data: false, label: t("options.off") }];
+  const pacingSelect = (key: string, label: TranslationKey, description: TranslationKey) => (
     <SelectEdit
       label={t(label)}
       description={t(description)}
       value={draft[key] ?? ""}
-      options={editingDefault ? options : [defaultOption(options, tweaks.global[key], ""), ...options]}
+      options={editingDefault ? onOff : [defaultOption(onOff, tweaks.global[key], ""), ...onOff]}
       disabled={advancedSaving}
       onChange={(choice) => patchAdvanced({ [key]: choice === "" ? undefined : choice })}
     />
@@ -1298,7 +1291,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   };
   const cpuControls = (
     <>
-      <SelectEdit label={t("compatibility.gameCpuCores")} description={t("compatibility.gameCpuCoresDescription")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
+      <SelectEdit label={t("compatibility.gameCpuCores")} value={coresIsCustom ? "custom" : coresValue} options={coreOptions} disabled={advancedSaving} onChange={onSelectCores} />
       {coresIsCustom ? (
         <TextEdit
           label={t("compatibility.customCoresDescription")}
@@ -1312,7 +1305,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         />
       ) : null}
       {coresError ? <SupportingText className="armada-note-error">{coresError}</SupportingText> : null}
-      {advancedValues.cores && advancedValues.cores !== "auto" ? (
+      {advancedValues.cores ? (
         <ToggleRow
           label={t("compatibility.wineCpuTopology")}
           value={advancedValues.wineTopology !== false}
@@ -1383,38 +1376,11 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
         />
       ) : null}
-      {pacingSelect("kernelWorkerCores", "compatibility.kernelWorkers", "compatibility.kernelWorkersDescription", [{ data: "auto", label: t("options.auto") }, ...onOff])}
+      {pacingSelect("kernelWorkerCores", "compatibility.kernelWorkers", "compatibility.kernelWorkersDescription")}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");
   const ownEnvEntries = Object.entries(ownEnv).filter(([, value]) => typeof value === "string") as [string, string][];
-  const pacingControls = (
-    <>
-      {editingDefault ? null : (
-        <SelectEdit
-          label={t("compatibility.redZone")}
-          description={t("compatibility.redZoneDescription")}
-          value={redZoneOwn ? "custom" : ""}
-          options={[defaultOption([], milliseconds(tweaks.global.gamescopeRedZoneUs / 1000), ""), { data: "custom", label: t("common.custom") }]}
-          disabled={advancedSaving}
-          onChange={(choice) => patchAdvanced({ gamescopeRedZoneUs: choice === "" ? undefined : redZone })}
-        />
-      )}
-      {editingDefault || redZoneOwn ? (
-        <SliderEdit
-          label={t(editingDefault ? "compatibility.redZone" : "compatibility.redZoneTime")}
-          description={redZone < RED_ZONE_US ? t("compatibility.redZoneShort") : editingDefault ? t("compatibility.redZoneDescription") : undefined}
-          value={redZone / 1000}
-          min={0} max={3} step={0.05}
-          renderValue={milliseconds}
-          disabled={advancedSaving}
-          onChange={(value) => patchAdvanced({ gamescopeRedZoneUs: Math.round(value * 1000) })}
-        />
-      ) : null}
-      {perf?.flipQueue ? pacingSelect("hardwareFlipQueue", "compatibility.flipQueue", "compatibility.flipQueueDescription") : null}
-      {perf?.commitOnCpu ? pacingSelect("sameCoreDisplayCommit", "compatibility.sameCoreCommit", "compatibility.sameCoreCommitDescription") : null}
-    </>
-  );
   const envControls = (
     <>
       <ButtonRow variant="primary" layout="below" onClick={() => openEnvVar(null)}>
@@ -1508,10 +1474,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
             <ToggleRow key={thunk.module} label={translateLabel(thunk.label)} value={thunks[thunk.module] !== false} disabled={advancedSaving} onChange={(value) => setThunk(thunk.module, value)} />
           ))}
         </DialogControlsSection>
-        <DialogControlsSection>
-          <DialogControlsSectionHeader>{t("compatibility.framePacing")}</DialogControlsSectionHeader>
-          {pacingControls}
-        </DialogControlsSection>
+        {perf?.commitOnCpu ? (
+          <DialogControlsSection>
+            <DialogControlsSectionHeader>{t("compatibility.framePacing")}</DialogControlsSectionHeader>
+            {perf.flipQueue ? pacingSelect("hardwareFlipQueue", "compatibility.flipQueue", "compatibility.flipQueueDescription") : null}
+            {pacingSelect("sameCoreDisplayCommit", "compatibility.sameCoreCommit", "compatibility.sameCoreCommitDescription")}
+          </DialogControlsSection>
+        ) : null}
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>
       <ArmadaDialogFooter>

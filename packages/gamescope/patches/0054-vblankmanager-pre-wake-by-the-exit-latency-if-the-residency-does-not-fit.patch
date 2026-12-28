@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gerry Hernandez <gerry@gerryhernandez.com>
+Date: Sat, 26 Dec 2026 21:13:28 -0800
+Subject: [PATCH] vblankmanager: pre-wake by the exit latency if the residency
+ does not fit
+
+The vblank timer can fire once a deep idle residency early so that the
+CPU has left deep idle by the real wakeup. That pre-wake is skipped if
+the residency does not fit in the time from the wakeup to vblank. This
+time is the red zone and the draw time. The residency is 8.1 ms on
+SM8550, so the pre-wake is always skipped and gamescope can wake up to
+1.9 ms late.
+
+Pre-wake by the exit latency in that case. It is still enough to be
+awake in time. VRR still has no pre-wake.
+---
+ src/vblankmanager.cpp | 25 ++++++++++++++-----------
+ src/vblankmanager.hpp |  2 ++
+ 2 files changed, 16 insertions(+), 11 deletions(-)
+
+diff --git a/src/vblankmanager.cpp b/src/vblankmanager.cpp
+index 5814ee41..4bb8989a 100644
+--- a/src/vblankmanager.cpp
++++ b/src/vblankmanager.cpp
+@@ -29,10 +29,10 @@ namespace gamescope
+ {
+ 	ConVar<bool> vblank_debug( "vblank_debug", false, "Enable vblank debug spew to stderr." );
+ 
+-	// Target residency of the deepest idle state a CPU may enter, zero without cpuidle.
+-	static uint64_t GetDeepestIdleResidency()
++	// Largest value over the idle states a CPU may enter, zero without cpuidle.
++	static uint64_t GetMaxIdleStateTime( const char *pszName )
+ 	{
+-		uint64_t ulResidency = 0;
++		uint64_t ulMax = 0;
+ 		std::error_code ec;
+ 		for ( const auto &cpu : std::filesystem::directory_iterator( "/sys/devices/system/cpu", ec ) )
+ 		{
+@@ -40,14 +40,14 @@ namespace gamescope
+ 			for ( const auto &state : std::filesystem::directory_iterator( cpu.path() / "cpuidle", ecStates ) )
+ 			{
+ 				int nDisabled = 1;
+-				uint64_t ulStateResidency = 0;
++				uint64_t ulMicroseconds = 0;
+ 				std::ifstream( state.path() / "disable" ) >> nDisabled;
+-				std::ifstream( state.path() / "residency" ) >> ulStateResidency;
++				std::ifstream( state.path() / pszName ) >> ulMicroseconds;
+ 				if ( !nDisabled )
+-					ulResidency = std::max( ulResidency, ulStateResidency * 1'000 );
++					ulMax = std::max( ulMax, ulMicroseconds * 1'000 );
+ 			}
+ 		}
+-		return ulResidency;
++		return ulMax;
+ 	}
+ 
+ 	CVBlankTimer::CVBlankTimer()
+@@ -61,7 +61,8 @@ namespace gamescope
+ 			// timerfd path, vs nudge thread.
+ 			g_VBlankLog.infof( "Using timerfd." );
+ 
+-			m_ulPreWakeLead = GetDeepestIdleResidency();
++			m_ulPreWakeLead = GetMaxIdleStateTime( "residency" );
++			m_ulIdleExitLatency = GetMaxIdleStateTime( "latency" );
+ 		}
+ 		else
+ 		{
+@@ -306,10 +307,12 @@ namespace gamescope
+ 			const uint64_t ulWakeup = m_TimerFDSchedule.ulScheduledWakeupPoint;
+ 			const bool bVRR = GetBackend()->GetCurrentConnector() && GetBackend()->GetCurrentConnector()->IsVRRActive();
+ 			// Within the lead already reserved before vblank, so deep idle stays available for most of a frame.
+-			m_bPreWake = !bVRR && m_ulPreWakeLead && m_ulPreWakeLead <= m_TimerFDSchedule.ulTargetVBlank - ulWakeup &&
+-				ulWakeup > get_time_in_nanos() + m_ulPreWakeLead;
++			const bool bResidencyFits = m_ulPreWakeLead <= m_TimerFDSchedule.ulTargetVBlank - ulWakeup;
++			// The exit latency is still enough to be awake in time.
++			const uint64_t ulPreWakeLead = bResidencyFits ? m_ulPreWakeLead : m_ulIdleExitLatency;
++			m_bPreWake = !bVRR && ulPreWakeLead && ulWakeup > get_time_in_nanos() + ulPreWakeLead;
+ 
+-			m_ulTimerFDArmedPoint = m_bPreWake ? ulWakeup - m_ulPreWakeLead : ulWakeup;
++			m_ulTimerFDArmedPoint = m_bPreWake ? ulWakeup - ulPreWakeLead : ulWakeup;
+ 			ITimerWaitable::ArmTimer( m_ulTimerFDArmedPoint );
+ 		}
+ 	}
+diff --git a/src/vblankmanager.hpp b/src/vblankmanager.hpp
+index 6ade0a4e..f450dae4 100644
+--- a/src/vblankmanager.hpp
++++ b/src/vblankmanager.hpp
+@@ -83,6 +83,8 @@ namespace gamescope
+         uint64_t m_ulTimerFDArmedPoint = 0;
+         // How far ahead of a fixed refresh wakeup to leave deep idle.
+         uint64_t m_ulPreWakeLead = 0;
++        // Longest time a CPU needs to leave an idle state.
++        uint64_t m_ulIdleExitLatency = 0;
+ 
+         std::thread m_NudgeThread;
+         int m_nNudgePipe[2] = { -1, -1 };
+-- 
+2.56.1

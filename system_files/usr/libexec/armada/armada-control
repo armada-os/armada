@@ -516,19 +516,15 @@ def gamescope_control(*args, timeout=2):
     return subprocess.run(
         session_user_command(
             "GAMESCOPE_WAYLAND_DISPLAY=gamescope-primary",
-            # Killing runuser would leave a hung gamescopectl behind.
-            "/usr/bin/timeout", str(timeout), "/usr/bin/gamescopectl", *args,
+            "/usr/bin/gamescopectl", *args,
         ),
-        check=True, capture_output=True, text=True, timeout=timeout + 1,
+        check=True, capture_output=True, text=True, timeout=timeout,
     )
 
 
 def gamescope_running():
     user = os.environ.get("ARMADA_SESSION_USER", "armada")
-    try:
-        return Path(f"/run/user/{pwd.getpwnam(user).pw_uid}/gamescope-primary").exists()
-    except KeyError:
-        return False
+    return Path(f"/run/user/{pwd.getpwnam(user).pw_uid}/gamescope-primary").exists()
 
 
 def gamescope_swipe_gestures(enabled):
@@ -873,10 +869,7 @@ class PerfManager:
         self.pidfd = None
         self.pidfd_gen = 0
         self.env = armada_perf.device_env()
-        self.high_frame_rate = None
         self.auto_hdr = armada_auto_hdr.AutoHdrController(self.env, gamescope_control)
-        # None until the running gamescope has accepted a value.
-        self.red_zone = None
         state = armada_perf.read_state()
         override = state.get("override")
         if self.auto_hdr.supported and (
@@ -908,71 +901,24 @@ class PerfManager:
     def refresh(self, keep_override=False):
         # recomputed from game-tweaks.json; powerd applies on its next tick
         tweaks = armada_game_tweaks.load()
-        state = {"global": self.gamescope_layer(tweaks.get("global") or {})}
+        settings = tweaks.get("global") or {}
+        state = {"global": self.gamescope_layer(settings)}
         if keep_override:
             old = armada_perf.read_state().get("override")
             if isinstance(old, dict) and self.pid_alive(old.get("pid")):
-                merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
-                override = self.gamescope_layer(merged)
+                settings = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
+                override = self.gamescope_layer(settings)
                 override.update({"appid": old.get("appid"), "pid": old["pid"]})
-                if self.auto_hdr_requested(merged):
+                if self.auto_hdr_requested(settings):
                     override["autoHdr"] = True
                 state["override"] = override
         if self.auto_hdr.active is not False:
             state["autoHdr"] = True
-        tweaks = self.current_tweaks()
-        red_zone = tweaks.get("gamescopeRedZoneUs")
-        self.wanted_red_zone = armada_perf.clamp(red_zone, 0, 3000) if type(red_zone) is int else 1650
         for key in armada_perf.DISPLAY_SWITCHES:
-            state[key] = tweaks.get(key) is True
-        workers = tweaks.get("kernelWorkerCores")
-        if workers is True or workers == "auto" and self.high_frame_rate:
-            state["workerCores"] = self.big_cores()
+            state[key] = settings.get(key) is True
+        if settings.get("kernelWorkerCores") is True:
+            state["workerCores"] = armada_perf.sanitize_perf({"cores": "big"}, self.env).get("cores")
         armada_perf.write_state(state)
-
-    def current_tweaks(self):
-        override = armada_perf.read_state().get("override")
-        appid = override.get("appid") if isinstance(override, dict) and self.pidfd is not None else None
-        return armada_game_tweaks.merged_settings(armada_game_tweaks.load(), appid)
-
-    def big_cores(self):
-        return armada_perf.sanitize_perf({"cores": "big"}, self.env).get("cores") or armada_perf.online_cpus()
-
-    def automatic_cores(self):
-        # Little cores wake too slowly for 90 FPS and more.
-        return self.big_cores() if self.high_frame_rate else armada_perf.online_cpus()
-
-    def apply_red_zone(self):
-        red_zone = self.wanted_red_zone
-        if red_zone == self.red_zone or not gamescope_running():
-            return
-        try:
-            gamescope_control("vblank_redzone_us", str(red_zone))
-            self.red_zone = red_zone
-        except (OSError, KeyError, subprocess.SubprocessError) as exc:
-            self.red_zone = None
-            print(f"armada-control: red zone failed: {exc}", file=sys.stderr)
-
-    def gamescope_stopped(self):
-        self.red_zone = None
-        self.set_high_frame_rate(False)
-
-    def set_high_frame_rate(self, active):
-        if active == self.high_frame_rate:
-            return
-        self.high_frame_rate = active
-        self.refresh(keep_override=True)
-        self.apply_game_cores()
-
-    def apply_game_cores(self, launched=False):
-        override = armada_perf.read_state().get("override")
-        settings = self.current_tweaks()
-        if not isinstance(override, dict) or settings.get("cores") != "auto" or settings.get("scheduler") == "cosmos":
-            return
-        # Threads on other cores were placed by the game itself.
-        movable = None if launched else (self.big_cores(), armada_perf.online_cpus())
-        for pid in [override["pid"]] + armada_perf.descendant_pids(override["pid"]):
-            armada_perf.set_affinity(pid, self.automatic_cores(), movable)
 
     def auto_hdr_requested(self, settings):
         return self.auto_hdr.supported and armada_game_tweaks.hdr_mode(settings) == "auto"
@@ -1081,7 +1027,6 @@ class PerfManager:
                 state["autoHdr"] = True
             armada_perf.write_state(state)
             self.refresh(keep_override=True)
-            self.apply_game_cores(launched=True)
         else:
             old = state.get("override")
             if (self.auto_hdr.active is not False
@@ -1096,9 +1041,10 @@ class PerfManager:
         override = state.get("override")
         if not isinstance(override, dict) or not self.pid_alive(override.get("pid")):
             raise RuntimeError("no running game to re-apply")
-        tweaks = self.current_tweaks()
-        clean = armada_perf.sanitize_perf(tweaks, self.env)
-        cores = self.automatic_cores() if tweaks.get("cores") == "auto" else clean.get("cores")
+        tweaks = armada_game_tweaks.load()
+        clean = armada_perf.sanitize_perf(
+            armada_game_tweaks.merged_settings(tweaks, override.get("appid")), self.env)
+        cores = clean.get("cores")
         if clean.get("scheduler") == "cosmos":
             cores = None  # composition: cosmos gets the domain, no hard mask
         nice = clean.get("nice", 0)
@@ -1115,44 +1061,6 @@ class PerfManager:
                     continue
         self.refresh(keep_override=True)
         return {"pids": len(pids)}
-
-
-class FrameRateWatcher:
-    """Follows whether gamescope's display and frame limit allow 90 FPS or more."""
-
-    PROPERTY = "GAMESCOPE_HIGH_FRAME_RATE_FEEDBACK"
-
-    def __init__(self, selector, perf):
-        self.selector = selector
-        self.perf = perf
-        self.process = None
-        self.retry_at = 0
-
-    def tick(self):
-        if self.process is not None or time.monotonic() < self.retry_at or not gamescope_running():
-            return
-        try:
-            self.process = subprocess.Popen(
-                session_user_command("DISPLAY=:0", "/usr/bin/xprop", "-root", "-spy", self.PROPERTY),
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError as exc:
-            print(f"armada-control: frame rate watcher failed: {exc}", file=sys.stderr)
-            return
-        self.selector.register(self.process.stdout, selectors.EVENT_READ, self.read)
-
-    def read(self):
-        data = os.read(self.process.stdout.fileno(), 4096)
-        if data:
-            self.perf.set_high_frame_rate(data.rstrip().endswith(b"= 1"))
-            return
-        self.selector.unregister(self.process.stdout)
-        self.process.stdout.close()
-        self.process.kill()
-        self.process.wait()
-        self.process = None
-        # xprop exits at once while gamescope is shutting down.
-        self.retry_at = time.monotonic() + 2
-        self.perf.gamescope_stopped()
 
 
 def action_reapply_perf(request):
@@ -1266,7 +1174,6 @@ def main():
     SOCKET.parent.mkdir(parents=True, exist_ok=True)
     selector = selectors.DefaultSelector()
     PERF = PerfManager(selector)
-    frame_rate = FrameRateWatcher(selector, PERF)
     bottom_screen_backlight = secondary_backlight()
     restore_bottom_screen_brightness(bottom_screen_backlight)
     # Root-only socket; config rendering still belongs to the plugin client.
@@ -1287,8 +1194,6 @@ def main():
         for key, _events in selector.select(BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL):
             key.data()
         PERF.retry_auto_hdr()
-        PERF.apply_red_zone()
-        frame_rate.tick()
         restore_bottom_screen_brightness(bottom_screen_backlight)
 
 

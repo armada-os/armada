@@ -4,7 +4,6 @@
     "fexProfile": "default",
     "gamescopeCores": null,
     "gamescopeNice": -20,
-    "gamescopeRedZoneUs": 1650,
     "gamescopeVulkanRealtime": true,
     "hardwareFlipQueue": true,
     "hdr": "game",

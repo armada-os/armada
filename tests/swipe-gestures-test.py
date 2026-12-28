@@ -46,8 +46,7 @@ class SwipeGesturesTest(unittest.TestCase):
     def run_gamescopectl(self, command, **kwargs):
         self.commands.append(command)
         self.assertIn("GAMESCOPE_WAYLAND_DISPLAY=gamescope-primary", command)
-        self.assertEqual(command[command.index("/usr/bin/timeout") + 1], "5")
-        self.assertGreater(kwargs["timeout"], 5)
+        self.assertEqual(kwargs["timeout"], 5)
         self.assertTrue(kwargs["check"])
         if command[-1] in ("0", "1"):
             self.live = command[-1] == "1"

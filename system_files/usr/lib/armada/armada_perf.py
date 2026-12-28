@@ -214,11 +214,10 @@ def xwayland_pids(gamescope_pid):
     return [pid for pid in pids_named(("Xwayland",)) if cgroup(pid) == session]
 
 
-def set_affinity(pid, cpus, movable=None):
+def set_affinity(pid, cpus):
     for tid in process_tids(pid):
         try:
-            if movable is None or os.sched_getaffinity(tid) in map(set, movable):
-                os.sched_setaffinity(tid, cpus)
+            os.sched_setaffinity(tid, cpus)
         except OSError:
             continue
 
