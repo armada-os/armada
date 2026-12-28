@@ -1469,15 +1469,16 @@ try:
             manager.refresh()
             manager.apply_red_zone()
             check(f"red zone for {value!r}", sent[-1] == expected)
-        defaults = (1650, False, False, None)
+        defaults = (1650, True, True, None)
+        workers = (1650, True, True, big)
         # game settings, what applies at a high and a lower frame rate, the game's cores at both
         for settings, high, low, high_cores, low_cores in (
                 ({}, defaults, defaults, [0, 1], [0, 1]),
-                ({"gamescopeRedZoneUs": 2500}, (2500, False, False, None), (2500, False, False, None), [0, 1], [0, 1]),
-                ({"hardwareFlipQueue": True}, (1650, True, False, None), (1650, True, False, None), [0, 1], [0, 1]),
-                ({"sameCoreDisplayCommit": True}, (1650, False, True, None), (1650, False, True, None), [0, 1], [0, 1]),
-                ({"kernelWorkerCores": True}, (1650, False, False, big), (1650, False, False, big), [0, 1], [0, 1]),
-                ({"kernelWorkerCores": "auto"}, (1650, False, False, big), defaults, [0, 1], [0, 1]),
+                ({"gamescopeRedZoneUs": 2500}, (2500, True, True, None), (2500, True, True, None), [0, 1], [0, 1]),
+                ({"hardwareFlipQueue": False}, (1650, False, True, None), (1650, False, True, None), [0, 1], [0, 1]),
+                ({"sameCoreDisplayCommit": False}, (1650, True, False, None), (1650, True, False, None), [0, 1], [0, 1]),
+                ({"kernelWorkerCores": True}, workers, workers, [0, 1], [0, 1]),
+                ({"kernelWorkerCores": "auto"}, workers, defaults, [0, 1], [0, 1]),
                 ({"cores": "auto", "scheduler": "cosmos"}, defaults, defaults, [0, 1], [0, 1]),
                 ({"cores": "auto"}, defaults, defaults, big, ALL)):
             gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"100": settings}}))
@@ -1502,9 +1503,9 @@ try:
             control.action_write_config({"name": "tweaks", "text": json.dumps({"games": {"100": {
                 "cores": "auto", "gamescopeRedZoneUs": 2000, "kernelWorkerCores": "auto"}}})})
         manager.apply_red_zone()
-        check("a saved setting applies to the running game", pacing() == (2000, False, False, big))
+        check("a saved setting applies to the running game", pacing() == (2000, True, True, big))
         manager.gamescope_stopped()
-        check("a stopped gamescope frees the kernel workers", pacing() == (None, False, False, None))
+        check("a stopped gamescope frees the kernel workers", pacing() == (None, True, True, None))
         manager.set_high_frame_rate(True)
         check("cores a game picked survive saving and frame rate changes", cores() == [0])
         manager.reapply()

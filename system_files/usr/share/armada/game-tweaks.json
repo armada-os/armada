@@ -6,11 +6,11 @@
     "gamescopeNice": -20,
     "gamescopeRedZoneUs": 1650,
     "gamescopeVulkanRealtime": true,
-    "hardwareFlipQueue": false,
+    "hardwareFlipQueue": true,
     "hdr": "game",
     "kernelWorkerCores": false,
     "nice": 0,
-    "sameCoreDisplayCommit": false,
+    "sameCoreDisplayCommit": true,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,
