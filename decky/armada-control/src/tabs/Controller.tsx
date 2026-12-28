@@ -2,7 +2,7 @@ import { toaster } from "@decky/api";
 import { useRef, useState } from "react";
 import { PanelSection } from "@decky/ui";
 import type { Dispatch, SetStateAction } from "react";
-import { getControllerConfig, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType } from "../backend";
+import { getControllerConfig, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType, setPaddles as applyPaddles } from "../backend";
 import { openCalibration } from "../components/Calibration";
 import { ButtonRow, ReadOnlyRow, SectionDescription, SelectEdit, ToggleRow } from "../components/widgets";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
@@ -12,6 +12,14 @@ import type { Config, ControllerConfig, GyroOrientation } from "../types";
 const saveGyro = createConfigMutation("gyro", async (gyro) => ({ ...gyro, enabled: await applyGyroEnabled(gyro.enabled) }), { optimistic: false, read: getControllerConfig });
 const saveGyroOrientation = createConfigMutation("gyro", async (gyro) => ({ ...gyro, orientation: await applyGyroOrientation(gyro.orientation) }), { optimistic: false, read: getControllerConfig });
 const saveControllerType = createConfigMutation("controllerType", applyControllerType, { read: getControllerConfig });
+const savePaddles = createConfigMutation("paddles", applyPaddles, { optimistic: false, read: getControllerConfig });
+const paddleButtons = () => [
+  ...["A", "B", "X", "Y", "LB", "RB", "Select", "Start", "Guide", "L3", "R3"].map((label) => ({ data: label.toLowerCase(), label })),
+  { data: "up", label: t("controller.dpadUp") },
+  { data: "down", label: t("controller.dpadDown") },
+  { data: "left", label: t("controller.dpadLeft") },
+  { data: "right", label: t("controller.dpadRight") },
+];
 
 export function Controller({ config, setConfig }: {
   config: Config & ControllerConfig;
@@ -35,6 +43,9 @@ export function Controller({ config, setConfig }: {
   const setGyroEnabled = (enabled: boolean) => updateGyro({ ...config.gyro, enabled }, saveGyro);
   const setGyroOrientation = (orientation: GyroOrientation) => updateGyro({ ...config.gyro, orientation }, saveGyroOrientation);
   const setControllerType = (value: string) => saveControllerType(config, setConfig, value);
+  const setPaddle = (side: "left" | "right", button: string) => savePaddles(config, setConfig, { ...config.paddles, [side]: button }, (error) => {
+    toaster.toast({ title: t("controller.paddlesError"), body: String(error) });
+  });
   const emulated = config.controllerTypes?.length > 0;
   const calibratedAt = config.calibratedAt ? new Date(config.calibratedAt) : null;
   const calibratedDate = calibratedAt && Number.isFinite(calibratedAt.getTime())
@@ -76,6 +87,11 @@ export function Controller({ config, setConfig }: {
           disabled={gyroSaving}
           onChange={setGyroOrientation}
         /> : null}
+      </PanelSection> : null}
+      {config.paddles.supported ? <PanelSection title={t("controller.paddlesTitle")}>
+        <SectionDescription>{t("controller.paddlesDescription")}</SectionDescription>
+        <SelectEdit label={t("controller.paddleLeft")} value={config.paddles.left} options={paddleButtons()} onChange={(button) => setPaddle("left", button)} />
+        <SelectEdit bottomSeparator="none" label={t("controller.paddleRight")} value={config.paddles.right} options={paddleButtons()} onChange={(button) => setPaddle("right", button)} />
       </PanelSection> : null}
     </>
   );

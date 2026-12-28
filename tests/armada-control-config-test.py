@@ -27,7 +27,7 @@ INITIAL_KEYS = {
     "protonDefaults",
 }
 PROFILES_KEYS = {"power", "powerDefaults", "freqLimits"}
-CONTROLLER_KEYS = {"controllerType", "controllerTypes", "calibratedAt", "hasCalibration", "gyro"}
+CONTROLLER_KEYS = {"controllerType", "controllerTypes", "calibratedAt", "hasCalibration", "gyro", "paddles"}
 DEVICE_KEYS = {"panelCalibrationSupported", "chargingFanPwm", "chargingFanSupported"}
 EXPERIMENTAL_KEYS = {
     "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported",
@@ -78,6 +78,7 @@ class ConfigLoadingTest(unittest.TestCase):
             "desktop_modes": [{"data": "desktop", "label": "Plasma Desktop"}],
             "sleep_modes": [{"data": "fake", "label": "Fake"}],
             "gyro_state": {"supported": True, "enabled": True},
+            "paddles_state": {"supported": True, "left": "a", "right": "b"},
             "controller_type": "deck-uhid", "calibration_metadata": {"hasCalibration": False, "calibratedAt": None},
             "inputplumber_targets": ["deck-uhid"], "os_version": "OS 1", "abl_version": "ABL 1",
         }
@@ -93,7 +94,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["perf_info"].assert_called_once_with(self.env)
         for name in (
             "parse_power", "factory_power_defaults", "freq_limits", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
-            "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "bottom_screen_status",
+            "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "paddles_state", "bottom_screen_status",
             "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled",
             "desktop_mode", "desktop_modes", "sleep_modes",
         ):
@@ -102,7 +103,7 @@ class ConfigLoadingTest(unittest.TestCase):
     def test_section_builders_only_read_their_own_settings(self):
         cases = (
             (config.build_profiles_config, PROFILES_KEYS, {"device_env", "freq_limits", "parse_power", "factory_power_defaults"}),
-            (config.build_controller_config, CONTROLLER_KEYS, {"device_env", "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state"}),
+            (config.build_controller_config, CONTROLLER_KEYS, {"device_env", "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "paddles_state"}),
             (config.build_device_config, DEVICE_KEYS, {"parse_power", "charging_fan_supported", "panel_calibration"}),
             (config.build_experimental_config, EXPERIMENTAL_KEYS, {
                 "device_env", "bottom_screen_status", "bottom_screen_enabled",
@@ -368,6 +369,63 @@ class DaemonProbeTest(unittest.TestCase):
             self.assertEqual(controller.inputplumber_targets({"ARMADA_IP_TARGETS": "ds5"}), ["ds5"])
             (Path(directory) / "soc@0/geniqup@8c0000/serial@89c000/gamepad/native-gamepad").mkdir(parents=True)
             self.assertEqual(controller.inputplumber_targets({"ARMADA_IP_TARGETS": "ds5"}), [])
+
+    def test_paddle_buttons_need_back_paddles_on_the_native_gamepad(self):
+        control = self.control
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            gamepad = tree / "soc@0/geniqup@8c0000/serial@89c000/gamepad"
+            gamepad.mkdir(parents=True)
+            with patch.object(control, "DEVICE_TREE", tree):
+                (gamepad / "back-paddles").touch()
+                self.assertFalse(control.paddles_supported())
+                (gamepad / "native-gamepad").touch()
+                self.assertTrue(control.paddles_supported())
+                (gamepad / "back-paddles").unlink()
+                self.assertFalse(control.paddles_supported())
+                with self.assertRaises(RuntimeError):
+                    control.action_set_paddles({"left": "x", "right": "y"})
+
+    def test_paddle_buttons_are_written_to_rsinput_then_saved(self):
+        control = self.control
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parameters = root / "parameters"
+            parameters.mkdir()
+            for name in ("paddle_left", "paddle_right"):
+                (parameters / name).write_text("304\n")
+            conf = root / "paddles.conf"
+            with patch.object(control, "RSINPUT_PARAMETERS", parameters), patch.object(control, "PADDLES_CONFIG", conf), \
+                    patch.object(control, "paddles_supported", return_value=True):
+                self.assertEqual(control.action_get_paddles({}), {"supported": True, "left": "a", "right": "b"})
+                self.assertEqual(control.action_set_paddles({"left": "lb", "right": "up"}), {"supported": True, "left": "lb", "right": "up"})
+                self.assertEqual(conf.read_text(), "left=lb\nright=up\n")
+                self.assertEqual((parameters / "paddle_left").read_text(), str(0x136))
+                self.assertEqual((parameters / "paddle_right").read_text(), str(0x220))
+                for bad in ({"left": "lt", "right": "b"}, {"left": "a"}, {"left": "a", "right": 1}):
+                    with self.assertRaises(ValueError):
+                        control.action_set_paddles(bad)
+                conf.write_text("left=nothing\nright=r3\n")
+                self.assertEqual(control.load_paddles(), {"left": "a", "right": "r3"})
+                # A driver that refuses the code fails the write.
+                (parameters / "paddle_right").unlink()
+                (parameters / "paddle_right").mkdir()
+                with self.assertRaises(OSError):
+                    control.action_set_paddles({"left": "x", "right": "y"})
+                self.assertEqual(conf.read_text(), "left=nothing\nright=r3\n")
+                (parameters / "paddle_right").rmdir()
+                control.restore_paddles()
+                self.assertEqual((parameters / "paddle_right").read_text(), str(0x13E))
+                (parameters / "paddle_left").unlink()
+                (parameters / "paddle_left").mkdir()
+                with patch("sys.stderr") as stderr:
+                    control.restore_paddles()
+                self.assertIn("paddle buttons not applied", "".join(call.args[0] for call in stderr.write.call_args_list))
+            with patch.object(control, "RSINPUT_PARAMETERS", parameters), patch.object(control, "PADDLES_CONFIG", conf), \
+                    patch.object(control, "paddles_supported", return_value=False):
+                conf.write_text("left=b\nright=a\n")
+                control.restore_paddles()
+                self.assertEqual((parameters / "paddle_right").read_text(), str(0x13E))
 
     def test_missing_brightness_preference_skips_backlight_discovery_and_writes(self):
         control = self.control

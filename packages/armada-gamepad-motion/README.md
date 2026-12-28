@@ -13,8 +13,9 @@ Steam Input remaps back paddles only on controllers it knows to have them, so
 with `back-paddles` the gamepad reports itself as an Xbox One Elite. When a game
 starts with Steam Input on, armada-control writes 1 to rsinput's `paddle_grips`
 and the paddles become two back buttons. With Steam Input off, and outside games,
-they send A and B. The module options `paddle_left` and `paddle_right` pick other
-buttons by evdev code.
+they send A and B, or the buttons chosen under Back Paddles in Armada Control's
+Controller tab. armada-control saves that choice in `/etc/armada/paddles.conf`
+and writes it to rsinput's `paddle_left` and `paddle_right` at every start.
 
 ## armada-gamepad-motion
 

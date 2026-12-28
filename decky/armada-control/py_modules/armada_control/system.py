@@ -132,6 +132,18 @@ def set_gyro_orientation(orientation):
     return call("set_gyro_orientation", orientation=orientation)["orientation"]
 
 
+def paddles_state():
+    try:
+        state = call("get_paddles")
+        return {"supported": bool(state["supported"]), "left": state["left"], "right": state["right"]}
+    except Exception:
+        return {"supported": False, "left": "a", "right": "b"}
+
+
+def set_paddles(left, right):
+    return call("set_paddles", left=left, right=right)
+
+
 def set_ssh_enabled(enabled):
     return bool(call("set_ssh_enabled", enabled=bool(enabled)).get("enabled"))
 

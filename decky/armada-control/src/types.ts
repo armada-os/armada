@@ -232,6 +232,7 @@ export interface ExperimentalConfig {
 
 export interface ControllerConfig {
   gyro: { supported: boolean; enabled: boolean; orientation: GyroOrientation };
+  paddles: { supported: boolean; left: string; right: string };
   controllerType: string;
   controllerTypes: DropdownChoice[];
   calibratedAt: string | null;
