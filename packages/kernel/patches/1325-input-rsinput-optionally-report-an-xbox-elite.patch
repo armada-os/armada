@@ -27,7 +27,7 @@ index 7b75462..feeb39f 100644
 +++ b/drivers/input/joystick/rsinput.c
 @@ -49,6 +49,22 @@ static unsigned int paddle_right = BTN_EAST;
  module_param(paddle_right, uint, 0444);
- MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
+ MODULE_PARM_DESC(paddle_right, "Button code sent for the right paddle (default BTN_EAST)");
  
 +/* 045e:02e3 is the id Steam Input offers separate back paddles for. */
 +#define XBOX_ELITE_VID 0x045e

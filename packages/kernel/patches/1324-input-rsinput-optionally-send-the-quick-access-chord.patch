@@ -33,7 +33,7 @@ index 5e13f29..7b75462 100644
 +++ b/drivers/input/joystick/rsinput.c
 @@ -49,6 +49,20 @@ static unsigned int paddle_right = BTN_EAST;
  module_param(paddle_right, uint, 0444);
- MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
+ MODULE_PARM_DESC(paddle_right, "Button code sent for the right paddle (default BTN_EAST)");
  
 +/* SDL maps BTN_BACK to no button. Step order and length as InputPlumber's xpad target. */
 +static bool qam_chord;

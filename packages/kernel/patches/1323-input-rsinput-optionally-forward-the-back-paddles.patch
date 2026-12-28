@@ -36,10 +36,10 @@ index 63d6139..5e13f29 100644
 +MODULE_PARM_DESC(forward_paddles, "Report the gpio-keys-paddles back paddles on the gamepad");
 +static unsigned int paddle_left = BTN_SOUTH;
 +module_param(paddle_left, uint, 0444);
-+MODULE_PARM_DESC(paddle_left, "Button code of the left paddle (BTN_Z)");
++MODULE_PARM_DESC(paddle_left, "Button code sent for the left paddle (default BTN_SOUTH)");
 +static unsigned int paddle_right = BTN_EAST;
 +module_param(paddle_right, uint, 0444);
-+MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
++MODULE_PARM_DESC(paddle_right, "Button code sent for the right paddle (default BTN_EAST)");
 +
  #define RSINPUT_ACCEL_RES_PER_G   4096
  #define RSINPUT_ACCEL_RANGE       32768
