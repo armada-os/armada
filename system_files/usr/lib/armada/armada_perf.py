@@ -258,7 +258,7 @@ def _policy(tid):
         return -1
 
 
-def set_slice(tid, nice):
+def set_nice_and_slice(tid, nice):
     # A short slice lets a woken thread take over a busy core sooner. Nice only counts inside a cgroup.
     attr = struct.pack("IIQiIQQQ", 48, os.SCHED_OTHER, 1, nice, 0, GAMESCOPE_SLICE_NS, 0, 0)  # 1: reset on fork
     if ctypes.CDLL(None, use_errno=True).sched_setattr(tid, attr, 0):
@@ -281,15 +281,11 @@ def apply_gamescope(values):
         for tid in process_tids(pid):
             policy = _policy(tid)
             try:
-                if policy in (os.SCHED_OTHER, os.SCHED_BATCH):
-                    if nice < 0 and policy == os.SCHED_OTHER:
-                        os.sched_setscheduler(
-                            tid, os.SCHED_OTHER | os.SCHED_RESET_ON_FORK,
-                            os.sched_param(0))
+                if policy == os.SCHED_OTHER:
+                    set_nice_and_slice(tid, nice)
+                elif policy == os.SCHED_BATCH:
                     os.setpriority(os.PRIO_PROCESS, tid, nice)
                 os.sched_setaffinity(tid, mask)
-                if policy == os.SCHED_OTHER:
-                    set_slice(tid, nice)
             except (OSError, PermissionError):
                 continue
         if mask != all_cpus:
