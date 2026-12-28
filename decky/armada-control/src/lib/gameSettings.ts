@@ -49,13 +49,16 @@ export async function changeGameProfile(
     steamCompatTool: enabled ? settings.steamCompatTool ?? USE_DEFAULT_COMPAT : steam.compatSelection(compat),
     steamResolution: enabled ? settings.steamResolution ?? "Default" : resolution || "Default",
   };
+  await steam.persist?.(patch);
   try {
-    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
     await steam.writeResolution(enabled ? patch.steamResolution : "Default");
-    await steam.persist?.(patch);
+    // Must be last: undoing this for a shortcut makes Steam use its default Proton until Steam restarts.
+    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
   } catch (error) {
+    const { enabled, steamCompatTool, steamResolution } = settings;
     const restored = await Promise.allSettled([
       steam.restoreCompat(compat),
+      steam.persist?.({ enabled, steamCompatTool, steamResolution }),
       steam.writeResolution(resolution || "Default"),
     ]);
     if (restored.some((result) => result.status === "rejected")) {

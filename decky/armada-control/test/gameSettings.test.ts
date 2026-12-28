@@ -136,7 +136,7 @@ function setup(overrides: Record<string, any> = {}, loadTab = false, startOnList
     resolveCompatState: async (appid: string) => compatStates.get(appid) ?? { tool: "", priority: 0 },
     compatSelection: (state: any, defaultTool: string) => !state.tool || state.priority < 250
       ? FOLLOW_STEAM_COMPAT : state.tool === defaultTool ? USE_DEFAULT_COMPAT : state.tool,
-    specifyCompatTool: async (appid: string, tool: string) => {
+    selectCompatTool: async (appid: string, tool: string) => {
       compatStates.set(appid, { tool: tool === FOLLOW_STEAM_COMPAT ? "" : tool, priority: tool && tool !== FOLLOW_STEAM_COMPAT ? 250 : 0 });
     },
     persistHandledGames: (save: (appids: string[]) => Promise<unknown>) => save([]), markCompatHandled: () => {},
@@ -1380,6 +1380,42 @@ test("a shortcut pinned to the global default Proton keeps it when its profile i
     assert.deepEqual(app.compatStates.get("1"), pinned);
   }
   assert.equal(app.config.tweaks.games["1"].steamCompatTool, "stable");
+});
+
+test("a failed Steam compatibility change restores the game's tool and saved settings", async () => {
+  const saved = { name: "First game", enabled: true, steamCompatTool: "preview", steamResolution: "Default" };
+  const app = setup({ tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": saved } } });
+  const pinned = { tool: "preview", priority: 250 };
+  app.compatStates.set("1", pinned);
+  await app.settle();
+  app.compat.resetCompatToolToDefault = async (appid: string) => {
+    app.compatStates.set(appid, { tool: "", priority: 0 });
+    throw new Error("Steam did not answer");
+  };
+  app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
+  await app.settle();
+  assert.deepEqual(app.compatStates.get("1"), pinned);
+  assert.deepEqual({ ...app.config.tweaks.games["1"] }, saved);
+  app.compat.selectCompatTool = async () => { throw new Error("Steam did not answer"); };
+  await app.control("1", "SelectEdit", "compatibility.tool").props.onChange("stable");
+  assert.deepEqual({ ...app.config.tweaks.games["1"] }, saved);
+});
+
+test("a shortcut's compatibility tool is not written to Steam when saving the settings fails", async () => {
+  const app = setup({
+    installedGames: clone(shortcutGames), game: shortcutGames[0], selectedGame: shortcutGames[0],
+    tweaks: { global: { windowsCompatTool: "stable" }, games: { "1": { enabled: true } } },
+  });
+  const writes: string[] = [];
+  app.compat.selectCompatTool = async (_appid: string, tool: string) => { writes.push(tool); };
+  app.respondAdvanced(async () => { throw new Error("save failed"); });
+
+  await app.control("1", "SelectEdit", "compatibility.tool").props.onChange("preview");
+  assert.deepEqual(writes, []);
+
+  app.control("1", "ToggleRow", "gameSettings.usePerGame").props.onChange(false);
+  await app.settle();
+  assert.deepEqual(writes, []);
 });
 
 test("picking Default for a shortcut clears its tool instead of pinning the global Proton", async () => {
