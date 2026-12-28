@@ -53,4 +53,7 @@ and subtract it, as InputPlumber's `gyro_auto_calibration` did. This is the
 stillness calibration from Julian "Jibb" Smart's
 [GamepadMotionHelpers](https://github.com/JibbSmart/GamepadMotionHelpers)
 (MIT, `LICENSE-GamepadMotionHelpers`), ported by way of Armada's InputPlumber
-patch 0006.
+patch 0006. Stillness is judged against fixed noise floors of 4 deg/s and
+0.01 g (GamepadMotionHelpers' `StillnessGyroDelta` and `StillnessAccelDelta`)
+measured on the Odin 3 Portal, because the adaptive floors stop rising once
+calibrated and ended below this sensor's resting noise.

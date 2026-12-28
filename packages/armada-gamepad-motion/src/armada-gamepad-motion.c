@@ -45,21 +45,20 @@ static double nominal_gyro_interval = 1.0 / 200.0;
  * Gyro zero-rate offset learned whenever the device holds still: the stillness calibration of
  * GamepadMotionHelpers (github.com/JibbSmart/GamepadMotionHelpers, f1a76007, MIT, see
  * LICENSE-GamepadMotionHelpers), Copyright (c) 2020-2023 Julian "Jibb" Smart, ported by way of
- * Armada inputplumber 0006 (src/drivers/gyro_bias.rs) with the same constants.
+ * Armada inputplumber 0006 (src/drivers/gyro_bias.rs), with fixed noise floors instead of adaptive ones.
  */
 #define CAL_MIN_SAMPLES             10
 #define CAL_MIN_COLLECTION_SECS     0.5
 #define CAL_MIN_CORRECTION_SECS     2.0
 #define CAL_MAX_ERROR               2.0
-#define CAL_DETERIORATION_RATE      0.2
 #define CAL_ERROR_CLIMB_RATE        0.1
 #define CAL_ERROR_DROP_ON_RECALIBRATE 0.1
 #define CAL_EASE_IN_SECS            3.0
 #define CAL_HALF_TIME_SECS          0.1
 #define CAL_CONFIDENCE_RATE         1.0
-/* Noise floors in deg/s and g before any still window is seen. */
-#define CAL_INITIAL_GYRO_DELTA      1.0
-#define CAL_INITIAL_ACCEL_DELTA     0.25
+/* Fixed noise floors (StillnessGyroDelta, StillnessAccelDelta) from Odin 3 Portal still captures, deg/s and g. */
+#define CAL_STILL_GYRO_DELTA        4.0
+#define CAL_STILL_ACCEL_DELTA       0.01
 /* Without a fresh accelerometer sample stillness cannot be judged. */
 #define CAL_MAX_ACCEL_AGE_SECS      0.1
 
@@ -80,11 +79,7 @@ struct gyro_calibration {
     double last_gyro_time; /* 0 until the first gyro sample */
 };
 
-#define GYRO_CALIBRATION_START {                                                                   \
-    .min_gyro_delta = { CAL_INITIAL_GYRO_DELTA, CAL_INITIAL_GYRO_DELTA, CAL_INITIAL_GYRO_DELTA },    \
-    .min_accel_delta = { CAL_INITIAL_ACCEL_DELTA, CAL_INITIAL_ACCEL_DELTA, CAL_INITIAL_ACCEL_DELTA }, \
-    .threshold = 1.0,                                                                              \
-}
+#define GYRO_CALIBRATION_START { .threshold = 1.0 }
 
 static struct gyro_calibration cal = GYRO_CALIBRATION_START;
 
@@ -170,11 +165,11 @@ static void calibration_observe(const double gyro[3], double dt)
         gyro_delta[i] = cal.window.max_gyro[i] - cal.window.min_gyro[i];
         accel_delta[i] = cal.window.max_accel[i] - cal.window.min_accel[i];
     }
-    if (cal.confidence < 1)
-        for (int i = 0; i < 3; i++) {
-            cal.min_gyro_delta[i] += CAL_DETERIORATION_RATE * dt;
-            cal.min_accel_delta[i] += CAL_DETERIORATION_RATE * dt;
-        }
+    /* Adaptive floors stop rising once confident and end below this sensor's still noise. */
+    for (int i = 0; i < 3; i++) {
+        cal.min_gyro_delta[i] = CAL_STILL_GYRO_DELTA;
+        cal.min_accel_delta[i] = CAL_STILL_ACCEL_DELTA;
+    }
     if (cal.window.samples < CAL_MIN_SAMPLES || cal.window.secs < CAL_MIN_COLLECTION_SECS) {
         climb_threshold(dt);
         return;

@@ -2,7 +2,7 @@
 """armada-gamepad-motion's gyro settings (packages/armada-gamepad-motion/src/armada-gamepad-motion.c), compiled with the C compiler around a small test main:
 the four gyro orientations Armada Control offers parse as rotations and anything else is refused as InputPlumber refuses it, the orientation turns gyro
 samples and leaves accelerometer samples alone, and --no-gyro is accepted. The gyro stillness calibration learns a resting offset in the time
-InputPlumber's gyro_bias.rs tests allow, passes motion through, restarts after a stream pause and skips all-zero reports. Skipped without a C compiler."""
+InputPlumber's gyro_bias.rs tests allow, passes motion through, restarts after a stream pause and skips all-zero reports, and relearns a changed offset under the Odin 3 Portal's resting noise. Skipped without a C compiler."""
 import os
 import shutil
 import subprocess
@@ -92,6 +92,20 @@ static void feed(double secs, double noise, void (*rate)(double, double[3]), voi
     }
 }
 static void reset(void) { cal = (struct gyro_calibration)GYRO_CALIBRATION_START; }
+static double gauss(void) { return sqrt(-2 * log((rand() + 1.0) / (RAND_MAX + 2.0))) * cos(2 * M_PI * rand() / RAND_MAX); }
+/* Odin 3 Portal at rest: gyro noise in deg/s per axis, accelerometer noise in g, tilted 29 degrees */
+static const double PORTAL_GYRO_SD[3] = {0.35, 0.26, 0.94};
+static void feed_portal(double secs, const double offset_dps[3], double noise_scale, double swing_dps) {
+    for (int i = 0; i < (int)(secs / DT); i++) {
+        double t = i * DT, accel[3] = {-4.73, -0.37, 8.58}, gyro[3];
+        for (int a = 0; a < 3; a++) {
+            accel[a] += STANDARD_GRAVITY * 0.0015 * noise_scale * gauss() + (a == 1 ? swing_dps / 20 * sin(2 * M_PI * t) : 0);
+            gyro[a] = (offset_dps[a] + PORTAL_GYRO_SD[a] * noise_scale * gauss() + swing_dps * sin(2 * M_PI * t + a)) * M_PI / 180;
+        }
+        calibration_accel(accel);
+        calibration_apply(gyro, DT);
+    }
+}
 static double bias_rad(int axis) { return cal.bias[axis] * M_PI / 180; }
 int main(void) {
     double in[3], out[3], learned[3];
@@ -122,7 +136,8 @@ int main(void) {
         calibration_apply(out, DT);
         for (int a = 0; a < 3; a++) assert(fabs(out[a] - (in[a] - bias_rad(a))) < 1e-12);
     }
-    for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - learned[a]) < 1e-4);
+    /* the first moving samples still land in the last still window */
+    for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - learned[a]) < 0.01);
 
     /* a pause longer than 100 ms every 1.5 s keeps any window short of 2 s; without pauses the same stream learns */
     for (int pauses = 1; pauses >= 0; pauses--) {
@@ -144,6 +159,15 @@ int main(void) {
     memcpy(learned, cal.bias, sizeof learned);
     feed(10.0, 0, zero, zero, in, out);
     assert(memcmp(cal.bias, learned, sizeof learned) == 0 && all_zero(out));
+
+    /* a quieter start, motion, then 45 s at rest with a 1.2 deg/s offset and the Portal's usual noise */
+    reset();
+    srand(1);
+    const double startup[3] = {0.087, -0.052, -0.199}, resting[3] = {-0.94, -1.22, 0.34};
+    feed_portal(30.0, startup, 0.4, 0);
+    feed_portal(20.0, startup, 1, 40);
+    feed_portal(45.0, resting, 1, 0);
+    for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - resting[a]) < 0.1);
 
     /* end to end: --gyro-auto-calibration removes the learned offset before the motion node */
     int ends[2];
