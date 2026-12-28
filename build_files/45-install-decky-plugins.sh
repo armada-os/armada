@@ -38,9 +38,8 @@ decky_webpack_tag="$(</usr/share/decky-loader/webpack/.loader.version)"
 
 decky_service_url="https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/${decky_webpack_tag}/dist/plugin_loader-release.service"
 decky_service_tmp="$(mktemp)"
-curl --retry 12 --retry-delay 10 --retry-connrefused -fsSL "${decky_service_url}" |
-    sed 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' \
-        >"${decky_service_tmp}"
+curl --retry 12 --retry-delay 10 --retry-all-errors -fsSL -o "${decky_service_tmp}" "${decky_service_url}"
+sed -i 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' "${decky_service_tmp}"
 install -D -m 0644 "${decky_service_tmp}" /etc/systemd/system/plugin_loader.service
 rm -f "${decky_service_tmp}"
 
