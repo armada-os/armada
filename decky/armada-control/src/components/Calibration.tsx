@@ -13,7 +13,8 @@ import {
   saveCalibration,
   startCalibrationRecording,
 } from "../backend";
-import { normalizedValue, triggerPercent } from "../lib/calibration";
+import { adjacentButton, navigationPresses, normalizedValue, triggerPercent } from "../lib/calibration";
+import { footerSelector, modalSelector } from "../lib/modalScroll";
 import { t } from "../i18n";
 import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { SupportingText } from "./widgets";
@@ -106,6 +107,9 @@ function CalibrationModal({ closeModal, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const busyRef = useRef(false);
+  const grid = useRef<HTMLDivElement>(null);
+  const heldButtons = useRef<string[]>([]);
+  const navigate = useRef<(presses: string[]) => void>(() => {});
   const canApply = !!state?.canApply;
   const progress = phase === "recording" ? state?.progress : undefined;
   useEffect(() => {
@@ -118,6 +122,9 @@ function CalibrationModal({ closeModal, onChanged }: {
         const next = await getControllerState();
         if (cancelled) return;
         setState(next);
+        const held = next.navigation || [];
+        navigate.current(navigationPresses(heldButtons.current, held));
+        heldButtons.current = held;
       } catch (error) {
         if (!cancelled) setState({ supported: false, reason: String(error), controls: {} } as CalibrationState);
       } finally {
@@ -193,6 +200,20 @@ function CalibrationModal({ closeModal, onChanged }: {
       }
     });
 
+  // While the backend holds the gamepad, its D-pad, A and B reach the footer buttons here.
+  navigate.current = (presses) => {
+    const footer = grid.current?.closest(modalSelector)?.querySelector(footerSelector);
+    if (!footer) return;
+    const buttons = ([...footer.children] as HTMLElement[]).filter((button) => !button.matches(":disabled"));
+    const focused = footer.ownerDocument.activeElement as HTMLElement | null;
+    const active = buttons.find((button) => button.contains(focused)) || null;
+    for (const press of presses) {
+      if (press === "b") close();
+      else if (press === "a") { if (active) focused?.click(); }
+      else adjacentButton(buttons, active, press === "left" ? -1 : 1)?.focus();
+    }
+  };
+
   const instructions = !state
     ? t("calibration.checking")
     : !canApply
@@ -205,7 +226,7 @@ function CalibrationModal({ closeModal, onChanged }: {
     <ArmadaModalRoot bAllowFullSize onCancel={close}>
       <ArmadaDialogHeader>{t("controller.calibrationTitle")}</ArmadaDialogHeader>
       <ArmadaDialogBody>
-        <div className="armada-calibration-grid">
+        <div className="armada-calibration-grid" ref={grid}>
           <StickPlot title={t("calibration.leftStick")} xName="left_x" yName="left_y" state={state} progress={progress?.left_stick} />
           <StickPlot title={t("calibration.rightStick")} xName="right_x" yName="right_y" state={state} progress={progress?.right_stick} />
         </div>

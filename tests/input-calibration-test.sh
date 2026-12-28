@@ -459,7 +459,34 @@ real_ioctl, calibration.fcntl.ioctl = calibration.fcntl.ioctl, lambda *args: gra
 assert calibration.begin_session("modal") is True
 calibration.fcntl.ioctl = real_ioctl
 assert grabs == [(calibration.EVIOCGRAB, 1)]
+# The held gamepad reports A, B and the D-pad so the dialog can navigate itself.
+keys = bytearray(96)
+for code in (0x130, 0x223):
+    keys[code // 8] |= 1 << code % 8
+
+
+def navigation_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGKEY:
+        return bytes(keys)
+    return fake_ioctl(fd, request, buffer)
+
+
+calibration.fcntl.ioctl = navigation_ioctl
+assert calibration.read_navigation(0) == ["a", "right"]
+keys = bytearray(96)
+values[16] = (-1, -1, 1)
+assert calibration.read_navigation(0) == ["left"]
+del values[16]
+assert calibration.read_navigation(0) == []
+calibration._session_fd = SimpleNamespace(close=lambda: None, fileno=lambda: 0)
+calibration._session_device = rsinput_event
+assert calibration.session_state()["navigation"] == []
+calibration._session_grabbed = False
+assert "navigation" not in calibration.session_state()
+calibration._session_grabbed = True
+calibration.fcntl.ioctl = real_ioctl
 calibration.end_session("modal")
+assert calibration._session_grabbed is False
 calibration.begin_calibration_intercept = lambda: True
 reloads = len(calls)
 calibration.begin_session("modal")

@@ -1,7 +1,7 @@
 import { isEdgeFocusableRegion, revealScrollRegion } from "./scrollRegion";
 
-const modalSelector = ".armada-control-dialog";
-const footerSelector = ".armada-control-dialog-footer";
+export const modalSelector = ".armada-control-dialog";
+export const footerSelector = ".armada-control-dialog-footer";
 
 function isScrollRegion(element: HTMLElement) {
   const overflow = element.ownerDocument.defaultView?.getComputedStyle(element).overflowY;

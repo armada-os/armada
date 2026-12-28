@@ -20,6 +20,16 @@ export function normalizedValue(state: CalibrationState | null, name: string): n
   return Math.max(-1, Math.min(1, value / side));
 }
 
+export function navigationPresses(previous: string[], next: string[]): string[] {
+  return next.filter((name) => !previous.includes(name));
+}
+
+export function adjacentButton<T>(buttons: T[], active: T | null, step: number): T | undefined {
+  const index = active === null ? -1 : buttons.indexOf(active);
+  if (index < 0) return buttons[0];
+  return buttons[Math.min(Math.max(index + step, 0), buttons.length - 1)];
+}
+
 export function triggerPercent(state: CalibrationState | null, name: string): number {
   const { min, max } = controlRange(state, name);
   const value = controlValue(state, name);

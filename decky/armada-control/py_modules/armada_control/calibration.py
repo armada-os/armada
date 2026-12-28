@@ -93,6 +93,7 @@ _inputplumber_events_cache = {"time": 0, "events": []}
 _calibration_session_token = None
 _session_device = None
 _session_fd = None
+_session_grabbed = False
 _ranges_stale = False
 _recording = None
 
@@ -268,6 +269,10 @@ def calibration_event():
 
 
 EVIOCGRAB = 0x40044590
+# EVIOCGKEY for the KEY_MAX bitmap of 96 bytes.
+EVIOCGKEY = 0x80604518
+NAVIGATION_KEYS = {"a": 0x130, "b": 0x131, "left": 0x222, "right": 0x223}
+ABS_HAT0X = 16
 
 
 def eviocgabs(code):
@@ -332,6 +337,19 @@ def read_backend_controls(fd, backend=None):
     return controls
 
 
+def read_navigation(fd):
+    keys = fcntl.ioctl(fd, EVIOCGKEY, bytes(96))
+    held = [name for name, code in NAVIGATION_KEYS.items() if keys[code // 8] >> code % 8 & 1]
+    try:
+        hat = read_abs(fd, ABS_HAT0X)["value"]
+    except OSError:
+        # Without xbox_elite rsinput reports the D-pad as keys.
+        hat = 0
+    if hat:
+        held.append("left" if hat < 0 else "right")
+    return held
+
+
 def build_state(event, controls):
     backend = calibration_backend(event)
     return {
@@ -362,7 +380,7 @@ def open_session_device():
 
 
 def close_session_device():
-    global _session_device, _session_fd
+    global _session_device, _session_fd, _session_grabbed
     if _session_fd is not None:
         try:
             _session_fd.close()
@@ -370,6 +388,16 @@ def close_session_device():
             pass
     _session_fd = None
     _session_device = None
+    _session_grabbed = False
+
+
+def session_state():
+    fd = _session_fd.fileno()
+    state = build_state(_session_device, read_backend_controls(fd, event_backend(_session_device)))
+    if _session_grabbed:
+        # Steam gets nothing while the gamepad is held, so the dialog navigates itself.
+        state["navigation"] = read_navigation(fd)
+    return state
 
 
 def controller_state():
@@ -383,10 +411,7 @@ def controller_state():
 def read_controller_state():
     if _session_fd is not None and _session_device is not None:
         try:
-            return build_state(
-                _session_device,
-                read_backend_controls(_session_fd.fileno(), event_backend(_session_device)),
-            )
+            return session_state()
         except ValueError:
             # The session closed under this read.
             pass
@@ -394,10 +419,7 @@ def read_controller_state():
             # Node went away (device re-registered); re-resolve once.
             if open_session_device() and _session_fd is not None:
                 try:
-                    return build_state(
-                        _session_device,
-                        read_backend_controls(_session_fd.fileno(), event_backend(_session_device)),
-                    )
+                    return session_state()
                 except OSError:
                     close_session_device()
     event = calibration_event()
@@ -730,7 +752,7 @@ def save_calibration():
 
 
 def begin_session(token=None):
-    global _calibration_session_token
+    global _calibration_session_token, _session_grabbed
     _calibration_session_token = str(token or "default")
     open_session_device()
     if begin_calibration_intercept():
@@ -739,6 +761,7 @@ def begin_session(token=None):
     if _session_fd is None:
         return False
     fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
+    _session_grabbed = True
     return True
 
 

@@ -135,6 +135,7 @@ export interface CalibrationState {
   hasCalibration?: boolean;
   params?: Record<string, number>;
   progress?: CalibrationProgress;
+  navigation?: string[];
 }
 
 export type GyroOrientation = "default" | "pitch-roll" | "pitch-yaw" | "roll-yaw" | "custom";
