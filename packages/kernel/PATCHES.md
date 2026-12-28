@@ -1365,6 +1365,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch`
   source: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
   upstream: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
+- `patches/0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch`
+  source: https://github.com/torvalds/linux/commit/b610f9cd00f4eb4da2fd3f77bf6ec507b49e4765
+  upstream: https://github.com/torvalds/linux/commit/b610f9cd00f4eb4da2fd3f77bf6ec507b49e4765
 
 - `patches/1181-cpufreq-dt-platdev-blocklist-eliza.patch`
   source: Armada

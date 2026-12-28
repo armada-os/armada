@@ -365,6 +365,7 @@
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
 0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch
 0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch
+0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
