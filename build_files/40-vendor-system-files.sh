@@ -71,8 +71,8 @@ chmod 0755 /usr/libexec/os-session-select
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 
-# Terminal-only tools
-sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop}.desktop
+# Terminal-only tools, and a keyboard that is chosen in System Settings
+sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop,wheekboard-uinput}.desktop
 
 # plasma-mobile's task switcher does not load with Qt 6.12
 # (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).
