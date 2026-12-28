@@ -890,7 +890,7 @@ class PerfManager:
 
     def gamescope_layer(self, settings):
         clean = armada_perf.sanitize_perf(settings, self.env)
-        layer = {}
+        layer = {key: settings.get(key) is True for key in armada_perf.KERNEL_SETTINGS}
         for key in ("gamescopeNice", "gamescopeCores", "scheduler"):
             if key in clean:
                 layer[key] = clean[key]
@@ -901,23 +901,18 @@ class PerfManager:
     def refresh(self, keep_override=False):
         # recomputed from game-tweaks.json; powerd applies on its next tick
         tweaks = armada_game_tweaks.load()
-        settings = tweaks.get("global") or {}
-        state = {"global": self.gamescope_layer(settings)}
+        state = {"global": self.gamescope_layer(tweaks.get("global") or {})}
         if keep_override:
             old = armada_perf.read_state().get("override")
             if isinstance(old, dict) and self.pid_alive(old.get("pid")):
-                settings = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
-                override = self.gamescope_layer(settings)
+                merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
+                override = self.gamescope_layer(merged)
                 override.update({"appid": old.get("appid"), "pid": old["pid"]})
-                if self.auto_hdr_requested(settings):
+                if self.auto_hdr_requested(merged):
                     override["autoHdr"] = True
                 state["override"] = override
         if self.auto_hdr.active is not False:
             state["autoHdr"] = True
-        for key in armada_perf.DISPLAY_SWITCHES:
-            state[key] = settings.get(key) is True
-        if settings.get("kernelWorkerCores") is True:
-            state["workerCores"] = armada_perf.sanitize_perf({"cores": "big"}, self.env).get("cores")
         armada_perf.write_state(state)
 
     def auto_hdr_requested(self, settings):
@@ -1026,7 +1021,6 @@ class PerfManager:
             if self.auto_hdr.active is not False:
                 state["autoHdr"] = True
             armada_perf.write_state(state)
-            self.refresh(keep_override=True)
         else:
             old = state.get("override")
             if (self.auto_hdr.active is not False

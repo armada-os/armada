@@ -351,8 +351,7 @@ CORE_PRESET_VARS = (
 )
 
 
-# Built into the kernel. The parameters exist without a Snapdragon display too.
-MSM_PARAMETERS = Path("/sys/module/msm/parameters")
+CMD_CAN_POST = Path("/sys/module/msm/parameters/cmd_can_post")
 MSM_DISPLAYS = Path("/sys/bus/platform/drivers/msm_dpu")
 
 
@@ -374,13 +373,12 @@ def perf_info(env=None):
         cpulist = env.get(var, "")
         if cpulist:
             presets.append({"data": key, "label": f"{label} ({cpulist})"})
-    snapdragon = any(MSM_DISPLAYS.glob("*.display-controller"))
     return {
         "governors": governors,
         "schedulers": schedulers,
         "corePresets": presets,
-        "flipQueue": snapdragon and read_text(MSM_PARAMETERS / "cmd_can_post") == "Y",
-        "commitOnCpu": snapdragon and (MSM_PARAMETERS / "commit_on_cpu").exists(),
+        "flipQueue": read_text(CMD_CAN_POST) == "Y",
+        "commitOnCpu": any(MSM_DISPLAYS.glob("*.display-controller")),
         "cpuCount": os.cpu_count() or 8,
     }
 

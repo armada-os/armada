@@ -20,7 +20,7 @@ import { useModalView } from "../components/useModalView";
 import { LoadingState } from "../components/LoadingState";
 import type { BackendState } from "../hooks/useBackendState";
 import type { InitialGameSettings } from "../hooks/useGameSettingsState";
-import { getCurrentLocale, t, translateLabel, type TranslationKey } from "../i18n";
+import { getCurrentLocale, t, translateLabel } from "../i18n";
 import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../lib/envPresets";
 import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
@@ -1181,10 +1181,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const presetIds = ["all", ...(perf?.corePresets || []).map((option) => option.data)];
   const corePresetOptions = (perf?.corePresets || [{ data: "all", label: "All Cores" }]).map((option) => ({ ...option, label: translateLabel(option.label) }));
   // An unset default launches on all cores under EEVDF.
-  const defaultOption = (options: { data: any; label: string }[], value: unknown, unset: string) => {
+  const defaultOption = (options: { data: string; label: string }[], value: unknown, unset: string) => {
     if (editingDefault) return { data: "", label: t("common.default") };
     const id = String(value ?? "");
-    const label = id ? options.find((option) => String(option.data) === id)?.label ?? id : unset;
+    const label = id ? options.find((option) => option.data === id)?.label ?? id : unset;
     return { data: "", label: t("gameSettings.inherit", { value: label }) };
   };
   const unsetCoresLabel = corePresetOptions.find((option) => option.data === "all")?.label || translateLabel("All Cores");
@@ -1196,12 +1196,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   const coreOptions = coreOptionsFor(tweaks.global.cores);
   const gsCoreOptions = coreOptionsFor(tweaks.global.gamescopeCores);
   const onOff: { data: any; label: string }[] = [{ data: true, label: t("options.on") }, { data: false, label: t("options.off") }];
-  const pacingSelect = (key: string, label: TranslationKey, description: TranslationKey) => (
+  const onOffSelect = (key: string, label: string, description: string) => (
     <SelectEdit
-      label={t(label)}
-      description={t(description)}
+      label={label}
+      description={description}
       value={draft[key] ?? ""}
-      options={editingDefault ? onOff : [defaultOption(onOff, tweaks.global[key], ""), ...onOff]}
+      options={editingDefault ? onOff : [{ data: "", label: t("gameSettings.inherit", { value: t(tweaks.global[key] === true ? "options.on" : "options.off") }) }, ...onOff]}
       disabled={advancedSaving}
       onChange={(choice) => patchAdvanced({ [key]: choice === "" ? undefined : choice })}
     />
@@ -1376,7 +1376,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
         />
       ) : null}
-      {pacingSelect("kernelWorkerCores", "compatibility.kernelWorkers", "compatibility.kernelWorkersDescription")}
+      {onOffSelect("kernelWorkerCores", t("compatibility.kernelWorkers"), t("compatibility.kernelWorkersDescription"))}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");
@@ -1477,8 +1477,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         {perf?.commitOnCpu ? (
           <DialogControlsSection>
             <DialogControlsSectionHeader>{t("compatibility.framePacing")}</DialogControlsSectionHeader>
-            {perf.flipQueue ? pacingSelect("hardwareFlipQueue", "compatibility.flipQueue", "compatibility.flipQueueDescription") : null}
-            {pacingSelect("sameCoreDisplayCommit", "compatibility.sameCoreCommit", "compatibility.sameCoreCommitDescription")}
+            {perf.flipQueue ? onOffSelect("hardwareFlipQueue", t("compatibility.flipQueue"), t("compatibility.flipQueueDescription")) : null}
+            {onOffSelect("sameCoreDisplayCommit", t("compatibility.sameCoreCommit"), t("compatibility.sameCoreCommitDescription"))}
           </DialogControlsSection>
         ) : null}
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}

@@ -990,25 +990,25 @@ full_mask = sum(1 << c for c in ALL)
 check("irq auto empty = all", power.irq_mask() == full_mask)
 power.system_config = {"irq_cores": "garbage!"}
 check("irq bad falls back to all", power.irq_mask() == full_mask)
-power.system_config = {}
 power.kernel_settings = {}
-kernel_files = [pathlib.Path(WORK, name) for name in ("cpumask", "posted-start", "commit-on-cpu")]
-powerd.WORKQUEUE_CPUMASK = kernel_files[0]
-ap.DISPLAY_SWITCHES.update(zip(ap.DISPLAY_SWITCHES, kernel_files[1:]))
-pacing_on = {"workerCores": [3, 4, 5, 6, 7], "hardwareFlipQueue": True, "sameCoreDisplayCommit": True}
-power.apply_frame_pacing(pacing_on)
-check("frame pacing skipped without kernel support", not any(f.exists() for f in kernel_files))
+kernel_files = [pathlib.Path(WORK, name) for name in ap.KERNEL_SETTINGS]
+ap.KERNEL_SETTINGS.update(zip(ap.KERNEL_SETTINGS, kernel_files))
+power.env = ENV
+all_off = dict.fromkeys(ap.KERNEL_SETTINGS, False)
+all_on = dict.fromkeys(ap.KERNEL_SETTINGS, True)
+power.apply_kernel_settings(all_on)
+check("kernel settings skipped without kernel support", not any(f.exists() for f in kernel_files))
 for f in kernel_files:
     f.write_text("old")
-power.apply_frame_pacing({})
+power.apply_kernel_settings(all_off)
 check("kernel settings stay untouched until turned on", all(f.read_text() == "old" for f in kernel_files))
 with patch.object(powerd.Path, "write_text", side_effect=OSError):
-    power.apply_frame_pacing(pacing_on)
+    power.apply_kernel_settings(all_on)
 # The first row also shows that a failed write is tried again.
-for state, expected in ((pacing_on, ["f8", "1", "1"]), (pacing_on, ["old"] * 3), ({}, [f"{full_mask:x}", "0", "0"])):
+for state, expected in ((all_on, ["1", "1", "f8"]), (all_on, ["old"] * 3), (all_off, ["0", "0", f"{full_mask:x}"])):
     for f in kernel_files:
         f.write_text("old")
-    power.apply_frame_pacing(state)
+    power.apply_kernel_settings(state)
     check(f"kernel settings for {state}", [f.read_text().strip() for f in kernel_files] == expected)
 
 factory_parser = configparser.ConfigParser()
@@ -1435,25 +1435,24 @@ check("no override at startup", "override" not in state)
 child = subprocess.Popen(["sleep", "30"])
 try:
     saved_overrides = gt.OVERRIDES_CONFIG.read_text()
-    big = [3, 4, 5, 6, 7]
 
-    def pacing():
-        state = ap.read_state()
-        return *(state[key] for key in ap.DISPLAY_SWITCHES), state.get("workerCores")
+    def kernel_settings():
+        values = ap.effective_state(ap.read_state())
+        return tuple(values[key] for key in ap.KERNEL_SETTINGS)
 
     for settings, expected in (
-            ({}, (True, True, None)),
-            ({"hardwareFlipQueue": False}, (False, True, None)),
-            ({"sameCoreDisplayCommit": False}, (True, False, None)),
-            ({"kernelWorkerCores": True}, (True, True, big))):
+            ({}, (True, True, False)),
+            ({"hardwareFlipQueue": False}, (False, True, False)),
+            ({"sameCoreDisplayCommit": False}, (True, False, False)),
+            ({"kernelWorkerCores": True}, (True, True, True))):
         gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"100": settings}}))
         manager.game_launched("100", child.pid)
-        check(f"game setting applies: {settings}", pacing() == expected)
+        check(f"game setting applies: {settings}", kernel_settings() == expected)
         manager.game_exited()
-        check(f"game setting ends with the game: {settings}", pacing() == (True, True, None))
+        check(f"game setting ends with the game: {settings}", kernel_settings() == (True, True, False))
         gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": settings}))
         manager.refresh()
-        check(f"setting applies without a game: {settings}", pacing() == expected)
+        check(f"setting applies without a game: {settings}", kernel_settings() == expected)
     gt.OVERRIDES_CONFIG.write_text(saved_overrides)
     manager.refresh()
 
@@ -1822,6 +1821,14 @@ try:
         ap.apply_gamescope({})
         check("Xwayland gets all cores back", os.sched_getaffinity(xwayland.pid) == set(ALL))
 
+    with patch.object(ap, "gamescope_pids", return_value=[1]), patch.object(ap, "process_tids", return_value=[]), \
+            patch.object(ap, "child_pids", return_value=[2]), patch.object(ap, "xwayland_pids", return_value=[]), \
+            patch.object(ap, "set_affinity") as widened:
+        for name, expected in (("Xwayland", False), ("steam", True)):
+            with patch("builtins.open", lambda *_, **__: io.StringIO(name)), patch.object(ap, "online_cpus", return_value=ALL):
+                ap.apply_gamescope({"gamescopeCores": [3, 4]})
+            check(f"only other children get all cores: {name}", widened.called is expected)
+
     def scheduling(tid):
         attr = ctypes.create_string_buffer(48)
         ctypes.CDLL(None).sched_getattr(tid, attr, 48, 0)
@@ -1844,9 +1851,10 @@ tick.scx_spec = None
 tick.scx_failed = None
 tick.scx_warned = set()
 tick.kernel_settings = {}
-ap.write_state(pacing_on)
+tick.env = ENV
+ap.write_state({"global": all_on})
 tick.perf_tick()
-check("perf_tick applies frame pacing", [f.read_text().strip() for f in kernel_files] == ["f8", "1", "1"])
+check("perf_tick applies kernel settings", [f.read_text().strip() for f in kernel_files] == ["1", "1", "f8"])
 with ap.STATE_FILE.open("w") as f:
     f.write("{ not json")
 tick.perf_tick()  # corrupt state file: read_state -> {}

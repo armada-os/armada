@@ -18,9 +18,10 @@ GAMESCOPE_COMMS = ("gamescope", "gamescope-wl")
 NICE_MIN, NICE_MAX = -20, 19
 GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX = -20, 19
 GAMESCOPE_SLICE_NS = 100_000
-DISPLAY_SWITCHES = {
+KERNEL_SETTINGS = {
     "hardwareFlipQueue": pathlib.Path("/sys/module/msm/parameters/cmd_posted_start"),
     "sameCoreDisplayCommit": pathlib.Path("/sys/module/msm/parameters/commit_on_cpu"),
+    "kernelWorkerCores": pathlib.Path("/sys/devices/virtual/workqueue/cpumask"),
 }
 
 def parse_cpulist(text):
@@ -171,6 +172,7 @@ def effective_state(state):
         "gamescopeCores": None,
         "scheduler": "eevdf",
         "schedulerDomain": None,
+        **dict.fromkeys(KERNEL_SETTINGS, False),
     }
     for layer in (state.get("global"), state.get("override")):
         if not isinstance(layer, dict):
@@ -292,7 +294,7 @@ def apply_gamescope(values):
             for child in child_pids(pid):
                 try:
                     with open(f"/proc/{child}/comm", encoding="utf-8", errors="replace") as f:
-                        if f.read().strip() in GAMESCOPE_COMMS:
+                        if f.read().strip() in (*GAMESCOPE_COMMS, "Xwayland"):
                             continue
                 except OSError:
                     continue

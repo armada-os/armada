@@ -41,7 +41,6 @@ PPD_NAMES = {profile: name for name, profile in PPD_PROFILES.items()}
 STATE_FILE = Path("/var/lib/armada/powerd.state")
 FACTORY_CONFIG_FILE = Path("/usr/share/armada/power-profiles.conf")
 CONFIG_FILE = Path("/etc/armada/power-profiles.conf")
-WORKQUEUE_CPUMASK = Path("/sys/devices/virtual/workqueue/cpumask")
 FAN_SAFE_PWM = 128
 
 
@@ -535,22 +534,20 @@ class ArmadaPower:
             cpus = armada_perf.online_cpus()
         return sum(1 << c for c in cpus)
 
-    def apply_frame_pacing(self, state):
-        # Game frames pass through unbound workqueues, for example to the GPU.
-        cores = state.get("workerCores")
-        wanted = {WORKQUEUE_CPUMASK: (cores, f"{sum(1 << c for c in cores or armada_perf.online_cpus()):x}")}
-        for key, path in armada_perf.DISPLAY_SWITCHES.items():
-            wanted[path] = state.get(key), int(state.get(key, False))
-        for path, (enabled, value) in wanted.items():
+    def apply_kernel_settings(self, values):
+        for key, path in armada_perf.KERNEL_SETTINGS.items():
+            value = values[key]
             # The kernel's value stays until the setting is turned on for the first time.
-            if not enabled and path not in self.kernel_settings:
-                continue
-            if value == self.kernel_settings.get(path) or not path.exists():
+            if value == self.kernel_settings.get(key, False) or not path.exists():
                 continue
             try:
-                path.write_text(f"{value}\n")
-                self.kernel_settings[path] = value
-            except OSError as exc:
+                text = int(value)
+                if key == "kernelWorkerCores":
+                    cores = armada_perf.resolve_cores("big" if value else "all", self.env)
+                    text = f"{sum(1 << c for c in cores):x}"
+                path.write_text(f"{text}\n")
+                self.kernel_settings[key] = value
+            except (OSError, ValueError) as exc:
                 print(f"armada-powerd: {path} failed: {exc}", file=sys.stderr)
 
     def apply_irq_affinity(self):
@@ -636,10 +633,9 @@ class ArmadaPower:
 
     def perf_tick(self):
         try:
-            state = armada_perf.read_state()
-            values = armada_perf.effective_state(state)
+            values = armada_perf.effective_state(armada_perf.read_state())
             armada_perf.apply_gamescope(values)
-            self.apply_frame_pacing(state)
+            self.apply_kernel_settings(values)
             self.enforce_scheduler(values)
         except Exception as exc:
             print(f"armada-powerd: perf tick failed: {exc}", file=sys.stderr)
