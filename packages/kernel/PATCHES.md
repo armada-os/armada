@@ -70,10 +70,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0078b-drm-msm-dpu-finish-queued-vblank-work-before-detaching-the-crtc.patch`
   source: armada
   upstream: local
-- `patches/0016-rp5-smooth-brightness-adjustment.patch`
-  source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0016-rp5-smooth-brightness-adjustment.patch
-  upstream: unknown
-  notes: Armada limited the ROCKNIX brightness change to SM8250 panels. A [related upstream proposal](https://lore.kernel.org/r/20260706180753.408753-1-kavansmith82@gmail.com) uses a different implementation.
+- `patches/0420-msm-dsi-keep-link-clocks-up-while-display-active.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0420-msm-dsi-keep-link-clocks-up-while-display-active.patch
+  upstream: not submitted
+  notes: The clock skip is limited to SM8250; the latch is not cleared after a transfer because bonded links can overlap. Upstream declined skipping the clocks and [rounds the byte clock instead](https://lore.kernel.org/r/20260706180753.408753-1-kavansmith82@gmail.com), which is in 7.4. Whether SM8250 still needs the skip on 7.4 has not been measured.
 - `patches/0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
   upstream: https://lore.kernel.org/r/20260607-icna35xx-v4-2-64de514add34@gmail.com
