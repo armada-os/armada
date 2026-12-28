@@ -1349,7 +1349,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. The Wi-Fi node selects the Portal's own board data, the `bdwlan.elf` from one unit's `persist` partition.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada
