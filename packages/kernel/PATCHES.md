@@ -928,6 +928,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Support for Visionox display panel models
 - `dts/sm8250-retroidpocket-rp5.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-rp5.dts
+  notes: Armada exchanges the power-down lines of the two speaker amplifiers, also for the Flip 2.
 - `dts/sm8250-retroidpocket-rp5-visionox.dts`
   source: armada
   notes: Support for Visionox display panel models
