@@ -1117,6 +1117,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/1327-input-rsinput-one-rumble-slot-per-reader.patch`
+  source: armada
+  upstream: local
+
 - `patches/1111-drm-panel-vtdr6130-add-pocket-duo.patch`
   source: Armada implementation from the unit's Android panel properties.
   upstream: No.

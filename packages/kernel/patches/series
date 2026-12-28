@@ -372,3 +372,4 @@
 1324-input-rsinput-optionally-send-the-quick-access-chord.patch
 1325-input-rsinput-optionally-report-an-xbox-elite.patch
 1326-input-rsinput-native-gamepad-from-the-device-tree.patch
+1327-input-rsinput-one-rumble-slot-per-reader.patch
