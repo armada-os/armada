@@ -19,7 +19,7 @@ sys.path.insert(0, str(LIB))
 sys.path.insert(0, str(ROOT / "decky/armada-control/py_modules"))
 os.environ["ARMADA_GAME_TWEAKS_LIB"] = str(LIB)
 
-from armada_control import config, power, system, tweaks
+from armada_control import config, controller, power, system, tweaks
 
 INITIAL_KEYS = {
     "tweaks", "tweaksDefaults", "installedGames", "fexProfiles", "turnipDrivers",
@@ -362,6 +362,12 @@ class DaemonProbeTest(unittest.TestCase):
                     self.assertEqual(control.action_get_bottom_screen_brightness({}), {"supported": False, "brightness": 0, "active": False, "sync": True})
                     probe.assert_called_once_with()
             self.assertEqual((backlight / "brightness").read_text(), "20\n")
+
+    def test_native_gamepad_offers_no_controller_types(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(controller, "DEVICE_TREE", Path(directory)):
+            self.assertEqual(controller.inputplumber_targets({"ARMADA_IP_TARGETS": "ds5"}), ["ds5"])
+            (Path(directory) / "soc@0/geniqup@8c0000/serial@89c000/gamepad/native-gamepad").mkdir(parents=True)
+            self.assertEqual(controller.inputplumber_targets({"ARMADA_IP_TARGETS": "ds5"}), [])
 
     def test_missing_brightness_preference_skips_backlight_discovery_and_writes(self):
         control = self.control

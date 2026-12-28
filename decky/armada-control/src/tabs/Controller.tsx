@@ -35,6 +35,7 @@ export function Controller({ config, setConfig }: {
   const setGyroEnabled = (enabled: boolean) => updateGyro({ ...config.gyro, enabled }, saveGyro);
   const setGyroOrientation = (orientation: GyroOrientation) => updateGyro({ ...config.gyro, orientation }, saveGyroOrientation);
   const setControllerType = (value: string) => saveControllerType(config, setConfig, value);
+  const emulated = config.controllerTypes?.length > 0;
   const calibratedAt = config.calibratedAt ? new Date(config.calibratedAt) : null;
   const calibratedDate = calibratedAt && Number.isFinite(calibratedAt.getTime())
     ? new Intl.DateTimeFormat(getCurrentLocale(), { dateStyle: "medium" }).format(calibratedAt)
@@ -47,14 +48,16 @@ export function Controller({ config, setConfig }: {
 
   return (
     <>
-      <PanelSection title={t("controller.emulationTitle")}>
-        <SectionDescription>{t("controller.emulationDescription")}</SectionDescription>
-        <SelectEdit
-          label={t("settings.emulation")}
-          value={config.controllerType || "deck-uhid"}
-          options={(config.controllerTypes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
-          onChange={setControllerType}
-        />
+      <PanelSection title={t(emulated ? "controller.emulationTitle" : "controller.calibrationTitle")}>
+        {emulated ? <>
+          <SectionDescription>{t("controller.emulationDescription")}</SectionDescription>
+          <SelectEdit
+            label={t("settings.emulation")}
+            value={config.controllerType || "deck-uhid"}
+            options={config.controllerTypes.map((option) => ({ ...option, label: translateLabel(option.label) }))}
+            onChange={setControllerType}
+          />
+        </> : null}
         <ButtonRow layout="below" onClick={startCalibration}>{t("calibration.start")}</ButtonRow>
         <ReadOnlyRow bottomSeparator="none" label={t("controller.lastCalibrated")} description={calibratedDate} />
       </PanelSection>

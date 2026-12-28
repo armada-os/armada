@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optionally report the gamepad as an Xbox
+ Elite
+
+Steam Input offers separate back paddles only for controllers it knows to
+have them, and decides that by the USB id. For the usual id it lists no
+paddles, so they could only copy another button.
+
+Add xbox_elite, off by default. When set, the gamepad reports 045e:02e3,
+the Xbox One Elite, and always declares BTN_GRIPL and BTN_GRIPR, so the
+button numbers Steam saves for the id do not depend on the paddle codes.
+paddle_grips then switches the paddles at any time between those two, which
+Steam Input remaps on their own, and the buttons set with paddle_left and
+paddle_right, which games also see without Steam Input.
+
+The D-pad is reported as a hat in this mode, as xpad does for the same
+controller, because the controller databases games ship map it that way.
+---
+ drivers/input/joystick/rsinput.c | 96 +++++++++++++++++++++++++++++---
+ 1 file changed, 89 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 7b75462..feeb39f 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -49,6 +49,22 @@ static unsigned int paddle_right = BTN_EAST;
+ module_param(paddle_right, uint, 0444);
+ MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
+ 
++/* 045e:02e3 is the id Steam Input offers separate back paddles for. */
++#define XBOX_ELITE_VID 0x045e
++#define XBOX_ELITE_PID 0x02e3
++static bool xbox_elite;
++module_param(xbox_elite, bool, 0444);
++MODULE_PARM_DESC(xbox_elite, "Report the gamepad as an Xbox One Elite, with the D-pad as a hat");
++static bool paddle_grips;
++
++/* What a paddle sends. The grip buttons only exist on the Elite. */
++static unsigned int rsinput_paddle_code(int paddle)
++{
++    if (xbox_elite && paddle_grips)
++        return paddle ? BTN_GRIPR : BTN_GRIPL;
++    return paddle ? paddle_right : paddle_left;
++}
++
+ /* SDL maps BTN_BACK to no button. Step order and length as InputPlumber's xpad target. */
+ static bool qam_chord;
+ module_param(qam_chord, bool, 0444);
+@@ -238,14 +254,30 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
+         return true;
+     if ((drv->chord_guide && code == BTN_MODE) || (drv->chord_a && code == BTN_SOUTH))
+         return true;
+-    return (drv->paddle_held[0] && code == paddle_left) ||
+-           (drv->paddle_held[1] && code == paddle_right);
++    return (drv->paddle_held[0] && code == rsinput_paddle_code(0)) ||
++           (drv->paddle_held[1] && code == rsinput_paddle_code(1));
+ }
+ 
+ /* Called with report_lock held. */
+ static void rsinput_report_code(struct rsinput_driver *drv, unsigned int code)
+ {
+-    input_report_key(drv->input, code, rsinput_code_held(drv, code));
++    if (xbox_elite && (code == BTN_DPAD_LEFT || code == BTN_DPAD_RIGHT))
++        input_report_abs(drv->input, ABS_HAT0X,
++                         rsinput_code_held(drv, BTN_DPAD_RIGHT) - rsinput_code_held(drv, BTN_DPAD_LEFT));
++    else if (xbox_elite && (code == BTN_DPAD_UP || code == BTN_DPAD_DOWN))
++        input_report_abs(drv->input, ABS_HAT0Y,
++                         rsinput_code_held(drv, BTN_DPAD_DOWN) - rsinput_code_held(drv, BTN_DPAD_UP));
++    else
++        input_report_key(drv->input, code, rsinput_code_held(drv, code));
++}
++
++static void rsinput_set_code_capability(struct rsinput_driver *drv, unsigned int code)
++{
++    /* Game controller databases map the Elite's D-pad as a hat, as xpad reports it. */
++    if (xbox_elite && code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT)
++        input_set_abs_params(drv->input, code <= BTN_DPAD_DOWN ? ABS_HAT0Y : ABS_HAT0X, -1, 1, 0, 0);
++    else
++        input_set_capability(drv->input, EV_KEY, code);
+ }
+ 
+ /* Called with report_lock held. */
+@@ -669,6 +701,47 @@ static struct rsinput_driver *rsinput_paddle_drv;
+ static DEFINE_SPINLOCK(rsinput_paddle_lock);
+ static bool rsinput_paddles_active;
+ 
++/* A paddle held across the switch moves to its new code. */
++static int rsinput_paddle_grips_set(const char *val, const struct kernel_param *kp)
++{
++    struct rsinput_driver *drv;
++    unsigned long flags;
++    bool grips;
++    int error;
++
++    error = kstrtobool(val, &grips);
++    if (error)
++        return error;
++
++    spin_lock_irqsave(&rsinput_paddle_lock, flags);
++    drv = rsinput_paddle_drv;
++    if (drv) {
++        unsigned int old_left, old_right;
++
++        spin_lock(&drv->report_lock);
++        old_left = rsinput_paddle_code(0);
++        old_right = rsinput_paddle_code(1);
++        paddle_grips = grips;
++        rsinput_report_code(drv, old_left);
++        rsinput_report_code(drv, old_right);
++        rsinput_report_code(drv, rsinput_paddle_code(0));
++        rsinput_report_code(drv, rsinput_paddle_code(1));
++        input_sync(drv->input);
++        spin_unlock(&drv->report_lock);
++    } else {
++        paddle_grips = grips;
++    }
++    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++    return 0;
++}
++
++static const struct kernel_param_ops rsinput_paddle_grips_ops = {
++    .set = rsinput_paddle_grips_set,
++    .get = param_get_bool,
++};
++module_param_cb(paddle_grips, &rsinput_paddle_grips_ops, &paddle_grips, 0644);
++MODULE_PARM_DESC(paddle_grips, "With xbox_elite the paddles send BTN_GRIPL and BTN_GRIPR, can be switched at any time");
++
+ static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
+                                  unsigned int code, int value)
+ {
+@@ -693,7 +766,7 @@ static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
+             input_sync(drv->input);
+         } else {
+             drv->paddle_held[paddle] = value != 0;
+-            rsinput_report_code(drv, paddle ? paddle_right : paddle_left);
++            rsinput_report_code(drv, rsinput_paddle_code(paddle));
+         }
+         spin_unlock(&drv->report_lock);
+     }
+@@ -979,15 +1052,24 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     drv->input->id.vendor  = (u16)gamepad_vid;
+     drv->input->id.product = (u16)gamepad_pid;
+     drv->input->id.version = (u16)gamepad_rev;
++    if (xbox_elite) {
++        drv->input->id.vendor = XBOX_ELITE_VID;
++        drv->input->id.product = XBOX_ELITE_PID;
++    }
+ 
+     __set_bit(EV_KEY, drv->input->evbit);
++    if (xbox_elite) {
++        /* Steam saves the button numbers per id, so they must not depend on the paddle codes. */
++        input_set_capability(drv->input, EV_KEY, BTN_GRIPL);
++        input_set_capability(drv->input, EV_KEY, BTN_GRIPR);
++    }
+     for (int i = 0; i < ARRAY_SIZE(keymap); i++)
+         if (!(qam_chord && keymap[i] == BTN_BACK))
+-            input_set_capability(drv->input, EV_KEY, keymap[i]);
++            rsinput_set_code_capability(drv, keymap[i]);
+     if (forward_paddles) {
+         rsinput_paddle_codes_check(&serdev->dev);
+-        input_set_capability(drv->input, EV_KEY, paddle_left);
+-        input_set_capability(drv->input, EV_KEY, paddle_right);
++        rsinput_set_code_capability(drv, paddle_left);
++        rsinput_set_code_capability(drv, paddle_right);
+     }
+ 
+     __set_bit(EV_ABS, drv->input->evbit);

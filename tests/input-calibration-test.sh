@@ -451,6 +451,16 @@ calibration.call = record
 calibration.begin_session("modal")
 calibration.end_session("modal")
 assert calls[-1][0] == "reload_input_ranges"
+# Without InputPlumber the session holds the gamepad itself.
+grabs = []
+calibration.begin_calibration_intercept = lambda: False
+calibration._session_fd = SimpleNamespace(close=lambda: None)
+real_ioctl, calibration.fcntl.ioctl = calibration.fcntl.ioctl, lambda *args: grabs.append(args[1:])
+assert calibration.begin_session("modal") is True
+calibration.fcntl.ioctl = real_ioctl
+assert grabs == [(calibration.EVIOCGRAB, 1)]
+calibration.end_session("modal")
+calibration.begin_calibration_intercept = lambda: True
 reloads = len(calls)
 calibration.begin_session("modal")
 calibration.end_session("modal")
@@ -590,6 +600,22 @@ assert commands == [
     ["/usr/bin/systemctl", "restart", "inputplumber.service"],
     ["/usr/bin/systemctl", "start", "armada-controller-type.service"],
 ]
+
+
+# A native gamepad reconnects instead, so readers take the new ranges.
+commands.clear()
+control.DEVICE_TREE = work / "device-tree"
+(control.DEVICE_TREE / "soc@0/geniqup@8c0000/serial@89c000/gamepad/native-gamepad").mkdir(parents=True)
+control.INPUT_CLASS = work / "input-class"
+for event, phys in (("event4", "rsinput-gamepad/input1"), ("event5", "rsinput-gamepad/input0")):
+    (control.INPUT_CLASS / event / "device").mkdir(parents=True)
+    (control.INPUT_CLASS / event / "device/phys").write_text(phys + "\n", encoding="utf-8")
+control.action_reload_input_ranges({})
+gamepad = str(control.INPUT_CLASS / "event5")
+assert commands == [
+    ["/usr/bin/udevadm", "trigger", "--settle", "--action=remove", gamepad],
+    ["/usr/bin/udevadm", "trigger", "--settle", "--action=add", gamepad],
+], commands
 
 
 def failing_run(command, timeout=20):

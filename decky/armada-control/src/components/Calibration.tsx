@@ -156,7 +156,7 @@ function CalibrationModal({ closeModal, onChanged }: {
   };
   const close = () =>
     exclusive(async () => {
-      // Ending the session restarts InputPlumber after a change; stay open until the controller is back.
+      // Ending the session reconnects the controller after a change; stay open until the controller is back.
       setClosing(true);
       await endCalibrationSession(sessionToken.current).catch(() => {});
       closeModal?.();

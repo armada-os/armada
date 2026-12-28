@@ -1,0 +1,204 @@
+From a319a26091a662ab579d658663e405dc22c376dc Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optionally send Steam's Quick Access chord
+
+The bottom right button reports BTN_BACK, which SDL maps to no gamepad
+button, so without InputPlumber Steam ignores it and a userspace service
+had to turn it into the Guide + A chord Steam opens Quick Access with.
+
+Add qam_chord, off by default. When set, the driver sends the chord itself:
+Guide on press and A one step later, A released two steps after the button
+and Guide three steps after. The order and the 80 ms step follow
+InputPlumber's xpad target (src/input/target/xpad.rs, MIN_CHORD_TIME). The
+steps run from a delayed work, and a frame and a chord step never report in
+the middle of each other.
+
+The chord's Guide and A are sources of their own, so a physical Guide or A,
+or a paddle sending A, is not released by the chord and the other way
+round. The steps are queued in due order, and a press while an earlier
+chord runs starts one step after it ends, so two chords never share a
+step. A press is queued only with room for its whole chord; pressed
+faster than chords drain, the press and its release are dropped.
+The worker sends one step per run, and after a late run the remaining
+steps move later so each keeps its step from the one before. A probe that fails after the gamepad started reporting cancels a
+chord still queued.
+---
+ drivers/input/joystick/rsinput.c | 108 ++++++++++++++++++++++++++++++-
+ 1 file changed, 106 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 5e13f29..7b75462 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -49,6 +49,20 @@ static unsigned int paddle_right = BTN_EAST;
+ module_param(paddle_right, uint, 0444);
+ MODULE_PARM_DESC(paddle_right, "Button code of the right paddle (BTN_C)");
+ 
++/* SDL maps BTN_BACK to no button. Step order and length as InputPlumber's xpad target. */
++static bool qam_chord;
++module_param(qam_chord, bool, 0444);
++MODULE_PARM_DESC(qam_chord, "Send Steam's Quick Access chord (Guide, then A) for BTN_BACK");
++
++#define RSINPUT_CHORD_STEP_MS 80
++#define RSINPUT_CHORD_QUEUE   8
++
++struct rsinput_chord_step {
++    unsigned long due;
++    unsigned int code;
++    int value;
++};
++
+ #define RSINPUT_ACCEL_RES_PER_G   4096
+ #define RSINPUT_ACCEL_RANGE       32768
+ #define RSINPUT_GYRO_RES_PER_DPS  16
+@@ -186,6 +200,14 @@ struct rsinput_driver {
+     unsigned long buttons;
+     bool trigger_held[2];
+     bool paddle_held[2];
++    bool chord_guide, chord_a;
++    /* Chord steps not sent yet, in due order. */
++    struct delayed_work chord_work;
++    struct rsinput_chord_step chord[RSINPUT_CHORD_QUEUE];
++    unsigned int chord_len;
++    unsigned long chord_last_due;
++    /* The release of a dropped press is dropped too. */
++    bool chord_dropped;
+ };
+ 
+ static const unsigned int keymap[] = {
+@@ -214,6 +236,8 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
+             return true;
+     if ((drv->trigger_held[0] && code == BTN_TL2) || (drv->trigger_held[1] && code == BTN_TR2))
+         return true;
++    if ((drv->chord_guide && code == BTN_MODE) || (drv->chord_a && code == BTN_SOUTH))
++        return true;
+     return (drv->paddle_held[0] && code == paddle_left) ||
+            (drv->paddle_held[1] && code == paddle_right);
+ }
+@@ -224,6 +248,77 @@ static void rsinput_report_code(struct rsinput_driver *drv, unsigned int code)
+     input_report_key(drv->input, code, rsinput_code_held(drv, code));
+ }
+ 
++/* Called with report_lock held. */
++static void rsinput_chord_send(struct rsinput_driver *drv, const struct rsinput_chord_step *step)
++{
++    if (step->code == BTN_MODE)
++        drv->chord_guide = step->value;
++    else
++        drv->chord_a = step->value;
++    rsinput_report_code(drv, step->code);
++    input_sync(drv->input);
++}
++
++/* Called with report_lock held. After a late run the remaining steps keep their spacing. */
++static void rsinput_chord_send_due(struct rsinput_driver *drv)
++{
++    unsigned long step = msecs_to_jiffies(RSINPUT_CHORD_STEP_MS);
++
++    if (!drv->chord_len || time_before(jiffies, drv->chord[0].due))
++        return;
++    rsinput_chord_send(drv, &drv->chord[0]);
++    drv->chord_len--;
++    memmove(drv->chord, drv->chord + 1, drv->chord_len * sizeof(drv->chord[0]));
++    if (drv->chord_len && time_before(drv->chord[0].due, jiffies + step)) {
++        unsigned long late = jiffies + step - drv->chord[0].due;
++
++        for (unsigned int i = 0; i < drv->chord_len; i++)
++            drv->chord[i].due += late;
++        drv->chord_last_due += late;
++    }
++}
++
++/* Called with report_lock held. Chords never overlap; a press without room for its whole chord is dropped. */
++static void rsinput_chord_queue(struct rsinput_driver *drv, bool pressed)
++{
++    unsigned long step = msecs_to_jiffies(RSINPUT_CHORD_STEP_MS);
++    unsigned long due = pressed ? jiffies : jiffies + 2 * step;
++
++    if (pressed && drv->chord_len + 4 > RSINPUT_CHORD_QUEUE) {
++        drv->chord_dropped = true;
++        return;
++    }
++    if (!pressed && drv->chord_dropped) {
++        drv->chord_dropped = false;
++        return;
++    }
++    if (time_before(due, drv->chord_last_due + step))
++        due = drv->chord_last_due + step;
++    drv->chord[drv->chord_len++] = (struct rsinput_chord_step){ due, pressed ? BTN_MODE : BTN_SOUTH, pressed };
++    drv->chord[drv->chord_len++] = (struct rsinput_chord_step){ due + step, pressed ? BTN_SOUTH : BTN_MODE, pressed };
++    drv->chord_last_due = due + step;
++    mod_delayed_work(system_wq, &drv->chord_work, 0);
++}
++
++static void rsinput_chord_work(struct work_struct *work)
++{
++    struct rsinput_driver *drv = container_of(to_delayed_work(work),
++                                              struct rsinput_driver, chord_work);
++    unsigned long flags, next = 0;
++    bool more;
++
++    spin_lock_irqsave(&drv->report_lock, flags);
++    rsinput_chord_send_due(drv);
++    more = drv->chord_len;
++    if (more)
++        next = drv->chord[0].due;
++    spin_unlock_irqrestore(&drv->report_lock, flags);
++
++    if (more)
++        mod_delayed_work(system_wq, &drv->chord_work,
++                         time_after(next, jiffies) ? next - jiffies : 0);
++}
++
+ static uint8_t compute_checksum(const uint8_t *data, size_t len) {
+     uint8_t checksum = 0;
+ 
+@@ -375,7 +470,10 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     spin_lock_irqsave(&drv->report_lock, flags);
+     drv->buttons = current_states;
+     for_each_set_bit(i, &changes, ARRAY_SIZE(keymap)) {
+-        rsinput_report_code(drv, rsinput_keycode(i));
++        if (qam_chord && keymap[i] == BTN_BACK)
++            rsinput_chord_queue(drv, current_states & BIT(i));
++        else
++            rsinput_report_code(drv, rsinput_keycode(i));
+     }
+ 
+     int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));
+@@ -750,6 +848,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     if (!drv)
+     return -ENOMEM;
+     spin_lock_init(&drv->report_lock);
++    INIT_DELAYED_WORK(&drv->chord_work, rsinput_chord_work);
++    drv->chord_last_due = jiffies;
+ 
+     drv->invert_x = device_property_present(&serdev->dev, "invert-x");
+     drv->invert_y = device_property_present(&serdev->dev, "invert-y");
+@@ -882,7 +982,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+     __set_bit(EV_KEY, drv->input->evbit);
+     for (int i = 0; i < ARRAY_SIZE(keymap); i++)
+-        input_set_capability(drv->input, EV_KEY, keymap[i]);
++        if (!(qam_chord && keymap[i] == BTN_BACK))
++            input_set_capability(drv->input, EV_KEY, keymap[i]);
+     if (forward_paddles) {
+         rsinput_paddle_codes_check(&serdev->dev);
+         input_set_capability(drv->input, EV_KEY, paddle_left);
+@@ -948,6 +1049,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     error = rsinput_init_commands(drv);
+     if (error < 0) {
+         serdev_device_close(serdev);
++        /* A BTN_BACK change during init can have queued the chord. */
++        cancel_delayed_work_sync(&drv->chord_work);
+         if (drv->enable_gpio)
+             gpiod_set_value_cansleep(drv->enable_gpio, 0);
+         if (drv->reset_gpio)
+@@ -972,6 +1075,7 @@ static void rsinput_remove(struct serdev_device *serdev) {
+ 
+     rsinput_paddles_stop();
+     serdev_device_close(serdev);
++    cancel_delayed_work_sync(&drv->chord_work);
+     input_unregister_device(drv->input);
+     /* flush, not cancel: unregister queues the final rumble stop */
+     if (drv->rumble_work.func)

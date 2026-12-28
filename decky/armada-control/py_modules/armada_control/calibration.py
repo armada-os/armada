@@ -267,6 +267,9 @@ def calibration_event():
     return None
 
 
+EVIOCGRAB = 0x40044590
+
+
 def eviocgabs(code):
     return 0x80184540 + code
 
@@ -730,7 +733,13 @@ def begin_session(token=None):
     global _calibration_session_token
     _calibration_session_token = str(token or "default")
     open_session_device()
-    return begin_calibration_intercept()
+    if begin_calibration_intercept():
+        return True
+    # Without InputPlumber, holding the gamepad keeps Steam from reacting to it until the session closes it.
+    if _session_fd is None:
+        return False
+    fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
+    return True
 
 
 def end_session(token=None):

@@ -48,6 +48,9 @@ pkgs=(
     /packages/armada-rgb/*.rpm
     /packages/armada-ssc/*.rpm
 
+    # Gyro for gamepads that need no InputPlumber
+    /packages/armada-gamepad-motion/*.rpm
+
     # Replace Fedora styling with Armada styling
     /packages/armada-logos/*.rpm
 

@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: take the native gamepad options from the
+ device tree
+
+A board whose gamepad needs nothing on top of this driver can say so with
+native-gamepad on the rsinput node: Xbox face codes, the Quick Access chord
+and the motion sensors node are then on. back-paddles does the same for the
+gpio-keys-paddles paddles and the Xbox Elite id. Without the properties the
+module options stay off as before.
+---
+ drivers/input/joystick/rsinput.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index feeb39f..6566eab 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -930,6 +930,12 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     drv->invert_ry = device_property_present(&serdev->dev, "invert-ry");
+     drv->digital_triggers = device_property_present(&serdev->dev, "digital-triggers");
+ 
++    /* Boards whose gamepad needs nothing on top of this driver. */
++    if (device_property_present(&serdev->dev, "native-gamepad"))
++        xbox_face_codes = qam_chord = motion_sensors = true;
++    if (device_property_present(&serdev->dev, "back-paddles"))
++        forward_paddles = xbox_elite = true;
++
+     {
+         u32 range;
+         if (!device_property_read_u32(&serdev->dev, "axis-range", &range)) {
