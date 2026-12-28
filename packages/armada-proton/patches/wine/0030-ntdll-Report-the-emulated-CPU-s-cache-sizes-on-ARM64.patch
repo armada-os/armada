@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 22:38:43 -0500
+Subject: [PATCH] ntdll: Report the emulated CPU's cache sizes on ARM64.
+
+ARM64 kernels rarely know the cache sizes, so Wine reported 64 KB for
+every cache, while FEX's cpuid has fixed sizes. Assassin's Creed III
+Remastered compares the two L2 sizes at start and stops when they
+differ.
+
+Give emulated processes the sizes from cpuid. Native ARM64 processes
+keep the kernel's.
+---
+ dlls/ntdll/unix/system.c |   10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
+index f1af6b5..31a4adf 100644
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -1555,6 +1555,16 @@ static NTSTATUS create_logical_proc_info(void)
+                         cache.Type = CacheUnified;
+                 }
+ 
++#ifdef __aarch64__
++                /* match the caches that the emulator reports through cpuid */
++                if (main_image_info.Machine != IMAGE_FILE_MACHINE_ARM64)
++                {
++                    cache.Associativity = 8;
++                    cache.LineSize = 64;
++                    cache.Size = cache.Level == 1 ? 32 * 1024 : cache.Level == 2 ? 512 * 1024 : 8 * 1024 * 1024;
++                }
++#endif
++
+                 if (cpu_override.mapping.cpu_count)
+                 {
+                     ULONG_PTR host_mask = mask;

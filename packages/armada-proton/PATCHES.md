@@ -189,3 +189,9 @@ Patches apply in path order: directories by name, then files by name.
   source: armada
 - `patches/wine/0029-ntdll-Don-t-raise-with-stale-debug-registers-under-wow64.dll.patch`
   source: armada
+- `patches/wine/0030-ntdll-Report-the-emulated-CPU-s-cache-sizes-on-ARM64.patch`
+  source: armada
+- `patches/wine/0031-winebus-Block-signals-in-the-haptics-thread.patch`
+  source: armada
+- `patches/wine/0032-wineusb-Block-signals-in-the-libusb-event-thread.patch`
+  source: armada
