@@ -998,6 +998,12 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Uses single-channel associated scans with TX draining and home-channel rest. Tested on KONKR Pocket FIT Elite.
+- `patches/1025-wifi-ath12k-settle-the-country-after-a-split-scan.patch`
+  source: armada
+  upstream: local
+- `patches/1026-wifi-ath12k-finish-an-aborted-scan-on-disconnect.patch`
+  source: armada
+  upstream: local
 
 - `patches/1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch`
   source: armada
