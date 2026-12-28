@@ -104,6 +104,12 @@ function CalibrationModal({ closeModal, onChanged }: {
   const [state, setState] = useState<CalibrationState | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const sessionToken = useRef(`${Date.now()}-${Math.random()}`);
+  const sessionStarted = useRef<Promise<unknown>>(Promise.resolve());
+  // An end that overtook the start would leave the gamepad held.
+  const endSession = async () => {
+    await sessionStarted.current;
+    await endCalibrationSession(sessionToken.current).catch(() => {});
+  };
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const busyRef = useRef(false);
@@ -145,10 +151,9 @@ function CalibrationModal({ closeModal, onChanged }: {
   // Intercept input for the whole modal so stick/trigger movement (during, after,
   // or just viewing calibration) doesn't leak to Steam behind it.
   useEffect(() => {
-    const token = sessionToken.current;
-    beginCalibrationSession(token).catch(() => {});
+    sessionStarted.current = beginCalibrationSession(sessionToken.current).catch(() => {});
     return () => {
-      endCalibrationSession(token).catch(() => {});
+      endSession();
     };
   }, []);
 
@@ -168,7 +173,7 @@ function CalibrationModal({ closeModal, onChanged }: {
     exclusive(async () => {
       // Ending the session reconnects the controller after a change; stay open until the controller is back.
       setClosing(true);
-      await endCalibrationSession(sessionToken.current).catch(() => {});
+      await endSession();
       closeModal?.();
     });
   const start = () =>
