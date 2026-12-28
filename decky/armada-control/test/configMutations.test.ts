@@ -138,4 +138,7 @@ test("loaded Controller state distinguishes calibration dates and gates gyro and
   await right.props.onChange("lb");
   assert.deepEqual(paddles.map((value) => ({ ...value })), [{ supported: true, left: "a", right: "lb" }]);
   assert.deepEqual({ ...app.config.paddles }, { supported: true, left: "a", right: "lb" });
+  // Both rows still hold the old config; the second save would put the first side back.
+  await Promise.all([left.props.onChange("x"), right.props.onChange("y")]);
+  assert.deepEqual(paddles.slice(1).map((value) => ({ ...value })), [{ supported: true, left: "x", right: "b" }]);
 });

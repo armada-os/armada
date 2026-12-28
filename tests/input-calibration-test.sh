@@ -186,7 +186,7 @@ capture = {
     "left_trigger": {"min": 0, "max": 1500},
     "right_trigger": {"min": 0, "max": 1510},
 }
-calibration.read_controller_state = lambda: dict(state)
+read_controller_state, calibration.read_controller_state = calibration.read_controller_state, lambda: dict(state)
 
 
 def save(captured):
@@ -428,7 +428,7 @@ assert last_write()["version"] == 2
 assert calls[-1][0] == "write_config"
 calibration.begin_calibration_intercept = lambda: True
 calibration.end_calibration_intercept = lambda: True
-calibration.open_session_device = lambda: None
+open_session_device, calibration.open_session_device = calibration.open_session_device, lambda: None
 record = calibration.call
 
 
@@ -484,9 +484,33 @@ assert calibration.session_state()["navigation"] == []
 calibration._session_grabbed = False
 assert "navigation" not in calibration.session_state()
 calibration._session_grabbed = True
+# A gamepad that disconnects during the session is taken again, also when it takes a while to come back.
+calibration.open_session_device = open_session_device
+find_event, session_grabs, gone = calibration.calibration_event, [], True
+
+
+def reconnecting_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGRAB:
+        session_grabs.append(buffer)
+        return 0
+    if gone:
+        raise OSError("no such device")
+    return navigation_ioctl(fd, request, buffer)
+
+
+calibration.fcntl.ioctl = reconnecting_ioctl
+calibration.calibration_event = lambda: None
+assert read_controller_state()["supported"] is False
+assert calibration._session_fd is None and session_grabs == []
+gone = False
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+assert read_controller_state()["navigation"] == []
+assert calibration._session_fd is not None and session_grabs == [1]
+calibration.calibration_event = find_event
+calibration.open_session_device = lambda: None
 calibration.fcntl.ioctl = real_ioctl
 calibration.end_session("modal")
-assert calibration._session_grabbed is False
+assert calibration._session_grabbed is False and calibration._session_fd is None
 calibration.begin_calibration_intercept = lambda: True
 reloads = len(calls)
 calibration.begin_session("modal")

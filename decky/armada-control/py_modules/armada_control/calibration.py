@@ -372,15 +372,16 @@ def open_session_device():
         return None
     try:
         _session_fd = open(event["path"], "rb", buffering=0)
+        if _session_grabbed:
+            fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
         _session_device = event
     except OSError:
-        _session_fd = None
-        _session_device = None
+        close_session_device()
     return _session_device
 
 
 def close_session_device():
-    global _session_device, _session_fd, _session_grabbed
+    global _session_device, _session_fd
     if _session_fd is not None:
         try:
             _session_fd.close()
@@ -388,7 +389,6 @@ def close_session_device():
             pass
     _session_fd = None
     _session_device = None
-    _session_grabbed = False
 
 
 def session_state():
@@ -409,6 +409,9 @@ def controller_state():
 
 
 def read_controller_state():
+    if _session_grabbed and _session_fd is None:
+        # The gamepad had not come back at the last read.
+        open_session_device()
     if _session_fd is not None and _session_device is not None:
         try:
             return session_state()
@@ -754,6 +757,7 @@ def save_calibration():
 def begin_session(token=None):
     global _calibration_session_token, _session_grabbed
     _calibration_session_token = str(token or "default")
+    _session_grabbed = False
     open_session_device()
     if begin_calibration_intercept():
         return True
@@ -766,11 +770,12 @@ def begin_session(token=None):
 
 
 def end_session(token=None):
-    global _calibration_session_token, _ranges_stale, _recording
+    global _calibration_session_token, _ranges_stale, _recording, _session_grabbed
     if _calibration_session_token != str(token or "default"):
         return False
     _calibration_session_token = None
     _recording = None
+    _session_grabbed = False
     close_session_device()
     ended = end_calibration_intercept()
     if _ranges_stale:

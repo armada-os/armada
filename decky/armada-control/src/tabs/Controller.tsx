@@ -21,31 +21,41 @@ const paddleButtons = () => [
   { data: "right", label: t("controller.dpadRight") },
 ];
 
+/** Ignores a save while the previous one is running, because each save sends every value of its section. */
+function useSingleSave(): [boolean, (save: () => Promise<void>) => Promise<void>] {
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const run = async (save: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    try {
+      await save();
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  };
+  return [saving, run];
+}
+
 export function Controller({ config, setConfig }: {
   config: Config & ControllerConfig;
   setConfig: Dispatch<SetStateAction<Config | null>>;
 }) {
-  const [gyroSaving, setGyroSaving] = useState(false);
-  const gyroPending = useRef(false);
-  const updateGyro = async (value: ControllerConfig["gyro"], save: typeof saveGyro) => {
-    if (gyroPending.current) return;
-    gyroPending.current = true;
-    setGyroSaving(true);
-    try {
-      await save(config, setConfig, value, (error) => {
-        toaster.toast({ title: t("settings.gyroError"), body: String(error) });
-      });
-    } finally {
-      gyroPending.current = false;
-      setGyroSaving(false);
-    }
-  };
+  const [gyroSaving, saveGyroOnce] = useSingleSave();
+  const [paddlesSaving, savePaddlesOnce] = useSingleSave();
+  const updateGyro = (value: ControllerConfig["gyro"], save: typeof saveGyro) =>
+    saveGyroOnce(() => save(config, setConfig, value, (error) => {
+      toaster.toast({ title: t("settings.gyroError"), body: String(error) });
+    }));
   const setGyroEnabled = (enabled: boolean) => updateGyro({ ...config.gyro, enabled }, saveGyro);
   const setGyroOrientation = (orientation: GyroOrientation) => updateGyro({ ...config.gyro, orientation }, saveGyroOrientation);
   const setControllerType = (value: string) => saveControllerType(config, setConfig, value);
-  const setPaddle = (side: "left" | "right", button: string) => savePaddles(config, setConfig, { ...config.paddles, [side]: button }, (error) => {
-    toaster.toast({ title: t("controller.paddlesError"), body: String(error) });
-  });
+  const setPaddle = (side: "left" | "right", button: string) =>
+    savePaddlesOnce(() => savePaddles(config, setConfig, { ...config.paddles, [side]: button }, (error) => {
+      toaster.toast({ title: t("controller.paddlesError"), body: String(error) });
+    }));
   const emulated = config.controllerTypes?.length > 0;
   const calibratedAt = config.calibratedAt ? new Date(config.calibratedAt) : null;
   const calibratedDate = calibratedAt && Number.isFinite(calibratedAt.getTime())
@@ -90,8 +100,8 @@ export function Controller({ config, setConfig }: {
       </PanelSection> : null}
       {config.paddles.supported ? <PanelSection title={t("controller.paddlesTitle")}>
         <SectionDescription>{t("controller.paddlesDescription")}</SectionDescription>
-        <SelectEdit label={t("controller.paddleLeft")} value={config.paddles.left} options={paddleButtons()} onChange={(button) => setPaddle("left", button)} />
-        <SelectEdit bottomSeparator="none" label={t("controller.paddleRight")} value={config.paddles.right} options={paddleButtons()} onChange={(button) => setPaddle("right", button)} />
+        <SelectEdit label={t("controller.paddleLeft")} value={config.paddles.left} options={paddleButtons()} disabled={paddlesSaving} onChange={(button) => setPaddle("left", button)} />
+        <SelectEdit bottomSeparator="none" label={t("controller.paddleRight")} value={config.paddles.right} options={paddleButtons()} disabled={paddlesSaving} onChange={(button) => setPaddle("right", button)} />
       </PanelSection> : null}
     </>
   );

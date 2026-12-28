@@ -108,7 +108,7 @@ function CalibrationModal({ closeModal, onChanged }: {
   const [closing, setClosing] = useState(false);
   const busyRef = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
-  const heldButtons = useRef<string[]>([]);
+  const heldButtons = useRef<string[] | null>(null);
   const navigate = useRef<(presses: string[]) => void>(() => {});
   const canApply = !!state?.canApply;
   const progress = phase === "recording" ? state?.progress : undefined;
@@ -122,9 +122,12 @@ function CalibrationModal({ closeModal, onChanged }: {
         const next = await getControllerState();
         if (cancelled) return;
         setState(next);
-        const held = next.navigation || [];
-        navigate.current(navigationPresses(heldButtons.current, held));
-        heldButtons.current = held;
+        const held = next.navigation;
+        if (held) {
+          // A button already held when the dialog opens is not a press.
+          navigate.current(navigationPresses(heldButtons.current ?? held, held));
+          heldButtons.current = held;
+        }
       } catch (error) {
         if (!cancelled) setState({ supported: false, reason: String(error), controls: {} } as CalibrationState);
       } finally {

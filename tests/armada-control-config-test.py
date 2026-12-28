@@ -413,8 +413,11 @@ class DaemonProbeTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     control.action_set_paddles({"left": "x", "right": "y"})
                 self.assertEqual(conf.read_text(), "left=nothing\nright=r3\n")
+                self.assertEqual((parameters / "paddle_left").read_text(), str(0x130))
                 (parameters / "paddle_right").rmdir()
-                control.restore_paddles()
+                with patch.object(control, "atomic_write", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                    control.action_set_paddles({"left": "x", "right": "y"})
+                self.assertEqual((parameters / "paddle_left").read_text(), str(0x130))
                 self.assertEqual((parameters / "paddle_right").read_text(), str(0x13E))
                 (parameters / "paddle_left").unlink()
                 (parameters / "paddle_left").mkdir()

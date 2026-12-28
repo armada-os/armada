@@ -955,8 +955,12 @@ def action_set_paddles(request):
     if not paddles_supported():
         raise RuntimeError("this device has no back paddles on the native gamepad")
     # Applied before saving, so a driver that refuses them leaves the saved choice as it was.
-    apply_paddles(paddles)
-    atomic_write(PADDLES_CONFIG, f"left={paddles['left']}\nright={paddles['right']}\n")
+    try:
+        apply_paddles(paddles)
+        atomic_write(PADDLES_CONFIG, f"left={paddles['left']}\nright={paddles['right']}\n")
+    except OSError:
+        restore_paddles()
+        raise
     return action_get_paddles({})
 
 
