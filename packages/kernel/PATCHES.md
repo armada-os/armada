@@ -287,6 +287,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1000-input-misc-qcom-hv-haptics-sm8750.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1000-input-misc-qcom-hv-haptics-sm8750.patch
   upstream: unknown
+  notes: Armada removes a debug register read that logged every rumble start and stop as an error, and no longer logs a deferred probe as one.
 - `patches/1001-input-qcom-haptics-update-assign-str.patch`
   source: armada
   upstream: local
@@ -294,6 +295,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1001-haptics-driver-support-periodic-sine-and-fixes.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1001-haptics-driver-support-periodic-sine-and-fixes.patch
   upstream: unknown
+  notes: Armada refreshed one hunk's context after the debug read was removed from 1000.
 - `patches/1002-input-rsinput-sm8750-ff.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1002-input-rsinput-sm8750-ff.patch
   upstream: unknown
