@@ -283,6 +283,9 @@
 0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch
 0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
 0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch
+0536-dmaengine-qcom-gpi-set-IEOB-on-linked-I2C-GO-TRE.patch
+0538-dmaengine-qcom-gpi-order-ring-writes-before-the-doorbell.patch
+0539-dmaengine-qcom-gpi-read-events-after-the-ring-pointer.patch
 1021-wifi-ath12k-fix-single-pdev-frequency-ranges.patch
 1022-wifi-ath12k-split-WCN7860-scans-by-firmware-ranges.patch
 1023-wifi-ath12k-protect-TX-during-associated-range-scans.patch

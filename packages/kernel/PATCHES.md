@@ -798,6 +798,15 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch`
   source: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
+- `patches/0536-dmaengine-qcom-gpi-set-IEOB-on-linked-I2C-GO-TRE.patch`
+  source: https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=f7d9c8c1bd779dadb8ea5e6225a5ed2c301abdb2
+  upstream: https://lore.kernel.org/r/20260909175332.304767-1-sevanevorotov29@gmail.com
+- `patches/0538-dmaengine-qcom-gpi-order-ring-writes-before-the-doorbell.patch`
+  source: armada
+  upstream: local
+- `patches/0539-dmaengine-qcom-gpi-read-events-after-the-ring-pointer.patch`
+  source: armada
+  upstream: local
 - `patches/0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch`
   source: armada
   upstream: local
