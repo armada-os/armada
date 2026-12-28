@@ -6,27 +6,79 @@ Subject: [PATCH] input: rsinput: give each reader its own rumble slot
 With native-gamepad, Steam and a game both open the gamepad. The single
 force feedback slot went to whichever uploaded first, and the other got
 ENOSPC, so a game with Steam Input off could not rumble while Steam held
-the slot. The haptics chip plays only one effect and ignores the effect
-id, so the latest request still wins.
+the slot.
+
+The haptics chip holds only the last uploaded effect and ignores the
+effect id, and a stop unloads it. Load a slot's effect again before
+playing it when the chip holds another or none. The latest request still
+wins.
 ---
- drivers/input/joystick/rsinput.c | 5 ++++-
- 1 file changed, 4 insertions(+), 1 deletion(-)
+ drivers/input/joystick/rsinput.c | 38 ++++++++++++++++++++++++++++----------
+ 1 file changed, 28 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 3903a8c..55fae8c 100644
+index 5a8bd88..34d01e8 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
-@@ -661,6 +661,9 @@ static const struct serdev_device_ops rsinput_rx_ops = {
+@@ -208,6 +208,8 @@ struct rsinput_driver {
+     struct work_struct rumble_work;
+     int rumble_effect_id;
+     int rumble_val;
++    /* Slot the haptics chip holds, or -1. Under the input device's ff->mutex. */
++    int loaded_effect_id;
+     /* Keeps frames, paddle events and chord steps from interleaving. */
+     spinlock_t report_lock;
+     /* What each source holds; see rsinput_code_held(). */
+@@ -657,23 +659,39 @@ static const struct serdev_device_ops rsinput_rx_ops = {
      .receive_buf = rsinput_rx,
  };
  
-+/* One slot per reader (Steam, a game), the haptics chip plays the latest request. */
+-static void rsinput_rumble_work(struct work_struct *work)
+-{
+-    struct rsinput_driver *drv =
+-        container_of(work, struct rsinput_driver, rumble_work);
+-
+-    qcom_spmi_haptics_global_playback(READ_ONCE(drv->rumble_effect_id),
+-                                      READ_ONCE(drv->rumble_val));
+-}
++/* One slot per reader (Steam, a game). The haptics chip holds only the last uploaded effect. */
 +#define RSINPUT_FF_EFFECTS 16
-+
- static void rsinput_rumble_work(struct work_struct *work)
+ 
+ static int rsinput_rumble_upload(struct input_dev *dev,
+                                  struct ff_effect *effect,
+                                  struct ff_effect *old)
  {
-     struct rsinput_driver *drv =
-@@ -1117,7 +1120,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
++    struct rsinput_driver *drv = input_get_drvdata(dev);
++    int error;
++
+     if (!rumble_enable)
+         return 0;
+ 
+-    return qcom_spmi_haptics_global_upload(effect);
++    error = qcom_spmi_haptics_global_upload(effect);
++    drv->loaded_effect_id = error ? -1 : effect->id;
++    return error;
++}
++
++static void rsinput_rumble_work(struct work_struct *work)
++{
++    struct rsinput_driver *drv =
++        container_of(work, struct rsinput_driver, rumble_work);
++    struct ff_device *ff = drv->input->ff;
++    int effect_id = READ_ONCE(drv->rumble_effect_id);
++    int val = READ_ONCE(drv->rumble_val);
++
++    mutex_lock(&ff->mutex);
++    if (!val || effect_id == drv->loaded_effect_id ||
++        !rsinput_rumble_upload(drv->input, &ff->effects[effect_id], NULL))
++        qcom_spmi_haptics_global_playback(effect_id, val);
++    if (!val)
++        drv->loaded_effect_id = -1; /* a stop unloads the effect */
++    mutex_unlock(&ff->mutex);
+ }
+ 
+ static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
+@@ -1149,7 +1167,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
          INIT_WORK(&drv->rumble_work, rsinput_rumble_work);
          input_set_capability(drv->input, EV_FF, FF_PERIODIC);
  

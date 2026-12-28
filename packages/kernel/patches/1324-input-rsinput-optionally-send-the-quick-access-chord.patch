@@ -24,11 +24,11 @@ The worker sends one step per run, and after a late run the remaining
 steps move later so each keeps its step from the one before. A probe that fails after the gamepad started reporting cancels a
 chord still queued.
 ---
- drivers/input/joystick/rsinput.c | 108 ++++++++++++++++++++++++++++++-
- 1 file changed, 106 insertions(+), 2 deletions(-)
+ drivers/input/joystick/rsinput.c | 110 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 107 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 5e13f29..7b75462 100644
+index 1bd4981..d7c8a9e 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -49,6 +49,20 @@ static unsigned int paddle_right = BTN_EAST;
@@ -67,7 +67,12 @@ index 5e13f29..7b75462 100644
  };
  
  static const unsigned int keymap[] = {
-@@ -214,6 +236,8 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
+@@ -210,10 +232,12 @@ static unsigned int rsinput_keycode(unsigned int index)
+ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int code)
+ {
+     for (unsigned int i = 0; i < ARRAY_SIZE(keymap); i++)
+-        if ((drv->buttons & BIT(i)) && rsinput_keycode(i) == code)
++        if ((drv->buttons & BIT(i)) && rsinput_keycode(i) == code && !(qam_chord && code == BTN_BACK))
              return true;
      if ((drv->trigger_held[0] && code == BTN_TL2) || (drv->trigger_held[1] && code == BTN_TR2))
          return true;
