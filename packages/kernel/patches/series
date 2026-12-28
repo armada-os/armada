@@ -226,6 +226,7 @@
 0060b-input-mangmi-pocket-max-keep-trigger-conversion-independent-of-calibration.patch
 0063_Mangmi-Pocket-Max-HL7139-charge-pump.patch
 0011-qcom-pm8150b-charger.patch
+0114-power-supply-qcom-fg-read-the-battery-capacity-from-Gen4-gauges.patch
 0005-sm8250-uart.patch
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
