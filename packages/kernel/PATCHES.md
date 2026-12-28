@@ -781,7 +781,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch`
   source: armada
   upstream: local
-  notes: AYANEO Pocket S2 and Pocket FIT fix. The WSA884x amplifier's POST_PMU sequence selects the SoundWire compander, but the unmute path immediately overrode it with the fixed CSR gain, discarding the boards' matched compander plus digital-volume configuration. The driver now keeps the compander selection when its port is enabled, gated on the `ayaneo,pocket-s2` and `konkr,pocket-fit` machine compatibles, so every other WSA884x machine keeps the original fixed-gain behavior. This requires a matching UCM that enables both macro companders, initializes both PA controls to 17 (hardware gain index 14, unity), and uses digital volume. Scoped to the Armada distribution; not a Linux upstream submission.
+  notes: Applies only to the `ayaneo,pocket-s2` and `konkr,pocket-fit` machines, whose UCM must enable both macro companders, set both PA controls to 17 and use digital volume.
 - `patches/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
   upstream: unknown
@@ -976,7 +976,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
 - `dts/sm8650-ayaneo-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, keeps the RTC offset in an SDAM cell with the alarm enabled, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/sm8650-ayaneo-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, keeps the RTC offset in an SDAM cell with the alarm enabled, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/sm8650-ayaneo-common.dtsi`. It points the capture link at the TX SoundWire master's first capture DAI, as upstream did for X1E80100 (https://git.kernel.org/linus/74de2ecf1c418c96d2bffa7770953b8991425dd2), and routes the internal microphone with its bias supply. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/sm8650-ayaneo-ps2.dts.patch`
   source: armada
   notes: Armada selects the accepted Pocket S2 WSA2 sound-card mapping after copying the ROCKNIX DTS.
@@ -1352,6 +1352,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: qcom_snd_sdw_prepare() skips a stream still marked prepared, so a SoundWire stream open across s2idle is never re-enabled and headphones come back thin and distorted. Tear the streams down in suspend_post and re-enable them in resume_pre. Needs 0528 and 0530.
+- `patches/0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch`
+  source: armada
+  upstream: local
 
 - `patches/1180-ASoC-qcom-q6apm-allow-s32-playback.patch`
   source: armada

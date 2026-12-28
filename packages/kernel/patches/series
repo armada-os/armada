@@ -361,6 +361,7 @@
 1177-dt-bindings-describe-eliza-audio-resources.patch
 1179-ASoC-qcom-fix-duo-speaker-slot-width.patch
 0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch
+0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
