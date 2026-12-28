@@ -107,7 +107,7 @@ export function Settings({ config, setConfig, state, ssh, update }: {
   return (
     <>
       <PanelSection title={t("settings.general")}>
-        {update && <ReadOnlyRow label={t("update.blocked")} description={updateMessage(update)} />}
+        {update && <ReadOnlyRow label={t("update.title")} description={updateMessage(update)} />}
         {ssh}
         <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
           {current => <>

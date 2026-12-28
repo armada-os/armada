@@ -157,7 +157,7 @@ armada_bootc_with_progress() { echo "$*" >> "$BOOTC_CALLS"; echo '70%'; return "
                         del self.env[key]
                     self.assertEqual(self.record("check"), available)
 
-    def test_failed_install_is_recorded_until_an_install_succeeds(self):
+    def test_failed_install_is_recorded(self):
         self.env["BOOTC_EXIT"] = "1"
         failed = (7, "70%\n", ["result=apply_failed", "version=new-version", "needed=0"])
         self.assertEqual(self.record(), failed)

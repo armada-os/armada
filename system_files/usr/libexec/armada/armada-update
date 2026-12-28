@@ -12,6 +12,12 @@ for arg in "$@"; do
     esac
 done
 
+# A run that did not fail clears the previous failure.
+finish() {
+    rm -f "${ARMADA_UPDATE_STATUS}" 2>/dev/null
+    exit "$1"
+}
+
 # Arguments: log message, result for Armada Control, bytes that must be free.
 fail() {
     armada_update_log "$1"
@@ -35,14 +41,12 @@ require_space() {
     fail "Not enough free space for the update" no_space "$((r_required + reserve_bytes))"
 }
 
-rm -f "${ARMADA_UPDATE_STATUS}" 2>/dev/null
-
 command -v bootc >/dev/null || fail "bootc is unavailable"
 reserve_bytes=$(armada_update_reserve_bytes) || fail "Could not determine the update storage reserve"
 
 booted_ref=$(armada_booted_ref)
 booted=$(armada_tag_from_ref "$booted_ref")
-target=$(armada_update_target "$booted_ref") || fail "Could not determine the update target"
+target=$(armada_update_target "$booted_ref") || { armada_update_log "Could not determine the update target"; finish 7; }
 read -r repository desired <<<"$target"
 case "$booted_ref" in ostree-image-signed:*) verified=1 ;; *) verified=0 ;; esac
 
@@ -70,20 +74,20 @@ if [ "${check}" = 1 ]; then
     if [ "${staged}" != "${desired}" ] && { [ "${desired}" != "${booted}" ] || [ -n "${staged}" ]; }; then
         require_space
         printf '%s\n' "${r_ver:-${r_digest}}"
-        exit 0
+        finish 0
     fi
     # bootc upgrade --check caches its verdict; registry digests allow fresh comparisons.
     if [ "${r_digest}" != "${b_digest}" ] && [ "${r_digest}" != "${s_digest}" ]; then
         require_space
         printf '%s\n' "${r_ver:-${r_digest}}"
-        exit 0
+        finish 0
     fi
     if [ -n "${s_digest}" ]; then
         # Steam maps the reprinted staged version to restart-pending.
         printf '%s\n' "${s_ver:-${s_digest}}"
-        exit 0
+        finish 0
     fi
-    exit 7
+    finish 7
 fi
 
 # Free space may have changed since the availability check.
@@ -104,4 +108,4 @@ elif ! armada_bootc_with_progress bootc upgrade; then
     fail_if_modified
     fail "bootc upgrade failed"
 fi
-exit 0
+finish 0

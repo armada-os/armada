@@ -93,14 +93,14 @@ def os_version():
 def update_status():
     """Why the last update run failed, or None. Free space is read live."""
     try:
-        time = UPDATE_STATUS.stat().st_mtime
+        written = UPDATE_STATUS.stat().st_mtime
         status = dict(line.split("=", 1) for line in UPDATE_STATUS.read_text(encoding="utf-8").splitlines())
         missing = 0
         if status["result"] == "no_space":
             missing = int(status["needed"]) - shutil.disk_usage(UPDATE_REPO).free
             if missing <= 0:
                 return None
-        return {"result": status["result"], "version": status["version"], "missing": missing, "time": time}
+        return {"result": status["result"], "version": status["version"], "missing": missing, "time": written}
     except (OSError, ValueError, KeyError):
         return None
 

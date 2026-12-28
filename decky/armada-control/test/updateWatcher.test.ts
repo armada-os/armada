@@ -31,7 +31,7 @@ test("a blocked update is reported once per result and version", async () => {
   await app.report();
   assert.equal(app.toasts.length, 0);
   await app.report(failure("no_space", "one", 1, 5786177446));
-  assert.deepEqual({ ...app.toasts[0] }, { title: "Update Blocked", body: "Free up 5.4 GB of storage to install the next Armada update." });
+  assert.deepEqual({ ...app.toasts[0] }, { title: "Armada Update", body: "Free up 5.4 GB of storage to install the next Armada update." });
   await app.report(failure("no_space", "one", 2, 5786177446));
   assert.equal(app.toasts.length, 1);
   await app.report(failure("apply_failed", "one", 3));

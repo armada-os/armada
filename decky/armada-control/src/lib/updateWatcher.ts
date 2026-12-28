@@ -29,7 +29,7 @@ export function registerUpdateWatcher(): () => void {
     const id = `${status.result} ${status.version}`;
     if (shown.has(id)) return;
     shown.add(id);
-    toaster.toast({ title: t("update.blocked"), body: updateMessage(status) });
+    toaster.toast({ title: t("update.title"), body: updateMessage(status) });
   };
   const subscription = window.SteamClient?.Updates?.RegisterForUpdateStateChanges?.(notify);
   return () => {
