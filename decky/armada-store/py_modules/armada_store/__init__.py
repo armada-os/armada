@@ -13,12 +13,15 @@ MOVED_TO_EMULATION = frozenset((
     "mame", "primehack", "ymir", "es-de", "steam-rom-manager",
 ))
 
+# In the catalog only for older images that ship the package.
+REPLACED = frozenset(("heroic",))
+
 configure(
     name="armada-store",
     env="ARMADA_STORE",
     source=remote_catalog,
     kinds={"android": android},
     extra_apps=lambda: android.apps(),
-    hidden_ids=MOVED_TO_EMULATION,
+    hidden_ids=MOVED_TO_EMULATION | REPLACED,
     reserved_categories=("android",),
 )

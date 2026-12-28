@@ -1,7 +1,7 @@
 import { call } from "@decky/api";
-import type { AndroidPage, Catalog, Job, LaunchSpec, Status, Updates } from "./types";
+import type { AndroidPage, CatalogData, Job, LaunchSpec, Status, Updates } from "./types";
 
-export const getCatalog = () => call<[], Catalog>("get_catalog");
+export const getCatalog = () => call<[], CatalogData>("get_catalog");
 export const getStatus = () => call<[], Status>("get_status");
 export const checkUpdates = (force = false) =>
   call<[boolean], Updates>("check_updates", force);

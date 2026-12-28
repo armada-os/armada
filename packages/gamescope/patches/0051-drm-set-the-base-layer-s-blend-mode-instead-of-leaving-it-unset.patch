@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 16:38:11 -0500
+Subject: [PATCH] drm: set the base layer's blend mode instead of leaving it
+ unset
+
+The base layer left "pixel blend mode" unset. libliftoff writes only
+the properties a layer sets, so the plane taking the base kept the mode
+of whatever it showed before. On msm any plane can take the base, and
+it often lands on one that just showed an overlay.
+
+A look that raises black, as Steam's Invert Brightness and Invert
+Colors filters do, switches the overlays to coverage blending. Opening
+the main menu blurs the screen: the frame is composited into one base
+layer, and the blur shaders write alpha 0. On a plane left in coverage
+mode that layer is multiplied by its alpha, so the screen went black
+for as long as the main menu was open. A game's own plane was left in
+coverage mode the same way.
+
+Set the base to pre-multiplied, the mode a plane starts in, so it shows
+as on a plane no overlay has used. libliftoff skips a pre-multiplied
+request on a plane without the property.
+
+On an Odin 3 the main menu now shows with either filter on, and over a
+game with Invert Brightness.
+---
+ src/Backends/DRMBackend.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 522f653..9b7a32d 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -3875,7 +3875,8 @@ drm_prepare_liftoff( struct drm_t *drm, const struct FrameInfo_t *frameInfo, boo
+ 			}
+ 			else
+ 			{
+-				liftoff_layer_unset_property( drm->lo_layers[ i ], "pixel blend mode" );
++				// Left unset, the plane keeps the mode of the last overlay it showed.
++				liftoff_layer_set_property( drm->lo_layers[ i ], "pixel blend mode", (uint64_t) ALPHA_BLENDING_MODE_PREMULTIPLIED );
+ 			}
+ 
+ 			liftoff_layer_set_property( drm->lo_layers[ i ], "SRC_X", 0);
+-- 
+2.56.1
+

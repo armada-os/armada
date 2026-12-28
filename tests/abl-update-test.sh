@@ -69,7 +69,7 @@ identify() { ARMADA_ABL_RELEASES="$catalog" python3 "$VERSION_TOOL" "$@"; }
     fail "catalog lookup did not return target metadata"
 ! identify --lookup ROCKNIX 1.1 SM8550 >/dev/null || fail "lookup matched another ABL's version"
 
-cat > "$PAYLOAD_DIR/manifest" <<EOF
+cat > "$PAYLOAD_DIR/manifest-v2" <<EOF
 ARMADA_ABL_NAME=OpenABL
 ARMADA_ABL_VERSION=1.1
 ARMADA_ABL_SHA256_SM8550=${target_hash}
@@ -293,28 +293,30 @@ grep -q '^--error Bootloader update failed' "$WORK/splash-log" ||
     fail "write failure did not replace the splash with an error"
 
 (
-    payload="$PAYLOAD_DIR/abl_signed-SM8750.elf"
+    payload="$PAYLOAD_DIR/abl_signed-Q7790.elf"
     duo_old="$WORK/duo-old"
-    make_blob "$payload" openabl-1.1-sm8750
+    make_blob "$payload" openabl-1.1-q7790
     make_blob "$duo_old" openabl-1.0-sm8750
-    printf 'ARMADA_ABL_SHA256_SM8750=%s\n' "$(hash_of "$payload")" >> "$PAYLOAD_DIR/manifest"
+    printf 'ARMADA_ABL_SHA256_Q7790=%s\n' "$(hash_of "$payload")" >> "$PAYLOAD_DIR/manifest-v2"
     printf 'OpenABL\t1.0\tSM8750\t8192\t%s\n' "$(hash_of "$duo_old")" >> "$catalog"
     duo_env=("${base_env[@]}" ARMADA_ABL_SOC=SM7750 ARMADA_TEST_PAYLOAD="$payload")
     for device in retroid-pocket-duo retroid-pocket-duo-lite-plus; do
         base_env=("${duo_env[@]}" ARMADA_ABL_DEVICE_ID="$device")
-        for id in 659 732; do
-            echo "$id" > "$SOC_ID"
-            install_both "$duo_old"
-            expect_updated "$device SoC $id"
-        done
+        echo 732 > "$SOC_ID"
+        install_both "$duo_old"
+        expect_updated "$device"
+        cp "$duo_old" "$ABL_B"
+        expect_updated "$device with one updated copy"
         : > "$WORK/writes"
         assert_contains "$(run_update)" "OpenABL 1.1 already installed"
         [[ ! -s "$WORK/writes" ]] || fail "matching $device ABL copies were rewritten"
         install_both "$rocknix"
         expect_refused "$device with wrong ABL" "for SM8550, expected SM8750"
         install_both "$duo_old"
-        echo 639 > "$SOC_ID"
-        expect_refused "$device with SM8750 SoC id" "SoC id '639' does not confirm SM7750"
+        for id in 639 659; do
+            echo "$id" > "$SOC_ID"
+            expect_refused "$device with SoC id $id" "SoC id '$id' does not confirm SM7750"
+        done
     done
     echo 732 > "$SOC_ID"
     base_env=("${duo_env[@]}" ARMADA_ABL_DEVICE_ID=retroid-pocket-duo-unknown)
@@ -350,7 +352,7 @@ cat > "$FBOOT/loader/entries/ostree-2.conf" <<EOF
 version 2
 options quiet ostree=/ostree/deploy/target wildcard=*
 EOF
-printf 'ARMADA_ABL_NAME=OpenABL\n' > "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest"
+printf 'ARMADA_ABL_NAME=OpenABL\n' > "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest-v2"
 cat > "$FROOT/updater" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$ARMADA_FINALIZE_LOG"
@@ -372,7 +374,7 @@ assert_contains "$(cat "$FROOT/finalize-log")" \
     "--target-root $FSYS/ostree/deploy/target"
 
 # A stale ARMADA_ABL_AUTO=0 is ignored.
-printf 'ARMADA_ABL_AUTO=0\n' >> "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest"
+printf 'ARMADA_ABL_AUTO=0\n' >> "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest-v2"
 : > "$FROOT/finalize-log"
 printf 'auto_update_enabled=0\n' > "$FROOT/abl.conf"
 env "${finalize_env[@]}" ABL_CONFIG="$FROOT/abl.conf" "$FINALIZE"
@@ -380,7 +382,7 @@ assert_contains "$(cat "$FROOT/finalize-log")" \
     "--target-root $FSYS/ostree/deploy/target"
 
 # Deployments predating the packaged ABL payload silently remain ineligible.
-rm -f "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest"
+rm -f "$FSYS/ostree/deploy/target/usr/lib/openabl-updater/manifest-v2"
 : > "$FROOT/finalize-log"
 env "${finalize_env[@]}" "$FINALIZE"
 [[ ! -s "$FROOT/finalize-log" ]] || fail "manifest-less target invoked writer"
@@ -405,7 +407,7 @@ ARMADA_ABL_RELEASES="$PKG/legacy-releases.tsv" python3 "$VERSION_TOOL" \
     ABL_SRC="$WORK/kit-payloads"
     ABL_KIT="$PKG/sdcard"
     mkdir -p "$ABL_SRC"
-    for soc in SM8250 SM8550 SM8650 SM8750; do
+    for soc in Q7790 SM8250 SM8550 SM8650 SM8750; do
         make_blob "$ABL_SRC/abl_signed-${soc}.elf" "$soc"
     done
     manifest_get() { hash_of "$ABL_SRC/abl_signed-${1#ARMADA_ABL_SHA256_}.elf"; }
@@ -414,8 +416,8 @@ ARMADA_ABL_RELEASES="$PKG/legacy-releases.tsv" python3 "$VERSION_TOOL" \
     [[ -n "$kit_loop" ]] || fail "flashing-kit loop not found"
     eval "$kit_loop" >/dev/null
     duo_kit="$WORK/mnt/openabl/SM7750"
-    cmp "$ABL_SRC/abl_signed-SM8750.elf" "$duo_kit/abl_signed-SM7750.elf" ||
-        fail "Duo flashing kit does not use the SM8750 payload"
+    cmp "$ABL_SRC/abl_signed-Q7790.elf" "$duo_kit/abl_signed-SM7750.elf" ||
+        fail "Duo flashing kit does not use the Q7790 payload"
     (cd "$duo_kit" && sha256sum --strict -c abl_signed-SM7750.elf.sha256) >/dev/null
     grep -q '/sdcard/openabl/SM7750/abl_signed-SM7750.elf' "$duo_kit/flash_abl.sh" ||
         fail "Duo flash script uses the wrong payload path"

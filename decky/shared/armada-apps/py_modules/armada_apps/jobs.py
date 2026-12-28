@@ -4,6 +4,7 @@ from collections import OrderedDict
 
 from . import catalog, installers, paths, records, updates
 from .profile import profile
+from .text import english
 
 ACTIVE_PHASES = {"queued", "resolving", "downloading", "installing", "extracting", "removing"}
 DONE_TTL = 10.0
@@ -312,7 +313,7 @@ def _execute_install(job, app, install, kind):
             job.cancel,
             _download_progress(job, DOWNLOAD_SPAN),
             _extract_progress(job, EXTRACT_SPAN),
-            app.get("name"),
+            english(app.get("name")),
         )
         records.record_component(job.app_id, tag, stamp)
         records.record_entry(job.app_id, app)

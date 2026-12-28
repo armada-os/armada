@@ -1,0 +1,53 @@
+From 5b1e663a0e978e204d4d96f6a860160c6b9d05d8 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 12:20:06 -0500
+Subject: [PATCH 10/12] Stay hidden when the application resizes
+
+Hiding the panel gives its space back to the application. Qt sends the
+text around the cursor again when it resizes, and the keyboard takes
+that as a tap on the text field, so the hide key does nothing.
+
+When an application asks for a keyboard, KWin sends the content type and
+then commits the input state. Show the panel again only then.
+---
+ src/inputmethodconnection.cpp | 7 ++++++-
+ src/inputmethodconnection.h   | 1 +
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/inputmethodconnection.cpp b/src/inputmethodconnection.cpp
+index 182b080..77fb06f 100644
+--- a/src/inputmethodconnection.cpp
++++ b/src/inputmethodconnection.cpp
+@@ -129,14 +129,19 @@ InputMethodConnection::InputMethodConnection(QObject *parent)
+         if (m_overlayController) {
+             m_overlayController->handleSurroundingTextChanged();
+         }
++    });
+ 
+-        if (m_input.hasContext()) {
++    // KWin only sends the content type first when the application asks for a keyboard
++    connect(&m_input, &InputPlugin::receivedCommit, this, [this] {
++        if (m_contentTypeReceived) {
++            m_contentTypeReceived = false;
+             m_hidden = false;
+             updateWindowVisible();
+         }
+     });
+ 
+     connect(&m_input, &InputPlugin::contentTypeChanged, this, [this, syncBackendState] {
++        m_contentTypeReceived = true;
+         syncBackendState();
+     });
+ 
+diff --git a/src/inputmethodconnection.h b/src/inputmethodconnection.h
+index 862ed49..7f787a7 100644
+--- a/src/inputmethodconnection.h
++++ b/src/inputmethodconnection.h
+@@ -75,6 +75,7 @@ private:
+     OverlayController *m_overlayController = nullptr;
+     QPointer<QWindow> m_window;
+     bool m_hidden = false;
++    bool m_contentTypeReceived = false;
+     bool m_keyboardNavigationAvailable = false;
+     bool m_keyboardNavigationActive = false;
+ };

@@ -1,0 +1,169 @@
+From 8eae2d41f19a204823246ef13ae55a3e72c0b4e1 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 10:07:31 -0500
+Subject: [PATCH 01/12] Pick the default layout from the locale
+
+Without a configured layout the keyboard always falls back to English,
+so a Portuguese session starts without its own keys. KeyboardPanel also
+calls layoutIdsForLocales(), which does not exist, so the enabledLocales
+setting fails.
+
+Add layoutIdsForLocales() and use it for the fallback too. It picks the
+first layout of each language, which is the phone layout. Most languages
+have no other, so every language starts with the same kind of keyboard.
+Keep English as a second layout. A locale without its own layouts uses
+those of the main country of its language, such as fr_FR for fr_BE.
+
+Also start with the first configured layout. When it was one of the
+defaults, the order from the settings was ignored.
+---
+ virtualkeyboard/keyboardcontroller.cpp      | 25 ++++++++++--------
+ virtualkeyboard/keyboardcontroller.h        |  7 +++++-
+ virtualkeyboard/keyboardpackageresolver.cpp | 28 +++++++++++++++++++++
+ virtualkeyboard/keyboardpackageresolver.h   |  6 +++++
+ 4 files changed, 54 insertions(+), 12 deletions(-)
+
+diff --git a/virtualkeyboard/keyboardcontroller.cpp b/virtualkeyboard/keyboardcontroller.cpp
+index ded6b57..cc185f9 100644
+--- a/virtualkeyboard/keyboardcontroller.cpp
++++ b/virtualkeyboard/keyboardcontroller.cpp
+@@ -67,12 +67,13 @@ void KeyboardController::setActiveLayoutIds(const QStringList &activeLayoutIds)
+         }
+     }
+ 
++    // Replacing the default layouts starts with the first configured one
++    const bool replacesDefaults = m_usesDefaultLayouts && !resolvedIds.isEmpty();
++    m_usesDefaultLayouts = resolvedIds.isEmpty();
++
+     // Set fallback keyboard layout if we can't resolve any layouts
+     if (resolvedIds.isEmpty()) {
+-        QString fallbackId = fallbackLayoutId();
+-        if (!fallbackId.isEmpty()) {
+-            resolvedIds.append(fallbackId);
+-        }
++        resolvedIds = layoutIdsForLocales({QLocale().name(), QStringLiteral("en_US")});
+     }
+ 
+     if (m_activeLayoutIds == resolvedIds) {
+@@ -87,7 +88,7 @@ void KeyboardController::setActiveLayoutIds(const QStringList &activeLayoutIds)
+         return;
+     }
+ 
+-    if (!m_activeLayoutIds.contains(m_layoutId)) {
++    if (replacesDefaults || !m_activeLayoutIds.contains(m_layoutId)) {
+         setLayoutId(m_activeLayoutIds.constFirst());
+         return;
+     }
+@@ -184,14 +185,16 @@ QString KeyboardController::layoutName(const QString &layoutId) const
+     return name.isEmpty() ? layoutDisplayName(layoutId) : name;
+ }
+ 
+-QString KeyboardController::fallbackLayoutId() const
++QStringList KeyboardController::layoutIdsForLocales(const QStringList &locales) const
+ {
+-    QStringList platforms = KRuntimePlatform::runtimePlatform();
+-    if (platforms.contains(QStringLiteral("phone")) || platforms.contains(QStringLiteral("handset")) || platforms.contains(QStringLiteral("mediacenter"))) {
+-        return QStringLiteral("org.kde.plasma.keyboard.en/mobile-qwerty");
++    QStringList ids;
++    for (const QString &locale : locales) {
++        const QString id = m_packageResolver->layoutIdForLocale(locale);
++        if (!id.isEmpty() && !ids.contains(id)) {
++            ids.append(id);
++        }
+     }
+-
+-    return QStringLiteral("org.kde.plasma.keyboard.en/desktop-qwerty");
++    return ids;
+ }
+ 
+ QString KeyboardController::layoutPrimaryLocale(const QString &layoutId) const
+diff --git a/virtualkeyboard/keyboardcontroller.h b/virtualkeyboard/keyboardcontroller.h
+index e9929b5..6a4d6b8 100644
+--- a/virtualkeyboard/keyboardcontroller.h
++++ b/virtualkeyboard/keyboardcontroller.h
+@@ -51,6 +51,11 @@ public:
+     Q_INVOKABLE QString layoutDisplayName(const QString &layoutId) const;
+     Q_INVOKABLE QString layoutName(const QString &layoutId) const;
+ 
++    /**
++     * Returns the default layout for each of @p locales.
++     */
++    Q_INVOKABLE QStringList layoutIdsForLocales(const QStringList &locales) const;
++
+ Q_SIGNALS:
+     void layoutIdChanged();
+     void activeLayoutIdsChanged();
+@@ -60,9 +65,9 @@ Q_SIGNALS:
+ private:
+     void refreshLayoutId();
+     void refreshLocale();
+-    QString fallbackLayoutId() const;
+     QString layoutPrimaryLocale(const QString &layoutId) const;
+ 
++    bool m_usesDefaultLayouts = true;
+     InputEngine *m_inputEngine = nullptr;
+     KeyboardPackageResolver *m_packageResolver = nullptr;
+     QString m_layoutId;
+diff --git a/virtualkeyboard/keyboardpackageresolver.cpp b/virtualkeyboard/keyboardpackageresolver.cpp
+index 3fddde8..4ba92a7 100644
+--- a/virtualkeyboard/keyboardpackageresolver.cpp
++++ b/virtualkeyboard/keyboardpackageresolver.cpp
+@@ -8,6 +8,9 @@
+ #include "logging.h"
+ 
+ #include <QFileInfo>
++#include <QLocale>
++
++#include <algorithm>
+ 
+ using namespace Qt::StringLiterals;
+ 
+@@ -81,6 +84,31 @@ QUrl KeyboardPackageResolver::layoutUrl(const QString &layoutId) const
+     return QUrl::fromLocalFile(path);
+ }
+ 
++QString KeyboardPackageResolver::layoutIdForLocale(const QString &locale) const
++{
++    const auto language = [](const QString &name) {
++        return name.section(u'_', 0, 0);
++    };
++    const auto find = [&](auto matches) {
++        const auto it = std::ranges::find_if(m_layouts, [&](const auto &layout) {
++            return std::ranges::any_of(layout.locales, matches);
++        });
++        return it == m_layouts.cend() ? QString() : it->layoutId;
++    };
++
++    for (const QString &name : {locale, QLocale(language(locale)).name()}) {
++        const QString id = find([&](const QString &candidate) {
++            return candidate == name;
++        });
++        if (!id.isEmpty()) {
++            return id;
++        }
++    }
++    return find([&](const QString &candidate) {
++        return language(candidate) == language(locale);
++    });
++}
++
+ void KeyboardPackageResolver::rebuildIndex()
+ {
+     QList<KeyboardLayoutMetadata::Layout> layouts = KeyboardLayoutMetadata::keyboardLayouts();
+diff --git a/virtualkeyboard/keyboardpackageresolver.h b/virtualkeyboard/keyboardpackageresolver.h
+index fc37c20..737ce97 100644
+--- a/virtualkeyboard/keyboardpackageresolver.h
++++ b/virtualkeyboard/keyboardpackageresolver.h
+@@ -74,6 +74,12 @@ public:
+      */
+     Q_INVOKABLE QUrl layoutUrl(const QString &layoutId) const;
+ 
++    /**
++     * Returns the default layout for @p locale, or an empty string if no
++     * keyboard supports its language.
++     */
++    QString layoutIdForLocale(const QString &locale) const;
++
+ Q_SIGNALS:
+     /**
+      * Emitted when the installed layout IDs change.

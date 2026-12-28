@@ -154,7 +154,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0104-drm-panel-Add-Retroid-Pocket-6-panel.patch
   upstream: unknown
-  notes: Ported to the managed DRM panel allocator and drm_of_get_panel_orientation().
+  notes: Ported to the managed DRM panel allocator and drm_of_get_panel_orientation(). Armada drops get_brightness, since a brightness read sent while the panel powers up makes its init fail, and returns 0 from disable, since an error there makes drm_panel_enable() skip the next enable.
 - `patches/0104a-drm-panel-visionox-vtdr6130-add-sm8250.patch`
   source: https://github.com/armada-os/armada/issues/327
   upstream: unknown
@@ -274,6 +274,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Fixes a NULL dereference in `uhid_char_read()` on arm64 that orphans InputPlumber's virtual controller and stalls Steam's controller thread until reboot. Mainline carries the same lockless read; this is a candidate for upstream submission.
+- `patches/1009-HID-steam-support-the-InputPlumber-steam-deck.patch`
+  source: armada
+  upstream: local
 - `patches/0071-HACK-fix-usb-boot-hang.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0071-HACK-fix-usb-boot-hang.patch
   upstream: unknown
@@ -517,6 +520,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 - `patches/1092-media-iris-hold-gen1-capture-buffers-that-are-too-small.patch`
+  source: armada
+  upstream: local
+- `patches/1061-media-iris-don-t-wait-for-the-interrupt-thread-with-the-core-lock-held.patch`
+  source: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-6-5eaaf1d8b652@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-6-5eaaf1d8b652@oss.qualcomm.com
+  notes: Rebased onto the carried iris patches; context only.
+- `patches/1094-media-iris-always-stop-failed-firmware-before-loading-it-again.patch`
   source: armada
   upstream: local
 - `patches/0500-ROCKNIX-set-boot-fanspeed.patch`
@@ -779,6 +789,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch`
   source: https://github.com/retroforge-linux/os-build/blob/de3e9b084a785b49e679855a0ca4900eb387b8b4/kernel/patches/0868-asoc-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
   upstream: unknown
+- `patches/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch`
+  source: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
 - `patches/0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch`
   source: armada
   upstream: local
@@ -1316,6 +1329,20 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/1188-dt-bindings-media-qcom-sm8550-iris-document-eliza.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-1-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-1-02a55a9272ef@oss.qualcomm.com
+
+- `patches/1189-media-iris-add-support-for-eliza.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-2-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-2-02a55a9272ef@oss.qualcomm.com
+  notes: Sets slice_caps, wd_intr_mask and icc_ib_multiplier in the Eliza platform data to the values of the other VPU3x platforms; as posted they are unset, so an encode with more than one slice per frame dereferences NULL, a firmware watchdog interrupt is never reported and the peak bandwidth vote is zero.
+
+- `patches/1191-arm64-dts-qcom-eliza-add-iris-video-codec-node.patch`
+  source: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-3-02a55a9272ef@oss.qualcomm.com
+  upstream: https://lore.kernel.org/r/20261117-add_iris_for_eliza-v3-3-02a55a9272ef@oss.qualcomm.com
+  notes: Uses one iommus property, as sm8650.dtsi does, in place of the non-pixel and pixel subnodes and their #address-cells, #size-cells and dma-ranges, because the subnodes need the context bank series (https://lore.kernel.org/r/20261120-vpu_iommu_iova_handling-v7-0-25a771235a7f@oss.qualcomm.com), which is not merged. Lists each required-opps pair in the order of the power domains, MX then CX; as posted the pairs are reversed, which leaves CX at svs_l1 where the top clock needs turbo.
+
 - `patches/0515a-input-rsinput-accept-large-uart-batches.patch`
   source: armada
   upstream: local
@@ -1338,7 +1365,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1305-drm-panel-vtdr6130-allow-calibrating-the-odin3portal-frame-length.patch`
   source: https://github.com/ROCKNIX/distribution/blob/abfdcfb57ff42180a50fca60a2a150641608d57e/projects/ROCKNIX/devices/SM8550/patches/linux/0508-ROCKNIX-rp6-panel-frame-length-calibration.patch
   upstream: local
-  notes: Armada reimplements the RP6 interface for the Odin 3 Portal, whose init sequence reaches B1 through offset writes.
+  notes: Armada reimplements the RP6 interface for the Odin 3 Portal, whose init sequence reaches B1 through offset writes. Its init-done flag also keeps brightness writes and the disable sequence away from a panel that is not up, where they time out.
 
 - `patches/1308-drm-panel-vtdr6130-add-odin2portal.patch`
   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch

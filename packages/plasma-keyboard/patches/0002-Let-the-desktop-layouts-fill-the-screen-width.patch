@@ -1,0 +1,60 @@
+From 1fc3e0a701a73bf5a419713390ad3b1ee86eadd9 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 10:07:31 -0500
+Subject: [PATCH 02/12] Let the desktop layouts fill the screen width
+
+The desktop layouts are capped to keep their keys square, which leaves
+unused space on both sides. On handheld screens the keys are already
+small, and width is what they lack. Drop the cap so panelFillScreenWidth
+applies to the keys as well as the panel.
+---
+ layouts/defaultplugin/Desktop.qml     | 5 -----
+ layouts/defaultplugin/FullDesktop.qml | 5 -----
+ 2 files changed, 10 deletions(-)
+
+diff --git a/layouts/defaultplugin/Desktop.qml b/layouts/defaultplugin/Desktop.qml
+index 1a5751e..5c885d3 100644
+--- a/layouts/defaultplugin/Desktop.qml
++++ b/layouts/defaultplugin/Desktop.qml
+@@ -10,8 +10,6 @@ import org.kde.plasma.keyboard.virtualkeyboard.components
+ KeyboardLayout {
+     id: root
+ 
+-    readonly property int rowCount: 4
+-    readonly property int fullRowWeight: 1300
+     property var inputModeKeyModes: []
+     readonly property bool inputModeKeyVisible: inputModeKeyModes.length > 0
+     property var keyTextMap: ({})
+@@ -31,9 +29,6 @@ KeyboardLayout {
+         return alternativeKeys.slice(0, numberIndex) + mappedText + alternativeKeys.slice(numberIndex);
+     }
+ 
+-    // Keep normal key slots square: 13 key width units across / 4 key height units tall
+-    maxWidthToHeightRatio: (fullRowWeight / defaultKeyWeight) / rowCount
+-
+     KeyboardRow {
+         KeysymKey { key: Qt.Key_Escape; displayText: "Esc"; }
+         Key { key: Qt.Key_Q; text: root.keyText("q"); alternativeKeys: root.keyAlternativeKeys("q", "q1", 1); smallText: "1"}
+diff --git a/layouts/defaultplugin/FullDesktop.qml b/layouts/defaultplugin/FullDesktop.qml
+index e36d2a3..5cb6e8d 100644
+--- a/layouts/defaultplugin/FullDesktop.qml
++++ b/layouts/defaultplugin/FullDesktop.qml
+@@ -11,8 +11,6 @@ import org.kde.plasma.keyboard.virtualkeyboard.components
+ KeyboardLayout {
+     id: root
+ 
+-    readonly property int rowCount: 5
+-    readonly property int fullRowWeight: 1550
+     readonly property bool fnActive: inputEngine && inputEngine.pressedKeys.indexOf(KeyCodes.KeyFn) !== -1
+     property var inputModeKeyModes: []
+     readonly property bool inputModeKeyVisible: inputModeKeyModes.length > 0
+@@ -28,9 +26,6 @@ KeyboardLayout {
+     // Make panel higher than normal to accomodate 5 rows instead of 4, and the top row is 75% of a typical row height
+     panelHeightFactor: 1.1875
+ 
+-    // Keep normal key slots square: 15.5 key-width units across / 5 key-height units tall
+-    maxWidthToHeightRatio: (fullRowWeight / defaultKeyWeight) / rowCount
+-
+     KeyboardRow {
+         heightWeight: defaultRowHeightWeight * 0.75
+ 

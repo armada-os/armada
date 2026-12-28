@@ -2,6 +2,7 @@
 # Game launch-option prefix wrapper ("armada-game-launch %command%"). Applies
 # per-game settings via FEX_APP_CONFIG, the only knob every compat tool's FEX reads
 # (the on-disk FEX config files are seen only by the system FEX, not arm64ec/wow64).
+import ctypes
 import hashlib
 import json
 import os
@@ -35,6 +36,20 @@ VK_DRIVER_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 BUILTIN_LINK = re.compile(r"^/.*/lib(64)?/wine/")
 # set while the plugin wrappers run, so the pass they exec back into skips them
 WRAPPED_ENV = "ARMADA_LAUNCH_WRAPPED"
+# Launch options can use this where an app takes its UI scale, in an option or a variable.
+SCALE_TOKEN = "%scale%"
+APP_FIXUPS = {
+    "firefox": {
+        # gamescope doesn't resize windows.
+        "args": ("--width", "{width}", "--height", "{height}"),
+        # Firefox's own window frame would make it larger than the screen.
+        "env": {"MOZ_GTK_TITLEBAR_DECORATION": "system", "GDK_DPI_SCALE": "{scale}"},
+        # Steam sets this for itself, and Firefox ignores touch with it.
+        "unset": ("GDK_CORE_DEVICE_EVENTS",),
+        # Video is solid green with the libEGL that Steam ships.
+        "system_libraries": True,
+    },
+}
 
 
 def plugin_wrappers(home=None):
@@ -416,6 +431,75 @@ def repair_wedged_controller():
           f"({pad_sections} pad sections)", file=sys.stderr)
 
 
+def screen_size():
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x11.XOpenDisplay(None))
+    if not display:
+        raise OSError("no X display")
+    size = x11.XDisplayWidth(display, 0), x11.XDisplayHeight(display, 0)
+    x11.XCloseDisplay(display)
+    return size
+
+
+def ui_scale(width, height):
+    # Like Desktop Mode: 1080p is shown at 150%, so text is readable on a handheld.
+    return max(1, min(width, height) / 720)
+
+
+def apply_scale(args):
+    names = [name for name, value in os.environ.items() if SCALE_TOKEN in value]
+    if not names and not any(SCALE_TOKEN in arg for arg in args):
+        return args
+    scale = None
+    if os.environ.get("GAMESCOPE_WAYLAND_DISPLAY"):
+        try:
+            scale = str(ui_scale(*screen_size()))
+        except OSError as exc:
+            print(f"armada-game-launch: UI scale skipped: {exc}", file=sys.stderr)
+    if scale is None:
+        # Desktop Mode scales apps itself, so whatever asks for a scale is left out.
+        for name in names:
+            del os.environ[name]
+        return [arg for arg in args if SCALE_TOKEN not in arg]
+    for name in names:
+        os.environ[name] = os.environ[name].replace(SCALE_TOKEN, scale)
+    return [arg.replace(SCALE_TOKEN, scale) for arg in args]
+
+
+def app_fixup_at(args):
+    return next((i for i, arg in enumerate(args) if pathlib.Path(arg).name in APP_FIXUPS
+                 and (i == 0 or args[i - 1] == "--")), None)
+
+
+def apply_app_fixup(args):
+    at = app_fixup_at(args)
+    if at is None or not os.environ.get("GAMESCOPE_WAYLAND_DISPLAY"):
+        return args
+    fixup = APP_FIXUPS[pathlib.Path(args[at]).name]
+    width, height = screen_size()
+    scale = ui_scale(width, height)
+    # apps multiply the size they are given by the scale
+    size = {"width": round(width / scale), "height": round(height / scale), "scale": scale}
+    for name, value in fixup["env"].items():
+        os.environ.setdefault(name, value.format(**size))
+    for name in fixup["unset"]:
+        os.environ.pop(name, None)
+    options = [option.format(**size) for option in fixup["args"]]
+    return [*args[:at + 1], *options, *args[at + 1:]]
+
+
+def drop_steam_libraries(settings, args):
+    # whether an AppImage needs them dropped again after Steam's wrappers
+    env = settings.get("env")
+    chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
+    at = app_fixup_at(args)
+    fixup = APP_FIXUPS[pathlib.Path(args[at]).name] if at is not None else {}
+    if fixup.get("system_libraries") and not chosen:
+        armada_appimage.drop_steam_library_path()
+    return armada_appimage.drop_steam_library_path_for(args, chosen)
+
+
 def steam_proton_tool(env):
     for tool in env.get("STEAM_COMPAT_TOOL_PATHS", "").split(":"):
         if tool and (pathlib.Path(tool) / "proton").is_file() \
@@ -505,6 +589,13 @@ def main():
     except Exception as exc:
         print(f"armada-game-launch: Turnip driver skipped: {exc}", file=sys.stderr)
 
+    args = apply_scale(args)
+
+    try:
+        args = apply_app_fixup(args)
+    except Exception as exc:
+        print(f"armada-game-launch: app fixup skipped: {exc}", file=sys.stderr)
+
     try:
         inject_x86_protocol_libs()
     except Exception as exc:
@@ -517,9 +608,7 @@ def main():
 
     # after apply_perf, so the game's settings can opt out or choose the library path
     try:
-        env = settings.get("env")
-        chosen = isinstance(env, dict) and env.get("LD_LIBRARY_PATH") is not None
-        filtered = armada_appimage.drop_steam_library_path_for(args, chosen)
+        filtered = drop_steam_libraries(settings, args)
     except Exception as exc:
         filtered = False
         print(f"armada-game-launch: Steam library path kept: {exc}", file=sys.stderr)
