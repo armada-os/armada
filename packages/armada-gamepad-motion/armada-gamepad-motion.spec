@@ -5,7 +5,7 @@ Name:           armada-gamepad-motion
 Version:        0.1.0
 Release:        1%{?dist}.armada
 Summary:        Gyro for the native rsinput gamepad
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND MIT
 URL:            https://github.com/armada-os/armada
 
 Source0:        armada-gamepad-motion.tar.gz
@@ -28,6 +28,7 @@ install -Dpm 0755 armada-gamepad-motion %{buildroot}%{_libexecdir}/armada/armada
 
 %files
 %doc README.md
+%license LICENSE-GamepadMotionHelpers
 %{_libexecdir}/armada/armada-gamepad-motion
 
 %changelog

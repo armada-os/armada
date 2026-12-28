@@ -46,3 +46,11 @@ as `armada-ssc` reads them: `ARMADA_GYRO=0` forwards the accelerometer only
 orientation, turns the gyro samples before the matrix. The accelerometer is not
 turned by it, because it also turns the desktop. Changing either in Armada
 Control restarts `armada-gamepad-motion` instead of InputPlumber.
+
+Profiles that set `ARMADA_GAMEPAD_GYRO_AUTO_CALIBRATION=1` (Odin 3, Odin 3
+Portal, Thor) learn the gyro's resting offset whenever the device holds still
+and subtract it, as InputPlumber's `gyro_auto_calibration` did. This is the
+stillness calibration from Julian "Jibb" Smart's
+[GamepadMotionHelpers](https://github.com/JibbSmart/GamepadMotionHelpers)
+(MIT, `LICENSE-GamepadMotionHelpers`), ported by way of Armada's InputPlumber
+patch 0006.

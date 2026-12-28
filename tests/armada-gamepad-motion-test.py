@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """armada-gamepad-motion's gyro settings (packages/armada-gamepad-motion/src/armada-gamepad-motion.c), compiled with the C compiler around a small test main:
 the four gyro orientations Armada Control offers parse as rotations and anything else is refused as InputPlumber refuses it, the orientation turns gyro
-samples and leaves accelerometer samples alone, and --no-gyro is accepted. Skipped without a C compiler."""
+samples and leaves accelerometer samples alone, and --no-gyro is accepted. The gyro stillness calibration learns a resting offset in the time
+InputPlumber's gyro_bias.rs tests allow, passes motion through, restarts after a stream pause and skips all-zero reports. Skipped without a C compiler."""
 import os
 import shutil
 import subprocess
@@ -64,18 +65,124 @@ int main(void) {
 }
 '''
 
+CALIBRATION_MAIN = r"""
+#include <assert.h>
+#define DT 0.005
+static const double OFFSET[3] = {0.0002, 0.0105, 0.0026};
+static void still(double t, double rate[3]) { (void)t; memcpy(rate, OFFSET, sizeof OFFSET); }
+static void flat(double t, double accel[3]) { (void)t; accel[0] = 0; accel[1] = 0; accel[2] = STANDARD_GRAVITY; }
+static double swing(double t) { return 20 * M_PI / 180 * sin(2 * M_PI * t); }
+static void swinging(double t, double rate[3]) { still(t, rate); rate[0] += swing(t); }
+static void tilting(double t, double accel[3]) {
+    double angle = 20 * M_PI / 180 / (2 * M_PI) * (1 - cos(2 * M_PI * t));
+    accel[0] = 0; accel[1] = STANDARD_GRAVITY * sin(angle); accel[2] = STANDARD_GRAVITY * cos(angle);
+}
+static void zero(double t, double v[3]) { (void)t; v[0] = v[1] = v[2] = 0; }
+/* 200 Hz gyro plus alternating noise, an accelerometer sample before each; out is the last corrected sample and in its input */
+static void feed(double secs, double noise, void (*rate)(double, double[3]), void (*gravity)(double, double[3]),
+                 double in[3], double out[3]) {
+    for (int i = 0; i < (int)(secs / DT); i++) {
+        double t = i * DT, accel[3];
+        gravity(t, accel);
+        calibration_accel(accel);
+        rate(t, in);
+        for (int a = 0; a < 3; a++) in[a] += (i % 2 ? -1 : 1) * noise;
+        memcpy(out, in, 3 * sizeof *in);
+        calibration_apply(out, DT);
+    }
+}
+static void reset(void) { cal = (struct gyro_calibration)GYRO_CALIBRATION_START; }
+static double bias_rad(int axis) { return cal.bias[axis] * M_PI / 180; }
+int main(void) {
+    double in[3], out[3], learned[3];
+
+    /* passes samples through before learning, then converges within 10 s like gyro_bias.rs learns_offset_when_still */
+    reset();
+    feed(1.0, 0, still, flat, in, out);
+    assert(memcmp(in, out, sizeof in) == 0);
+    reset();
+    feed(10.0, 0.0005, still, flat, in, out);
+    for (int a = 0; a < 3; a++) assert(fabs(bias_rad(a) - OFFSET[a]) < 1e-5 && fabs(out[a]) < 0.0005 + 1e-5);
+
+    /* a sensor noisier than the initial floor, 2.3 deg/s peak to peak, within 30 s */
+    reset();
+    feed(30.0, 0.02, still, flat, in, out);
+    assert(fabs(bias_rad(1) - OFFSET[1]) < 1e-4);
+
+    /* motion after calibrating: bias kept, samples pass through less the bias */
+    reset();
+    feed(10.0, 0.0005, still, flat, in, out);
+    memcpy(learned, cal.bias, sizeof learned);
+    for (int i = 0; i < 2000; i++) {
+        double t = i * DT, accel[3];
+        tilting(t, accel);
+        calibration_accel(accel);
+        swinging(t, in);
+        memcpy(out, in, sizeof in);
+        calibration_apply(out, DT);
+        for (int a = 0; a < 3; a++) assert(fabs(out[a] - (in[a] - bias_rad(a))) < 1e-12);
+    }
+    for (int a = 0; a < 3; a++) assert(fabs(cal.bias[a] - learned[a]) < 1e-4);
+
+    /* a pause longer than 100 ms every 1.5 s keeps any window short of 2 s; without pauses the same stream learns */
+    for (int pauses = 1; pauses >= 0; pauses--) {
+        reset();
+        double t = 100;
+        for (int i = 0; i < 800; i++) {
+            t += pauses && i % 300 == 299 ? 0.15 : DT;
+            flat(t, in);
+            calibration_accel(in);
+            memcpy(out, OFFSET, sizeof out);
+            calibration_apply(out, gyro_sample_interval(t));
+        }
+        assert(pauses ? all_zero(cal.bias) : !all_zero(cal.bias));
+    }
+
+    /* all-zero reports from a stopped sensor */
+    reset();
+    feed(10.0, 0.0005, still, flat, in, out);
+    memcpy(learned, cal.bias, sizeof learned);
+    feed(10.0, 0, zero, zero, in, out);
+    assert(memcmp(cal.bias, learned, sizeof learned) == 0 && all_zero(out));
+
+    /* end to end: --gyro-auto-calibration removes the learned offset before the motion node */
+    int ends[2];
+    assert(pipe(ends) == 0);
+    motion_fd = ends[1];
+    float rate = 0;
+    char *argv[] = {"t", "--gyro-auto-calibration", NULL};
+    parse_args(2, argv, &rate);
+    assert(gyro_auto_calibration);
+    reset();
+    feed(10.0, 0.0005, still, flat, in, out);
+    on_measurement(NULL, 0.0002f, 0.0105f, 0.0026f, (void *)(long)GYRO);
+    struct input_event ev[5];
+    assert(read(ends[0], ev, sizeof ev) == (ssize_t)sizeof ev);
+    assert(ev[0].value == 0 && ev[1].value == 0 && ev[2].value == 0);
+    puts("armada-gamepad-motion: ok");
+    return 0;
+}
+"""
+
+
+def run_test_main(case, main):
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "test.c"
+        source.write_text(f'#define ARMADA_GAMEPAD_MOTION_TEST 1\n#include "{SOURCE}"\n{main}', encoding="utf-8")
+        exe = os.path.join(tmp, "test")
+        subprocess.run(["cc", "-O1", "-Wall", "-Wno-unused-function", "-o", exe, str(source), "-ldl", "-lm"], check=True)
+        run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+        case.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        case.assertIn("armada-gamepad-motion: ok", run.stdout)
+
 
 @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
 class GamepadMotion(unittest.TestCase):
     def test_gyro_settings(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "test.c"
-            source.write_text(f'#define ARMADA_GAMEPAD_MOTION_TEST 1\n#include "{SOURCE}"\n{TEST_MAIN}', encoding="utf-8")
-            exe = os.path.join(tmp, "test")
-            subprocess.run(["cc", "-O1", "-Wall", "-Wno-unused-function", "-o", exe, str(source), "-ldl", "-lm"], check=True)
-            run = subprocess.run([exe], capture_output=True, text=True, timeout=30)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn("armada-gamepad-motion: ok", run.stdout)
+        run_test_main(self, TEST_MAIN)
+
+    def test_gyro_auto_calibration(self):
+        run_test_main(self, CALIBRATION_MAIN)
 
 
 if __name__ == "__main__":

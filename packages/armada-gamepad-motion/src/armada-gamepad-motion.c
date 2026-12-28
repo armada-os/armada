@@ -18,6 +18,8 @@
 #define GYRO_RES_PER_DPS  16.0
 #define STANDARD_GRAVITY  9.80665
 #define MOTION_PHYS       "rsinput-gamepad/input1"
+/* A longer pause in the gyro stream restarts the stillness window. */
+#define MAX_STREAM_GAP_SECS 0.1
 
 typedef struct { unsigned int domain; int code; char *message; } GError;
 typedef int (*FnIteration)(void *context, int may_block);
@@ -36,6 +38,208 @@ static double accel_offset[3] = { 0, 0, 0 };
 static double accel_scale[3] = { 1, 1, 1 };
 static double gyro_correction[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 static int gyro_off;
+static int gyro_auto_calibration;
+static double nominal_gyro_interval = 1.0 / 200.0;
+
+/*
+ * Gyro zero-rate offset learned whenever the device holds still: the stillness calibration of
+ * GamepadMotionHelpers (github.com/JibbSmart/GamepadMotionHelpers, f1a76007, MIT, see
+ * LICENSE-GamepadMotionHelpers), Copyright (c) 2020-2023 Julian "Jibb" Smart, ported by way of
+ * Armada inputplumber 0006 (src/drivers/gyro_bias.rs) with the same constants.
+ */
+#define CAL_MIN_SAMPLES             10
+#define CAL_MIN_COLLECTION_SECS     0.5
+#define CAL_MIN_CORRECTION_SECS     2.0
+#define CAL_MAX_ERROR               2.0
+#define CAL_DETERIORATION_RATE      0.2
+#define CAL_ERROR_CLIMB_RATE        0.1
+#define CAL_ERROR_DROP_ON_RECALIBRATE 0.1
+#define CAL_EASE_IN_SECS            3.0
+#define CAL_HALF_TIME_SECS          0.1
+#define CAL_CONFIDENCE_RATE         1.0
+/* Noise floors in deg/s and g before any still window is seen. */
+#define CAL_INITIAL_GYRO_DELTA      1.0
+#define CAL_INITIAL_ACCEL_DELTA     0.25
+/* Without a fresh accelerometer sample stillness cannot be judged. */
+#define CAL_MAX_ACCEL_AGE_SECS      0.1
+
+struct still_window {
+    unsigned int samples;
+    double secs;
+    double min_gyro[3], max_gyro[3], mean_gyro[3], min_accel[3], max_accel[3];
+};
+
+struct gyro_calibration {
+    struct still_window window;
+    double min_gyro_delta[3], min_accel_delta[3];
+    double threshold, confidence, steady_secs;
+    double bias[3]; /* deg/s */
+    double accel[3]; /* g */
+    int have_accel;
+    double accel_age;
+    double last_gyro_time; /* 0 until the first gyro sample */
+};
+
+#define GYRO_CALIBRATION_START {                                                                   \
+    .min_gyro_delta = { CAL_INITIAL_GYRO_DELTA, CAL_INITIAL_GYRO_DELTA, CAL_INITIAL_GYRO_DELTA },    \
+    .min_accel_delta = { CAL_INITIAL_ACCEL_DELTA, CAL_INITIAL_ACCEL_DELTA, CAL_INITIAL_ACCEL_DELTA }, \
+    .threshold = 1.0,                                                                              \
+}
+
+static struct gyro_calibration cal = GYRO_CALIBRATION_START;
+
+static int all_finite(const double v[3])
+{
+    return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
+}
+
+static int all_zero(const double v[3])
+{
+    return v[0] == 0 && v[1] == 0 && v[2] == 0;
+}
+
+static void window_add(struct still_window *w, const double gyro[3], const double accel[3], double dt)
+{
+    w->secs += dt;
+    if (w->samples++ == 0) {
+        memcpy(w->min_gyro, gyro, sizeof w->min_gyro);
+        memcpy(w->max_gyro, gyro, sizeof w->max_gyro);
+        memcpy(w->mean_gyro, gyro, sizeof w->mean_gyro);
+        memcpy(w->min_accel, accel, sizeof w->min_accel);
+        memcpy(w->max_accel, accel, sizeof w->max_accel);
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        w->min_gyro[i] = fmin(w->min_gyro[i], gyro[i]);
+        w->max_gyro[i] = fmax(w->max_gyro[i], gyro[i]);
+        w->mean_gyro[i] += (gyro[i] - w->mean_gyro[i]) / w->samples;
+        w->min_accel[i] = fmin(w->min_accel[i], accel[i]);
+        w->max_accel[i] = fmax(w->max_accel[i], accel[i]);
+    }
+}
+
+static void calibration_restart(void)
+{
+    cal.window.samples = 0;
+    cal.window.secs = 0;
+}
+
+static void calibration_accel(const double sample[3])
+{
+    if (!all_finite(sample))
+        return;
+    for (int i = 0; i < 3; i++)
+        cal.accel[i] = sample[i] / STANDARD_GRAVITY;
+    cal.have_accel = 1;
+    cal.accel_age = 0;
+}
+
+static void climb_threshold(double dt)
+{
+    cal.threshold = fmin(cal.threshold + CAL_ERROR_CLIMB_RATE * dt, CAL_MAX_ERROR);
+}
+
+static void calibration_correct(double dt)
+{
+    cal.steady_secs = fmin(cal.steady_secs + dt, CAL_EASE_IN_SECS);
+    double ease_in = cal.steady_secs / CAL_EASE_IN_SECS;
+    double half_time = CAL_HALF_TIME_SECS * cal.confidence;
+    double keep = half_time <= 0 ? 0 : exp2(-ease_in * dt / half_time);
+    for (int i = 0; i < 3; i++)
+        cal.bias[i] = cal.window.mean_gyro[i] + (cal.bias[i] - cal.window.mean_gyro[i]) * keep;
+    if (cal.confidence == 0)
+        fprintf(stderr, "armada-gamepad-motion: gyro bias learned: %.3f %.3f %.3f deg/s\n", cal.bias[0], cal.bias[1],
+                cal.bias[2]);
+    cal.confidence = fmin(cal.confidence + dt * CAL_CONFIDENCE_RATE, 1.0);
+}
+
+static void calibration_observe(const double gyro[3], double dt)
+{
+    if (isnan(dt) || dt < 0) {
+        calibration_restart();
+        return;
+    }
+    cal.accel_age += dt;
+    if (!cal.have_accel || cal.accel_age > CAL_MAX_ACCEL_AGE_SECS) {
+        calibration_restart();
+        return;
+    }
+    window_add(&cal.window, gyro, cal.accel, dt);
+    double gyro_delta[3], accel_delta[3];
+    for (int i = 0; i < 3; i++) {
+        gyro_delta[i] = cal.window.max_gyro[i] - cal.window.min_gyro[i];
+        accel_delta[i] = cal.window.max_accel[i] - cal.window.min_accel[i];
+    }
+    if (cal.confidence < 1)
+        for (int i = 0; i < 3; i++) {
+            cal.min_gyro_delta[i] += CAL_DETERIORATION_RATE * dt;
+            cal.min_accel_delta[i] += CAL_DETERIORATION_RATE * dt;
+        }
+    if (cal.window.samples < CAL_MIN_SAMPLES || cal.window.secs < CAL_MIN_COLLECTION_SECS) {
+        climb_threshold(dt);
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        cal.min_gyro_delta[i] = fmin(cal.min_gyro_delta[i], gyro_delta[i]);
+        cal.min_accel_delta[i] = fmin(cal.min_accel_delta[i], accel_delta[i]);
+    }
+    int still = 1;
+    for (int i = 0; i < 3; i++)
+        still &= gyro_delta[i] <= cal.min_gyro_delta[i] * cal.threshold &&
+                 accel_delta[i] <= cal.min_accel_delta[i] * cal.threshold;
+    if (still) {
+        if (cal.window.secs >= CAL_MIN_CORRECTION_SECS)
+            calibration_correct(dt);
+        else
+            climb_threshold(dt);
+    } else if (cal.steady_secs > 0) {
+        cal.threshold = fmax(cal.threshold - CAL_ERROR_DROP_ON_RECALIBRATE, 1.0);
+        cal.steady_secs = 0;
+        calibration_restart();
+    } else {
+        climb_threshold(dt);
+        calibration_restart();
+    }
+}
+
+/* Removes the learned bias from a gyro sample in rad/s; dt is the time since the previous one. */
+static void calibration_apply(double sample[3], double dt)
+{
+    /* All-zero reports come from a sensor that is not running. */
+    if (all_zero(sample) && cal.have_accel && all_zero(cal.accel))
+        return;
+    if (all_finite(sample)) {
+        double degrees[3];
+        for (int i = 0; i < 3; i++)
+            degrees[i] = sample[i] * 180.0 / M_PI;
+        calibration_observe(degrees, dt);
+    } else {
+        cal.accel_age += fmax(dt, 0);
+        calibration_restart();
+    }
+    for (int i = 0; i < 3; i++)
+        sample[i] -= cal.bias[i] * M_PI / 180.0;
+}
+
+static double gyro_sample_interval(double now)
+{
+    double last = cal.last_gyro_time;
+    cal.last_gyro_time = now;
+    if (last == 0)
+        return nominal_gyro_interval;
+    if (now - last > MAX_STREAM_GAP_SECS) {
+        calibration_restart();
+        return nominal_gyro_interval;
+    }
+    return now - last;
+}
+
+static double monotonic_secs(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
 
 static void *load(const char *soname)
 {
@@ -114,6 +318,10 @@ static void on_measurement(void *sensor, float x, float y, float z, void *data)
         fflush(stdout);
         return;
     }
+    if (gyro_auto_calibration && kind == ACCEL)
+        calibration_accel(in);
+    if (gyro_auto_calibration && kind == GYRO)
+        calibration_apply(in, gyro_sample_interval(monotonic_secs()));
     if (kind == ACCEL)
         for (int i = 0; i < 3; i++)
             in[i] = (in[i] - accel_offset[i]) * accel_scale[i];
@@ -179,10 +387,12 @@ static void parse_args(int argc, char **argv, float *rate)
                 fprintf(stderr, "ignoring --gyro-correction %s: not a rotation matrix\n", argv[i]);
         } else if (strcmp(argv[i], "--no-gyro") == 0) {
             gyro_off = 1;
+        } else if (strcmp(argv[i], "--gyro-auto-calibration") == 0) {
+            gyro_auto_calibration = 1;
         } else {
             fprintf(stderr, "usage: %s [--raw] [--rate HZ] [--matrix a,b,c,d,e,f,g,h,i] "
                             "[--accel-offset x,y,z] [--accel-scale x,y,z] "
-                            "[--gyro-correction \"a,b,c;d,e,f;g,h,i\"] [--no-gyro]\n", argv[0]);
+                            "[--gyro-correction \"a,b,c;d,e,f;g,h,i\"] [--no-gyro] [--gyro-auto-calibration]\n", argv[0]);
             exit(2);
         }
     }
@@ -193,6 +403,7 @@ int main(int argc, char **argv)
 {
     float rate = 200.0f;
     parse_args(argc, argv, &rate);
+    nominal_gyro_interval = 1.0 / rate;
     if (!raw_mode && (motion_fd = open_motion_node()) < 0) {
         fprintf(stderr, "no input node with phys %s; load rsinput with motion_sensors=1\n", MOTION_PHYS);
         return 1;
