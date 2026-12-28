@@ -3,12 +3,10 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-@@ -129,6 +129,54 @@
- 
- &gamepad {
+@@ -131,6 +131,64 @@
  	axis-range = <1024>;
-+};
-+
+ };
+ 
 +&pm8550b_hv_haptics {
 +	/*
 +	 * The RP6 has an LRA (~170 Hz), not an ERM. Driving it as an ERM feeds it
@@ -55,10 +53,22 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
 +		qcom,wf-vmax-mv = <1300>;
 +		qcom,wf-auto-res-disable;
 +	};
- };
- 
++};
++
++&{/sound} {
++	audio-routing =
++			"IN1_HPHL", "HPHL_OUT",
++			"IN2_HPHR", "HPHR_OUT",
++			"AMIC2", "MIC BIAS2",
++			"TX SWR_INPUT1", "ADC2_OUTPUT",
++			"DMIC7", "MIC BIAS4",
++			"TX SWR_INPUT10", "DMIC7_OUTPUT";
++};
++
  &{/gpio-keys} {
-@@ -377,15 +425,19 @@
+ 	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
+ 
+@@ -377,15 +435,19 @@
  };
  
  &remoteproc_adsp {
@@ -77,8 +87,8 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &spk_amp_r {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
- };
++};
 +
 +&wcd938x {
 +	qcom,ground-jack-type-normally-closed;
-+};
+ };

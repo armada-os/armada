@@ -309,6 +309,10 @@
 0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
+0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 
 # ============== Firmware ==============
