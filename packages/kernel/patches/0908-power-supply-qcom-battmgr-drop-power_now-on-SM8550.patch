@@ -1,0 +1,27 @@
+From 5be775e89ccf916f9ed2a7e69d3379cf6a425f02 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 12:00:00 -0500
+Subject: [PATCH] power: supply: qcom_battmgr: drop power_now on SM8550
+
+What the firmware of SM8550 and later returns for BATT_POWER_NOW is not
+the battery power: it reads 49 W to 119 W on devices that use 1.5 W to
+17 W. Stop reporting it. User space calculates the power from the
+voltage and current, which are right.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/power/supply/qcom_battmgr.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index fc3373e..7a33195 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -951,7 +951,6 @@ static const enum power_supply_property sm8550_bat_props[] = {
+ 	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
+ 	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
+ 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
+-	POWER_SUPPLY_PROP_POWER_NOW,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
