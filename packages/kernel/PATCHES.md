@@ -33,9 +33,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch`
   source: armada
   upstream: local
+  notes: Keeping the DSPP wired to each mixer and dropping the modeset on colour changes follow patches 1 and 3 of Beat M. Liechti's v5 series (patch 1 with Tyler Baker): https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-1-986dfb46f037@softbase.tech and https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-3-986dfb46f037@softbase.tech.
 - `patches/0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch`
   source: armada
   upstream: local
+- `patches/0068b-drm-msm-drop-the-CTM-modeset-hack-from-msm_atomic_check.patch`
+  source: https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-4-986dfb46f037@softbase.tech
+  upstream: https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-4-986dfb46f037@softbase.tech
+  notes: Patch 4 of the v5 series "drm/msm: fix CTL/LM swap on color management changes", taken alone; 0068 already carries what patches 1 and 3 do. Once the series is merged, drop this patch and those parts of 0068.
 - `patches/0069-dt-bindings-display-msm-dpu-lutdma-reg.patch`
   source: armada
   upstream: local

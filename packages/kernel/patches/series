@@ -11,6 +11,7 @@
 0066-drm-msm-dpu-enable-inline-rotation.patch
 0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch
 0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch
+0068b-drm-msm-drop-the-CTM-modeset-hack-from-msm_atomic_check.patch
 0069-dt-bindings-display-msm-dpu-lutdma-reg.patch
 0070-arm64-dts-qcom-dpu-lutdma-reg.patch
 0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch
