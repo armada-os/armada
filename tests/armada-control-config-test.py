@@ -34,7 +34,7 @@ EXPERIMENTAL_KEYS = {
     "bottomScreenActive", "bottomScreenBrightness", "bottomScreenBrightnessSync",
     "swipeGesturesEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
 }
-ABOUT_KEYS = {"osVersion", "ablVersion", "updateStatus", "sshEnabled"}
+ABOUT_KEYS = {"osVersion", "ablVersion", "sshEnabled"}
 
 
 def load_module(name, path):
@@ -108,7 +108,7 @@ class ConfigLoadingTest(unittest.TestCase):
                 "device_env", "bottom_screen_status", "bottom_screen_enabled",
                 "swipe_gestures_enabled", "mtp_enabled", "desktop_mode", "desktop_modes", "sleep_modes",
             }),
-            (config.build_about_config, ABOUT_KEYS, {"os_version", "abl_version", "update_status", "ssh_enabled"}),
+            (config.build_about_config, ABOUT_KEYS, {"os_version", "abl_version", "ssh_enabled"}),
         )
         for builder, keys, expected in cases:
             with self.subTest(builder=builder.__name__):

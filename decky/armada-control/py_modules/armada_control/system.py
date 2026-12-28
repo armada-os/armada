@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,8 @@ from .proc import clean_env
 
 
 OS_VERSION_PATH = Path("/usr/lib/armada/version")
-UPDATE_STATUS_PATH = Path("/var/lib/armada/update-status.json")
+UPDATE_STATUS = Path("/run/armada/update-status")
+UPDATE_REPO = Path("/ostree/repo")
 MEM_SLEEP_PATH = Path("/sys/power/mem_sleep")
 SLEEP_DEBUG_COMMAND = Path("/usr/bin/armada-sleep-debug")
 SLEEP_DEBUG_MODULE = Path("/usr/lib/armada/armada_sleep_debug.py")
@@ -88,16 +90,19 @@ def os_version():
     return read_text(OS_VERSION_PATH) or "unknown"
 
 
-# Written by armada-update on every run; Steam only hears "no update" for failures.
 def update_status():
+    """Why the last update run failed, or None. Free space is read live."""
     try:
-        status = json.loads(UPDATE_STATUS_PATH.read_text())
-    except (OSError, ValueError):
+        time = UPDATE_STATUS.stat().st_mtime
+        status = dict(line.split("=", 1) for line in UPDATE_STATUS.read_text(encoding="utf-8").splitlines())
+        missing = 0
+        if status["result"] == "no_space":
+            missing = int(status["needed"]) - shutil.disk_usage(UPDATE_REPO).free
+            if missing <= 0:
+                return None
+        return {"result": status["result"], "version": status["version"], "missing": missing, "time": time}
+    except (OSError, ValueError, KeyError):
         return None
-    if not isinstance(status, dict) or not isinstance(status.get("result"), str):
-        return None
-    return {key: value for key, value in status.items()
-            if not key.endswith("_bytes") or (type(value) is int and value >= 0)}
 
 
 def abl_version():

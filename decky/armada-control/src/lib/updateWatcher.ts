@@ -1,34 +1,39 @@
 import { toaster } from "@decky/api";
 import { getUpdateStatus } from "../backend";
 import { t } from "../i18n";
-import { updateNotice } from "./updateStatus";
+import type { TranslationKey } from "../locales/en";
+import type { UpdateStatus } from "../types";
 
-const POLL_MS = 30000;
+const MESSAGES = new Map<string, TranslationKey>([
+  ["no_space", "update.noSpace"],
+  ["modified", "update.modified"],
+  ["apply_failed", "update.applyFailed"],
+  ["unreachable", "update.unreachable"],
+]);
 
-// Steam reports blocked updates as "no updates"; toast after every blocked check and once per session.
+export function updateMessage({ result, missing }: UpdateStatus): string {
+  // Steam's Storage page counts in 1024s too. Rounded up so freeing the shown amount is enough.
+  const size = `${(Math.ceil(missing / 1024 ** 3 * 10) / 10).toFixed(1)} GB`;
+  return t(MESSAGES.get(result) ?? "update.checkFailed", { size });
+}
+
 export function registerUpdateWatcher(): () => void {
-  let shown: string | undefined;
-  const tick = () => {
-    getUpdateStatus()
-      .then((status) => {
-        const notice = updateNotice(status);
-        const id = `${status?.result}:${status?.time}`;
-        if (!notice?.toast || id === shown) return;
-        shown = id;
-        toaster.toast({ title: t("update.blocked"), body: t(notice.key, { size: notice.size }) });
-      })
-      .catch(() => {});
-  };
-  let timer: number | undefined;
   let stopped = false;
-  // Steam drops toasts sent right after startup, so the first check waits one interval.
-  Promise.resolve((window as any).App?.WaitForServicesInitialized?.())
-    .catch(() => {})
-    .then(() => {
-      if (!stopped) timer = window.setInterval(tick, POLL_MS);
-    });
+  const shown = new Set<string>();
+  const read = () => getUpdateStatus().catch(() => null);
+  const previous = read();
+  const notify = async () => {
+    // Steam also calls this at registration and when a check starts, before the last result is replaced.
+    const [old, status] = await Promise.all([previous, read()]);
+    if (stopped || !status || status.time === old?.time || status.result === "unreachable") return;
+    const id = `${status.result} ${status.version}`;
+    if (shown.has(id)) return;
+    shown.add(id);
+    toaster.toast({ title: t("update.blocked"), body: updateMessage(status) });
+  };
+  const subscription = window.SteamClient?.Updates?.RegisterForUpdateStateChanges?.(notify);
   return () => {
     stopped = true;
-    window.clearInterval(timer);
+    subscription?.unregister?.();
   };
 }
