@@ -379,7 +379,7 @@ def perf_info(env=None):
         "governors": governors,
         "schedulers": schedulers,
         "corePresets": presets,
-        "flipQueue": snapdragon and read_text(MSM_PARAMETERS / "cmd_mode") == "Y",
+        "flipQueue": snapdragon and read_text(MSM_PARAMETERS / "cmd_can_post") == "Y",
         "commitOnCpu": snapdragon and (MSM_PARAMETERS / "commit_on_cpu").exists(),
         "cpuCount": os.cpu_count() or 8,
     }

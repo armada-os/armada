@@ -27,27 +27,27 @@ and a single physical encoder drives the panel. The commit then waits
 for the CTL start interrupt. It comes when the hardware takes the new
 frame, so the buffers of the old one are not released early. The encoder
 stays busy at the end of a transfer if another frame is queued behind
-it. The DSC blocks keep their setup because the frame being sent still
-uses it. It only changes with the mode.
+it. Displays with DSC are left out because the DSC setup must not change
+while a frame is being sent and nobody has tested them.
 
 This is not specific to 120 Hz. The 60 Hz mode of this panel has half the
 link rate and leaves about 0.9 ms. That is still less than a wakeup
 takes. The client got 50 to 53 of 60 new frames per second there and now
 gets 59.9.
 
-Nothing here depends on the SoC or the panel. Only SM8550 with an
-uncompressed panel has been tested though, so it is off unless the
-cmd_posted_start parameter turns it on. If a posted frame times out, the
-encoder goes back to waiting for each transfer. The read only
-cmd_mode parameter tells if the display uses command mode at all.
+Nothing here depends on the SoC or the panel. Only SM8550 has been
+tested though, so it is off unless the cmd_posted_start parameter turns
+it on. If a posted frame times out, the encoder goes back to waiting for
+each transfer. The read only cmd_can_post parameter tells if a display
+that supports this is in use.
 ---
- drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 21 +++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 10 +++
  .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h  |  4 ++
- .../drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c  | 64 +++++++++++++++++--
- 3 files changed, 84 insertions(+), 5 deletions(-)
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c  | 69 +++++++++++++++++--
+ 3 files changed, 79 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-index 3ef503b..6eb4e8c 100644
+index 3ef503b..da5f3c5 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 @@ -1637,6 +1637,16 @@ void dpu_encoder_frame_done_callback(
@@ -67,31 +67,6 @@ index 3ef503b..6eb4e8c 100644
  		/* One of the physical encoders has become idle */
  		for (i = 0; i < dpu_enc->num_phys_encs; i++) {
  			if (dpu_enc->phys_encs[i] == ready_phys) {
-@@ -2112,6 +2122,14 @@ static void dpu_encoder_prep_dsc(struct dpu_encoder_virt *dpu_enc,
- 					 dsc, dsc_common_mode, initial_lines);
- }
- 
-+static bool dpu_encoder_sends_cmd_frame(struct dpu_encoder_virt *dpu_enc)
-+{
-+	struct dpu_encoder_phys *phys = dpu_enc->cur_master;
-+
-+	return phys && phys->intf_mode == INTF_MODE_CMD &&
-+	       atomic_read(&phys->pending_kickoff_cnt) > 0;
-+}
-+
- /**
-  * dpu_encoder_prepare_for_kickoff - schedule double buffer flip of the ctl
-  *	path (i.e. ctl flush and start) at next appropriate time.
-@@ -2151,7 +2169,8 @@ void dpu_encoder_prepare_for_kickoff(struct drm_encoder *drm_enc)
- 		}
- 	}
- 
--	if (dpu_enc->dsc)
-+	/* The frame being sent still uses the DSC setup */
-+	if (dpu_enc->dsc && !dpu_encoder_sends_cmd_frame(dpu_enc))
- 		dpu_encoder_prep_dsc(dpu_enc, dpu_enc->dsc);
- }
- 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
 index 10fd143..da15a14 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
@@ -115,7 +90,7 @@ index 10fd143..da15a14 100644
  
  /**
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
-index cafbfaa..2ac189d 100644
+index cafbfaa..4ffff41 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
 @@ -5,6 +5,7 @@
@@ -126,7 +101,7 @@ index cafbfaa..2ac189d 100644
  #include <linux/string_choices.h>
  #include "dpu_encoder_phys.h"
  #include "dpu_hw_interrupts.h"
-@@ -42,6 +43,15 @@
+@@ -42,6 +43,16 @@
  
  static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc);
  
@@ -135,14 +110,15 @@ index cafbfaa..2ac189d 100644
 +MODULE_PARM_DESC(cmd_posted_start,
 +		 "Queue the next command mode frame while one is sent");
 +
-+static bool cmd_mode;
-+module_param(cmd_mode, bool, 0444);
-+MODULE_PARM_DESC(cmd_mode, "A command mode display is in use (read only)");
++static bool cmd_can_post;
++module_param(cmd_can_post, bool, 0444);
++MODULE_PARM_DESC(cmd_can_post,
++		 "A display that cmd_posted_start works with is in use (read only)");
 +
  static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
  {
  	return (phys_enc->split_role != ENC_ROLE_SLAVE);
-@@ -102,10 +112,10 @@ static void dpu_encoder_phys_cmd_pp_tx_done_irq(void *arg)
+@@ -102,10 +113,10 @@ static void dpu_encoder_phys_cmd_pp_tx_done_irq(void *arg)
  		return;
  
  	DPU_ATRACE_BEGIN("pp_done_irq");
@@ -155,10 +131,16 @@ index cafbfaa..2ac189d 100644
  	new_cnt = atomic_add_unless(&phys_enc->pending_kickoff_cnt, -1, 0);
  	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
  
-@@ -170,6 +180,17 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
- 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
- }
+@@ -168,6 +179,21 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
+ 		phys_enc->irq[INTR_IDX_RDPTR] = phys_enc->hw_pp->caps->intr_rdptr;
  
+ 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
++
++	if (phys_enc->split_role == ENC_ROLE_SOLO &&
++	    !dpu_encoder_helper_get_dsc(phys_enc))
++		cmd_can_post = true;
++}
++
 +static void dpu_encoder_phys_cmd_posted_start_failed(
 +		struct dpu_encoder_phys_cmd *cmd_enc)
 +{
@@ -168,12 +150,10 @@ index cafbfaa..2ac189d 100644
 +	DPU_ERROR_CMDENC(cmd_enc, "posted start timed out, not used again\n");
 +	cmd_enc->posted_start_failed = true;
 +	cmd_enc->posted = false;
-+}
-+
+ }
+ 
  static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
- 		struct dpu_encoder_phys *phys_enc)
- {
-@@ -184,6 +205,8 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
+@@ -184,6 +210,8 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
  
  	drm_enc = phys_enc->parent;
  
@@ -182,7 +162,7 @@ index cafbfaa..2ac189d 100644
  	cmd_enc->pp_timeout_report_cnt++;
  	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS) {
  		frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
-@@ -580,9 +603,26 @@ static void dpu_encoder_phys_cmd_disable(struct dpu_encoder_phys *phys_enc)
+@@ -580,9 +608,27 @@ static void dpu_encoder_phys_cmd_disable(struct dpu_encoder_phys *phys_enc)
  
  	dpu_encoder_helper_phys_cleanup(phys_enc);
  
@@ -199,6 +179,7 @@ index cafbfaa..2ac189d 100644
 +	return READ_ONCE(cmd_posted_start) &&
 +	       !cmd_enc->posted_start_failed &&
 +	       phys_enc->split_role == ENC_ROLE_SOLO &&
++	       !dpu_encoder_helper_get_dsc(phys_enc) &&
 +	       phys_enc->enable_state == DPU_ENC_ENABLED &&
 +	       phys_enc->irq[INTR_IDX_CTL_START] &&
 +	       atomic_read(&phys_enc->pending_kickoff_cnt) == 1 &&
@@ -209,7 +190,7 @@ index cafbfaa..2ac189d 100644
  static void dpu_encoder_phys_cmd_prepare_for_kickoff(
  		struct dpu_encoder_phys *phys_enc)
  {
-@@ -600,9 +640,11 @@ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
+@@ -600,9 +646,11 @@ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
  
  	/*
  	 * Mark kickoff request as outstanding. If there are more than one,
@@ -223,7 +204,7 @@ index cafbfaa..2ac189d 100644
  	if (ret) {
  		/* force pending_kickoff_cnt 0 to discard failed kickoff */
  		atomic_set(&phys_enc->pending_kickoff_cnt, 0);
-@@ -688,10 +730,23 @@ static int dpu_encoder_phys_cmd_wait_for_tx_complete(
+@@ -688,10 +736,23 @@ static int dpu_encoder_phys_cmd_wait_for_tx_complete(
  static int dpu_encoder_phys_cmd_wait_for_commit_done(
  		struct dpu_encoder_phys *phys_enc)
  {
@@ -247,13 +228,5 @@ index cafbfaa..2ac189d 100644
  	if (phys_enc->irq[INTR_IDX_CTL_START] &&
  	    !phys_enc->hw_ctl->ops.is_started(phys_enc->hw_ctl))
  		return _dpu_encoder_phys_cmd_wait_for_ctl_start(phys_enc);
-@@ -782,6 +837,7 @@ struct dpu_encoder_phys *dpu_encoder_phys_cmd_init(struct drm_device *dev,
- 
- 	atomic_set(&cmd_enc->pending_vblank_cnt, 0);
- 	init_waitqueue_head(&cmd_enc->pending_vblank_wq);
-+	cmd_mode = true;
- 
- 	DPU_DEBUG_CMDENC(cmd_enc, "created\n");
- 
 -- 
 2.56.1

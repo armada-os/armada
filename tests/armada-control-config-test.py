@@ -332,7 +332,7 @@ class SharedProbeTest(unittest.TestCase):
             parameters, displays = Path(root, "parameters"), Path(root, "msm_dpu")
             parameters.mkdir()
             displays.mkdir()
-            (parameters / "cmd_mode").write_text("Y\n")
+            (parameters / "cmd_can_post").write_text("Y\n")
             (parameters / "commit_on_cpu").write_text("N\n")
             with patch.object(system, "MSM_PARAMETERS", parameters), patch.object(system, "MSM_DISPLAYS", displays):
                 result = system.perf_info({})
@@ -340,7 +340,7 @@ class SharedProbeTest(unittest.TestCase):
                 (displays / "ae01000.display-controller").mkdir()
                 result = system.perf_info({})
                 self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (True, True))
-                (parameters / "cmd_mode").write_text("N\n")
+                (parameters / "cmd_can_post").write_text("N\n")
                 result = system.perf_info({})
                 self.assertEqual((result["flipQueue"], result["commitOnCpu"]), (False, True))
                 (parameters / "commit_on_cpu").unlink()
