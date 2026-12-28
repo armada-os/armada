@@ -13,20 +13,28 @@ the Xbox One Elite, and always declares BTN_GRIPL and BTN_GRIPR, so the
 button numbers Steam saves for the id do not depend on the paddle codes.
 paddle_grips then switches the paddles at any time between those two, which
 Steam Input remaps on their own, and the buttons set with paddle_left and
-paddle_right, which games also see without Steam Input.
+paddle_right, which games also see without Steam Input. Those two can
+also be changed at any time, to a code the gamepad already reports, because
+a registered input device cannot declare new codes.
 
 The D-pad is reported as a hat in this mode, as xpad does for the same
 controller, because the controller databases games ship map it that way.
 ---
- drivers/input/joystick/rsinput.c | 96 +++++++++++++++++++++++++++++---
- 1 file changed, 89 insertions(+), 7 deletions(-)
+ drivers/input/joystick/rsinput.c | 140 +++++++++++++++++++++++++++++--
+ 1 file changed, 131 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 7b75462..feeb39f 100644
+index 7e23b84..77f4e3a 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
-@@ -49,6 +49,22 @@ static unsigned int paddle_right = BTN_EAST;
- module_param(paddle_right, uint, 0444);
+@@ -43,12 +43,26 @@ static bool forward_paddles;
+ module_param(forward_paddles, bool, 0444);
+ MODULE_PARM_DESC(forward_paddles, "Report the gpio-keys-paddles back paddles on the gamepad");
+ static unsigned int paddle_left = BTN_SOUTH;
+-module_param(paddle_left, uint, 0444);
+ MODULE_PARM_DESC(paddle_left, "Button code sent for the left paddle (default BTN_SOUTH)");
+ static unsigned int paddle_right = BTN_EAST;
+-module_param(paddle_right, uint, 0444);
  MODULE_PARM_DESC(paddle_right, "Button code sent for the right paddle (default BTN_EAST)");
  
 +/* 045e:02e3 is the id Steam Input offers separate back paddles for. */
@@ -48,7 +56,7 @@ index 7b75462..feeb39f 100644
  /* SDL maps BTN_BACK to no button. Step order and length as InputPlumber's xpad target. */
  static bool qam_chord;
  module_param(qam_chord, bool, 0444);
-@@ -238,14 +254,30 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
+@@ -238,14 +252,30 @@ static bool rsinput_code_held(const struct rsinput_driver *drv, unsigned int cod
          return true;
      if ((drv->chord_guide && code == BTN_MODE) || (drv->chord_a && code == BTN_SOUTH))
          return true;
@@ -82,14 +90,34 @@ index 7b75462..feeb39f 100644
  }
  
  /* Called with report_lock held. */
-@@ -669,6 +701,47 @@ static struct rsinput_driver *rsinput_paddle_drv;
+@@ -669,6 +699,89 @@ static struct rsinput_driver *rsinput_paddle_drv;
  static DEFINE_SPINLOCK(rsinput_paddle_lock);
  static bool rsinput_paddles_active;
  
-+/* A paddle held across the switch moves to its new code. */
++/* Called with rsinput_paddle_lock held. A paddle held across a change moves to its new code. */
++static void rsinput_paddles_change(bool grips, unsigned int left, unsigned int right)
++{
++    struct rsinput_driver *drv = rsinput_paddle_drv;
++    unsigned int old_left = rsinput_paddle_code(0);
++    unsigned int old_right = rsinput_paddle_code(1);
++
++    if (drv)
++        spin_lock(&drv->report_lock);
++    paddle_grips = grips;
++    paddle_left = left;
++    paddle_right = right;
++    if (!drv)
++        return;
++    rsinput_report_code(drv, old_left);
++    rsinput_report_code(drv, old_right);
++    rsinput_report_code(drv, rsinput_paddle_code(0));
++    rsinput_report_code(drv, rsinput_paddle_code(1));
++    input_sync(drv->input);
++    spin_unlock(&drv->report_lock);
++}
++
 +static int rsinput_paddle_grips_set(const char *val, const struct kernel_param *kp)
 +{
-+    struct rsinput_driver *drv;
 +    unsigned long flags;
 +    bool grips;
 +    int error;
@@ -99,23 +127,7 @@ index 7b75462..feeb39f 100644
 +        return error;
 +
 +    spin_lock_irqsave(&rsinput_paddle_lock, flags);
-+    drv = rsinput_paddle_drv;
-+    if (drv) {
-+        unsigned int old_left, old_right;
-+
-+        spin_lock(&drv->report_lock);
-+        old_left = rsinput_paddle_code(0);
-+        old_right = rsinput_paddle_code(1);
-+        paddle_grips = grips;
-+        rsinput_report_code(drv, old_left);
-+        rsinput_report_code(drv, old_right);
-+        rsinput_report_code(drv, rsinput_paddle_code(0));
-+        rsinput_report_code(drv, rsinput_paddle_code(1));
-+        input_sync(drv->input);
-+        spin_unlock(&drv->report_lock);
-+    } else {
-+        paddle_grips = grips;
-+    }
++    rsinput_paddles_change(grips, paddle_left, paddle_right);
 +    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
 +    return 0;
 +}
@@ -127,10 +139,48 @@ index 7b75462..feeb39f 100644
 +module_param_cb(paddle_grips, &rsinput_paddle_grips_ops, &paddle_grips, 0644);
 +MODULE_PARM_DESC(paddle_grips, "With xbox_elite the paddles send BTN_GRIPL and BTN_GRIPR, can be switched at any time");
 +
++/* A registered input device cannot declare more codes. */
++static bool rsinput_code_declared(const struct rsinput_driver *drv, unsigned int code)
++{
++    if (xbox_elite && code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT)
++        return true;
++    return code <= KEY_MAX && test_bit(code, drv->input->keybit);
++}
++
++static int rsinput_paddle_button_set(const char *val, const struct kernel_param *kp)
++{
++    struct rsinput_driver *drv;
++    unsigned long flags;
++    unsigned int code;
++    int error;
++
++    error = kstrtouint(val, 0, &code);
++    if (error)
++        return error;
++
++    spin_lock_irqsave(&rsinput_paddle_lock, flags);
++    drv = rsinput_paddle_drv;
++    if (drv && !rsinput_code_declared(drv, code))
++        error = -EINVAL;
++    else if (kp->arg == &paddle_left)
++        rsinput_paddles_change(paddle_grips, code, paddle_right);
++    else
++        rsinput_paddles_change(paddle_grips, paddle_left, code);
++    spin_unlock_irqrestore(&rsinput_paddle_lock, flags);
++    return error;
++}
++
++static const struct kernel_param_ops rsinput_paddle_button_ops = {
++    .set = rsinput_paddle_button_set,
++    .get = param_get_uint,
++};
++module_param_cb(paddle_left, &rsinput_paddle_button_ops, &paddle_left, 0644);
++module_param_cb(paddle_right, &rsinput_paddle_button_ops, &paddle_right, 0644);
++
  static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
                                   unsigned int code, int value)
  {
-@@ -693,7 +766,7 @@ static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
+@@ -693,7 +806,7 @@ static void rsinput_paddle_event(struct input_handle *handle, unsigned int type,
              input_sync(drv->input);
          } else {
              drv->paddle_held[paddle] = value != 0;
@@ -139,7 +189,7 @@ index 7b75462..feeb39f 100644
          }
          spin_unlock(&drv->report_lock);
      }
-@@ -979,15 +1052,24 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -979,15 +1092,24 @@ static int rsinput_probe(struct serdev_device *serdev) {
      drv->input->id.vendor  = (u16)gamepad_vid;
      drv->input->id.product = (u16)gamepad_pid;
      drv->input->id.version = (u16)gamepad_rev;
