@@ -1,5 +1,9 @@
-import { call } from "@decky/api";
+import { call as deckyCall } from "@decky/api";
+import { withReason } from "./lib/backendError";
 import type { AndroidPage, CatalogData, Job, LaunchSpec, Status, Updates } from "./types";
+
+const call = <Args extends unknown[], Result>(route: string, ...args: Args): Promise<Result> =>
+  deckyCall<Args, Result>(route, ...args).catch((error) => { throw withReason(error); });
 
 export const getCatalog = () => call<[], CatalogData>("get_catalog");
 export const getStatus = () => call<[], Status>("get_status");
