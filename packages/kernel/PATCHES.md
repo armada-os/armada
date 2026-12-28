@@ -1359,6 +1359,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1180-ASoC-qcom-q6apm-allow-s32-playback.patch`
   source: armada
   upstream: local
+- `patches/0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch`
+  source: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
+  upstream: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
 
 - `patches/1181-cpufreq-dt-platdev-blocklist-eliza.patch`
   source: Armada
