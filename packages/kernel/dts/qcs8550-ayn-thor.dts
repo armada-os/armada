@@ -182,6 +182,10 @@
 	rotation = <90>;
 };
 
+&gamepad {
+	native-gamepad;
+};
+
 &i2c0 {
 	htr3212l: led-controller@3c {
 		compatible = "heroic,htr3212";
