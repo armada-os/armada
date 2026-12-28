@@ -70,6 +70,7 @@ done
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import configparser
 import contextlib
+import ctypes
 import importlib.machinery
 import importlib.util
 import io
@@ -78,6 +79,7 @@ import os
 import pathlib
 import selectors
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1913,6 +1915,18 @@ try:
         check("Xwayland uses gamescope's cores", os.sched_getaffinity(xwayland.pid) == {3, 4})
         ap.apply_gamescope({})
         check("Xwayland gets all cores back", os.sched_getaffinity(xwayland.pid) == set(ALL))
+
+    def scheduling(tid):
+        attr = ctypes.create_string_buffer(48)
+        ctypes.CDLL(None).sched_getattr(tid, attr, 48, 0)
+        return struct.unpack("IIQiIQQQ", attr.raw)
+
+    usual = scheduling(xwayland.pid)
+    with patch.object(ap, "gamescope_pids", return_value=[xwayland.pid]):
+        ap.apply_gamescope({"gamescopeNice": 5})
+    _, policy, flags, nice, _, slice_ns, _, _ = scheduling(xwayland.pid)
+    check("gamescope gets a short time slice that its children do not inherit",
+          (policy, flags, nice, slice_ns) == (os.SCHED_OTHER, 1, 5, 100_000) and usual[5] > slice_ns)
 finally:
     xwayland.kill()
     xwayland.wait()

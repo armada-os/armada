@@ -1,8 +1,10 @@
 """Shared performance helpers and armada-control/armada-powerd state contract."""
+import ctypes
 import json
 import os
 import pathlib
 import shlex
+import struct
 import subprocess
 import tempfile
 
@@ -15,6 +17,7 @@ SCHEDULERS = ("eevdf", "cosmos", "lavd")
 GAMESCOPE_COMMS = ("gamescope", "gamescope-wl")
 NICE_MIN, NICE_MAX = -20, 19
 GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX = -20, 19
+GAMESCOPE_SLICE_NS = 100_000
 DISPLAY_SWITCHES = {
     "hardwareFlipQueue": pathlib.Path("/sys/module/msm/parameters/cmd_posted_start"),
     "sameCoreDisplayCommit": pathlib.Path("/sys/module/msm/parameters/commit_on_cpu"),
@@ -256,6 +259,13 @@ def _policy(tid):
         return -1
 
 
+def set_slice(tid, nice):
+    # A short slice lets a woken thread take over a busy core sooner. Nice only counts inside a cgroup.
+    attr = struct.pack("IIQiIQQQ", 48, os.SCHED_OTHER, 1, nice, 0, GAMESCOPE_SLICE_NS, 0, 0)  # 1: reset on fork
+    if ctypes.CDLL(None, use_errno=True).sched_setattr(tid, attr, 0):
+        raise OSError(ctypes.get_errno(), "sched_setattr")
+
+
 xwayland_limited = False
 
 
@@ -279,6 +289,8 @@ def apply_gamescope(values):
                             os.sched_param(0))
                     os.setpriority(os.PRIO_PROCESS, tid, nice)
                 os.sched_setaffinity(tid, mask)
+                if policy == os.SCHED_OTHER:
+                    set_slice(tid, nice)
             except (OSError, PermissionError):
                 continue
         if mask != all_cpus:
