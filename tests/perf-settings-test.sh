@@ -998,7 +998,9 @@ pacing_on = {"workerCores": [3, 4, 5, 6, 7], "hardwareFlipQueue": True, "sameCor
 power.apply_frame_pacing(pacing_on)
 check("frame pacing skipped without kernel support", not any(f.exists() for f in kernel_files))
 for f in kernel_files:
-    f.touch()
+    f.write_text("old")
+power.apply_frame_pacing({})
+check("kernel settings stay untouched until turned on", all(f.read_text() == "old" for f in kernel_files))
 with patch.object(powerd.Path, "write_text", side_effect=OSError):
     power.apply_frame_pacing(pacing_on)
 # The first row also shows that a failed write is tried again.

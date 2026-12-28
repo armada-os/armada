@@ -537,10 +537,14 @@ class ArmadaPower:
 
     def apply_frame_pacing(self, state):
         # Game frames pass through unbound workqueues, for example to the GPU.
-        cores = state.get("workerCores") or armada_perf.online_cpus()
-        wanted = {WORKQUEUE_CPUMASK: f"{sum(1 << c for c in cores):x}"}
-        wanted.update((path, int(state.get(key, False))) for key, path in armada_perf.DISPLAY_SWITCHES.items())
-        for path, value in wanted.items():
+        cores = state.get("workerCores")
+        wanted = {WORKQUEUE_CPUMASK: (cores, f"{sum(1 << c for c in cores or armada_perf.online_cpus()):x}")}
+        for key, path in armada_perf.DISPLAY_SWITCHES.items():
+            wanted[path] = state.get(key), int(state.get(key, False))
+        for path, (enabled, value) in wanted.items():
+            # The kernel's value stays until the setting is turned on for the first time.
+            if not enabled and path not in self.kernel_settings:
+                continue
             if value == self.kernel_settings.get(path) or not path.exists():
                 continue
             try:
