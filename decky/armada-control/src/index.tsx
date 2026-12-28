@@ -20,6 +20,7 @@ import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
 import { registerCommunityLayouts } from "./lib/communityLayouts";
 import { registerGameSettingsShortcut } from "./lib/gameSettingsShortcut";
 import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
+import { registerDeviceDrawings } from "./glyphs/register";
 
 export default definePlugin(() => {
   let unregisterLibraryWatcher = () => {};
@@ -28,6 +29,7 @@ export default definePlugin(() => {
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterCommunityLayouts = registerCommunityLayouts();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
+  const unregisterDeviceDrawings = registerDeviceDrawings();
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -128,6 +130,7 @@ export default definePlugin(() => {
       unregisterLowPowerDownloadEntry();
       unregisterCommunityLayouts();
       unregisterGameSettingsShortcut();
+      unregisterDeviceDrawings();
     },
     icon: (
       <svg

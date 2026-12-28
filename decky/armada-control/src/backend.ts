@@ -13,6 +13,7 @@ export const getConfig = () => call<[], FullConfig>("get_config");
 export const getInitialConfig = () => call<[], InitialConfig>("get_initial_config");
 export const getProfilesConfig = () => call<[], ProfilesConfig>("get_profiles_config");
 export const getControllerConfig = () => call<[], ControllerConfig>("get_controller_config");
+export const getDeviceId = () => call<[], string>("get_device_id");
 export const getDeviceConfig = () => call<[], DeviceConfig>("get_device_config");
 export const getExperimentalConfig = () => call<[], ExperimentalConfig>("get_experimental_config");
 export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
