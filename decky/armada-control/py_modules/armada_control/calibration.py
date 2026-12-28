@@ -5,7 +5,9 @@ import struct
 import subprocess
 import time
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 
 from .privileged import call
 from .proc import clean_env
@@ -94,6 +96,7 @@ _calibration_session_token = None
 _session_device = None
 _session_fd = None
 _session_grabbed = False
+_session_lock = RLock()
 _ranges_stale = False
 _recording = None
 
@@ -362,6 +365,15 @@ def build_state(event, controls):
     }
 
 
+def serialized_session(function):
+    """Decky runs each call in its own thread; a read must not take the gamepad again while the session ends."""
+    @wraps(function)
+    def locked(*args):
+        with _session_lock:
+            return function(*args)
+    return locked
+
+
 def open_session_device():
     # Resolve the controller once per modal session and hold the fd open so each
     # ~50ms poll is a couple of ioctls, not a fresh device-enumeration + open.
@@ -408,6 +420,7 @@ def controller_state():
     return state
 
 
+@serialized_session
 def read_controller_state():
     if _session_grabbed and _session_fd is None:
         # The gamepad had not come back at the last read.
@@ -415,9 +428,6 @@ def read_controller_state():
     if _session_fd is not None and _session_device is not None:
         try:
             return session_state()
-        except ValueError:
-            # The session closed under this read.
-            pass
         except OSError:
             # Node went away (device re-registered); re-resolve once.
             if open_session_device() and _session_fd is not None:
@@ -754,6 +764,7 @@ def save_calibration():
     return calibration_status()
 
 
+@serialized_session
 def begin_session(token=None):
     global _calibration_session_token, _session_grabbed
     _calibration_session_token = str(token or "default")
@@ -769,6 +780,7 @@ def begin_session(token=None):
     return True
 
 
+@serialized_session
 def end_session(token=None):
     global _calibration_session_token, _ranges_stale, _recording, _session_grabbed
     if _calibration_session_token != str(token or "default"):

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from pathlib import Path
 import struct
 import sys
+import threading
 
 root = Path(sys.argv[1])
 work = Path(sys.argv[2])
@@ -511,6 +512,32 @@ calibration.open_session_device = lambda: None
 calibration.fcntl.ioctl = real_ioctl
 calibration.end_session("modal")
 assert calibration._session_grabbed is False and calibration._session_fd is None
+# A dialog closed while its session still starts does not leave the gamepad held.
+starting, closing = threading.Event(), threading.Event()
+
+
+def slow_grab_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGRAB:
+        starting.set()
+        closing.wait(0.5)
+    return reconnecting_ioctl(fd, request, buffer)
+
+
+calibration.open_session_device = open_session_device
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+calibration.fcntl.ioctl = slow_grab_ioctl
+begin = threading.Thread(target=calibration.begin_session, args=("modal",))
+begin.start()
+starting.wait()
+end = threading.Thread(target=lambda: (calibration.end_session("modal"), closing.set()))
+end.start()
+begin.join()
+end.join()
+assert "navigation" not in read_controller_state()
+assert calibration._session_grabbed is False and calibration._session_fd is None
+calibration.calibration_event = find_event
+calibration.open_session_device = lambda: None
+calibration.fcntl.ioctl = real_ioctl
 calibration.begin_calibration_intercept = lambda: True
 reloads = len(calls)
 calibration.begin_session("modal")
