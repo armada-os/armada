@@ -14,7 +14,7 @@ chmod 0755 /usr/lib/decky-loader/armada-decky-sync /usr/lib/decky-loader/armada-
 
 # One loader per Steam UI; armada-decky-loader installs the matching one.
 decky_releases="$(
-    curl --retry 12 --retry-delay 10 -fsSL \
+    curl --retry 12 --retry-delay 10 --retry-all-errors -fsSL \
         'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100'
 )"
 for ui in webpack vite; do
@@ -29,7 +29,7 @@ for ui in webpack vite; do
     IFS=$'\t' read -r tag url digest <<<"${release}"
     [[ -n "${tag}" && "${url}" == https://* && "${digest}" == sha256:* ]]
     install -d -m 0755 "/usr/share/decky-loader/${ui}"
-    curl --retry 12 --retry-delay 10 -fL -o "/usr/share/decky-loader/${ui}/PluginLoader" "${url}"
+    curl --retry 12 --retry-delay 10 --retry-all-errors -fL -o "/usr/share/decky-loader/${ui}/PluginLoader" "${url}"
     sha256sum -c <<<"${digest#sha256:}  /usr/share/decky-loader/${ui}/PluginLoader"
     chmod 0755 "/usr/share/decky-loader/${ui}/PluginLoader"
     printf '%s\n' "${tag}" >"/usr/share/decky-loader/${ui}/.loader.version"
@@ -38,7 +38,7 @@ decky_webpack_tag="$(</usr/share/decky-loader/webpack/.loader.version)"
 
 decky_service_url="https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/${decky_webpack_tag}/dist/plugin_loader-release.service"
 decky_service_tmp="$(mktemp)"
-curl --retry 12 --retry-delay 10 -fsSL "${decky_service_url}" |
+curl --retry 12 --retry-delay 10 --retry-connrefused -fsSL "${decky_service_url}" |
     sed 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' \
         >"${decky_service_tmp}"
 install -D -m 0644 "${decky_service_tmp}" /etc/systemd/system/plugin_loader.service
