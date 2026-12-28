@@ -168,6 +168,22 @@
       }
     },
     {
+      "id": "nexus-launcher",
+      "name": "Nexus Launcher",
+      "summary": "Launcher for PC Game Pass",
+      "category": "applications",
+      "desktopCategory": "Game",
+      "icon": "https://raw.githubusercontent.com/domsvoboda/nexus-launcher/3f048752170de060969b4b9529e92f52a567103d/assets/icon.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/virtudude/nexus-launcher-arm64/releases/latest",
+        "asset": "^Nexus-aarch64\\.AppImage$",
+        "checksum": "^Nexus-aarch64\\.AppImage\\.sha512sum$",
+        "filename": "Nexus-aarch64.AppImage",
+        "version": "^native-v(.+)$"
+      }
+    },
+    {
       "id": "firefox",
       "name": "Firefox",
       "summary": "Web browser",
