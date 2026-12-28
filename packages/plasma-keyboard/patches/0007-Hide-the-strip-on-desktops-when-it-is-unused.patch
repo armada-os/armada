@@ -1,0 +1,71 @@
+From 5d6b3ce7fb4b24b705dd846f64d44e761b9367e5 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 11:56:28 -0500
+Subject: [PATCH 07/12] Hide the strip on desktops when it is unused
+
+The strip shows word candidates and a paste button. Most layouts have no
+candidates, and the desktop layouts can paste with Ctrl+V, so there it
+only takes space from the application.
+---
+ virtualkeyboard/components/Keyboard.qml | 5 ++++-
+ virtualkeyboard/keyboardcontroller.cpp  | 6 ++++++
+ virtualkeyboard/keyboardcontroller.h    | 6 ++++++
+ 3 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
+index 97cbd6a..cb75772 100644
+--- a/virtualkeyboard/components/Keyboard.qml
++++ b/virtualkeyboard/components/Keyboard.qml
+@@ -143,7 +143,10 @@ Item {
+             id: candidateStrip
+             Layout.fillWidth: true
+             inputEngine: root.inputEngine
+-            suppressed: root.emojiController && root.emojiController.active && !root.emojiController.searchActive
++            // Only input methods have candidates, and desktops can paste without the strip
++            suppressed: (root.emojiController && root.emojiController.active && !root.emojiController.searchActive)
++                || (!!root.keyboardController?.desktop && root.textComposer instanceof DirectTextComposer
++                    && !(root.textComposer instanceof AmharicTextComposer))
+ 
+             // Align margins to keyboard layout
+             horizontalInset: Math.max(0, Math.round((width - layoutLoader.width) / 2))
+diff --git a/virtualkeyboard/keyboardcontroller.cpp b/virtualkeyboard/keyboardcontroller.cpp
+index 9d28348..22efec5 100644
+--- a/virtualkeyboard/keyboardcontroller.cpp
++++ b/virtualkeyboard/keyboardcontroller.cpp
+@@ -190,6 +190,12 @@ QString KeyboardController::layoutName(const QString &layoutId) const
+     return name.isEmpty() ? layoutDisplayName(layoutId) : name;
+ }
+ 
++bool KeyboardController::isDesktop() const
++{
++    const QStringList platforms = KRuntimePlatform::runtimePlatform();
++    return platforms.isEmpty() || platforms.contains(QStringLiteral("desktop"));
++}
++
+ QStringList KeyboardController::layoutIdsForLocales(const QStringList &locales) const
+ {
+     QStringList ids;
+diff --git a/virtualkeyboard/keyboardcontroller.h b/virtualkeyboard/keyboardcontroller.h
+index a61bbde..ea21f4d 100644
+--- a/virtualkeyboard/keyboardcontroller.h
++++ b/virtualkeyboard/keyboardcontroller.h
+@@ -30,6 +30,7 @@ class KeyboardController : public QObject
+     Q_PROPERTY(bool symbolMode READ symbolMode WRITE setSymbolMode NOTIFY symbolModeChanged)
+     Q_PROPERTY(QString layoutType READ layoutType NOTIFY layoutTypeChanged)
+     Q_PROPERTY(QString dedicatedScreen READ dedicatedScreen CONSTANT)
++    Q_PROPERTY(bool desktop READ isDesktop CONSTANT)
+ 
+ public:
+     explicit KeyboardController(InputEngine *inputEngine, KeyboardPackageResolver *packageResolver, QObject *parent = nullptr);
+@@ -52,6 +53,11 @@ public:
+      */
+     QString dedicatedScreen() const;
+ 
++    /**
++     * Whether the keyboard runs on a desktop rather than a phone.
++     */
++    bool isDesktop() const;
++
+     Q_INVOKABLE void cycleLayout();
+     Q_INVOKABLE void setCurrentLayout(const QString &layoutId);
+     Q_INVOKABLE QString layoutDisplayName(const QString &layoutId) const;

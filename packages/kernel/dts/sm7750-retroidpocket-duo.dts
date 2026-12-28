@@ -593,6 +593,20 @@
 	};
 };
 
+/* Nothing on this board uses these clocks */
+&cambistmclkcc {
+	status = "disabled";
+};
+
+&camcc {
+	status = "disabled";
+};
+
+&cpu_bwmon_opp_table {
+	/* Start at the vendor's lowest vote, 5.6 GB/s */
+	/delete-node/ opp-0;
+};
+
 &gpu {
 	status = "okay";
 };
@@ -704,6 +718,10 @@
 		touchscreen-size-y = <1920>;
 		touchscreen-inverted-y;
 	};
+};
+
+&iris {
+	status = "okay";
 };
 
 &lpass_tlmm {
@@ -885,6 +903,17 @@
 &pm7550ba_eusb2_repeater {
 	vdd18-supply = <&vreg_l7b>;
 	vdd3-supply = <&vreg_l17b>;
+};
+
+&pmk8550_rtc {
+	nvmem-cells = <&rtc_offset>;
+	nvmem-cell-names = "offset";
+};
+
+&pmk8550_sdam_2 {
+	rtc_offset: rtc-offset@bc {
+		reg = <0xbc 0x4>;
+	};
 };
 
 &pon_pwrkey {

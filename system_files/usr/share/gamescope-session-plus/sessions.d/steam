@@ -28,6 +28,30 @@ function post_gamescope_start {
 	fi
 }
 
+# Steam clients newer than 1788652215 only run first-time setup while
+# /etc/steamos-oobe-image (a link to this marker) exists, even if setup is
+# already done. Remove once Steam runs setup on new installs without it.
+STEAM_SETUP_MARKER="${XDG_RUNTIME_DIR}/steamos-oobe-image"
+
+function steam_setup_finished {
+    grep -qsE '"CompletedOOBEStage1"[[:space:]]+"1"' ~/.steam/registry.vdf
+}
+
+function post_client_shutdown {
+    # The marker also makes Steam reboot when setup ends; a new session is enough.
+    if [[ -e "$STEAM_SETUP_MARKER" ]] && steam_setup_finished; then
+        rm -f "$REBOOT_SENTINEL" "$short_session_tracker_file"
+    fi
+}
+
+# Setup would repeat forever with a client that no longer has this name.
+if steam_setup_finished || grep -qs '"AccountName"' ~/.local/share/Steam/config/loginusers.vdf ||
+    ! grep -qs CompletedOOBEStage1 ~/.local/share/Steam/steamrtarm64/steamui.so; then
+    rm -f "$STEAM_SETUP_MARKER"
+else
+    : >"$STEAM_SETUP_MARKER"
+fi
+
 # Show VRR controls in Steam
 export STEAM_GAMESCOPE_VRR_SUPPORTED=1
 

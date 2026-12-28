@@ -207,6 +207,14 @@ RUN ./build.sh && /src/scrub-scratch.sh
 FROM scratch AS out-powerdevil
 COPY --from=pkg-powerdevil /work/out/ /rpms/
 
+FROM builder-base AS pkg-plasma-keyboard
+COPY plasma-keyboard/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-plasma-keyboard
+COPY --from=pkg-plasma-keyboard /work/out/ /rpms/
+
 FROM builder-base AS pkg-protontricks
 COPY protontricks/ /work/
 WORKDIR /work

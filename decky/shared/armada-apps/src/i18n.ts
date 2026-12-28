@@ -1,3 +1,4 @@
+import type { CatalogText } from "./types";
 import { en, type TranslationKey } from "./locales/en";
 import { ptBR } from "./locales/pt-BR";
 import { ptPT } from "./locales/pt-PT";
@@ -82,6 +83,10 @@ function interpolate(text: string, variables?: Variables): string {
 
 export function translate(locale: Locale, key: TranslationKey, variables?: Variables): string {
   return interpolate(localeStrings[locale][key], variables);
+}
+
+export function catalogText(text: CatalogText, locale: string): string {
+  return typeof text === "string" ? text : text[locale] || text.en;
 }
 
 export function t(key: TranslationKey, variables?: Variables): string {

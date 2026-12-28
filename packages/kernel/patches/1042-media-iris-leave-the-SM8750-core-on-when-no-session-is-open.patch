@@ -29,19 +29,20 @@ message too.
 
 The display can still stall if it powers up while a session is open and
 iris has not suspended.
+
 ---
- drivers/media/platform/qcom/iris/iris_core.c  | 36 +++++++++++++++++++
+ drivers/media/platform/qcom/iris/iris_core.c  | 36 +++++++++++++++++++++++++++
  drivers/media/platform/qcom/iris/iris_core.h  |  4 +++
  drivers/media/platform/qcom/iris/iris_vb2.c   |  4 +++
  drivers/media/platform/qcom/iris/iris_vidc.c  |  2 ++
- drivers/media/platform/qcom/iris/iris_vpu3x.c | 11 ++++--
+ drivers/media/platform/qcom/iris/iris_vpu3x.c | 11 ++++++--
  5 files changed, 55 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
-index 8c335db..a55929b 100644
+index d558475986ff..823ab3efcfc3 100644
 --- a/drivers/media/platform/qcom/iris/iris_core.c
 +++ b/drivers/media/platform/qcom/iris/iris_core.c
-@@ -107,3 +107,39 @@ exit:
+@@ -113,3 +113,39 @@ int iris_core_init(struct iris_core *core)
  
  	return ret;
  }
@@ -82,18 +83,18 @@ index 8c335db..a55929b 100644
 +		pm_runtime_put_autosuspend(core->dev);
 +}
 diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platform/qcom/iris/iris_core.h
-index 24da604..93af073 100644
+index 3e4cf652bf39..d42b3b2d4115 100644
 --- a/drivers/media/platform/qcom/iris/iris_core.h
 +++ b/drivers/media/platform/qcom/iris/iris_core.h
-@@ -75,6 +75,7 @@ struct qcom_ubwc_cfg_data;
+@@ -79,6 +79,7 @@ struct qcom_ubwc_cfg_data;
   * @intr_status: interrupt status
   * @sys_error_handler: a delayed work for handling system fatal error
   * @instances: a list_head of all instances
 + * @num_sessions: number of instances that opened a firmware session
   * @inst_fw_caps_dec: an array of supported instance capabilities by decoder
   * @inst_fw_caps_enc: an array of supported instance capabilities by encoder
-  */
-@@ -120,6 +121,7 @@ struct iris_core {
+  * @iova_state: a pointer to an array of dma_iova_state entries reserved for restricted IOVA region
+@@ -125,6 +126,7 @@ struct iris_core {
  	u32					intr_status;
  	struct delayed_work			sys_error_handler;
  	struct list_head			instances;
@@ -101,7 +102,7 @@ index 24da604..93af073 100644
  	/* encoder and decoder have overlapping caps, so two different arrays are required */
  	struct platform_inst_fw_cap		inst_fw_caps_dec[INST_FW_CAP_MAX];
  	struct platform_inst_fw_cap		inst_fw_caps_enc[INST_FW_CAP_MAX];
-@@ -127,5 +129,7 @@ struct iris_core {
+@@ -133,5 +135,7 @@ struct iris_core {
  
  int iris_core_init(struct iris_core *core);
  void iris_core_deinit(struct iris_core *core);
@@ -110,10 +111,10 @@ index 24da604..93af073 100644
  
  #endif
 diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
-index 3719f41..d35c3a7 100644
+index 48d34ccbd626..f2469d22d504 100644
 --- a/drivers/media/platform/qcom/iris/iris_vb2.c
 +++ b/drivers/media/platform/qcom/iris/iris_vb2.c
-@@ -127,6 +127,10 @@ int iris_vb2_queue_setup(struct vb2_queue *q,
+@@ -131,6 +131,10 @@ int iris_vb2_queue_setup(struct vb2_queue *q,
  		goto unlock;
  
  	if (!inst->once_per_session_set) {
@@ -125,10 +126,10 @@ index 3719f41..d35c3a7 100644
  
  		ret = inst->hfi_session_ops->session_open(inst);
 diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
-index 9b827ac..a195ee2 100644
+index 1011de907c4e..09adf5939641 100644
 --- a/drivers/media/platform/qcom/iris/iris_vidc.c
 +++ b/drivers/media/platform/qcom/iris/iris_vidc.c
-@@ -296,6 +296,8 @@ int iris_close(struct file *filp)
+@@ -321,6 +321,8 @@ int iris_close(struct file *filp)
  	v4l2_m2m_release(inst->m2m_dev);
  	mutex_lock(&inst->lock);
  	iris_session_close(inst);
@@ -138,7 +139,7 @@ index 9b827ac..a195ee2 100644
  	iris_v4l2_fh_deinit(inst, filp);
  	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
 diff --git a/drivers/media/platform/qcom/iris/iris_vpu3x.c b/drivers/media/platform/qcom/iris/iris_vpu3x.c
-index 3dad47b..7775212 100644
+index c3b760730c98..3d0f36e54773 100644
 --- a/drivers/media/platform/qcom/iris/iris_vpu3x.c
 +++ b/drivers/media/platform/qcom/iris/iris_vpu3x.c
 @@ -81,7 +81,7 @@ static void iris_vpu33_power_off_hardware(struct iris_core *core)
@@ -164,13 +165,12 @@ index 3dad47b..7775212 100644
  const struct vpu_ops iris_vpu3_ops = {
  	.power_off_hw = iris_vpu3_power_off_hardware,
  	.power_on_hw = iris_vpu_power_on_hw,
-@@ -279,5 +286,5 @@ const struct vpu_ops iris_vpu35_ops = {
+@@ -283,7 +290,7 @@ const struct vpu_ops iris_vpu35_ops = {
  	.power_on_controller = iris_vpu35_vpu4x_power_on_controller,
  	.program_bootup_registers = iris_vpu35_vpu4x_program_bootup_registers,
  	.calc_freq = iris_vpu3x_vpu4x_calculate_frequency,
 -	.set_hwmode = iris_vpu_set_hwmode,
 +	.set_hwmode = iris_vpu35_set_hwmode,
+ 	.set_preset_registers = iris_vpu_set_preset_registers,
+ 	.interrupt_init = iris_vpu_interrupt_init,
  };
--- 
-2.56.1
-

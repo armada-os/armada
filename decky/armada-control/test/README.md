@@ -14,6 +14,7 @@ Run `npm test` from `decky/armada-control`. The suite uses Node's test runner an
 | Display calibration cancellation and saving | `panelCalibration` |
 | Controller navigation and modal focus restoration | `tabNavigationView`, `modalFocus`, `modalRoot` |
 | Scroll bounds, responsive loading and interrupted animation | `scrolling`, `panelHeight`, `tabCarouselMotion` |
+| Community controller layout queries | `communityLayouts` |
 | Native download notifications and pure configuration utilities | `lowPowerDownloads`, `envPresets`, `freq` |
 
 Test plugin-owned behavior at its owning layer. Shared persistence contracts should not be repeated for every panel that calls them. Keep editor workflows focused on target isolation, persistence and failure handling.

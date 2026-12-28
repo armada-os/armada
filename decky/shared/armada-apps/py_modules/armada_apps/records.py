@@ -2,6 +2,7 @@ import json
 import threading
 
 from .paths import state_root
+from .text import english
 
 STATE_FILE = "state.json"
 
@@ -161,17 +162,24 @@ def pending_shortcuts():
     return list(load_state().get("pendingShortcuts") or [])
 
 
+# In the shape older Stores accept, so one an OS rollback brings back can still remove the app.
+def _entry(app):
+    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry.update({key: english(entry[key]) for key in ("name", "summary") if key in entry})
+    return entry
+
+
 # The catalog entry an app was installed from, so it stays manageable after
 # the catalog drops or stops supporting it.
 def record_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).__setitem__(app_id, entry))
 
 
 # For installs from before entries were recorded; never replaces one an
 # install has written meanwhile.
 def adopt_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).setdefault(app_id, entry))
 
 
