@@ -239,6 +239,9 @@
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
 0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
+0096-ASoC-qcom-q6asm-fix-24-bit-PCM-level-via-media-format.patch
+0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch
+0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch

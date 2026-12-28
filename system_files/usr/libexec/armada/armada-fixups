@@ -13,6 +13,9 @@ HOME_DIR = pathlib.Path("/var/home/armada")
 DESKTOP_DIR = HOME_DIR / "Desktop"
 LOCALE_CONF = pathlib.Path("/etc/locale.conf")
 
+AUDIO_ROUTES = HOME_DIR / ".local/state/wireplumber/default-routes"
+DT_COMPATIBLE = pathlib.Path("/sys/firmware/devicetree/base/compatible")
+
 FIXUP_STATE_DIR = pathlib.Path("/var/lib/armada/fixups")
 
 
@@ -71,6 +74,15 @@ def strip_compat_wildcard_block(text):
     return "\n".join(out), removed
 
 
+def replace_file(path, data):
+    file_stat = path.stat()
+    tmp_path = path.with_name(f".{path.name}.armada-fixup")
+    tmp_path.write_bytes(data)
+    os.chown(tmp_path, file_stat.st_uid, file_stat.st_gid)
+    os.chmod(tmp_path, stat.S_IMODE(file_stat.st_mode))
+    os.replace(tmp_path, path)
+
+
 def strip_compat_wildcard():
     marker = FIXUP_STATE_DIR / "compat-wildcard-stripped-v2"
     if marker.exists():
@@ -78,7 +90,6 @@ def strip_compat_wildcard():
     validated = True
     for path in STEAM_CONFIGS:
         try:
-            file_stat = path.stat()
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
         except FileNotFoundError:
             continue
@@ -88,11 +99,7 @@ def strip_compat_wildcard():
         if text.count("{") - new_text.count("{") != 1 or text.count("}") - new_text.count("}") != 1:
             validated = False
             continue
-        tmp_path = path.with_name(f".{path.name}.armada-fixup")
-        tmp_path.write_text(new_text, encoding="utf-8", errors="surrogateescape")
-        os.chown(tmp_path, file_stat.st_uid, file_stat.st_gid)
-        os.chmod(tmp_path, stat.S_IMODE(file_stat.st_mode))
-        os.replace(tmp_path, path)
+        replace_file(path, new_text.encode("utf-8", errors="surrogateescape"))
         print('Removed legacy "0" CompatToolMapping wildcard')
     if not validated:
         return
@@ -122,7 +129,33 @@ def migrate_default_locale():
         print("Changed the default language to en_US.UTF-8")
 
 
+def reset_sm8250_output_volume():
+    # The same saved level plays up to 48 dB louder since 24-bit audio reaches the DSP intact.
+    marker = FIXUP_STATE_DIR / "sm8250-output-volume-reset"
+    try:
+        compatible = DT_COMPATIBLE.read_bytes().split(b"\0")
+    except FileNotFoundError:
+        return
+    if marker.exists() or b"qcom,sm8250" not in compatible:
+        return
+    try:
+        lines = AUDIO_ROUTES.read_bytes().splitlines(keepends=True)
+    except FileNotFoundError:
+        lines = []
+    kept = [line for line in lines if not line.startswith(b"alsa_card.platform-sound:output:")]
+    if kept != lines:
+        replace_file(AUDIO_ROUTES, b"".join(kept))
+        print("Reset the saved speaker and headphone volume")
+    FIXUP_STATE_DIR.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+
+
 def main():
+    # First, so that a failure below cannot leave the old, now louder volume.
+    try:
+        reset_sm8250_output_volume()
+    except OSError as error:
+        print(f"Could not reset the saved volume: {error}")
     fix_desktop_ownership()
     strip_compat_wildcard()
     migrate_sddm_autologin()

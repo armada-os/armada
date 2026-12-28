@@ -642,6 +642,15 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
   upstream: unknown
+- `patches/0096-ASoC-qcom-q6asm-fix-24-bit-PCM-level-via-media-format.patch`
+  source: https://github.com/torvalds/linux/commit/f29b683543cca614be3c9d5d02a0034c7617f60a
+  upstream: https://github.com/torvalds/linux/commit/f29b683543cca614be3c9d5d02a0034c7617f60a
+- `patches/0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch`
+  source: https://github.com/torvalds/linux/commit/e03e85ff75004587a5cf516b155f5b9cb2275e90
+  upstream: https://github.com/torvalds/linux/commit/e03e85ff75004587a5cf516b155f5b9cb2275e90
+- `patches/0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch`
+  source: armada
+  upstream: local
 - `patches/0100-revert-force-16bit-audio.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0100-revert-force-16bit-audio.patch
   upstream: unknown
