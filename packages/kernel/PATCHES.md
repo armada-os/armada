@@ -907,7 +907,8 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketace.dts`.
 - `dts/qcs8550-ayaneo-pocketdmg.dts.patch`
   source: armada
-  notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketdmg.dts`.
+  notes: Describes the touchscreen with the binding of the built-in cst66xx driver,
+  following SteamOS-ARM-Port, https://github.com/hashtagbasit/SteamOS-ARM-Port/commit/65fc560b9153707bbd7c30e2920102597091be4a.
 - `dts/qcs8550-ayaneo-pockets1k.dts.patch`
   source: armada
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pockets1k.dts`.
