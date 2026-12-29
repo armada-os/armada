@@ -1,9 +1,17 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mask, fix PCIe WAKE# polarity, codec rail sleep mode
+Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mask, drop PCIe WAKE#, codec rail sleep mode
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocket-common.dtsi
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocket-common.dtsi
-@@ -52,7 +52,6 @@
+@@ -16,6 +16,7 @@
+ /delete-node/ &aop_image_mem;
+ /delete-node/ &aop_config_mem;
+ /delete-node/ &camera_mem;
++/delete-node/ &ipa;
+ /delete-node/ &ipa_fw_mem;
+ /delete-node/ &ipa_gsi_mem;
+ /delete-node/ &mpss_dsm_mem;
+@@ -52,7 +53,6 @@
  			gpios = <&pm8550_gpios 6 GPIO_ACTIVE_LOW>;
  			linux,code = <KEY_VOLUMEUP>;
  			linux,can-disable;
@@ -11,7 +19,33 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  		};
  	};
  
-@@ -1025,7 +1024,6 @@
+@@ -986,25 +986,6 @@
+ 
+ &qupv3_id_1 {
+ 	status = "okay";
+-
+-	/* AYANEO Controller serial interface */
+-	uart11: uart@88c000 {
+-		compatible = "qcom,geni-uart";
+-		reg = <0 0x0088c000 0 0x4000>;
+-		clock-names = "se";
+-		clocks = <&gcc GCC_QUPV3_WRAP2_S3_CLK>;
+-		pinctrl-names = "default";
+-		pinctrl-0 = <&qup_uart11_default>;
+-		interrupts = <GIC_SPI 585 IRQ_TYPE_LEVEL_HIGH 0>;
+-		interconnects = <&clk_virt MASTER_QUP_CORE_2 QCOM_ICC_TAG_ALWAYS
+-						 &clk_virt SLAVE_QUP_CORE_2 QCOM_ICC_TAG_ALWAYS>,
+-						<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+-						&config_noc SLAVE_QUP_2 QCOM_ICC_TAG_ACTIVE_ONLY>;
+-		interconnect-names = "qup-core", "qup-config";
+-		operating-points-v2 = <&qup_opp_table_100mhz>;
+-		power-domains = <&rpmhpd RPMHPD_CX>;
+-		status = "okay";
+-	};
+ };
+ 
+ &remoteproc_adsp {
+@@ -1025,7 +1006,6 @@
  	no-mmc;
  
  	qcom,dll-config = <0x0007442c>;
@@ -19,25 +53,52 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  
  	status = "okay";
  };
-@@ -1371,7 +1369,7 @@
+@@ -1135,14 +1115,6 @@
+ 		output-high;
+ 	};
+ 
+-	qup_uart11_default: qup-uart11-default-state {
+-		/* TX, RX */
+-		pins = "gpio70", "gpio71";
+-		function = "qup2_se3";
+-		drive-strength = <2>;
+-		bias-disable;
+-	};
+-
+ 	sde_dsi_active: sde-dsi-active-state {
+ 		pins = "gpio133";
+ 		function = "gpio";
+@@ -1370,8 +1342,7 @@
+ 	status = "okay";
  };
  
- &pcieport0 {
+-&pcieport0 {
 -	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
-+	wake-gpios = <&tlmm 96 GPIO_ACTIVE_LOW>;
++&pcie0_port0 {
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1405,7 +1403,7 @@
+@@ -1405,7 +1376,6 @@
  };
  
  &pcie1_port0 {
 -	wake-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
-+	wake-gpios = <&tlmm 99 GPIO_ACTIVE_LOW>;
  	reset-gpios = <&tlmm 97 GPIO_ACTIVE_LOW>;
  
  	/* Renesas μPD720201 PCIe USB3.0 HOST CONTROLLER */
-@@ -1502,3 +1500,11 @@
+@@ -1430,6 +1400,11 @@
+ 	status = "okay";
+ };
+ 
++/* AYANEO controller */
++&uart11 {
++	status = "okay";
++};
++
+ &ufs_mem_hc {
+     reset-gpios = <&tlmm 210 GPIO_ACTIVE_LOW>;
+ 
+@@ -1502,3 +1477,11 @@
  &iris {
  	status = "okay";
  };

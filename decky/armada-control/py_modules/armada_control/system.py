@@ -192,9 +192,10 @@ def bottom_screen_status():
             "supported": supported,
             "brightness": int(result.get("brightness", 0)) if supported else 0,
             "active": bool(result.get("active")),
+            "sync": bool(result.get("sync")),
         }
     except Exception:
-        return {"supported": False, "brightness": 0, "active": False}
+        return {"supported": False, "brightness": 0, "active": False, "sync": False}
 
 
 def bottom_screen_brightness():
@@ -208,6 +209,10 @@ def bottom_screen_active():
 
 def set_bottom_screen_brightness(brightness):
     return int(call("set_bottom_screen_brightness", brightness=brightness).get("brightness", 0))
+
+
+def set_bottom_screen_brightness_sync(enabled):
+    return bool(call("set_bottom_screen_brightness_sync", enabled=bool(enabled)).get("enabled"))
 
 
 def set_companion_locked(locked):

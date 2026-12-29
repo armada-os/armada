@@ -6,8 +6,12 @@ export function gameCompatSelection(settings: GameTweak, state: CompatState | nu
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
 }
 
-export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string): string {
+// installed answers undefined while the tool lists are unknown.
+export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string, installed?: (tool: string) => boolean | undefined): string {
   const saved = settings.steamCompatTool;
+  // A game whose tool is not installed runs on the default, or reads as unset, until it is.
+  if (saved && saved !== USE_DEFAULT_COMPAT && saved !== FOLLOW_STEAM_COMPAT && installed && installed(saved) !== true
+      && (state.priority < 250 || !state.tool || state.tool === defaultTool)) return saved;
   if (state.priority >= 250 && state.tool) {
     if (saved === state.tool) return saved;
     if ((!saved || saved === USE_DEFAULT_COMPAT) && state.tool === defaultTool) return USE_DEFAULT_COMPAT;
@@ -45,13 +49,16 @@ export async function changeGameProfile(
     steamCompatTool: enabled ? settings.steamCompatTool ?? USE_DEFAULT_COMPAT : steam.compatSelection(compat),
     steamResolution: enabled ? settings.steamResolution ?? "Default" : resolution || "Default",
   };
+  await steam.persist?.(patch);
   try {
-    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
     await steam.writeResolution(enabled ? patch.steamResolution : "Default");
-    await steam.persist?.(patch);
+    // Must be last: undoing this for a shortcut makes Steam use its default Proton until Steam restarts.
+    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
   } catch (error) {
+    const { enabled, steamCompatTool, steamResolution } = settings;
     const restored = await Promise.allSettled([
       steam.restoreCompat(compat),
+      steam.persist?.({ enabled, steamCompatTool, steamResolution }),
       steam.writeResolution(resolution || "Default"),
     ]);
     if (restored.some((result) => result.status === "rejected")) {

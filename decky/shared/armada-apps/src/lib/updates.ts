@@ -15,13 +15,17 @@ export function listedUpdates(apps: CatalogApp[], status: Status, jobs: Jobs, ke
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
+export function isCompatTool(app: CatalogApp): boolean {
+  return app.installType === "compattool";
+}
+
 export function startableUpdates(apps: CatalogApp[], status: Status, jobs: Jobs, gameRunning: boolean): CatalogApp[] {
   return apps.filter((app) => status.updates?.[app.id]
     && app.canInstall !== false
     && !status.installed?.[app.id]?.conflicts?.length
     && !isActive(jobs.get(app.id))
     // An update deletes the tree a running game still loads files from.
-    && !(gameRunning && app.installType === "proton"));
+    && !(gameRunning && isCompatTool(app)));
 }
 
 export function runningUpdates(apps: CatalogApp[], jobs: Jobs): CatalogApp[] {

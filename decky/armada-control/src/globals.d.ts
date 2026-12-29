@@ -9,6 +9,7 @@ declare global {
     downloadsStore?: any;
     SystemPowerStore?: any;
     appDetailsStore?: any;
+    controllerConfiguratorStore?: any;
     Router?: any;
   }
 }

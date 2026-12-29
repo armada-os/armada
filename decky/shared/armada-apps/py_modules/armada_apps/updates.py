@@ -10,7 +10,7 @@ from .installers import resolve_release
 TTL = 3600.0
 RETRY = 300.0  # after a check some source did not answer
 # Where each release-fed install type keeps its records.
-RELEASE_BUCKETS = {"appimage": "appimages", "deckyplugin": "plugins", "proton": "components", "turnip": "components"}
+RELEASE_BUCKETS = {"appimage": "appimages", "deckyplugin": "plugins", "compattool": "components", "turnip": "components"}
 
 _lock = threading.Lock()
 # at=None, not 0.0: monotonic() is seconds since boot, so a zero epoch would

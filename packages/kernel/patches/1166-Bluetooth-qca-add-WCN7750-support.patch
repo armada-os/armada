@@ -9,14 +9,20 @@ it differs is power. The QCC2072 device data leaves the rails to the
 platform (num_vregs = 0); on the boards carrying WCN7750 the BT rails
 are switched by the host and vddio in particular is not always on.
 
-Backported to Armada Linux 7.2.6, retaining the existing WCN7860 support.
+Backported to Armada's kernel, retaining the existing WCN7860 support.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ drivers/bluetooth/btqca.c   | 10 ++++++++++
+ drivers/bluetooth/btqca.h   |  1 +
+ drivers/bluetooth/hci_qca.c | 34 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 45 insertions(+)
 
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 56d6115f4da6..dc4ecad93251 100644
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
-@@ -923,6 +923,10 @@
+@@ -905,6 +905,10 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
  			snprintf(config.fwname, sizeof(config.fwname),
  				 "qca/gngbtfw%02x.mbn", rom_ver);
  			break;
@@ -27,7 +33,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		default:
  			snprintf(config.fwname, sizeof(config.fwname),
  				 "qca/rampatch_%08x.bin", soc_ver);
-@@ -1021,6 +1025,10 @@
+@@ -1003,6 +1007,10 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
  			qca_get_nvm_name_by_board(config.fwname, sizeof(config.fwname),
  				 "gngbtnv", soc_type, ver, rom_ver, boardid);
  			break;
@@ -38,7 +44,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		default:
  			snprintf(config.fwname, sizeof(config.fwname),
  				 "qca/nvm_%08x.bin", soc_ver);
-@@ -1048,6 +1056,7 @@
+@@ -1031,6 +1039,7 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
  	case QCA_WCN6855:
  	case QCA_WCN7850:
  	case QCA_WCN7860:
@@ -46,7 +52,7 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		err = qca_disable_soc_logging(hdev);
  		if (err < 0)
  			return err;
-@@ -1085,6 +1094,7 @@
+@@ -1070,6 +1079,7 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
  	case QCA_WCN6855:
  	case QCA_WCN7850:
  	case QCA_WCN7860:
@@ -55,9 +61,10 @@ diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
  		err = qca_read_fw_build_info(hdev);
  		if (err < 0)
 diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
+index 3fe18739e5ab..00721ec28e6e 100644
 --- a/drivers/bluetooth/btqca.h
 +++ b/drivers/bluetooth/btqca.h
-@@ -159,6 +159,7 @@
+@@ -159,6 +159,7 @@ enum qca_btsoc_type {
  	QCA_WCN6855,
  	QCA_WCN7850,
  	QCA_WCN7860,
@@ -66,49 +73,50 @@ diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
  
  #if IS_ENABLED(CONFIG_BT_QCA)
 diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index 96a23dcb72c1..0910871c7416 100644
 --- a/drivers/bluetooth/hci_qca.c
 +++ b/drivers/bluetooth/hci_qca.c
-@@ -1383,6 +1383,7 @@
- 	case QCA_WCN6750:
+@@ -1390,6 +1390,7 @@ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		usleep_range(1000, 10000);
  		break;
-@@ -1501,6 +1502,7 @@
- 	case QCA_WCN6750:
+@@ -1509,6 +1510,7 @@ static int qca_check_speeds(struct hci_uart *hu)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		if (!qca_get_speed(hu, QCA_INIT_SPEED) &&
  		    !qca_get_speed(hu, QCA_OPER_SPEED))
-@@ -1545,6 +1547,7 @@
- 		case QCA_WCN6750:
+@@ -1554,6 +1556,7 @@ static int qca_set_speed(struct hci_uart *hu, enum qca_speed_type speed_type)
+ 		case QCA_QCA2066:
  		case QCA_WCN6855:
  		case QCA_WCN7850:
 +		case QCA_WCN7750:
  		case QCA_WCN7860:
  			hci_uart_set_flow_control(hu, true);
  			break;
-@@ -1581,6 +1584,7 @@
- 		case QCA_WCN6750:
+@@ -1591,6 +1594,7 @@ static int qca_set_speed(struct hci_uart *hu, enum qca_speed_type speed_type)
+ 		case QCA_QCA2066:
  		case QCA_WCN6855:
  		case QCA_WCN7850:
 +		case QCA_WCN7750:
  		case QCA_WCN7860:
  			hci_uart_set_flow_control(hu, false);
  			break;
-@@ -1898,6 +1902,7 @@
- 	case QCA_WCN6750:
+@@ -1930,6 +1934,7 @@ static int qca_power_on(struct hci_dev *hdev)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		ret = qca_regulator_init(hu);
  		break;
-@@ -1998,6 +2003,10 @@
+@@ -2030,6 +2035,10 @@ static int qca_setup(struct hci_uart *hu)
  		soc_name = "wcn7850";
  		break;
  
@@ -119,23 +127,23 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	case QCA_WCN7860:
  		soc_name = "wcn7860";
  		break;
-@@ -2025,6 +2034,7 @@
- 	case QCA_WCN6750:
+@@ -2058,6 +2067,7 @@ static int qca_setup(struct hci_uart *hu)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		if (qcadev && qcadev->bdaddr_property_broken)
  			hci_set_quirk(hdev, HCI_QUIRK_BDADDR_PROPERTY_BROKEN);
-@@ -2065,6 +2075,7 @@
- 	case QCA_WCN6750:
+@@ -2099,6 +2109,7 @@ static int qca_setup(struct hci_uart *hu)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		break;
  
-@@ -2281,6 +2292,23 @@
+@@ -2315,6 +2326,23 @@ static const struct qca_device_data qca_soc_data_wcn7860 __maybe_unused = {
  			QCA_CAP_HFP_HW_OFFLOAD,
  };
  
@@ -159,47 +167,47 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  static void qca_power_off(struct hci_uart *hu)
  {
  	struct qca_serdev *qcadev;
-@@ -2491,6 +2519,7 @@
- 	case QCA_WCN6750:
+@@ -2533,6 +2561,7 @@ static int qca_serdev_probe(struct serdev_device *serdev)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
- 		qcadev->bt_power = devm_kzalloc(&serdev->dev,
- 						sizeof(struct qca_power),
-@@ -2511,6 +2540,7 @@
- 	case QCA_WCN6750:
+ 		qcadev->bt_power = devm_kzalloc_obj(&serdev->dev,
+ 						    struct qca_power);
+@@ -2553,6 +2582,7 @@ static int qca_serdev_probe(struct serdev_device *serdev)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		if (!device_property_present(&serdev->dev, "enable-gpios")) {
  			/*
-@@ -2554,6 +2584,7 @@
- 		if (!qcadev->bt_en &&
+@@ -2597,6 +2627,7 @@ static int qca_serdev_probe(struct serdev_device *serdev)
  		    (data->soc_type == QCA_WCN6750 ||
+ 		     data->soc_type == QCA_QCA2066 ||
  		     data->soc_type == QCA_WCN6855 ||
 +		     data->soc_type == QCA_WCN7750 ||
  		     data->soc_type == QCA_WCN7850))
  			power_ctrl_enabled = false;
  
-@@ -2562,6 +2593,7 @@
- 		if (IS_ERR(qcadev->sw_ctrl) &&
+@@ -2606,6 +2637,7 @@ static int qca_serdev_probe(struct serdev_device *serdev)
  		    (data->soc_type == QCA_WCN6750 ||
+ 		     data->soc_type == QCA_QCA2066 ||
  		     data->soc_type == QCA_WCN6855 ||
 +		     data->soc_type == QCA_WCN7750 ||
  		     data->soc_type == QCA_WCN7850 ||
  		     data->soc_type == QCA_WCN7860)) {
  			dev_err(&serdev->dev, "failed to acquire SW_CTRL gpio\n");
-@@ -2648,6 +2680,7 @@
- 	case QCA_WCN6750:
+@@ -2693,6 +2725,7 @@ static void qca_serdev_remove(struct serdev_device *serdev)
+ 	case QCA_QCA2066:
  	case QCA_WCN6855:
  	case QCA_WCN7850:
 +	case QCA_WCN7750:
  	case QCA_WCN7860:
  		if (power->vregs_on)
  			qca_power_off(&qcadev->serdev_hu);
-@@ -2852,6 +2885,7 @@
+@@ -2897,6 +2930,7 @@ static const struct of_device_id qca_bluetooth_of_match[] = {
  	{ .compatible = "qcom,wcn6855-bt", .data = &qca_soc_data_wcn6855},
  	{ .compatible = "qcom,wcn7850-bt", .data = &qca_soc_data_wcn7850},
  	{ .compatible = "qcom,wcn7860-bt", .data = &qca_soc_data_wcn7860},

@@ -5,13 +5,26 @@ Subject: [PATCH] arch: arm64: Implement unaligned atomic
  emulation/backpatching
 
 
-Port the integration points to Linux 7.2.3 after the compat-input patch.
+Port the integration points onto the compat-input patch, and make the
+cache maintenance after a backpatch fault-safe.
 
 ---
+ arch/arm64/include/asm/exception.h   |    1 +
+ arch/arm64/include/asm/processor.h   |    3 +
+ arch/arm64/include/asm/thread_info.h |    4 +
+ arch/arm64/kernel/Makefile           |    2 +-
+ arch/arm64/kernel/process.c          |   12 +
+ arch/arm64/kernel/unaligned_atomic.c | 2251 ++++++++++++++++++++++++++++++++++
+ arch/arm64/mm/fault.c                |    9 +
+ include/uapi/linux/prctl.h           |    5 +
+ kernel/sys.c                         |    7 +-
+ 9 files changed, 2292 insertions(+), 2 deletions(-)
+
 diff --git a/arch/arm64/include/asm/exception.h b/arch/arm64/include/asm/exception.h
+index a2da3cb21c24..f6dd1b9afe69 100644
 --- a/arch/arm64/include/asm/exception.h
 +++ b/arch/arm64/include/asm/exception.h
-@@ -82,6 +82,7 @@
+@@ -82,6 +82,7 @@ void do_sp_pc_abort(unsigned long addr, unsigned long esr, struct pt_regs *regs)
  void bad_el0_sync(struct pt_regs *regs, int reason, unsigned long esr);
  void do_el0_cp15(unsigned long esr, struct pt_regs *regs);
  int do_compat_alignment_fixup(unsigned long addr, struct pt_regs *regs);
@@ -20,9 +33,10 @@ diff --git a/arch/arm64/include/asm/exception.h b/arch/arm64/include/asm/excepti
  void do_el0_svc_compat(struct pt_regs *regs);
  void do_el0_fpac(struct pt_regs *regs, unsigned long esr);
 diff --git a/arch/arm64/include/asm/processor.h b/arch/arm64/include/asm/processor.h
+index 481f1999f7c1..65d9a29df553 100644
 --- a/arch/arm64/include/asm/processor.h
 +++ b/arch/arm64/include/asm/processor.h
-@@ -445,5 +445,8 @@
+@@ -443,5 +443,8 @@ int set_tsc_mode(unsigned int val);
  #define GET_TSC_CTL(adr)        get_tsc_mode((adr))
  #define SET_TSC_CTL(val)        set_tsc_mode((val))
  
@@ -32,9 +46,10 @@ diff --git a/arch/arm64/include/asm/processor.h b/arch/arm64/include/asm/process
  #endif /* __ASSEMBLER__ */
  #endif /* __ASM_PROCESSOR_H */
 diff --git a/arch/arm64/include/asm/thread_info.h b/arch/arm64/include/asm/thread_info.h
+index 6cb976c1c693..c710e0ed2031 100644
 --- a/arch/arm64/include/asm/thread_info.h
 +++ b/arch/arm64/include/asm/thread_info.h
-@@ -89,6 +89,10 @@
+@@ -85,6 +85,10 @@ void arch_setup_new_exec(void);
  #define TIF_TSC_SIGSEGV		30	/* SIGSEGV on counter-timer access */
  #define TIF_LAZY_MMU_PENDING	31	/* Ops pending for lazy mmu mode exit */
  
@@ -46,21 +61,23 @@ diff --git a/arch/arm64/include/asm/thread_info.h b/arch/arm64/include/asm/threa
  #define _TIF_NEED_RESCHED	(1 << TIF_NEED_RESCHED)
  #define _TIF_NEED_RESCHED_LAZY	(1 << TIF_NEED_RESCHED_LAZY)
 diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index fc5d1a0c38b3..580de27f90ec 100644
 --- a/arch/arm64/kernel/Makefile
 +++ b/arch/arm64/kernel/Makefile
-@@ -34,7 +34,7 @@
+@@ -37,7 +37,7 @@ obj-y			:= debug-monitors.o entry.o irq.o fpsimd.o		\
  			   cpufeature.o alternative.o cacheinfo.o		\
  			   smp.o smp_spin_table.o topology.o smccc-call.o	\
  			   syscall.o proton-pack.o idle.o patching.o pi/	\
--			   rsi.o jump_label.o
-+			   rsi.o jump_label.o unaligned_atomic.o
+-			   jump_label.o
++			   jump_label.o unaligned_atomic.o
  
  obj-$(CONFIG_COMPAT)			+= sys32.o signal32.o			\
  					   sys_compat.o
 diff --git a/arch/arm64/kernel/process.c b/arch/arm64/kernel/process.c
+index 42b15b0c069f..243d9e3b6603 100644
 --- a/arch/arm64/kernel/process.c
 +++ b/arch/arm64/kernel/process.c
-@@ -1003,3 +1003,15 @@
+@@ -1020,3 +1020,15 @@ int set_tsc_mode(unsigned int val)
  
  	return do_set_tsc_mode(val);
  }
@@ -78,9 +95,10 @@ diff --git a/arch/arm64/kernel/process.c b/arch/arm64/kernel/process.c
 +}
 diff --git a/arch/arm64/kernel/unaligned_atomic.c b/arch/arm64/kernel/unaligned_atomic.c
 new file mode 100644
+index 000000000000..91058dae451d
 --- /dev/null
 +++ b/arch/arm64/kernel/unaligned_atomic.c
-@@ -0,0 +1,2237 @@
+@@ -0,0 +1,2246 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/compiler.h>
@@ -2076,7 +2094,7 @@ new file mode 100644
 +    case ATOMIC_EOR_OP: DesiredFunction = CASEORDesired16; break;
 +    case ATOMIC_SET_OP: DesiredFunction = CASORDesired16; break;
 +    case ATOMIC_SWAP_OP: DesiredFunction = CASSWAPDesired16; break;
-+    default: pr_warn("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
++    default: pr_warn_ratelimited("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
 +    }
 +
 +    u16 Res = 0;
@@ -2097,7 +2115,7 @@ new file mode 100644
 +    case ATOMIC_EOR_OP: DesiredFunction = CASEORDesired32; break;
 +    case ATOMIC_SET_OP: DesiredFunction = CASORDesired32; break;
 +    case ATOMIC_SWAP_OP: DesiredFunction = CASSWAPDesired32; break;
-+    default: pr_warn("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
++    default: pr_warn_ratelimited("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
 +    }
 +
 +    u32 Res = 0;
@@ -2119,7 +2137,7 @@ new file mode 100644
 +    case ATOMIC_EOR_OP: DesiredFunction = CASEORDesired64; break;
 +    case ATOMIC_SET_OP: DesiredFunction = CASORDesired64; break;
 +    case ATOMIC_SWAP_OP: DesiredFunction = CASSWAPDesired64; break;
-+    default: pr_warn("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
++    default: pr_warn_ratelimited("Unhandled JIT SIGBUS Atomic mem op 0x%02x\n", Op); return (struct fault_info) {.error = -ENOSYS};
 +    }
 +
 +    u64 Res = 0;
@@ -2208,6 +2226,15 @@ new file mode 100644
 +}
 +
 +
++/* Another thread may unmap Addr, so use maintenance that fails, not oopses */
++static void SyncPatchedCode(u64 Addr) {
++  if (!access_ok((void __user*)Addr, 8) ||
++      caches_clean_inval_user_pou(Addr, Addr + 8))
++    return;
++
++  kick_all_cpus_sync();
++}
++
 +int do_unaligned_atomic_fixup(struct pt_regs* regs, u64* fault_addr) {
 +  u32* PC = (u32*)regs->pc;
 +  u64* GPRs = (u64*)regs->regs;
@@ -2235,7 +2262,7 @@ new file mode 100644
 +        LDR |= AddrReg << 5;
 +        LDR |= DataReg;
 +        StoreRelease32(LDR, PatchAddr);
-+        flush_icache_range(PatchAddr, PatchAddr + 8);
++        SyncPatchedCode(PatchAddr);
 +      }
 +    }
 +    fi = HandleAtomicLoad(Instr, GPRs, 0);
@@ -2251,7 +2278,7 @@ new file mode 100644
 +        STR |= AddrReg << 5;
 +        STR |= DataReg;
 +        StoreRelease32(STR, PatchAddr + 4);
-+        flush_icache_range(PatchAddr, PatchAddr + 8);
++        SyncPatchedCode(PatchAddr);
 +      }
 +    }
 +    fi = HandleAtomicStore(Instr, GPRs, 0);
@@ -2268,7 +2295,7 @@ new file mode 100644
 +        LDUR |= DataReg;
 +        LDUR |= Instr & (0b111111111 << 12);
 +        StoreRelease32(LDUR, PatchAddr);
-+        flush_icache_range(PatchAddr, PatchAddr + 8);
++        SyncPatchedCode(PatchAddr);
 +      }
 +    }
 +    // Extract the 9-bit offset from the instruction
@@ -2287,7 +2314,7 @@ new file mode 100644
 +        STUR |= DataReg;
 +        STUR |= Instr & (0b111111111 << 12);
 +        StoreRelease32(STUR, PatchAddr + 4);
-+        flush_icache_range(PatchAddr, PatchAddr + 8);
++        SyncPatchedCode(PatchAddr);
 +      }
 +    }
 +    // Extract the 9-bit offset from the instruction
@@ -2319,9 +2346,10 @@ new file mode 100644
 +  return 0;
 +}
 diff --git a/arch/arm64/mm/fault.c b/arch/arm64/mm/fault.c
+index b22736853fcd..9eaa15d82034 100644
 --- a/arch/arm64/mm/fault.c
 +++ b/arch/arm64/mm/fault.c
-@@ -854,6 +854,15 @@
+@@ -865,6 +865,15 @@ static int do_alignment_fault(unsigned long far, unsigned long esr,
  	if (IS_ENABLED(CONFIG_COMPAT_ALIGNMENT_FIXUPS) &&
  	    compat_user_mode(regs))
  		return do_compat_alignment_fixup(far, regs);
@@ -2338,9 +2366,10 @@ diff --git a/arch/arm64/mm/fault.c b/arch/arm64/mm/fault.c
  	return 0;
  }
 diff --git a/include/uapi/linux/prctl.h b/include/uapi/linux/prctl.h
+index 55ca31b522fc..21171af687cf 100644
 --- a/include/uapi/linux/prctl.h
 +++ b/include/uapi/linux/prctl.h
-@@ -421,4 +421,9 @@
+@@ -421,4 +421,9 @@ struct prctl_mm_map {
  # define PR_SET_COMPAT_INPUT_DISABLE  0
  # define PR_SET_COMPAT_INPUT_ENABLE   1
  
@@ -2351,6 +2380,7 @@ diff --git a/include/uapi/linux/prctl.h b/include/uapi/linux/prctl.h
 +
  #endif /* _LINUX_PRCTL_H */
 diff --git a/kernel/sys.c b/kernel/sys.c
+index 5d93dda608de..f2cf8f7728fc 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
 @@ -158,7 +158,9 @@
@@ -2364,7 +2394,7 @@ diff --git a/kernel/sys.c b/kernel/sys.c
  /*
   * this is where the system-wide overflow UID and GID are defined, for
   * architectures that now have 32-bit UID/GID but didn't in the past
-@@ -2922,6 +2924,9 @@
+@@ -2925,6 +2927,9 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
  		else
  			return -EINVAL;
  		break;

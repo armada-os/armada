@@ -11,7 +11,7 @@ const { listedUpdates, startableUpdates, runningUpdates } =
 
 const ids = (apps) => apps.map((app) => app.id);
 const app = (id, extra = {}) => ({ id, name: id.toUpperCase(), installType: "appimage", ...extra });
-const apps = [app("z"), app("b"), app("proton", { installType: "proton" }), app("conflict"),
+const apps = [app("z"), app("b"), app("proton", { installType: "compattool" }), app("conflict"),
   app("blocked", { canInstall: false }), app("done"), app("gone"), app("other")];
 const updates = Object.fromEntries(["z", "b", "proton", "conflict", "blocked"].map((id) => [id, { latest: "2" }]));
 const installed = { conflict: { installed: true, conflicts: [{ type: "flatpak" }] }, done: { installed: true } };

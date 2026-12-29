@@ -46,7 +46,10 @@ export function createSteamFixture(tools = [experimental, stable]) {
     appDetailsStore: { GetAppDetails: (appid: number) => cachedDetails.get(appid) ?? details.get(appid) },
     appStore,
     SteamClient: {
-      Settings: { GetGlobalCompatTools: async () => tools.map((name) => ({ name })) },
+      Settings: {
+        GetGlobalCompatTools: async () => tools.map((name) => ({ name })),
+        SpecifyGlobalCompatTool: async (name: string) => { writes.push([0, name]); },
+      },
       Apps: {
         RegisterForAppDetails: (appid: number, callback: (value: any) => void) => {
           const callbacks = listeners.get(appid) || new Set();

@@ -79,15 +79,7 @@ staged=$(armada_tag_from_ref "$(armada_staged_ref)")
 
 # Shutdown regenerates /KERNEL after deployment finalization.
 if [ "${staged}" != "${desired}" ] && { [ "${desired}" != "${booted}" ] || [ -n "${staged}" ]; } || [ "${verified}" = 0 ]; then
-    if ! armada_bootc_with_progress bootc switch --enforce-container-sigpolicy "${repository}:${desired}"; then
-        if armada_steam_channels_apply "$repository" "$desired"; then
-            # Unpublished channels must not trigger repeated update offers.
-            mkdir -p "$(dirname "${ARMADA_CHANNEL_STATE}")" 2>/dev/null
-            printf '%s\n' "${booted}" > "${ARMADA_CHANNEL_STATE}" 2>/dev/null \
-                || echo "armada-update: could not revert channel state to ${booted}" >&2
-        fi
-        exit 7
-    fi
+    armada_bootc_with_progress bootc switch --enforce-container-sigpolicy "${repository}:${desired}" || exit 7
 else
     armada_bootc_with_progress bootc upgrade || exit 7
 fi

@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 20 Dec 2026 11:10:12 -0500
+Subject: [PATCH] proton: Recopy builtin DLLs that a crash left empty
+
+update_builtin_libs() keeps any prefix file without Wine's builtin
+signature, so that a native DLL installed over a builtin is not
+replaced. An empty file fails that check too. Builtins on the copy
+list, and those the default prefix holds as real files, are written
+as plain copies, and when the system goes down before their data is
+written back, the new files can reach the disk empty. A copy
+interrupted by a kill or a full disk can leave the same empty file.
+Those files then survive every later update and never load.
+
+An empty ucrtbase.dll makes wineboot fail at once, before it creates
+the CentralProcessor registry keys. FEX reads the CPU features from
+those keys, so every later process in the prefix exits with "Couldn't
+detect CPU features". Steam runs its D3D driver query for third-party
+compat tools in its shared prefix, compatdata/0, so the query failed
+for each of them.
+
+Treat an empty regular file like a builtin and recopy it on the next
+update pass: an empty file cannot be a native replacement. Also flush
+the copies before config_info records the pass, as prefix creation
+already does before creation_sync_guard, so a crash cannot leave a
+prefix marked current with its copies lost.
+---
+ proton | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/proton b/proton
+index c789c83..09d798b 100755
+--- a/proton
++++ b/proton
+@@ -79,6 +79,13 @@ def log(msg):
+         # warning to stderr isn't going to work any better the second time
+         pass
+ 
++def file_is_empty(path):
++    try:
++        st = os.lstat(path)
++    except OSError:
++        return False
++    return stat.S_ISREG(st.st_mode) and st.st_size == 0
++
+ def file_is_wine_builtin_dll(path):
+     if os.path.islink(path):
+         contents = os.readlink(path)
+@@ -921,7 +928,8 @@ class CompatData:
+                     if not file_is_wine_builtin_dll(src_file):
+                         # Not a builtin library
+                         continue
+-                    if file_is_wine_builtin_dll(dst_file):
++                    # An empty file is a copy cut short, not a native DLL.
++                    if file_is_wine_builtin_dll(dst_file) or file_is_empty(dst_file):
+                         os.unlink(dst_file)
+                     elif file_exists(dst_file, follow_symlinks=False):
+                         # builtin library was replaced
+@@ -1112,6 +1120,8 @@ class CompatData:
+             if old_ver != CURRENT_PREFIX_VERSION or old_prefix_info != prefix_info:
+                 # update builtin dll symlinks or copies
+                 self.update_builtin_libs(builtin_dll_copy)
++                # config_info marks the copies done, so their data must be on disk first.
++                os.sync()
+ 
+                 with open(self.config_info_file, "w") as f:
+                     f.write(prefix_info)
+-- 
+2.56.0
+

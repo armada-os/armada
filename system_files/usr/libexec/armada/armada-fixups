@@ -11,10 +11,7 @@ STEAM_CONFIGS = (
 )
 HOME_DIR = pathlib.Path("/var/home/armada")
 DESKTOP_DIR = HOME_DIR / "Desktop"
-
-PROTON_11_VERSIONED = re.compile(r"proton-cachyos-11\.0-[^\"\s]+-arm64")
-# Keep this in sync with PROTON_TOOL_NAME when changing Proton major/minor lines.
-PROTON_11_STABLE = "proton-cachyos-11.0-arm64"
+LOCALE_CONF = pathlib.Path("/etc/locale.conf")
 
 FIXUP_STATE_DIR = pathlib.Path("/var/lib/armada/fixups")
 
@@ -35,42 +32,6 @@ def fix_desktop_ownership():
     except FileNotFoundError:
         return
     print("Corrected Desktop directory ownership")
-
-
-def rewrite_file(path, pattern, replacement):
-    try:
-        file_stat = path.stat()
-        text = path.read_text(encoding="utf-8", errors="surrogateescape")
-    except FileNotFoundError:
-        return False
-
-    new_text = pattern.sub(replacement, text)
-    if new_text == text:
-        return False
-
-    tmp_path = path.with_name(f".{path.name}.armada-fixup")
-    tmp_path.write_text(new_text, encoding="utf-8", errors="surrogateescape")
-    os.chown(tmp_path, file_stat.st_uid, file_stat.st_gid)
-    os.chmod(tmp_path, stat.S_IMODE(file_stat.st_mode))
-    os.replace(tmp_path, path)
-    return True
-
-
-def fix_proton_11_tool_id():
-    # Normalize the date-versioned cachy id to the stable id so mappings survive updates.
-    changed = False
-    seen = set()
-    for path in STEAM_CONFIGS:
-        try:
-            key = path.resolve(strict=True)
-        except FileNotFoundError:
-            key = path
-        if key in seen:
-            continue
-        seen.add(key)
-        changed = rewrite_file(path, PROTON_11_VERSIONED, PROTON_11_STABLE) or changed
-    if changed:
-        print(f"Rewrote CachyOS Proton 11 compatibility tool ID to {PROTON_11_STABLE}")
 
 
 def strip_compat_wildcard_block(text):
@@ -154,11 +115,18 @@ def migrate_sddm_autologin():
     print("Migrated autologin config to zz-holo-autologin.conf")
 
 
+def migrate_default_locale():
+    # Updates keep this file because tmpfiles creates it. Only the fallback has quotes.
+    if LOCALE_CONF.read_text().endswith('\nLANG="C.UTF-8"\n'):
+        LOCALE_CONF.write_text("LANG=en_US.UTF-8\n")
+        print("Changed the default language to en_US.UTF-8")
+
+
 def main():
     fix_desktop_ownership()
-    fix_proton_11_tool_id()
     strip_compat_wildcard()
     migrate_sddm_autologin()
+    migrate_default_locale()
 
 
 if __name__ == "__main__":

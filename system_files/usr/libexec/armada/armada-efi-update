@@ -29,24 +29,6 @@ done
 [ -n "${ostree}" ] || die "missing ostree= option in ${entry}"
 deploy=$(realpath -e "${SYSROOT%/}${ostree}") || die "cannot resolve deployment: ${SYSROOT%/}${ostree}"
 
-# Delete BLS/EFI entries when rolling back to a version with only /KERNEL.
-# OpenABL prefers BLS and EFI over /KERNEL and dangling files aren't good
-# even if this wasn't the case.
-if [ ! -x "${deploy}/usr/libexec/armada/armada-efi-update" ]; then
-    disabled=
-    for file in "${ESP}/EFI/BOOT/BOOTAA64.EFI" "${ESP}/EFI/systemd/systemd-bootaa64.efi" \
-        "${ESP}/loader/entries"/armada-*.conf "${ESP}/ostree"; do
-        [ -e "${file}" ] || continue
-        rm -rf "${file}"
-        disabled=1
-    done
-    sync
-    if [ -n "${disabled}" ]; then
-        echo "armada-efi-update: disabled EFI for older deployment ${deploy##*/}; using /KERNEL"
-    fi
-    exit 0
-fi
-
 linux=$(sed -n 's/^linux //p' "${entry}" | head -1)
 dtbs=${BOOTROOT}$(dirname "${linux#/boot}")/dtb/qcom
 [ -d "${dtbs}" ] || die "missing DTB directory: ${dtbs}"
@@ -122,10 +104,10 @@ for i in "${!sources[@]}"; do
     mv -f "${target}.new" "${target}" || die "could not install ${target}"
 done
 
-# bootc-image-builder's shim and GRUB can't boot these devices.
-rm -f "${ESP}/EFI/BOOT/fbaa64.efi" "${ESP}/EFI/BOOT/BOOTAA64.CSV" \
+# OpenABL 1.4+ starts BOOTAA64.EFI ahead of the BLS entries, so no other loader can stay.
+rm -f "${ESP}/EFI/BOOT/BOOTAA64.EFI" "${ESP}/EFI/BOOT/fbaa64.efi" "${ESP}/EFI/BOOT/BOOTAA64.CSV" \
     "${ESP}/EFI/BOOT/grub.cfg" "${ESP}/EFI/BOOT/grubaa64.efi"
-rm -rf "${ESP}/EFI/fedora" "${ESP}/EFI.disabled"
+rm -rf "${ESP}/EFI/fedora" "${ESP}/EFI/systemd" "${ESP}/EFI.disabled"
 for file in "${ESP}/loader/entries"/armada-*.conf; do
     [ ! -e "${file}" ] || [ -e "${work}/entries/${file##*/}" ] || rm -f "${file}"
 done

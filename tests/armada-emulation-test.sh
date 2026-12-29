@@ -29,7 +29,8 @@ doc = json.loads((emu / "catalog.json").read_text())
 catalog.parse_document((emu / "catalog.json").read_bytes())
 apps = doc["apps"]
 ids = {a["id"] for a in apps}
-assert ids == set(moved), (ids ^ set(moved))
+# Everything the Store handed over is here; Emulation may add its own.
+assert set(moved) <= ids, set(moved) - ids
 shown = {c["id"] for c in doc["categories"]}
 for category in doc["categories"]:
     assert catalog.category_problem(category) is None, category
@@ -217,7 +218,7 @@ except RuntimeError:
     pass
 (bundled / "armada-emulation").mkdir()
 payload = asyncio.run(plugin.get_catalog())
-assert "notice" not in payload and len(payload["apps"]) == 19, payload.get("notice")
+assert "notice" not in payload and len(payload["apps"]) == len(json.loads((emu / "catalog.json").read_text())["apps"]), payload.get("notice")
 print("emulation: setup, overrides, takeover and rollback guard OK")
 PY
 

@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 14 Dec 2026 13:10:19 -0500
+Subject: [PATCH] Windows: Skip code invalidation for zero-length reads
+
+A read requesting zero bytes cannot change guest code. With a null
+buffer the invalidation tracker interprets the address as a request
+to flush the entire process. Dungeons & Dragons Online issues thousands
+of these reads while loading the world.
+
+Return early in both read callbacks. Explicit instruction cache flushes
+retain their existing semantics.
+---
+ Source/Windows/ARM64EC/Module.cpp | 2 +-
+ Source/Windows/WOW64/Module.cpp   | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 78b1ccb..b351390 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -1116,7 +1116,7 @@ BOOLEAN BTCpu64GetDebugRegisters(CONTEXT* Context) {
+ 
+ void BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
+   auto* ThreadState = GetCPUArea().ThreadState();
+-  if (!InvalidationTracker || !ThreadState) {
++  if (!Size || !InvalidationTracker || !ThreadState) {
+     return;
+   }
+ 
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index 5e06f02..0424f08 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -1194,7 +1194,7 @@ void BTCpuNotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Sta
+ 
+ void BTCpuNotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
+   auto* ThreadState = GetTLS().ThreadState();
+-  if (!InvalidationTracker || !ThreadState) {
++  if (!Size || !InvalidationTracker || !ThreadState) {
+     return;
+   }
+ 

@@ -1,0 +1,438 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 14 Dec 2026 13:10:19 -0500
+Subject: [PATCH] dxvk: Buffer shader cache reads
+
+Reading a shader one field at a time turns into a seek and a read per
+field on Windows. Ori and the Will of the Wisps makes nearly two million
+such reads on its graphics thread during startup with a warm cache.
+
+Read the lookup table and each shader's metadata in 4 KiB chunks. Use
+the recorded metadata size to stop at the end of each entry and read
+the binary directly into its final allocation. Keep the format and
+writer unchanged.
+---
+ src/dxvk/dxvk_shader_cache.cpp | 192 ++++++++++++++++++++++-----------
+ src/dxvk/dxvk_shader_cache.h   |  39 ++-----
+ 2 files changed, 137 insertions(+), 94 deletions(-)
+
+diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
+index 7d5ff3c..52bb5f3 100644
+--- a/src/dxvk/dxvk_shader_cache.cpp
++++ b/src/dxvk/dxvk_shader_cache.cpp
+@@ -1,4 +1,7 @@
++#include <algorithm>
++#include <cstring>
+ #include <iomanip>
++#include <limits>
+ #include <version.h>
+ 
+ #include "dxvk_shader_cache.h"
+@@ -198,14 +201,80 @@ namespace dxvk {
+   }
+ 
+ 
++  // Win32File seeks before every read, even for consecutive fields.
++  class DxvkShaderCache::Reader {
++
++  public:
++
++    Reader(util::File& file, size_t offset, size_t size)
++    : m_file(file), m_offset(offset), m_remaining(size) { }
++
++    size_t remaining() const {
++      return m_remaining;
++    }
++
++    bool readBytes(void* data, size_t size) {
++      if (size > m_remaining)
++        return false;
++
++      auto dst = static_cast<char*>(data);
++
++      while (size) {
++        if (m_pos == m_end) {
++          size_t count = std::min(m_remaining, m_buffer.size());
++
++          if (!m_file.read(m_offset, count, m_buffer.data()))
++            return false;
++
++          m_pos = 0u;
++          m_end = count;
++          m_offset += count;
++        }
++
++        size_t count = std::min(size, m_end - m_pos);
++        std::memcpy(dst, m_buffer.data() + m_pos, count);
++        m_remaining -= count;
++        m_pos += count;
++        dst += count;
++        size -= count;
++      }
++
++      return true;
++    }
++
++    bool read(std::string& string) {
++      uint16_t len = 0u;
++
++      if (!read(len) || len > remaining())
++        return false;
++
++      string.resize(len);
++      return readBytes(string.data(), len);
++    }
++
++    template<typename T, std::enable_if_t<std::is_trivially_copyable_v<T>, bool> = true>
++    bool read(T& data) {
++      return readBytes(&data, sizeof(data));
++    }
++
++  private:
++
++    util::File& m_file;
++    size_t m_offset;
++    size_t m_remaining;
++    size_t m_pos = 0u;
++    size_t m_end = 0u;
++    std::array<char, 4096u> m_buffer;
++
++  };
++
++
+   bool DxvkShaderCache::parseLut() {
+     LutHeader header;
+ 
+-    size_t size = m_lutFile.size();
+-    size_t offset = 0u;
++    Reader stream(m_lutFile, 0u, m_lutFile.size());
+ 
+-    if (!readBytes(m_lutFile, header.magic.data(), offset, header.magic.size())
+-     || !readString(m_lutFile, offset, header.versionString)) {
++    if (!stream.read(header.magic) || !stream.read(header.versionString)) {
+       Logger::warn("Failed to parse cache file header.");
+       return false;
+     }
+@@ -216,11 +285,11 @@ namespace dxvk {
+       return false;
+     }
+ 
+-    while (offset < size) {
++    while (stream.remaining()) {
+       LutKey k;
+       LutEntry e;
+ 
+-      if (!readShaderLutEntry(k, e, offset)) {
++      if (!readShaderLutKey(stream, k) || !stream.read(e)) {
+         Logger::warn("Failed to parse cache look-up table.");
+         return false;
+       }
+@@ -273,11 +342,14 @@ namespace dxvk {
+ 
+ 
+   Rc<DxvkIrShader> DxvkShaderCache::loadCachedShaderLocked(const LutKey& key, const LutEntry& entry) {
+-    std::vector<uint8_t> ir(entry.binarySize);
++    constexpr auto maxOffset = std::numeric_limits<size_t>::max();
++    if (entry.offset > maxOffset || entry.binarySize > maxOffset - entry.offset
++     || entry.metadataSize > maxOffset - entry.offset - entry.binarySize)
++      return nullptr;
+ 
+-    size_t offset = entry.offset;
++    std::vector<uint8_t> ir(entry.binarySize);
+ 
+-    if (!readBytes(m_binFile, ir.data(), offset, entry.binarySize)) {
++    if (!m_binFile.read(entry.offset, ir.size(), ir.data())) {
+       Logger::warn("Failed to read cached shader binary");
+       return nullptr;
+     }
+@@ -287,16 +359,17 @@ namespace dxvk {
+       return nullptr;
+     }
+ 
++    Reader stream(m_binFile, entry.offset + entry.binarySize, entry.metadataSize);
+     DxvkShaderMetadata metadata;
+ 
+-    if (!readShaderMetadata(m_binFile, offset, metadata)) {
++    if (!readShaderMetadata(stream, metadata)) {
+       Logger::warn("Failed to read cached shader metadata");
+       return nullptr;
+     }
+ 
+     DxvkPipelineLayoutBuilder layout;
+ 
+-    if (!readShaderLayout(m_binFile, offset, layout)) {
++    if (!readShaderLayout(stream, layout)) {
+       Logger::warn("Failed to read cached shader binding layout");
+       return nullptr;
+     }
+@@ -322,22 +395,22 @@ namespace dxvk {
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderIo(util::File& stream, size_t& offset, DxvkShaderIo& io) {
++  bool DxvkShaderCache::readShaderIo(Reader& stream, DxvkShaderIo& io) {
+     uint8_t varCount = 0u;
+ 
+-    if (!read(stream, offset, varCount))
++    if (!stream.read(varCount))
+       return false;
+ 
+     for (uint32_t i = 0u; i < varCount; i++) {
+       DxvkShaderIoVar var = { };
+ 
+-      if (!read(stream, offset, var.builtIn)
+-       || !read(stream, offset, var.location)
+-       || !read(stream, offset, var.componentIndex)
+-       || !read(stream, offset, var.componentCount)
+-       || !read(stream, offset, var.isPatchConstant)
+-       || !read(stream, offset, var.semanticIndex)
+-       || !readString(stream, offset, var.semanticName))
++      if (!stream.read(var.builtIn)
++       || !stream.read(var.location)
++       || !stream.read(var.componentIndex)
++       || !stream.read(var.componentCount)
++       || !stream.read(var.isPatchConstant)
++       || !stream.read(var.semanticIndex)
++       || !stream.read(var.semanticName))
+         return false;
+ 
+       io.add(std::move(var));
+@@ -347,29 +420,29 @@ namespace dxvk {
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderMetadata(util::File& stream, size_t& offset, DxvkShaderMetadata& metadata) {
+-    bool status = read(stream, offset, metadata.stage)
+-               && read(stream, offset, metadata.flags)
+-               && read(stream, offset, metadata.specConstantMask)
+-               && readShaderIo(stream, offset, metadata.inputs)
+-               && readShaderIo(stream, offset, metadata.outputs)
+-               && read(stream, offset, metadata.inputTopology)
+-               && read(stream, offset, metadata.outputTopology)
+-               && read(stream, offset, metadata.flatShadingInputs)
+-               && read(stream, offset, metadata.rasterizedStream)
+-               && read(stream, offset, metadata.patchVertexCount);
++  bool DxvkShaderCache::readShaderMetadata(Reader& stream, DxvkShaderMetadata& metadata) {
++    bool status = stream.read(metadata.stage)
++               && stream.read(metadata.flags)
++               && stream.read(metadata.specConstantMask)
++               && readShaderIo(stream, metadata.inputs)
++               && readShaderIo(stream, metadata.outputs)
++               && stream.read(metadata.inputTopology)
++               && stream.read(metadata.outputTopology)
++               && stream.read(metadata.flatShadingInputs)
++               && stream.read(metadata.rasterizedStream)
++               && stream.read(metadata.patchVertexCount);
+ 
+     for (auto& xfb : metadata.xfbStrides)
+-      status = status && read(stream, offset, xfb);
++      status = status && stream.read(xfb);
+ 
+     return status;
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderLayout(util::File& stream, size_t& offset, DxvkPipelineLayoutBuilder& layout) {
++  bool DxvkShaderCache::readShaderLayout(Reader& stream, DxvkPipelineLayoutBuilder& layout) {
+     VkShaderStageFlags stageMask = { };
+ 
+-    if (!read(stream, offset, stageMask))
++    if (!stream.read(stageMask))
+       return false;
+ 
+     layout = DxvkPipelineLayoutBuilder(stageMask);
+@@ -377,13 +450,13 @@ namespace dxvk {
+     // Read push data blocks
+     uint32_t pushDataMask = 0u;
+ 
+-    if (!read(stream, offset, pushDataMask))
++    if (!stream.read(pushDataMask))
+       return false;
+ 
+     for (uint32_t i = 0u; i < bit::popcnt(pushDataMask); i++) {
+       DxvkPushDataBlock block = { };
+ 
+-      if (!read(stream, offset, block))
++      if (!stream.read(block))
+         return false;
+ 
+       layout.addPushData(block);
+@@ -392,13 +465,13 @@ namespace dxvk {
+     // Read shader binding info
+     uint32_t bindingCount = 0u;
+ 
+-    if (!read(stream, offset, bindingCount))
++    if (!stream.read(bindingCount))
+       return false;
+ 
+     for (uint32_t i = 0u; i < bindingCount; i++) {
+       DxvkShaderDescriptor binding = { };
+ 
+-      if (!read(stream, offset, binding))
++      if (!stream.read(binding))
+         return false;
+ 
+       layout.addBindings(1u, &binding);
+@@ -407,13 +480,13 @@ namespace dxvk {
+     // Read sampler heap mappings
+     uint32_t samplerHeapCount = 0u;
+ 
+-    if (!read(stream, offset, samplerHeapCount))
++    if (!stream.read(samplerHeapCount))
+       return false;
+ 
+     for (uint32_t i = 0u; i < samplerHeapCount; i++) {
+       DxvkShaderBinding binding = { };
+ 
+-      if (!read(stream, offset, binding))
++      if (!stream.read(binding))
+         return false;
+ 
+       layout.addSamplerHeap(binding);
+@@ -422,13 +495,13 @@ namespace dxvk {
+     // Read spec data mappings
+     uint32_t specDataCount = 0u;
+ 
+-    if (!read(stream, offset, specDataCount))
++    if (!stream.read(specDataCount))
+       return false;
+ 
+     for (uint32_t i = 0u; i < specDataCount; i++) {
+       DxvkShaderBinding binding = { };
+ 
+-      if (!read(stream, offset, binding))
++      if (!stream.read(binding))
+         return false;
+ 
+       layout.addSpecDataBuffer(binding);
+@@ -438,40 +511,35 @@ namespace dxvk {
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderXfbInfo(util::File& stream, size_t& offset, dxbc_spv::ir::IoXfbInfo& xfb) {
+-    return readString(stream, offset, xfb.semanticName)
+-        && read(stream, offset, xfb.semanticIndex)
+-        && read(stream, offset, xfb.componentMask)
+-        && read(stream, offset, xfb.stream)
+-        && read(stream, offset, xfb.buffer)
+-        && read(stream, offset, xfb.offset)
+-        && read(stream, offset, xfb.stride);
++  bool DxvkShaderCache::readShaderXfbInfo(Reader& stream, dxbc_spv::ir::IoXfbInfo& xfb) {
++    return stream.read(xfb.semanticName)
++        && stream.read(xfb.semanticIndex)
++        && stream.read(xfb.componentMask)
++        && stream.read(xfb.stream)
++        && stream.read(xfb.buffer)
++        && stream.read(xfb.offset)
++        && stream.read(xfb.stride);
+  }
+ 
+ 
+-  bool DxvkShaderCache::readShaderLutKey(util::File& stream, size_t& offset, LutKey& key) {
+-    bool status = readString(stream, offset, key.name)
+-               && read(stream, offset, key.createInfo.options)
+-               && read(stream, offset, key.createInfo.flatShadingInputs)
+-               && read(stream, offset, key.createInfo.rasterizedStream);
++  bool DxvkShaderCache::readShaderLutKey(Reader& stream, LutKey& key) {
++    bool status = stream.read(key.name)
++               && stream.read(key.createInfo.options)
++               && stream.read(key.createInfo.flatShadingInputs)
++               && stream.read(key.createInfo.rasterizedStream);
+ 
+     uint32_t xfbCount = 0u;
+-    status = status && read(stream, offset, xfbCount);
++    status = status && stream.read(xfbCount);
+ 
+     key.createInfo.xfbEntries.resize(xfbCount);
+ 
+     for (uint32_t i = 0u; i < xfbCount; i++)
+-      status = status && readShaderXfbInfo(stream, offset, key.createInfo.xfbEntries[i]);
++      status = status && readShaderXfbInfo(stream, key.createInfo.xfbEntries[i]);
+ 
+     return status;
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderLutEntry(LutKey& key, LutEntry& entry, size_t& offset) {
+-    return readShaderLutKey(m_lutFile, offset, key) && read(m_lutFile, offset, entry);
+-  }
+-
+-
+   void DxvkShaderCache::runWriter() {
+     small_vector<Rc<DxvkIrShader>, 32u> localQueue;
+ 
+diff --git a/src/dxvk/dxvk_shader_cache.h b/src/dxvk/dxvk_shader_cache.h
+index 2392dda..682ab85 100644
+--- a/src/dxvk/dxvk_shader_cache.h
++++ b/src/dxvk/dxvk_shader_cache.h
+@@ -80,6 +80,8 @@ namespace dxvk {
+ 
+   private:
+ 
++    class Reader;
++
+     struct Instance {
+       dxvk::mutex               mutex;
+       dxvk::condition_variable  cond;
+@@ -155,8 +157,6 @@ namespace dxvk {
+ 
+     bool writeShaderToCache(DxvkIrShader& shader);
+ 
+-    bool readShaderLutEntry(LutKey& key, LutEntry& entry, size_t& offset);
+-
+     void runWriter();
+ 
+     void freeInstance();
+@@ -175,15 +175,15 @@ namespace dxvk {
+ 
+     static bool writeHeader(util::File& stream, const LutHeader& header);
+ 
+-    static bool readShaderIo(util::File& stream, size_t& offset, DxvkShaderIo& io);
++    static bool readShaderIo(Reader& stream, DxvkShaderIo& io);
+ 
+-    static bool readShaderXfbInfo(util::File& stream, size_t& offset, dxbc_spv::ir::IoXfbInfo& xfb);
++    static bool readShaderXfbInfo(Reader& stream, dxbc_spv::ir::IoXfbInfo& xfb);
+ 
+-    static bool readShaderLutKey(util::File& stream, size_t& offset, LutKey& key);
++    static bool readShaderLutKey(Reader& stream, LutKey& key);
+ 
+-    static bool readShaderMetadata(util::File& stream, size_t& offset, DxvkShaderMetadata& metadata);
++    static bool readShaderMetadata(Reader& stream, DxvkShaderMetadata& metadata);
+ 
+-    static bool readShaderLayout(util::File& stream, size_t& offset, DxvkPipelineLayoutBuilder& layout);
++    static bool readShaderLayout(Reader& stream, DxvkPipelineLayoutBuilder& layout);
+ 
+     static bool writeBytes(util::File& stream, const char* data, size_t size) {
+       return stream.append(size, data);
+@@ -202,31 +202,6 @@ namespace dxvk {
+       return writeBytes(stream, reinterpret_cast<const char*>(&data), sizeof(data));
+     }
+ 
+-    static bool readBytes(util::File& stream, char* data, size_t& offset, size_t size) {
+-      bool result = stream.read(offset, size, data);
+-      offset += size;
+-      return result;
+-    }
+-
+-    static bool readBytes(util::File& stream, uint8_t* data, size_t& offset, size_t size) {
+-      return readBytes(stream, reinterpret_cast<char*>(data), offset, size);
+-    }
+-
+-    static bool readString(util::File& stream, size_t& offset, std::string& string) {
+-      uint16_t len = 0u;
+-
+-      if (!read(stream, offset, len))
+-        return false;
+-
+-      string.resize(len);
+-      return readBytes(stream, string.data(), offset, len);
+-    }
+-
+-    template<typename T, std::enable_if_t<std::is_trivially_copyable_v<T>, bool> = true>
+-    static bool read(util::File& stream, size_t& offset, T& data) {
+-      return readBytes(stream, reinterpret_cast<char*>(&data), offset, sizeof(data));
+-    }
+-
+   };
+ 
+ }

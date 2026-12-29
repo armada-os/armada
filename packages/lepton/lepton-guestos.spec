@@ -43,6 +43,8 @@ paths its scripts assume.
 %package -n lepton-armada
 Summary:        Lepton (Armada) compat tool, Lepton with controllers and a second display
 Requires:       lepton-guestos = %{version}-%{release}
+# Lepton restores its file permissions with setfacl.
+Requires:       acl
 
 %description -n lepton-armada
 Lepton (Armada) compat tool. On launch it wraps a copy of Lepton's launcher

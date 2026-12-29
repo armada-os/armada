@@ -1,0 +1,76 @@
+From 9958eacf8fc28598e2c192156706fd6534f12bf0 Mon Sep 17 00:00:00 2001
+From: Javier Furus <javierfurus@gmail.com>
+Date: Mon, 14 Dec 2026 14:06:39 +0100
+Subject: [PATCH] media: iris: support decode order on HFI gen1
+
+The Qualcomm VA-API decoder requests zero display delay before starting
+the input queue. Without these controls the session fails before Iris
+sees the sequence header.
+
+Reuse the decoder delay controls and translate the boolean to the gen1
+output order values used by Venus. Leave firmware defaults alone when
+the client does not enable the control.
+---
+ .../media/platform/qcom/iris/iris_hfi_gen1.c    | 17 +++++++++++++++++
+ .../platform/qcom/iris/iris_hfi_gen1_command.c  |  5 +++++
+ .../platform/qcom/iris/iris_hfi_gen1_defines.h  |  3 +++
+ 3 files changed, 25 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index 4f2ab19..2d4f3ef 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -30,6 +30,23 @@ static struct platform_inst_fw_cap inst_fw_cap_sm8250_dec[] = {
+ 		.hfi_id = HFI_PROPERTY_PARAM_WORK_MODE,
+ 		.set = iris_set_stage,
+ 	},
++	{
++		.cap_id = DISPLAY_DELAY_ENABLE,
++		.min = 0,
++		.max = 1,
++		.step_or_mask = 1,
++		.value = 0,
++		.hfi_id = HFI_PROPERTY_PARAM_VDEC_OUTPUT_ORDER,
++		.flags = CAP_FLAG_INPUT_PORT,
++		.set = iris_set_decode_order,
++	},
++	{
++		.cap_id = DISPLAY_DELAY,
++		.min = 0,
++		.max = 16383,
++		.step_or_mask = 1,
++		.value = 0,
++	},
+ };
+ 
+ static const struct platform_inst_fw_cap inst_fw_cap_sm8250_enc[] = {
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index 3f9bbbc..9be4d4d 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -541,6 +541,11 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
+ 		packet->shdr.hdr.size += sizeof(*count);
+ 		break;
+ 	}
++	case HFI_PROPERTY_PARAM_VDEC_OUTPUT_ORDER:
++		packet->data[1] = *(u32 *)pdata ? HFI_OUTPUT_ORDER_DECODE :
++						  HFI_OUTPUT_ORDER_DISPLAY;
++		packet->shdr.hdr.size += sizeof(u32);
++		break;
+ 	case HFI_PROPERTY_PARAM_VDEC_MULTI_STREAM: {
+ 		struct hfi_multi_stream *in = pdata;
+ 		struct hfi_multi_stream *multi = prop_data;
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h b/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
+index 1953271..800c21c 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
+@@ -96,6 +96,9 @@
+ #define HFI_PROPERTY_PARAM_VDEC_PIXEL_BITDEPTH		0x1003007
+ #define HFI_PROPERTY_PARAM_VDEC_PIC_STRUCT		0x1003009
+ #define HFI_PROPERTY_PARAM_VDEC_COLOUR_SPACE		0x100300a
++#define HFI_PROPERTY_PARAM_VDEC_OUTPUT_ORDER		0x1203005
++#define HFI_OUTPUT_ORDER_DISPLAY			0x1000001
++#define HFI_OUTPUT_ORDER_DECODE				0x1000002
+ #define HFI_CORE_ID_1					1
+ #define HFI_COLOR_FORMAT_NV12				0x02
+ #define HFI_COLOR_FORMAT_P010				0x4003

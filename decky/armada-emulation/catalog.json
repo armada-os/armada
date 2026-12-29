@@ -5,7 +5,9 @@
       "id": "emulators",
       "name": {
         "en": "Emulators",
-        "zh-CN": "模拟器"
+        "zh-CN": "模拟器",
+        "pt-BR": "Emuladores",
+        "pt-PT": "Emuladores"
       },
       "icon": "gamepad-2.svg"
     },
@@ -13,7 +15,9 @@
       "id": "frontends",
       "name": {
         "en": "Frontends",
-        "zh-CN": "前端"
+        "zh-CN": "前端",
+        "pt-BR": "Frontends",
+        "pt-PT": "Frontends"
       },
       "icon": "library.svg"
     },
@@ -21,7 +25,9 @@
       "id": "tools",
       "name": {
         "en": "Tools",
-        "zh-CN": "工具"
+        "zh-CN": "工具",
+        "pt-BR": "Ferramentas",
+        "pt-PT": "Ferramentas"
       },
       "icon": "wrench.svg"
     }
@@ -30,7 +36,7 @@
     {
       "id": "retroarch",
       "name": "RetroArch",
-      "summary": "Multi-system (libretro cores)",
+      "summary": "Multiple systems through libretro cores",
       "category": "emulators",
       "icon": "https://dl.flathub.org/media/org/libretro/RetroArch/608ad8984f80cbcf61daf07ab00ee716/icons/128x128/org.libretro.RetroArch.png",
       "install": {
@@ -54,6 +60,7 @@
       "name": "Cemu",
       "summary": "Wii U",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://github.com/cemu-project.png",
       "install": {
         "type": "appimage",
@@ -78,6 +85,7 @@
       "name": "DuckStation",
       "summary": "PlayStation 1",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/org/duckstation/DuckStation/090ec9de83aac22d040b24d0ed04f728/icons/128x128/org.duckstation.DuckStation.png",
       "install": {
         "type": "appimage",
@@ -97,12 +105,12 @@
       "name": "ARMSX2",
       "summary": "PlayStation 2",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://github.com/ARMSX2.png",
-      "note": "Nightly builds",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",
-        "asset": "Linux-arm64-4K-pages\\.AppImage$",
+        "asset": "^ARMSX2-.*-Linux-arm64(-4K-pages)?\\.AppImage$",
         "filename": "ARMSX2.AppImage"
       }
     },
@@ -111,6 +119,7 @@
       "name": "RPCS3",
       "summary": "PlayStation 3",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/net/rpcs3/RPCS3/cac28374f8039a48845e19ca130ad837/icons/128x128/net.rpcs3.RPCS3.png",
       "install": {
         "type": "appimage",
@@ -130,6 +139,7 @@
       "name": "Vita3K",
       "summary": "PlayStation Vita",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://github.com/Vita3K.png",
       "install": {
         "type": "appimage",
@@ -143,6 +153,7 @@
       "name": "melonDS",
       "summary": "Nintendo DS",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/net/kuribo64/melonDS/81b115ecef228fbc787c03d4808282f4/icons/128x128/net.kuribo64.melonDS.png",
       "install": {
         "type": "appimage",
@@ -162,6 +173,7 @@
       "name": "Azahar",
       "summary": "Nintendo 3DS",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/org/azahar_emu/Azahar/dc321b338585729e498afdf244f0f09b/icons/128x128/org.azahar_emu.Azahar.png",
       "install": {
         "type": "appimage",
@@ -181,6 +193,7 @@
       "name": "Azahar RF",
       "summary": "Nintendo 3DS",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/org/azahar_emu/Azahar/dc321b338585729e498afdf244f0f09b/icons/128x128/org.azahar_emu.Azahar.png",
       "install": {
         "type": "appimage",
@@ -200,6 +213,7 @@
       "name": "xemu",
       "summary": "Original Xbox",
       "category": "emulators",
+      "desktopCategory": "Game",
       "icon": "https://dl.flathub.org/media/app/xemu/xemu/6f30e1c4e52473b1418f6e5174e7a82b/icons/128x128/app.xemu.xemu.png",
       "install": {
         "type": "appimage",
@@ -250,7 +264,7 @@
     {
       "id": "mame",
       "name": "MAME",
-      "summary": "Multiple Arcade Machine Emulator",
+      "summary": "Arcade games",
       "category": "emulators",
       "icon": "https://dl.flathub.org/media/org/mamedev/MAME/2f148eb3399537f36adeb744dddcb778/icons/128x128/org.mamedev.MAME.png",
       "install": {
@@ -285,6 +299,7 @@
       "name": "ES-DE",
       "summary": "Emulation frontend for ROM collections",
       "category": "frontends",
+      "desktopCategory": "Game",
       "icon": "https://gitlab.com/uploads/-/system/project/avatar/18817634/emulationstation_1024x1024.png",
       "install": {
         "type": "appimage",
@@ -296,10 +311,10 @@
     {
       "id": "steam-rom-manager",
       "name": "Steam ROM Manager",
-      "summary": "Add ROMs to your Steam library with artwork",
+      "summary": "ROM importer and artwork manager",
       "category": "tools",
+      "desktopCategory": "Game",
       "icon": "https://github.com/SteamGridDB.png",
-      "note": "Needs Steam closed; run it from desktop mode",
       "desktopOnly": true,
       "install": {
         "type": "appimage",

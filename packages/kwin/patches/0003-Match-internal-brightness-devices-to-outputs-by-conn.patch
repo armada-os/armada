@@ -1,0 +1,34 @@
+From a03708d3d749494722cfb0520a2d1f03c951e8f0 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 13:12:43 -0500
+Subject: [PATCH] Match internal brightness devices to outputs by connector
+
+KWin assigns an internal brightness device to the first internal output
+it finds, because internal panels often have no usable EDID. With two
+built-in panels, each with its own backlight, the devices can end up on
+the wrong outputs.
+
+Armada's PowerDevil sends the connector name in the EDID field of
+internal devices. Compare it with the output name when it is present.
+Devices without it are still assigned to the first internal output.
+---
+ src/workspace.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+index 7f906db..15a2c99 100644
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -1576,7 +1576,8 @@ void Workspace::assignBrightnessDevices(OutputConfiguration &outputConfig)
+                 return false;
+             }
+             if (output->isInternal()) {
+-                return true;
++                // Armada's PowerDevil sends the connector name in place of an internal display's EDID.
++                return device->edidBeginning().isEmpty() || device->edidBeginning() == output->name().toUtf8();
+             } else {
+                 return output->edid().isValid() && !device->edidBeginning().isEmpty() && output->edid().raw().startsWith(device->edidBeginning());
+             }
+-- 
+2.56.1
+

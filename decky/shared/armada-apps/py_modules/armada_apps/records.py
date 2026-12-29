@@ -2,6 +2,7 @@ import json
 import threading
 
 from .paths import state_root
+from .text import english
 
 STATE_FILE = "state.json"
 
@@ -25,14 +26,28 @@ def _write(name, data):
     tmp.replace(path)
 
 
+# Stores before the "compattool" type saved Windows tools as type "proton".
+def _upgrade(state):
+    entries = state.get("entries") if isinstance(state, dict) else None
+    for entry in (entries or {}).values():
+        install = entry.get("install") if isinstance(entry, dict) else None
+        if isinstance(install, dict) and install.get("type") == "proton":
+            install.update({"type": "compattool", "from": "windows"})
+    return state
+
+
+def _read_state():
+    return _upgrade(_read(STATE_FILE, dict))
+
+
 def load_state():
     with _lock:
-        return _read(STATE_FILE, dict)
+        return _read_state()
 
 
 def _mutate_state(mutate):
     with _lock:
-        state = _read(STATE_FILE, dict)
+        state = _read_state()
         before = json.dumps(state, sort_keys=True)
         mutate(state)
         if json.dumps(state, sort_keys=True) != before:
@@ -147,17 +162,24 @@ def pending_shortcuts():
     return list(load_state().get("pendingShortcuts") or [])
 
 
+# In the shape older Stores accept, so one an OS rollback brings back can still remove the app.
+def _entry(app):
+    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry.update({key: english(entry[key]) for key in ("name", "summary") if key in entry})
+    return entry
+
+
 # The catalog entry an app was installed from, so it stays manageable after
 # the catalog drops or stops supporting it.
 def record_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).__setitem__(app_id, entry))
 
 
 # For installs from before entries were recorded; never replaces one an
 # install has written meanwhile.
 def adopt_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).setdefault(app_id, entry))
 
 

@@ -14,18 +14,24 @@ suspend always has a PCM open.
 Release the clock in the card's suspend_post, once the streams and the
 components are suspended, and take it back in resume_pre. A PCM opened
 or closed between the two only updates the count.
+
 ---
+ sound/soc/qcom/sc8280xp.c | 38 ++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index c5db8ebb8b83..8e9de691699f 100644
 --- a/sound/soc/qcom/sc8280xp.c
 +++ b/sound/soc/qcom/sc8280xp.c
-@@ -25,6 +25,7 @@
- 	struct snd_soc_jack dp_jack[8];
+@@ -110,6 +110,7 @@ struct sc8280xp_snd_data {
+ 	const struct qcom_snd_soc_common *priv;
  	struct clk *i2s_clk;
  	int mi2s_clk_count;
 +	bool mi2s_clk_suspended;
  	bool jack_setup;
- 	bool wsa2_only;
  };
-@@ -91,7 +92,7 @@
+ 
+@@ -305,7 +306,7 @@ static int sc8280xp_snd_startup(struct snd_pcm_substream *substream)
  	switch (cpu_dai->id) {
  	case PRIMARY_MI2S_RX...QUATERNARY_MI2S_TX:
  	case QUINARY_MI2S_RX...QUINARY_MI2S_TX:
@@ -34,7 +40,7 @@ or closed between the two only updates the count.
  			ret = clk_prepare_enable(pdata->i2s_clk);
  			if (ret) {
  				pdata->mi2s_clk_count--;
-@@ -121,7 +122,7 @@
+@@ -335,7 +336,7 @@ static void sc8280xp_snd_shutdown(struct snd_pcm_substream *substream)
  	switch (cpu_dai->id) {
  	case PRIMARY_MI2S_RX...QUATERNARY_MI2S_TX:
  	case QUINARY_MI2S_RX...QUINARY_MI2S_TX:
@@ -43,7 +49,7 @@ or closed between the two only updates the count.
  			clk_disable_unprepare(pdata->i2s_clk);
  		break;
  	default:
-@@ -234,6 +235,36 @@
+@@ -582,6 +583,36 @@ static void sc8280xp_add_be_ops(struct snd_soc_card *card)
  	}
  }
  
@@ -77,10 +83,10 @@ or closed between the two only updates the count.
 +	return 0;
 +}
 +
- static int sc8280xp_platform_probe(struct platform_device *pdev)
- {
- 	struct snd_soc_card *card;
-@@ -257,6 +288,9 @@
+ static const struct qcom_snd_soc_common monza_priv_data;
+ static const struct qcom_snd_soc_common qcs8275_priv_data;
+ 
+@@ -629,6 +660,9 @@ static int sc8280xp_platform_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  

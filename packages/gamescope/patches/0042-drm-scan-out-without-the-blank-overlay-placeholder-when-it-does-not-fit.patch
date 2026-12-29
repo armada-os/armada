@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 01:50:42 -0500
+Subject: [PATCH] drm: scan out without the blank overlay placeholder when it
+ does not fit
+
+While the Steam overlay is hidden, steamcompmgr paints a blank layer in
+its slot so that showing the overlay does not add a plane. Where the
+planes cannot take that layer, the frame was composited instead, so on
+SM8250, whose offline rotator takes one plane per CRTC, a rotated game
+never scanned out alone: the blank layer went through a composite and a
+full-screen overlay plane on every frame.
+
+Mark the placeholder layer. When the planes refuse a frame, retry it
+without the placeholder before compositing, and composite without it if
+that is refused too; it draws nothing, so the image is the same. Devices
+whose planes fit the placeholder keep it.
+---
+ src/Backends/DRMBackend.cpp | 29 +++++++++++++++++++++++++++++
+ src/rendervulkan.hpp        |  2 ++
+ src/steamcompmgr.cpp        |  1 +
+ 3 files changed, 32 insertions(+)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index b0361fb..e73d2eb 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -3787,6 +3787,25 @@ namespace gamescope
+ 	}
+ }
+ 
++// The frame without its blank placeholder layers, if it has any.
++static std::optional<FrameInfo_t> WithoutBlankPlaceholders( const struct FrameInfo_t *frameInfo )
++{
++	int nKept = 0;
++	for ( int i = 0; i < frameInfo->layers.count(); i++ )
++		nKept += !frameInfo->layers.get( i ).blankPlaceholder;
++	if ( nKept == 0 || nKept == frameInfo->layers.count() )
++		return std::nullopt;
++
++	std::optional<FrameInfo_t> bare = *frameInfo;
++	bare->layers.truncate( 0 );
++	for ( int i = 0; i < frameInfo->layers.count(); i++ )
++	{
++		if ( !frameInfo->layers.get( i ).blankPlaceholder )
++			*bare->layers.push() = frameInfo->layers.get( i );
++	}
++	return bare;
++}
++
+ // A layout the planes already refused since the last modeset.
+ static bool drm_liftoff_layout_refused( struct drm_t *drm, const struct FrameInfo_t *frameInfo )
+ {
+@@ -5272,9 +5291,19 @@ namespace gamescope
+ 			const std::shared_ptr<gamescope::BackendBlob> pPendingModeId = g_DRM.pending.mode_id;
+ 
+ 			bool bDoComposite = true;
++			std::optional<FrameInfo_t> bareFrameInfo;
+ 			if ( !bNeedsFullComposite && !bWantsPartialComposite )
+ 			{
+ 				int ret = drm_prepare( &g_DRM, bAsync, pFrameInfo );
++				// The placeholder draws nothing: where the planes refuse it, the frame
++				// goes on without it.
++				if ( ret != 0 && ret != -EACCES && ( bareFrameInfo = WithoutBlankPlaceholders( pFrameInfo ) ) )
++				{
++					if ( g_DRM.needs_modeset )
++						g_DRM.pending.mode_id = pPendingModeId;
++					pFrameInfo = &*bareFrameInfo;
++					ret = drm_prepare( &g_DRM, bAsync, pFrameInfo );
++				}
+ 				if ( ret == 0 )
+ 					bDoComposite = false;
+ 				else if ( ret == -EACCES )
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 199dea4..5213da5 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -332,6 +332,8 @@ struct FrameInfo_t
+ 		bool physicalOriented = false;
+ 		// The window commit this layer shows; 0 for compositor-made layers.
+ 		uint64_t commitID = 0;
++		// Blank, holding the hidden Steam overlay's plane.
++		bool blankPlaceholder = false;
+ 		bool applyColorMgmt; // drm only
+ 
+ 		AlphaBlendingMode_t eAlphaBlendingMode = ALPHA_BLENDING_MODE_PREMULTIPLIED;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index e15a364..4413ff6 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3491,6 +3491,7 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 
+ 				layer->filter = GamescopeUpscaleFilter::NEAREST;
+ 				layer->blackBorder = true;
++				layer->blankPlaceholder = true;
+ 			}
+ 		}
+ 	}
+-- 
+2.56.0
+

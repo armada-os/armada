@@ -36,7 +36,7 @@ def plugins_dir():
 # Where each component kind lives under the user's home, one folder per app id.
 COMPONENT_PARTS = {
     # Steam reads compatibility tools only from its own root.
-    "proton": (".local", "share", "Steam", "compatibilitytools.d"),
+    "compattool": (".local", "share", "Steam", "compatibilitytools.d"),
     # Must match the user driver folder in /usr/lib/armada/armada_turnip.py.
     "turnip": (".local", "share", "armada", "turnip"),
 }

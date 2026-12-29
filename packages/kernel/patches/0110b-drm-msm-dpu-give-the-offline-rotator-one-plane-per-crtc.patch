@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 20:52:29 -0800
+Subject: [PATCH] drm/msm/dpu: give the offline rotator one plane per CRTC
+
+The rotator runs one job at a time, and a plane's flip waits for its
+job to start. A second rotated plane's job starts only once the first
+is done, too late for the next vblank, so a frame with two rotated
+planes took two vblanks.
+
+Refuse a second plane for the rotator in the CRTC check. A compositor
+then turns the other layers itself, as it does where no pipe can
+rotate.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 0b9449b62..7b813648e 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1711,6 +1711,7 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 	struct drm_plane *plane;
+ 
+ 	int rc = 0;
++	int rotated = 0;
+ 
+ 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
+ 
+@@ -1778,6 +1779,17 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 		if (!pstate->visible)
+ 			continue;
+ 
++		/*
++		 * The offline rotator takes one job at a time. A second plane's
++		 * job waits out the first and misses the flip, halving the frame
++		 * rate, so offer it one plane: userspace turns the rest itself.
++		 */
++		if (dpu_pstate->needs_rotate && ++rotated > 1) {
++			DRM_DEBUG_ATOMIC("crtc%d: plane%d is a second plane for the offline rotator\n",
++					 crtc->base.id, plane->base.id);
++			return -EINVAL;
++		}
++
+ 		dpu_pstate->needs_dirtyfb = needs_dirtyfb;
+ 	}
+ 

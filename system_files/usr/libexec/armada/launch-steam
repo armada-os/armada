@@ -51,6 +51,27 @@ if [[ -f "${steam_xrandr}" ]]; then
     export LD_PRELOAD="${steam_xrandr}${LD_PRELOAD:+:${LD_PRELOAD}}"
 fi
 
+# Valve's arm64 steamdeck_* channels stopped updating and Deck mode resets
+# package/beta to them, so the arm64 channel is passed per session.
+# Remove once the steamdeck_* channels ship current clients again.
+package_dir="${steam_root}/package"
+file_beta=$(cat "${package_dir}/beta" 2>/dev/null || true)
+case "${file_beta:=steamdeck_stable}" in
+    steamdeck_publicbeta | steamdeck_beta) channel=linux_arm64_publicbeta ;;
+    *) channel=linux_arm64_stable ;;
+esac
+
+# The updater reads the installed version from the manifest named after
+# package/beta, so that manifest must describe the newest install.
+newest=$(ls -t "${package_dir}"/steam_client_*_linuxarm64.installed 2>/dev/null | head -n1 || true)
+beta_manifest="${package_dir}/steam_client_${file_beta}_linuxarm64.manifest"
+case "${newest##*/}" in
+    "steam_client_${channel}_linuxarm64.installed") cp -p "${newest%.installed}.manifest" "${beta_manifest}" || true ;;
+    "steam_client_${file_beta}_linuxarm64.installed") ;;
+    *) rm -f "${beta_manifest}" || true ;;
+esac
+steam_args+=(-clientbeta "${channel}")
+
 touch "${steam_root}/.cef-enable-remote-debugging"
 cd "${steam_arm_dir}"
 exec "${steam_arm}" \

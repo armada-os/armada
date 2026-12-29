@@ -1,0 +1,180 @@
+From 7fac17a815c8e49b13485b911167e98c5d777871 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 11:56:29 -0500
+Subject: [PATCH 08/12] Add desktop keys above the phone layouts
+
+The phone layouts are the default and the only ones most languages have,
+but they lack arrow, Ctrl, Alt, Tab, Esc and Del keys. Rather than
+adding a desktop layout for each language, show a row with these keys
+above the phone layouts on desktops. Include a paste key, since the
+strip that has one is hidden there.
+
+Add a setting to turn the row off, which brings the strip back.
+---
+ kcm/ui/main.qml                               | 13 ++++++++
+ src/plasmakeyboardsettings.kcfg               |  4 +++
+ virtualkeyboard/components/Keyboard.qml       | 33 ++++++++++++++++++-
+ .../components/KeyboardNavigation.qml         |  2 ++
+ virtualkeyboard/keyboardpackageresolver.cpp   |  7 ++++
+ virtualkeyboard/keyboardpackageresolver.h     |  5 +++
+ 6 files changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/kcm/ui/main.qml b/kcm/ui/main.qml
+index 741d468..3297ea6 100644
+--- a/kcm/ui/main.qml
++++ b/kcm/ui/main.qml
+@@ -44,6 +44,19 @@ KCM.SimpleKCM {
+                 }
+             }
+ 
++            Kirigami.FormEntry {
++                subtitle: extraKeyRowEnabled.Accessible.description
++
++                contentItem: QQC2.CheckBox {
++                    id: extraKeyRowEnabled
++                    text: i18n("Extra key row")
++                    Accessible.description: i18nc("@info:usagetip", "Show Ctrl, arrow and other keys above layouts that lack them")
++
++                    checked: kcm.plasmaKeyboardSettings.extraKeyRowEnabled
++                    onCheckedChanged: kcm.plasmaKeyboardSettings.extraKeyRowEnabled = checked
++                }
++            }
++
+             Kirigami.FormSeparator {}
+ 
+             Kirigami.FormAction {
+diff --git a/src/plasmakeyboardsettings.kcfg b/src/plasmakeyboardsettings.kcfg
+index 08a203b..735d640 100644
+--- a/src/plasmakeyboardsettings.kcfg
++++ b/src/plasmakeyboardsettings.kcfg
+@@ -40,6 +40,10 @@
+             <label>Whether the keyboard panel fills the screen width.</label>
+             <default>true</default>
+         </entry>
++        <entry key="extraKeyRowEnabled" type="Bool">
++            <label>Whether desktops show an extra row of keys above phone layouts.</label>
++            <default>true</default>
++        </entry>
+         <entry key="diacriticsPopupEnabled" type="Bool">
+             <label>Whether holding a physical key shows diacritic options.</label>
+             <default>true</default>
+diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
+index cb75772..8a13c1d 100644
+--- a/virtualkeyboard/components/Keyboard.qml
++++ b/virtualkeyboard/components/Keyboard.qml
+@@ -44,7 +44,10 @@ Item {
+     readonly property real __heightFactor: __onDedicatedScreen ? 0.5 : 0.3
+     readonly property real __baseKeyboardInputAreaHeight: Math.max(Screen.height * __heightFactor, 150)
+     readonly property real __keyboardInputAreaHeight: __baseKeyboardInputAreaHeight * (layoutLoader.item?.panelHeightFactor ?? 1)
++    readonly property bool __isPhoneLayout: !!keyboardPackageResolver?.isPhoneLayout(layoutId)
++    readonly property real __desktopKeysHeight: Math.round(__baseKeyboardInputAreaHeight / 4)
+     readonly property real __contentHeight: __keyboardInputAreaHeight
++        + (desktopKeys.visible ? __desktopKeysHeight : 0)
+         + (candidateStrip.visible ? candidateStrip.implicitHeight : 0)
+         + (emojiSearchStrip.visible ? emojiSearchStrip.implicitHeight : 0)
+     readonly property real __horizontalPadding: leftPadding + rightPadding
+@@ -126,6 +129,7 @@ Item {
+         id: keyboardNavigation
+         layoutLoader: layoutLoader
+         keyboardStrip: candidateStrip
++        desktopKeys: desktopKeys
+         languagePopup: root.languagePopup
+     }
+ 
+@@ -146,7 +150,8 @@ Item {
+             // Only input methods have candidates, and desktops can paste without the strip
+             suppressed: (root.emojiController && root.emojiController.active && !root.emojiController.searchActive)
+                 || (!!root.keyboardController?.desktop && root.textComposer instanceof DirectTextComposer
+-                    && !(root.textComposer instanceof AmharicTextComposer))
++                    && !(root.textComposer instanceof AmharicTextComposer)
++                    && (!root.__isPhoneLayout || PlasmaKeyboardSettings.extraKeyRowEnabled))
+ 
+             // Align margins to keyboard layout
+             horizontalInset: Math.max(0, Math.round((width - layoutLoader.width) / 2))
+@@ -160,6 +165,32 @@ Item {
+             maximumContentWidth: keyboardArea.width
+         }
+ 
++        KeyboardRow {
++            id: desktopKeys
++            visible: !!root.keyboardController?.desktop && root.__isPhoneLayout
++                && PlasmaKeyboardSettings.extraKeyRowEnabled && !root.emojiController?.active
++            Layout.minimumHeight: root.__desktopKeysHeight
++            Layout.maximumHeight: root.__desktopKeysHeight
++
++            KeysymKey { key: Qt.Key_Escape; displayText: "Esc" }
++            KeysymKey { key: Qt.Key_Tab; displayText: "Tab" }
++            KeysymKey { key: Qt.Key_Control; displayText: "Ctrl"; sticky: true }
++            KeysymKey { key: Qt.Key_Alt; displayText: "Alt"; sticky: true }
++            KeysymKey { key: Qt.Key_Delete; displayText: "Del"; repeat: true }
++            ActionKey {
++                iconName: "edit-paste-symbolic"
++                displayText: ""
++                functionKey: true
++                secondaryStyle: true
++                enabled: !!root.inputEngine?.canPaste
++                onClicked: root.inputEngine.paste()
++            }
++            KeysymKey { key: Qt.Key_Left; iconName: "go-previous-symbolic"; displayText: ""; repeat: true }
++            KeysymKey { key: Qt.Key_Down; iconName: "go-down-symbolic"; displayText: ""; repeat: true }
++            KeysymKey { key: Qt.Key_Up; iconName: "go-up-symbolic"; displayText: ""; repeat: true }
++            KeysymKey { key: Qt.Key_Right; iconName: "go-next-symbolic"; displayText: ""; repeat: true }
++        }
++
+         Item {
+             id: keyboardArea
+             Layout.preferredWidth: parent.width
+diff --git a/virtualkeyboard/components/KeyboardNavigation.qml b/virtualkeyboard/components/KeyboardNavigation.qml
+index 6339d15..d3d1d03 100644
+--- a/virtualkeyboard/components/KeyboardNavigation.qml
++++ b/virtualkeyboard/components/KeyboardNavigation.qml
+@@ -22,6 +22,7 @@ QtObject {
+ 
+     required property Loader layoutLoader
+     required property var keyboardStrip
++    required property Item desktopKeys
+     property var languagePopup: null
+ 
+     readonly property bool navigationAvailable: layoutLoader.status === Loader.Ready && layoutLoader.item !== null && navigableKeys().length > 0
+@@ -81,6 +82,7 @@ QtObject {
+ 
+     function navigableKeys() {
+         const keys = [];
++        collectNavigableKeys(desktopKeys, keys);
+         if (layoutLoader.item) {
+             collectNavigableKeys(layoutLoader.item, keys);
+         }
+diff --git a/virtualkeyboard/keyboardpackageresolver.cpp b/virtualkeyboard/keyboardpackageresolver.cpp
+index 4ba92a7..10525a9 100644
+--- a/virtualkeyboard/keyboardpackageresolver.cpp
++++ b/virtualkeyboard/keyboardpackageresolver.cpp
+@@ -84,6 +84,13 @@ QUrl KeyboardPackageResolver::layoutUrl(const QString &layoutId) const
+     return QUrl::fromLocalFile(path);
+ }
+ 
++bool KeyboardPackageResolver::isPhoneLayout(const QString &layoutId) const
++{
++    return std::ranges::any_of(m_layouts, [&](const auto &layout) {
++        return layout.layoutId == layoutId && layout.formFactors.contains(u"phone"_s);
++    });
++}
++
+ QString KeyboardPackageResolver::layoutIdForLocale(const QString &locale) const
+ {
+     const auto language = [](const QString &name) {
+diff --git a/virtualkeyboard/keyboardpackageresolver.h b/virtualkeyboard/keyboardpackageresolver.h
+index 737ce97..dbc7b1d 100644
+--- a/virtualkeyboard/keyboardpackageresolver.h
++++ b/virtualkeyboard/keyboardpackageresolver.h
+@@ -74,6 +74,11 @@ public:
+      */
+     Q_INVOKABLE QUrl layoutUrl(const QString &layoutId) const;
+ 
++    /**
++     * Returns whether @p layoutId is made for phones, even if desktops can use it.
++     */
++    Q_INVOKABLE bool isPhoneLayout(const QString &layoutId) const;
++
+     /**
+      * Returns the default layout for @p locale, or an empty string if no
+      * keyboard supports its language.

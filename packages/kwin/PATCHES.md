@@ -8,3 +8,17 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0002-x11-windowed-select-touch-events.patch`
   source: armada
+- `patches/0003-Match-internal-brightness-devices-to-outputs-by-conn.patch`
+  source: armada
+- `patches/0004-backends-drm-reset-the-offload-transform-for-output-.patch`
+  source: armada
+- `patches/0005-workspace-don-t-offer-display-presets-for-two-intern.patch`
+  source: armada
+- `patches/0006-inputmethod-stay-open-when-its-keys-move-the-focus.patch`
+  source: armada
+- `patches/0007-inputmethod-open-for-a-text-field-that-an-action-bri.patch`
+  source: armada
+- `patches/0008-gamecontroller-improve-using-controllers-as-a-mouse.patch`
+  source: armada
+- `patches/0009-scene-composite-the-scene-when-only-the-cursor-is-vi.patch`
+  source: armada

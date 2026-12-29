@@ -1,0 +1,97 @@
+From f49036dca1de3d29c05440fd6de3184a6ed256ca Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 00:52:38 -0500
+Subject: [PATCH] media: iris: always stop failed firmware before loading it
+ again
+
+After a firmware system error the core stays in IRIS_CORE_ERROR for the
+10 ms until sys_error_handler runs. An open() in that time fails, but
+also resets the state to IRIS_CORE_DEINIT. The handler then takes the
+core for stopped, skips the shutdown and boots the firmware again: the
+interrupt is enabled twice, and clearing the firmware memory that the
+running firmware still owns is a fatal external abort:
+
+  Unbalanced enable for IRQ 219
+  Internal error: synchronous external abort: 0000000096000010
+  pc : __pi_memset_generic+0x16c/0x188
+  lr : iris_fw_load+0x15c/0x520 [qcom_iris]
+  Workqueue: events iris_sys_error_handler [qcom_iris]
+
+Firmware that fails to initialize ends the same way. That sets
+IRIS_CORE_ERROR without scheduling the handler, so the next open()
+resets the state and the one after it loads over the running firmware.
+
+Leave the state alone in open() while the handler is pending. When the
+firmware fails to initialize, shut the core down once the wait for it
+times out, so that the next open() starts it from scratch.
+---
+ drivers/media/platform/qcom/iris/iris_core.c              | 5 +++--
+ drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c | 8 ++------
+ drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c | 8 ++------
+ 3 files changed, 7 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
+index 0e62d01..cf89909 100644
+--- a/drivers/media/platform/qcom/iris/iris_core.c
++++ b/drivers/media/platform/qcom/iris/iris_core.c
+@@ -61,7 +61,7 @@ static int iris_wait_for_system_response(struct iris_core *core)
+ 	ret = wait_for_completion_timeout(&core->core_init_done,
+ 					  msecs_to_jiffies(HW_RESPONSE_TIMEOUT_VALUE));
+ 	if (!ret) {
+-		core->state = IRIS_CORE_ERROR;
++		iris_core_deinit(core);
+ 		return -ETIMEDOUT;
+ 	}
+ 
+@@ -78,8 +78,9 @@ int iris_core_init(struct iris_core *core)
+ 		ret = 0;
+ 		goto exit;
+ 	} else if (core->state == IRIS_CORE_ERROR) {
++		/* sys_error_handler has yet to stop the firmware */
+ 		ret = -EINVAL;
+-		goto error;
++		goto exit;
+ 	}
+ 
+ 	core->state = IRIS_CORE_INIT;
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+index d5813b5..daabf2a 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -303,12 +303,8 @@ static void iris_hfi_gen1_sys_init_done(struct iris_core *core, void *packet)
+ {
+ 	struct hfi_msg_sys_init_done_pkt *pkt = packet;
+ 
+-	if (pkt->error_type != HFI_ERR_NONE) {
+-		core->state = IRIS_CORE_ERROR;
+-		return;
+-	}
+-
+-	complete(&core->core_init_done);
++	if (pkt->error_type == HFI_ERR_NONE)
++		complete(&core->core_init_done);
+ }
+ 
+ static void
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+index 9428fe1..70d332c 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+@@ -284,12 +284,8 @@ static int iris_hfi_gen2_handle_system_error(struct iris_core *core,
+ static int iris_hfi_gen2_handle_system_init(struct iris_core *core,
+ 					    struct iris_hfi_packet *pkt)
+ {
+-	if (!(pkt->flags & HFI_FW_FLAGS_SUCCESS)) {
+-		core->state = IRIS_CORE_ERROR;
+-		return 0;
+-	}
+-
+-	complete(&core->core_init_done);
++	if (pkt->flags & HFI_FW_FLAGS_SUCCESS)
++		complete(&core->core_init_done);
+ 
+ 	return 0;
+ }
+-- 
+2.56.1
+

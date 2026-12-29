@@ -87,3 +87,34 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0028-tu-expose-softfloat64.patch`
   source: armada
   affects: all GPUs (Turnip only)
+- `patches/0029-tu-flush-when-ending-a-command-buffer-in-a-suspended-chain.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/8a494f248a708673dad59b149132a700d07f8eb1.patch
+  affects: all GPUs (Turnip, rendering suspended across command buffers)
+- `patches/0030-tu-apply-the-ubwc-coherency-quirk-to-a7xx-gen2.patch`
+  source: armada
+  affects: a7xx gen2 (A740, A32, A735, X1-85, X1-45; tested on A740 only)
+- `patches/0031-tu-enable-8-bit-storage-on-a6xx-gen3.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/cb95fda0b40ce9e3ed6da2c35efc047fa5cdcf4b/packages/mesa/patches/0026-tu-enable-8-bit-storage-on-a6xx-gen3.patch
+  affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0032-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3); D3D12 through vkd3d-proton
+- `patches/0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch`
+  source: armada
+  affects: A650, FD621, A623 (a6xx gen3)
+- `patches/0034-tu-emit-an-event-between-long-fragment-shaders-on-a650.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/d1c4440f41a1acf0686d492c12080e87323bd34b.patch
+  affects: A650
+  notes: `fs_switch_instrlen_sum` lowered from 64 to 1 so the event precedes every
+  draw after a pipeline bind or draw state reset; at 64, Ori and the Will of the Wisps
+  still faults
+- `patches/0035-tu-zero-ubwc-flags-when-an-image-leaves-undefined-on-a650.patch`
+  source: armada
+  affects: A650
+- `patches/0036-tu-pad-numnonposvar-to-an-even-number-of-vec4s-on-a7xx-gen1-gen2.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/2fae1d0db80f361502a89d670919c1701badd9e3.patch
+  affects: A722, A740 (a7xx gen1 and gen2; Turnip)
+  notes: context refreshed to apply after 0027
+- `patches/0037-freedreno-pad-numnonposvar-to-an-even-number-of-vec4s-on-a7xx-gen1-gen2.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/e9177010db177e63966b6d1373efc2a6c582a428.patch
+  affects: A722, A740 (a7xx gen1 and gen2; freedreno GL)
