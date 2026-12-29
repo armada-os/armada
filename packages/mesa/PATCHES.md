@@ -111,3 +111,10 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0035-tu-zero-ubwc-flags-when-an-image-leaves-undefined-on-a650.patch`
   source: armada
   affects: A650
+- `patches/0036-tu-pad-numnonposvar-to-an-even-number-of-vec4s-on-a7xx-gen1-gen2.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/2fae1d0db80f361502a89d670919c1701badd9e3.patch
+  affects: A722, A740 (a7xx gen1 and gen2; Turnip)
+  notes: context refreshed to apply after 0027
+- `patches/0037-freedreno-pad-numnonposvar-to-an-even-number-of-vec4s-on-a7xx-gen1-gen2.patch`
+  source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/e9177010db177e63966b6d1373efc2a6c582a428.patch
+  affects: A722, A740 (a7xx gen1 and gen2; freedreno GL)

@@ -11,3 +11,5 @@ action/start_new_session=false
 # Remove once the page opens controllers only while it is shown.
 [KDE Control Module Restrictions]
 kcm_gamecontroller=false
+# This page of Info Center needs SMBIOS and would load forever.
+kcm_memory=false
