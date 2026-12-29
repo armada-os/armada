@@ -538,6 +538,20 @@ calibration.open_session_device = lambda: None
 calibration.fcntl.ioctl = real_ioctl
 calibration.end_session("modal")
 assert calibration._session_grabbed is False and calibration._session_fd is None
+
+
+# A poll that is still running when the dialog closes finishes with the recording it started with.
+class StateDuringClose(dict):
+    def get(self, key, default=None):
+        calibration._recording = None
+        return super().get(key, default)
+
+
+samples = []
+calibration._recording = SimpleNamespace(sample=lambda *args: samples.append(args), progress=lambda: {})
+read_state, calibration.read_controller_state = calibration.read_controller_state, lambda: StateDuringClose(supported=True, controls={})
+assert calibration.controller_state()["progress"] == {} and len(samples) == 1
+calibration.read_controller_state = read_state
 # A dialog closed while its session still starts does not leave the gamepad held.
 starting, closing = threading.Event(), threading.Event()
 

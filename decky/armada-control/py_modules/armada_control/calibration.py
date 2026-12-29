@@ -414,9 +414,11 @@ def session_state():
 
 def controller_state():
     state = read_controller_state()
-    if _recording is not None and state.get("supported"):
-        _recording.sample(state["controls"], time.monotonic())
-        state["progress"] = _recording.progress()
+    # end_session() can drop the recording while this runs.
+    recording = _recording
+    if recording is not None and state.get("supported"):
+        recording.sample(state["controls"], time.monotonic())
+        state["progress"] = recording.progress()
     return state
 
 
