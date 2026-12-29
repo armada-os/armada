@@ -4,16 +4,41 @@ set -uo pipefail
 source /usr/lib/armada/update-lib
 
 check=0
+failure=apply_failed
 for arg in "$@"; do
     case "${arg}" in
         --supports-duplicate-detection) exit 0 ;;
-        check) check=1 ;;
+        check) check=1; failure=check_failed ;;
     esac
 done
 
+# A run that did not fail clears the previous failure.
+finish() {
+    rm -f "${ARMADA_UPDATE_STATUS}" 2>/dev/null
+    exit "$1"
+}
+
+# Arguments: log message, result for Armada Control, bytes that must be free.
 fail() {
     armada_update_log "$1"
+    armada_write_update_status "${2:-$failure}" "${r_ver:-${r_digest:-}}" "${3:-0}"
     exit 7
+}
+
+fail_remote() {
+    armada_log_remote_info_failure "${remote_status}" "${repository}:${desired}"
+    [ "${remote_status}" = 2 ] && fail "Could not inspect the installed layers"
+    fail "Could not inspect the update target" unreachable
+}
+
+fail_if_modified() {
+    ! armada_rpm_ostree_modified || fail "Changes made with rpm-ostree block the update" modified
+}
+
+require_space() {
+    armada_update_fits "${r_required:-}" "${reserve_bytes}" && return
+    [ $? = 1 ] || fail "Could not compare the update with the free space"
+    fail "Not enough free space for the update" no_space "$((r_required + reserve_bytes))"
 }
 
 command -v bootc >/dev/null || fail "bootc is unavailable"
@@ -21,7 +46,7 @@ reserve_bytes=$(armada_update_reserve_bytes) || fail "Could not determine the up
 
 booted_ref=$(armada_booted_ref)
 booted=$(armada_tag_from_ref "$booted_ref")
-target=$(armada_update_target "$booted_ref") || fail "Could not determine the update target"
+target=$(armada_update_target "$booted_ref") || { armada_update_log "Could not determine the update target"; finish 7; }
 read -r repository desired <<<"$target"
 case "$booted_ref" in ostree-image-signed:*) verified=1 ;; *) verified=0 ;; esac
 
@@ -32,14 +57,14 @@ if [ "${check}" = 1 ]; then
     [ "${s_digest:-}" = "-" ] && s_digest=""
     [ "${s_ref:-}" = "-" ] && s_ref=""
     [ "${s_ver:-}" = "-" ] && s_ver=""
-    [ -n "${b_digest}" ] || fail "Could not read the booted deployment"
+    if [ -z "${b_digest}" ]; then
+        fail_if_modified
+        fail "Could not read the booted deployment"
+    fi
     staged=$(armada_tag_from_ref "${s_ref}")
     remote_info=$(armada_remote_info "${desired}" "${repository}")
     remote_status=$?
-    if [ "${remote_status}" != 0 ]; then
-        armada_log_remote_info_failure "${remote_status}" "${repository}:${desired}"
-        fail "Could not inspect the update target"
-    fi
+    [ "${remote_status}" = 0 ] || fail_remote
     read -r r_required r_digest r_ver <<<"${remote_info}"
     [ "${r_ver:-}" = "-" ] && r_ver=""
     if [ -z "${r_digest:-}" ] || ! [[ "${r_required:-}" =~ ^[0-9]+$ ]]; then
@@ -47,40 +72,40 @@ if [ "${check}" = 1 ]; then
         fail "The update target returned incomplete metadata"
     fi
     if [ "${staged}" != "${desired}" ] && { [ "${desired}" != "${booted}" ] || [ -n "${staged}" ]; }; then
-        armada_update_fits "${r_required}" "${reserve_bytes}" || fail "Not enough free space for the update"
+        require_space
         printf '%s\n' "${r_ver:-${r_digest}}"
-        exit 0
+        finish 0
     fi
     # bootc upgrade --check caches its verdict; registry digests allow fresh comparisons.
     if [ "${r_digest}" != "${b_digest}" ] && [ "${r_digest}" != "${s_digest}" ]; then
-        armada_update_fits "${r_required}" "${reserve_bytes}" || fail "Not enough free space for the update"
+        require_space
         printf '%s\n' "${r_ver:-${r_digest}}"
-        exit 0
+        finish 0
     fi
     if [ -n "${s_digest}" ]; then
         # Steam maps the reprinted staged version to restart-pending.
         printf '%s\n' "${s_ver:-${s_digest}}"
-        exit 0
+        finish 0
     fi
-    exit 7
+    finish 7
 fi
 
 # Free space may have changed since the availability check.
 remote_info=$(armada_remote_info "${desired}" "${repository}")
 remote_status=$?
-if [ "${remote_status}" != 0 ]; then
-    armada_log_remote_info_failure "${remote_status}" "${repository}:${desired}"
-    exit 7
-fi
-read -r r_required _ <<<"${remote_info}"
-armada_update_fits "${r_required:-}" "${reserve_bytes}" || exit 7
+[ "${remote_status}" = 0 ] || fail_remote
+read -r r_required r_digest r_ver <<<"${remote_info}"
+[ "${r_ver:-}" = "-" ] && r_ver=""
+require_space
 
 staged=$(armada_tag_from_ref "$(armada_staged_ref)")
 
 # Shutdown regenerates /KERNEL after deployment finalization.
 if [ "${staged}" != "${desired}" ] && { [ "${desired}" != "${booted}" ] || [ -n "${staged}" ]; } || [ "${verified}" = 0 ]; then
-    armada_bootc_with_progress bootc switch --enforce-container-sigpolicy "${repository}:${desired}" || exit 7
-else
-    armada_bootc_with_progress bootc upgrade || exit 7
+    armada_bootc_with_progress bootc switch --enforce-container-sigpolicy "${repository}:${desired}" \
+        || fail "bootc switch failed"
+elif ! armada_bootc_with_progress bootc upgrade; then
+    fail_if_modified
+    fail "bootc upgrade failed"
 fi
-exit 0
+finish 0

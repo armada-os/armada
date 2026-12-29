@@ -343,6 +343,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0061_leds-aw200xx-vdd-supply.patch`
   source: https://github.com/ROCKNIX/distribution/blob/807c74fc46c124891d8aa9b57a68533d38e9a6b2/projects/ROCKNIX/devices/SM8250/patches/linux/0061_leds-aw200xx-vdd-supply.patch
   upstream: unknown
+- `patches/0061a-leds-core-remember-a-brightness-set-while-another-is-pending.patch`
+  source: armada
+  upstream: local
 - `patches/0054_sn3112-pwm-driver.patch`
   source: https://github.com/ROCKNIX/distribution/blob/4609c5017f350e6e2307ec909e328454d5bec062/projects/ROCKNIX/devices/SM8550/patches/linux/0054_sn3112-pwm-driver.patch
   upstream: https://lore.kernel.org/r/20240424-ayn-odin2-initial-v1-2-e0aa05c991fd@gmail.com
@@ -907,7 +910,8 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketace.dts`.
 - `dts/qcs8550-ayaneo-pocketdmg.dts.patch`
   source: armada
-  notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketdmg.dts`.
+  notes: Describes the touchscreen with the binding of the built-in cst66xx driver,
+  following SteamOS-ARM-Port, https://github.com/hashtagbasit/SteamOS-ARM-Port/commit/65fc560b9153707bbd7c30e2920102597091be4a.
 - `dts/qcs8550-ayaneo-pockets1k.dts.patch`
   source: armada
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pockets1k.dts`.
@@ -1117,6 +1121,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1117-drm-msm-a6xx-fall-back-to-MX-when-gmxc.lvl-has-no-levels.patch`
   source: https://github.com/torvalds/linux/commit/ccf17fee1636d8bad77b28a0a2d2cebc201b6d90
   upstream: https://github.com/torvalds/linux/commit/ccf17fee1636d8bad77b28a0a2d2cebc201b6d90
+
+- `patches/1118-drm-msm-a6xx-give-long-running-submits-more-hangcheck-time.patch`
+  source: armada
+  upstream: local
 
 - `patches/1140-wifi-ath12k-move-MSI-state-from-ath12k-pci-to-ath12k-base.patch`
   source: https://github.com/RetroidPocket/linux/commit/be7f234a62cd0a47ce043fa9329faaef509eb030

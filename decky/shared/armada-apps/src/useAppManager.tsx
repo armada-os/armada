@@ -357,7 +357,9 @@ export function useAppManager(title: string) {
       items.push(<MenuItem key="status" disabled>{menuText(label)}</MenuItem>);
     }
     if (active) {
-      items.push(<MenuItem key="cancel" onSelected={() => run(backend.cancelJob(app.id))}>{menuText(t("common.cancel"))}</MenuItem>);
+      // Not "Cancel": Steam's entry that only closes the menu has that name.
+      const stop = job?.action === "uninstall" ? "actions.stopUninstall" : installed ? "actions.stopUpdate" : "actions.stopInstall";
+      items.push(<MenuItem key="stop" onSelected={() => run(backend.cancelJob(app.id))}>{menuText(t(stop))}</MenuItem>);
     } else {
       if (job?.phase === "error") {
         items.push(<MenuItem key="dismiss" onSelected={() => run(backend.dismissJob(app.id))}>{menuText(t("actions.dismissError"))}</MenuItem>);

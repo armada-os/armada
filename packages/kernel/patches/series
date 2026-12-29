@@ -128,6 +128,7 @@
 # ============== LED / RGB ==============
 0030-leds-Add-driver-for-HEROIC-HTR3212.patch
 0061_leds-aw200xx-vdd-supply.patch
+0061a-leds-core-remember-a-brightness-set-while-another-is-pending.patch
 
 # ============== PWM ==============
 0054_sn3112-pwm-driver.patch
@@ -308,6 +309,7 @@
 1115-drm-msm-a6xx-mask-unhandled-rbbm-interrupts.patch
 1116-drm-msm-a6xx-set-up-a722-without-a-bv-pipe.patch
 1117-drm-msm-a6xx-fall-back-to-MX-when-gmxc.lvl-has-no-levels.patch
+1118-drm-msm-a6xx-give-long-running-submits-more-hangcheck-time.patch
 1140-wifi-ath12k-move-MSI-state-from-ath12k-pci-to-ath12k-base.patch
 1141-wifi-ath12k-share-the-register-window-geometry-with-the-core.patch
 1142-wifi-ath12k-let-the-MSI-CE-DP-IRQ-setup-serve-platform-devices.patch

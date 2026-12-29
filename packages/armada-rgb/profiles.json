@@ -46,7 +46,7 @@
       }
     },
     {
-      "models": ["AYANEO Pocket S2"],
+      "models": ["AYANEO Pocket DMG", "AYANEO Pocket S2"],
       "backend": {
         "type": "serial",
         "device": "ttyHS0",
