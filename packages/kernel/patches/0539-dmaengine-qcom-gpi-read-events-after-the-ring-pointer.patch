@@ -1,0 +1,47 @@
+From 5aa97ec2f0844afde55923f530ba2b0ed05f85f4 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 13:00:00 -0500
+Subject: [PATCH] dmaengine: qcom: gpi: read events after the ring pointer
+
+gpi_process_events() reads the event ring's pointer with readl_relaxed()
+and then the events up to it. Nothing orders the two, so arm64 can read
+an event first and get what the slot held one lap earlier. The new event
+is then lost and the transfer times out, or a read completes before its
+data has arrived.
+
+Order the reads with dma_rmb(), also where a channel reset marks the
+pending events as stale.
+
+Fixes: 5d0c3533a19f ("dmaengine: qcom: Add GPI dma driver")
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/dma/qcom/gpi.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index 396843c..88db700 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -1092,6 +1092,9 @@ static void gpi_process_events(struct gpii *gpii)
+ 	rp = to_virtual(ev_ring, cntxt_rp);
+ 
+ 	do {
++		/* read the events only after the pointer that covers them */
++		dma_rmb();
++
+ 		while (rp != ev_ring->rp) {
+ 			gpi_event = ev_ring->rp;
+ 			chid = gpi_event->xfer_compl_event.chid;
+@@ -1172,7 +1175,11 @@ static void gpi_mark_stale_events(struct gchan *gchan)
+ 	local_rp = (u32)to_physical(ev_ring, ev_rp);
+ 	while (local_rp != cntxt_rp) {
+ 		union gpi_event *gpi_event = ev_rp;
+-		u32 chid = gpi_event->xfer_compl_event.chid;
++		u32 chid;
++
++		/* read the event only after the pointer that covers it */
++		dma_rmb();
++		chid = gpi_event->xfer_compl_event.chid;
+ 
+ 		if (chid == gchan->chid)
+ 			gpi_event->xfer_compl_event.type = STALE_EV_TYPE;

@@ -1,0 +1,150 @@
+#!/usr/bin/python3
+"""Lock the bottom screen with Steam, whose own lock screen covers only the top one."""
+import http.client
+import itertools
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import websocket
+
+# Exists while Steam locks on start and wake, for when Steam can't be asked.
+LOCK_IN_USE = Path.home() / ".local/state/armada/steam-lock"
+
+# "starting" holds because Steam shows its start lock only after loading its settings.
+# "not ready" is a failed read while Steam is still creating its stores.
+NEXT_STATE = """(async (state) => {
+  const read = () => {
+    const inUse = securitystore.GetSettings().bLockOnWake;
+    const suspending = SuspendResumeStore.suspending;
+    if (typeof inUse !== "boolean" || typeof suspending !== "boolean") throw new Error("Steam's lock settings changed");
+    if (securitystore.IsLockScreenActive()) return inUse ? "locked" : "prompt";
+    if (!inUse) return "lock off";
+    if (suspending) return "locked";
+    if ((!state || state === "starting") && !App.GetServicesInitialized()) return "starting";
+    return "unlocked";
+  };
+  try {
+    for (;;) {
+      const change = Promise.withResolvers();
+      const stops = [];
+      try {
+        for (const store of [securitystore, SuspendResumeStore, App]) {
+          const mobx = Object.getOwnPropertySymbols(store).find((key) => key.description === "mobx administration");
+          stops.push(store[mobx].observe_(change.resolve));
+        }
+        const now = read();
+        if (now !== state) return now;
+        await change.promise;
+      } finally {
+        stops.forEach((stop) => stop());
+      }
+    }
+  } catch (error) {
+    if (window.App?.GetServicesInitialized?.() === false) return "not ready";
+    throw error;
+  }
+})"""
+
+
+class NotReady(Exception):
+    pass
+
+
+def steam_pages():
+    connection = http.client.HTTPConnection("127.0.0.1", 8080, timeout=5)
+    connection.request("GET", "/json")
+    pages = json.load(connection.getresponse())
+    connection.close()
+    return pages
+
+
+def lock_states(pages):
+    # Web pages opened in Steam can take the title, but not the address.
+    [url] = [page["webSocketDebuggerUrl"] for page in pages
+             if page["title"] == "SharedJSContext" and page["url"].startswith("https://steamloopback.host/")]
+    # Chromium refuses origins it was not started to allow.
+    steam = websocket.create_connection(url, timeout=5, suppress_origin=True)
+    try:
+        # The answer comes when the lock changes, which can take hours.
+        steam.settimeout(None)
+        state = None
+        for request in itertools.count(1):
+            # Chromium loses the answer if nothing in the page holds the promise.
+            steam.send(json.dumps({
+                "id": request,
+                "method": "Runtime.evaluate",
+                "params": {"expression": f"window.armadaBottomScreenLock = {NEXT_STATE}({json.dumps(state)})",
+                           "awaitPromise": True},
+            }))
+            reply = {}
+            while reply.get("id") != request:
+                reply = json.loads(steam.recv())
+            result = reply.get("result", {}).get("result", {})
+            if "value" not in result:
+                raise RuntimeError(result.get("description") or reply)
+            state = result["value"]
+            if state == "not ready":
+                raise NotReady
+            yield state
+    finally:
+        # close() would wait for a reply that a crashed page never sends.
+        steam.shutdown()
+
+
+def set_locked(locked):
+    subprocess.run(
+        ["/usr/bin/xprop", "-root", "-f", "GAMESCOPE_COMPANION_LOCKED", "32c",
+         "-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked))],
+        check=True,
+    )
+
+
+def remember(in_use):
+    try:
+        if in_use:
+            LOCK_IN_USE.parent.mkdir(parents=True, exist_ok=True)
+            LOCK_IN_USE.touch()
+        else:
+            LOCK_IN_USE.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"Could not remember whether Steam's lock is in use: {error}", flush=True)
+
+
+def main():
+    in_use = LOCK_IN_USE.exists()
+    set_locked(in_use)
+    locked = in_use
+    was_read = False
+    last_message = None
+    while True:
+        shown = False
+        try:
+            pages = steam_pages()
+            # Steam opens its windows only after creating its stores.
+            shown = sum(page["type"] == "page" for page in pages) > 1
+            for state in lock_states(pages):
+                was_read = True
+                locked = state not in ("unlocked", "lock off")
+                set_locked(locked)
+                if in_use != (state not in ("lock off", "prompt")):
+                    in_use = not in_use
+                    remember(in_use)
+                last_message = None
+                print(f"Steam: {state}", flush=True)
+        except Exception as error:
+            # After one successful read, a missing store only means a reload.
+            unreadable = shown and not was_read and not isinstance(error, NotReady)
+            if locked != (in_use and not unreadable):
+                locked = not locked
+                set_locked(locked)
+            message = "Steam's lock can't be read, bottom screen left open" if unreadable else "Will ask Steam again"
+            if message != last_message:
+                last_message = message
+                print(f"{message}: {error!r}", flush=True)
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

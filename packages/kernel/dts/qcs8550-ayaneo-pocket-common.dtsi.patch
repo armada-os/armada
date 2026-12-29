@@ -98,7 +98,16 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  &ufs_mem_hc {
      reset-gpios = <&tlmm 210 GPIO_ACTIVE_LOW>;
  
-@@ -1502,3 +1477,11 @@
+@@ -1450,6 +1425,8 @@
+ };
+ 
+ &usb_1 {
++	mode-switch;
++
+ 	status = "okay";
+ };
+ 
+@@ -1502,3 +1479,11 @@
  &iris {
  	status = "okay";
  };

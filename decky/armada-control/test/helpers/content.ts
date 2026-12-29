@@ -92,7 +92,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
     "./lib/configMutation": { configFieldRevision },
     "./components/widgets": { SupportingText: "SupportingText", ButtonRow: "ButtonRow" },
     "./hooks/useDebouncedSave": { useDebouncedSave: (options: any) => { saveOptions = options; } },
-    "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
+    "./hooks/useTabData": { useTabData: () => Object.fromEntries(["device", "controller", "profiles", "experimental", "about", "rgb", "fans", "logs", "update", "game", "library"].map((key) => [key, { loading: true, error: "", value: null }])) },
     "./hooks/useLocale": { useLocale: () => {} },
     "./lib/games": steamGames,
     "./lib/steamCompat": { setPluginLaunchWrappers: () => {} },

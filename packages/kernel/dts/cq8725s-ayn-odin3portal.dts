@@ -287,6 +287,12 @@
 	};
 };
 
+&pcieport0 {
+	wifi@0 {
+		qcom,calibration-variant = "AYN_Odin3_Portal";
+	};
+};
+
 &pmih0108 {
 	pmih0108_hv_haptics: qcom,hv-haptics@f000 {
 		compatible = "qcom,hv-haptics";

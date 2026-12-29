@@ -134,7 +134,15 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	disp0_reset_n_active: disp0-reset-n-active-state {
  		pins = "gpio133";
  		function = "gpio";
-@@ -1659,3 +1699,25 @@
+@@ -1628,6 +1668,7 @@
+ &usb_1 {
+ 	dr_mode = "otg";
+ 	usb-role-switch;
++	mode-switch;
+ 
+ 	status = "okay";
+ };
+@@ -1659,3 +1700,25 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

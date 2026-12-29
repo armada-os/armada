@@ -1,0 +1,11 @@
+[Unit]
+Description=Lock the bottom screen with Steam
+BindsTo=gamescope-session-plus@steam.service
+After=gamescope-session-plus@steam.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%t/gamescope-environment
+ExecStart=/usr/libexec/armada/bottom-screen-lock
+Restart=always
+RestartSec=1

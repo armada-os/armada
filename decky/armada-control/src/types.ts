@@ -204,6 +204,13 @@ export interface ProfilesConfig {
   freqLimits: FreqLimits;
 }
 
+export interface UpdateStatus {
+  result: string;
+  version: string;
+  missing: number;
+  time: number;
+}
+
 export interface AboutConfig {
   osVersion: string;
   ablVersion: string;
