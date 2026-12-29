@@ -162,6 +162,7 @@ mod tests {
     fn packaged_profiles_cover_current_devices() {
         let catalog: ProfileCatalog = parse_catalog(include_str!("../profiles.json")).unwrap();
         for model in [
+            "AYANEO Pocket DMG",
             "AYANEO Pocket MICRO 2",
             "AYANEO Pocket S2",
             "AYN Odin 2",
