@@ -220,6 +220,11 @@ def _root(app_id: str) -> Path:
     return defs.folder(app_id) / "layers"
 
 
+def _home_root(app_id: str) -> Path:
+    """The home layer is the emulator's, whichever of its apps is in use."""
+    return _root(app_id) if defs.folder(app_id) == defs.own_folder(app_id) else defs.own_folder(app_id) / "layers"
+
+
 def covers(app_id: str) -> bool:
     return _root(app_id).is_dir()
 
@@ -231,7 +236,8 @@ def has(app_id: str, layer: str) -> bool:
 
 
 def _read(app_id: str, name: str) -> dict[str, dict[str, dict[str, Any]]]:
-    return defs.layer_json(app_id, _root(app_id) / (name + ".json"))
+    root = _home_root(app_id) if name in ("home", "home" + DUAL) else _root(app_id)
+    return defs.layer_json(app_id, root / (name + ".json"))
 
 
 def _name(layer: str) -> str:
@@ -279,7 +285,7 @@ def whole_files(app_id: str, layers: list[str]) -> dict[str, Path]:
     """{path under the home: source}"""
     found: dict[str, Path] = {}
     for layer in LAYERS:
-        folder = _root(app_id) / ("controls/" + PROFILE if layer == "controls" else layer)
+        folder = (_home_root(app_id) if layer == "home" else _root(app_id)) / _name(layer)
         if layer in layers and folder.is_dir():
             found.update({path.relative_to(folder).as_posix(): path for path in sorted(folder.rglob("*")) if path.is_file()})
     return found

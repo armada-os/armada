@@ -2,40 +2,15 @@
   "resolution": {
     "qt-config.ini": {
       "[Renderer]": {
-        "resolution_factor": {
-          "1240x1080": {
-            "SM8250": "3",
-            "SM8550": "4",
-            "SM8650": "5"
-          },
-          "1280x960": {
-            "SM8250": "3",
-            "SM8550": "4"
-          },
-          "1920x1080": {
-            "SM8250": "3",
-            "SM8550": "4",
-            "SM8650": "5",
-            "SM8750": "4"
-          },
-          "2560x1440": {
-            "SM8250": "3",
-            "SM8550": "4",
-            "SM8650": "5",
-            "SM8750": "6"
-          }
-        }
+        "resolution_factor": "4"
       }
     }
   },
   "quality": {
     "qt-config.ini": {
       "[Renderer]": {
-        "texture_filter": {
-          "SM8250": "0",
-          "SM8750": "3"
-        },
-        "texture_sampling": "1"
+        "texture_filter": "0",
+        "texture_sampling": "0"
       }
     }
   },

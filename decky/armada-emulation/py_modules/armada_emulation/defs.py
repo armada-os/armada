@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any, Callable, Container
 
 from armada_apps import user_catalogs
-from armada_apps.paths import plugin_dir, user_home
+from armada_apps.paths import apps_dir, plugin_dir, user_home
 
 from . import validate
 
 EMULATOR_FILE = "emulator.json"
+# Marks the folder of an emulator's other app.
+APP_FILE = "app.json"
 # The settings its page offers, beside emulator.json.
 SETTINGS_FILE = "settings.json"
 USER_FOLDER = "emulation"
@@ -40,7 +42,7 @@ CATEGORY = "emulators"
 PROTECTED = ("retroarch",)
 
 _lock = threading.Lock()
-_cache: dict[str, Any] = {"at": None, "key": None, "value": None}
+_cache: dict[str, Any] = {"at": None, "key": None, "value": None, "used": None, "view": None}
 
 
 def data_dir() -> Path:
@@ -151,6 +153,36 @@ def _load(folder: Path, common: dict[str, dict[str, Any]], user: bool) -> dict[s
     return emulator
 
 
+def _load_app(folder: Path, emulators: list[dict[str, Any]], common: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The folder of an emulator's other app, named after the app's id: settings,
+    layers and stock used in place of the emulator's while that app is installed.
+    The config, home layer and data are the emulator's. Problem if unusable."""
+    marker = validate.read_json(folder / APP_FILE)
+    if not isinstance(marker, dict) or set(marker) != {"emulator"}:
+        raise validate.Problem(f"{APP_FILE} must give its emulator and nothing else")
+    if (folder / EMULATOR_FILE).exists():
+        raise validate.Problem(f"{APP_FILE} and {EMULATOR_FILE} cannot be in one folder")
+    owner = next((emulator for emulator in emulators if emulator["id"] == marker["emulator"]), None)
+    if owner is None:
+        raise validate.Problem(f"{APP_FILE} names {marker['emulator']!r}, not an emulator")
+    app = next((app for app in apps(owner) if app["id"] == folder.name != owner["id"]), None)
+    if app is None:
+        raise validate.Problem(f"{owner['id']} has no other app {folder.name!r}")
+    if app["install"].get("type") != "appimage" or not app["install"].get("filename"):
+        raise validate.Problem("only an app installed as an AppImage can have a folder")
+    for name in ("layout.json", "home.json", "home-dual.json", "home"):
+        if (folder / "layers" / name).exists():
+            raise validate.Problem(f"layers/{name} belongs in {owner['id']}")
+    settings = validate.read_json(folder / SETTINGS_FILE)
+    validate.name_common(settings, common)
+    validate.emulator_problem({**owner, "settings": settings}, common)
+    validate.layers_problem(folder / "layers")
+    for index, setting in enumerate(settings):
+        setting["key"] = setting_key(setting, index)
+    return {"id": folder.name, "name": app["name"], "emulator": owner["id"], "filename": app["install"]["filename"],
+            "folder": folder, "settings": settings}
+
+
 def _claims(emulator: dict[str, Any]) -> dict[str, set[Any]]:
     """What an emulator takes for itself. Emulator and app ids share one
     namespace, as an app id names the emulator it sets up."""
@@ -185,6 +217,7 @@ def _collect(groups: list[tuple[list[Path], bool]], common: dict[str, dict[str, 
     emulators: list[dict[str, Any]] = []
     roots: dict[str, Path] = {}
     users: set[str] = set()
+    app_folders: list[dict[str, Any]] = []
     for folders, user in groups:
         for folder in folders:
             if not (folder / EMULATOR_FILE).is_file():
@@ -215,7 +248,14 @@ def _collect(groups: list[tuple[list[Path], bool]], common: dict[str, dict[str, 
             roots[app_id] = folder
             if user:
                 users.add(app_id)
-    return {"emulators": emulators, "roots": roots, "users": users}
+        for folder in folders if not user else ():
+            if (folder / APP_FILE).is_file():
+                try:
+                    app_folders.append(_load_app(folder, emulators, common))
+                except Exception as error:  # noqa: BLE001 - as above
+                    problem(folder, user, error)
+    # An emulator a user's folder replaced comes with its own files.
+    return {"emulators": emulators, "roots": roots, "users": users, "apps": [app for app in app_folders if app["emulator"] not in users]}
 
 
 def _signature() -> tuple[Any, ...]:
@@ -253,15 +293,33 @@ def check(folders: list[Path]) -> list[tuple[Path, str]]:
     return found
 
 
+def app_installed(app: dict[str, Any]) -> bool:
+    """Whether the app of an app folder is installed: the plugin and the user
+    worker both see its file."""
+    return (apps_dir() / app["filename"]).is_file()
+
+
+def _view(loaded: dict[str, Any], used: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The emulators with the settings and folder of the app in use."""
+    return {**loaded, "own": loaded["roots"], "roots": {**loaded["roots"], **{app_id: app["folder"] for app_id, app in used.items()}},
+            "emulators": [{**emulator, "settings": used[emulator["id"]]["settings"]} if emulator["id"] in used else emulator
+                          for emulator in loaded["emulators"]]}
+
+
 def _loaded() -> dict[str, Any]:
     with _lock:
         now = time.monotonic()
         if _cache["value"] is None or _cache["at"] is None or now - _cache["at"] >= CACHE_SECONDS:
             key = _signature()
             if _cache["key"] != key or _cache["value"] is None:
-                _cache.update(key=key, value=_read())
+                _cache.update(key=key, value=_read(), view=None)
             _cache["at"] = now
-        return _cache["value"]
+        # Looked up every time: an install must get its own layers at once.
+        used = {app["emulator"]: app for app in reversed(_cache["value"]["apps"]) if app_installed(app)}
+        names = {app_id: app["id"] for app_id, app in used.items()}
+        if _cache["view"] is None or _cache["used"] != names:
+            _cache.update(used=names, view=_view(_cache["value"], used))
+        return _cache["view"]
 
 
 def reload() -> None:
@@ -306,8 +364,19 @@ def get(app_id: str) -> dict[str, Any] | None:
 
 
 def folder(app_id: str) -> Path:
-    """The emulator's folder; for one without a def, a path that does not exist."""
+    """The folder with the emulator's settings, layers and stock: its own, or that
+    of its app in use; for one without a def, a path that does not exist."""
     return _loaded()["roots"].get(app_id) or shipped_dir() / app_id
+
+
+def own_folder(app_id: str) -> Path:
+    """The emulator's own folder, whichever app is in use: the home layer is there."""
+    return _loaded()["own"].get(app_id) or shipped_dir() / app_id
+
+
+def app_folders() -> list[dict[str, Any]]:
+    """The emulators' other apps with a folder of their own."""
+    return _loaded()["apps"]
 
 
 def shipped(app_id: str) -> bool:

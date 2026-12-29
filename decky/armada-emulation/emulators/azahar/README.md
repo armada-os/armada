@@ -49,12 +49,9 @@ Replaces Base's values with these.
 
 `~/.config/azahar-emu/qt-config.ini`
 
-| Key | Setting | Stock | Screen | SM8250 | SM7750 | SM8550 | SM8650 | SM8750 |
-|---|---|---|---|---|---|---|---|---|
-| `[Renderer] resolution_factor` | Internal Resolution | 1 (Native (400x240)) | 1240x1080 | 3 (3x Native (1200x720)) | 3 (3x Native (1200x720)) | 4 (4x Native (1600x960)) | 5 (5x Native (2000x1200)) | 5 (5x Native (2000x1200)) |
-| `[Renderer] resolution_factor` | Internal Resolution | 1 (Native (400x240)) | 1280x960 | 3 (3x Native (1200x720)) | 3 (3x Native (1200x720)) | 4 (4x Native (1600x960)) | 4 (4x Native (1600x960)) | 4 (4x Native (1600x960)) |
-| `[Renderer] resolution_factor` | Internal Resolution | 1 (Native (400x240)) | 1920x1080 | 3 (3x Native (1200x720)) | 3 (3x Native (1200x720)) | 4 (4x Native (1600x960)) | 5 (5x Native (2000x1200)) | 4 (4x Native (1600x960)) |
-| `[Renderer] resolution_factor` | Internal Resolution | 1 (Native (400x240)) | 2560x1440 | 3 (3x Native (1200x720)) | 3 (3x Native (1200x720)) | 4 (4x Native (1600x960)) | 5 (5x Native (2000x1200)) | 6 (6x Native (2400x1440)) |
+| Key | Setting | Stock | Value |
+|---|---|---|---|
+| `[Renderer] resolution_factor` | Internal Resolution | 1 (Native (400x240)) | 4 (4x Native (1600x960)) |
 
 ## Optimize Quality
 
@@ -62,11 +59,8 @@ Replaces Base's values with these.
 
 | Key | Setting | Stock | Value |
 |---|---|---|---|
-| `[Renderer] texture_sampling` | Texture Filtering | 0 (Game Controlled) | 1 (Nearest) |
-
-| Key | Setting | Stock | Screen | SM8250 | SM7750 | SM8550 | SM8650 | SM8750 |
-|---|---|---|---|---|---|---|---|---|
-| `[Renderer] texture_filter` | Texture Upscaling | 0 (Off) | any | 0 (Off) | 0 (Off) | 0 (Off) | 0 (Off) | 3 (ScaleForce) |
+| `[Renderer] texture_filter` | Texture Upscaling | 0 (Off) | 0 (Off) |
+| `[Renderer] texture_sampling` | Texture Filtering | 0 (Game Controlled) | 0 (Game Controlled) |
 
 ## Optimize Latency
 

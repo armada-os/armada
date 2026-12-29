@@ -2243,16 +2243,25 @@ optimize.dual_screen, layers._root = real_dual, real_root
 print("emulation dual screen: <layer>-dual.json over its layer only on a device with a second screen")
 PY
 
-# Every setting of an emulator reads back from its stock and layers as one of its options.
-DECKY_USER_HOME="$WORK/multi-home" HOME="$WORK/multi-home" ARMADA_EMULATION_STATE_DIR="$WORK/multi-state" python3 - <<'PY'
-import os
+# Every setting of an emulator reads back from its stock and layers as one of its options;
+# then again with the apps installed that have a folder of their own.
+for kind in multi apps; do
+DECKY_USER_HOME="$WORK/$kind-home" HOME="$WORK/$kind-home" ARMADA_EMULATION_STATE_DIR="$WORK/$kind-state" python3 - "$kind" <<'PY'
+import os, pathlib, sys
 from armada_emulation import defs, home, layers
 os.mkdir(os.environ["HOME"])
+if sys.argv[1] == "apps":
+    applications = pathlib.Path(os.environ["HOME"]) / "Applications"
+    applications.mkdir()
+    assert defs.app_folders()
+    for app in defs.app_folders():
+        (applications / app["filename"]).touch()
+        assert defs.folder(app["emulator"]) == app["folder"]
 home.create_emulation_folder()
 failed = layers.failures(layers.run([emulator["id"] for emulator in defs.emulators() if layers.covers(emulator["id"])]))
 assert not failed, failed
 PY
-DECKY_USER_HOME="$WORK/multi-home" HOME="$WORK/multi-home" python3 - <<'PY'
+DECKY_USER_HOME="$WORK/$kind-home" HOME="$WORK/$kind-home" python3 - <<'PY'
 from armada_emulation import defs, settings
 text = lambda value: str(value).lower() if isinstance(value, bool) else str(value)
 problems, checked = [], 0
@@ -2270,6 +2279,7 @@ for emulator in defs.emulators():
 assert not problems, problems
 print(f"emulation templates: {checked} settings match their options")
 PY
+done
 
 # Settings with several keys: every option round-trips, an unmatched mix reads
 # as custom, and a failed write leaves the whole file as it was.
@@ -2601,8 +2611,80 @@ catalog.installed_map = lambda current=None: {"azahar": {"installed": False}}
 azahar.unlink()
 setup.apply_pending()
 assert not azahar.exists() and not layers.has_pending()
-# Setting the folder up applies what waited for it; no other layer has its paths.
+# Azahar RF is an app of Azahar with a folder of its own: while its file is there,
+# its settings, layers and stock are Azahar's; the home layer, config and data stay.
 import shutil
+from armada_emulation import layout, stock as stock_files, useros, worker
+[fork] = [app for app in defs.app_folders() if app["id"] == "azahar-rf"]
+assert fork["emulator"] == "azahar" and defs.get("azahar-rf") is None and defs.emulator_of("azahar-rf") == "azahar"
+properties = lambda: {setting["property"]: [option["value"] for option in setting["options"]] for setting in defs.settings_of(defs.get("azahar"))}
+rf_file = home / "Applications/Azahar-RF.AppImage"
+rf_file.parent.mkdir(exist_ok=True)
+before = defs.emulators()
+assert defs.emulators() is before and defs.folder("azahar") == defs.own_folder("azahar") and "latency_mode" not in properties()
+plain = {"home": layers.patches("azahar", ["home"]), "entries": layout.entries(defs.get("azahar")), "stock": stock_files.text(defs.get("azahar"), "qt-config.ini")}
+rf_file.touch()
+assert defs.folder("azahar") == fork["folder"] != defs.own_folder("azahar") and len(defs.emulators()) == len(before) and defs.emulators() is defs.emulators()
+assert "latency_mode" in properties() and "1.25" in properties()["resolution_factor"]
+assert layers.patches("azahar", ["home"]) == plain["home"] and layout.entries(defs.get("azahar")) == plain["entries"] and layers.has("azahar", "home")
+assert "latency_mode" in stock_files.text(defs.get("azahar"), "qt-config.ini") and "latency_mode" not in plain["stock"]
+rf_file.unlink()
+assert defs.folder("azahar") == defs.own_folder("azahar") and "latency_mode" not in properties()
+# Its values come with it, whichever app is installed last, and go with it; the user's stay.
+tuned = {defs.own_folder("azahar"): "400", fork["folder"]: "300"}
+real_read, real_call = layers._read, useros.call
+def read(app_id, name):
+    found = real_read(app_id, name)
+    if app_id == "azahar" and name == "base":
+        found["qt-config.ini"]["[Renderer]"]["turbo_limit"] = tuned[defs.folder(app_id)]
+    return found
+layers._read = read
+useros.call = lambda op, kwargs=None, *args, **more: worker.run(op, kwargs or {}) if op == "apply_layers" else real_call(op, kwargs, *args, **more)
+place = {"section": "[Renderer]", "property": "turbo_limit"}
+turbo = lambda: formats.get("ini", azahar.read_text(), place)
+layers._save({"owned": {}, "pending": {}})
+setup.after_install({"id": "azahar"})
+assert turbo() == "400"
+rf_file.touch()
+for app_id in ("azahar-rf", "azahar"):
+    setup.after_install({"id": app_id})
+    assert turbo() == "300" and list(layers._state()["owned"]) == ["azahar"], app_id
+rf_file.unlink()
+setup.after_install({"id": "azahar"})
+assert turbo() == "400"
+azahar.write_text(formats.set("ini", azahar.read_text(), place, "250", True))
+rf_file.touch()
+setup.after_install({"id": "azahar-rf"})
+assert turbo() == "250"
+setup.reset_config("azahar-rf")
+assert turbo() == "300"
+rf_file.unlink()
+layers._read, useros.call = real_read, real_call
+layers._save({"owned": {}, "pending": {}})
+azahar.unlink()
+azahar.with_name(azahar.name + ".bak").unlink(missing_ok=True)
+# What an app folder may hold.
+def app_folder(files):
+    folder = home / "app-folder/azahar-rf"
+    shutil.rmtree(folder.parent, ignore_errors=True)
+    shutil.copytree(fork["folder"], folder)
+    for name, text in files.items():
+        (folder / name).write_text(text)
+    try:
+        defs._load_app(folder, before, defs.common_values())
+    except validate.Problem as error:
+        return str(error)
+from armada_emulation import validate
+assert app_folder({}) is None
+for files, wanted in (({"app.json": '{"emulator": "nothing"}'}, "app.json names 'nothing', not an emulator"),
+                      ({"app.json": '{"emulator": "dolphin"}'}, "dolphin has no other app 'azahar-rf'"),
+                      ({"app.json": '{"emulator": "azahar", "name": "x"}'}, "app.json must give its emulator and nothing else"),
+                      ({"emulator.json": "{}"}, "app.json and emulator.json cannot be in one folder"),
+                      ({"layers/home.json": "{}"}, "layers/home.json belongs in azahar"),
+                      ({"settings.json": "{}"}, "settings.json must be an array")):
+    assert app_folder(files) == wanted, (files, app_folder(files))
+shutil.rmtree(home / "app-folder")
+# Setting the folder up applies what waited for it; no other layer has its paths.
 from armada_emulation import actions
 catalog.installed_map = lambda current=None: {"azahar": {"installed": True}}
 shutil.rmtree(home / "Emulation")
@@ -2988,16 +3070,14 @@ for name in ("misnamed", "broken", "deep", "linked", "nested"):
 assert "pico.json entry pico-8 skipped: Armada's own pico-8 cannot be replaced" in text and "pico-8" not in apps, text
 assert "deep.json skipped" in text and "odd.json entry {} skipped: bad id" in text, text
 # Settings and options for one of an emulator's apps show while that app is installed.
-azahar = defs.get("azahar")
+two_apps = {"id": "emu", "apps": [{"install": {}}, {"id": "emu-fork", "install": {}}], "settings": [
+    {"property": "scale", "options": [{"value": "1"}, {"value": "1.5", "apps": ["emu-fork"]}, {"value": "2"}]},
+    {"property": "extra", "apps": ["emu-fork"], "options": [{"value": "0"}]}]}
 def offered(installed):
-    found = {setting["property"]: setting for setting in defs.offered_settings(azahar, installed)}
-    return found, [option["value"] for option in found["resolution_factor"]["options"]]
-plain, plain_steps = offered({"azahar"})
-rf, rf_steps = offered({"azahar-rf"})
-assert "latency_mode" not in plain and "bottom_resolution_factor" not in plain and "1.25" not in plain_steps, plain_steps
-assert "latency_mode" in rf and "1.25" in rf_steps and rf_steps[:3] == ["1", "1.25", "1.5"], rf_steps
-assert offered({"azahar", "azahar-rf"})[0].keys() == rf.keys() and offered(set())[0].keys() == plain.keys()
-assert len(defs.settings_of(azahar)) == len(rf)
+    found = {setting["property"]: setting for setting in defs.offered_settings(two_apps, installed)}
+    return list(found), [option["value"] for option in found["scale"]["options"]]
+assert offered({"emu"}) == offered(set()) == (["scale"], ["1", "2"]), offered({"emu"})
+assert offered({"emu-fork"}) == offered({"emu", "emu-fork"}) == (["scale", "extra"], ["1", "1.5", "2"]), offered({"emu-fork"})
 
 # A layer broken after loading reads as empty until the next walk takes its
 # emulator out; the page keeps working throughout.

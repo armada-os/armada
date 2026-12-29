@@ -9,6 +9,7 @@ Counts are config keys, plus whole files:
 |---|---|---|---|---|
 | [ARMSX2](armsx2/README.md) | 24 | 4 | 9 | 32 |
 | [Azahar](azahar/README.md) | 11 | 8 | 6 | 21 |
+| [Azahar RF](azahar-rf/README.md) | 16 | 8 | 4 | 20 |
 | [BigPEmu](bigpemu/README.md) | 8 | 1 | 6 | - |
 | [Cemu](cemu/README.md) | 9 | 2 | 1 | 1 file |
 | [Dolphin](dolphin/README.md) | 15 | 4 | 8 | 99 |
@@ -49,6 +50,8 @@ Dual-screen devices (the device profile names a second screen, `ARMADA_SECONDARY
 A layer file is `{config file: {section: {key: value}}}`. The config file is a name; the emulator's def gives its path. `{emulation}` and `{home}` in a value become `~/Emulation` and the user's home.
 
 `layout.json` lists the emulator's folders in `~/Emulation/data/<folder>`, laid out like its own data folder. Each entry has its `path`, `by` (`setting`, where `home.json` points the emulator there, or `link`, where its own folder becomes a link), and `holds` (`saves`, `states` or `data`). Optional: `from`, the own folder's path when it differs (`null` for none); `file` for a single file; `files`, `saves` and `states`, globs for what counts as data in a shared folder; on any other entry, `saves` globs for the save files under it, which save backups take instead of all of a `saves` entry or none of a `data` one; `sync`, `true` or the paths under it to sync; and `nosync`, paths under a synced entry to leave out, such as caches. [EmulationFolder.md](../EmulationFolder.md) shows the result.
+
+A folder with an `app.json` in place of `emulator.json` (`azahar-rf`) is not an emulator: it is another app of the emulator that file names. Its layers, settings and stock config are used in place of the emulator's while the app is installed. It has no `home.json` or `layout.json`: those are the emulator's.
 
 Files under a folder named after the layer (`home/`, `controls/steamos-handheld/`) are written whole, at the same path under the user's home. They are for files the emulator does not create itself.
 
