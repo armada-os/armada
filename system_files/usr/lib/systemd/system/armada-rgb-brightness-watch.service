@@ -1,7 +1,7 @@
 [Unit]
 Description=Watch display brightness for Armada RGB smart brightness
+StartLimitIntervalSec=0
 ConditionPathExists=/etc/armada/rgb.json
-Wants=armada-rgb.service
 After=armada-rgb.service
 Before=display-manager.service
 

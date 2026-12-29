@@ -232,8 +232,9 @@ grep -Fq 'ExecStart=/usr/libexec/armada/armada-rgb-env apply' "$ROOT/system_file
 grep -Fq 'systemctl enable armada-rgb.service' "$ROOT/build_files/40-vendor-system-files.sh"
 
 grep -Fq 'ConditionPathExists=/etc/armada/rgb.json' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
-grep -Fq 'Wants=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
-! grep -Fq 'Requires=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
+# Every saved change starts the watcher. Pulling the service in would put back an older color.
+if grep -Eq '^(Wants|Requires)=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"; then exit 1; fi
+grep -Fxq 'StartLimitIntervalSec=0' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
 grep -Fq 'ExecStart=/usr/libexec/armada/armada-rgb-env watch' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
 grep -Fq 'systemctl enable armada-rgb-brightness-watch.service' "$ROOT/build_files/40-vendor-system-files.sh"
 ! grep -Fq 'PathExists=/etc/armada/rgb.json' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.path"
