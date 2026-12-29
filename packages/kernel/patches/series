@@ -11,6 +11,7 @@
 0066-drm-msm-dpu-enable-inline-rotation.patch
 0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch
 0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch
+0068b-drm-msm-drop-the-CTM-modeset-hack-from-msm_atomic_check.patch
 0069-dt-bindings-display-msm-dpu-lutdma-reg.patch
 0070-arm64-dts-qcom-dpu-lutdma-reg.patch
 0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch
@@ -19,7 +20,8 @@
 0077b-drm-msm-dpu-return-einval-when-no-sspp-is-free.patch
 0078-drm-msm-dpu-fix-vblank-timestamps-on-command-mode-panels.patch
 0078a-drm-msm-dpu-program-merge3d-for-command-mode.patch
-0016-rp5-smooth-brightness-adjustment.patch
+0078b-drm-msm-dpu-finish-queued-vblank-work-before-detaching-the-crtc.patch
+0420-msm-dsi-keep-link-clocks-up-while-display-active.patch
 0056_Xm-Plus-XM91080G-panel.patch
 0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
 0051-gpu-panel-add-Pocket-ACE-panel-driver.patch
@@ -206,6 +208,7 @@
 0902-power-supply-qcom-battmgr-expose-charge-now.patch
 0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch
 0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch
+0908-power-supply-qcom-battmgr-drop-power_now-on-SM8550.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
@@ -227,6 +230,7 @@
 0060b-input-mangmi-pocket-max-keep-trigger-conversion-independent-of-calibration.patch
 0063_Mangmi-Pocket-Max-HL7139-charge-pump.patch
 0011-qcom-pm8150b-charger.patch
+0114-power-supply-qcom-fg-read-the-battery-capacity-from-Gen4-gauges.patch
 0005-sm8250-uart.patch
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
@@ -283,9 +287,14 @@
 0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch
 0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
 0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch
+0536-dmaengine-qcom-gpi-set-IEOB-on-linked-I2C-GO-TRE.patch
+0538-dmaengine-qcom-gpi-order-ring-writes-before-the-doorbell.patch
+0539-dmaengine-qcom-gpi-read-events-after-the-ring-pointer.patch
 1021-wifi-ath12k-fix-single-pdev-frequency-ranges.patch
 1022-wifi-ath12k-split-WCN7860-scans-by-firmware-ranges.patch
 1023-wifi-ath12k-protect-TX-during-associated-range-scans.patch
+1025-wifi-ath12k-settle-the-country-after-a-split-scan.patch
+1026-wifi-ath12k-finish-an-aborted-scan-on-disconnect.patch
 
 # ============== AYN Odin Portal panels ==============
 1304-drm-panel-vtdr6130-add-odin3portal.patch
@@ -339,6 +348,7 @@
 1166-Bluetooth-qca-add-WCN7750-support.patch
 1167-drm-msm-dpu-enable-eliza-inline-rotation.patch
 1168-drm-msm-dpu-enable-eliza-lutdma.patch
+1168a-drm-msm-dpu-leave-the-only-dspp-pair-to-crtcs-that-need-it.patch
 1169-arm64-dts-qcom-eliza-dpu-lutdma.patch
 1174-ASoC-qcom-enable-quaternary-jack.patch
 1175-ASoC-qcom-configure-eliza-mi2s-clocks.patch

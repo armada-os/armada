@@ -1,0 +1,143 @@
+From 85c4d04d150325753ab8c48d280f3ef8345ed90c Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 11:44:44 -0500
+Subject: [PATCH] drm/msm/dpu: leave the only DSPP pair to CRTCs that need it
+
+Color management needs a DSPP on every mixer of a CRTC. Eliza has four
+mixers but only three DSPPs, so only one CRTC with two mixers can have
+it. Both panels of the Retroid Pocket Duo take two, and turning them on
+together with a CTM fails.
+
+If a DPU has a DSPP outside the full mixer pairs, use one mixer for
+every mode that fits its width and clock limits, and try the mixer with
+that DSPP first. In the catalog this is true only for Eliza.
+
+dpu_crtc_num_lm_for_mode() and its clock check are taken from Mahadevan
+P's proposal.
+
+Link: https://lore.kernel.org/r/20261008-lm_fixes_final-v4-1-fa986071c3c1@oss.qualcomm.com
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c | 25 +++++++++++++++---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c   | 38 ++++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h   |  2 ++
+ 3 files changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index a4588f2..7f801c2 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1517,6 +1517,25 @@ static int dpu_crtc_reassign_planes(struct drm_crtc *crtc, struct drm_crtc_state
+ #define MAX_CHANNELS_PER_CRTC PIPES_PER_PLANE
+ #define MAX_HDISPLAY_SPLIT 1080
+ 
++static u32 dpu_crtc_num_lm_for_mode(struct dpu_kms *dpu_kms,
++				    const struct drm_display_mode *mode)
++{
++	u64 mode_clk;
++
++	if (mode->hdisplay <= MAX_HDISPLAY_SPLIT)
++		return 1;
++
++	if (dpu_rm_get_odd_dspp_lm(&dpu_kms->rm) < 0 ||
++	    mode->hdisplay > dpu_kms->catalog->caps->max_mixer_width)
++		return 2;
++
++	/* a mixer processes one pixel per core clock cycle */
++	mode_clk = dpu_core_perf_adjusted_mode_clk(mode->clock,
++						   dpu_kms->perf.perf_cfg);
++
++	return mode_clk * 1000 > dpu_kms->perf.max_core_clk_rate ? 2 : 1;
++}
++
+ static struct msm_display_topology dpu_crtc_get_topology(
+ 		struct drm_crtc *crtc,
+ 		struct dpu_kms *dpu_kms,
+@@ -1550,8 +1569,8 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 	 * enabled. This is because in cases where CWB is enabled, num_intf will
+ 	 * count both the WB and real-time phys encoders.
+ 	 *
+-	 * For non-DSC CWB usecases, have the num_lm be decided by the
+-	 * (mode->hdisplay > MAX_HDISPLAY_SPLIT) check.
++	 * For non-DSC CWB usecases, have the num_lm be decided by
++	 * dpu_crtc_num_lm_for_mode().
+ 	 */
+ 
+ 	if (topology.num_intf == 2 && !topology.cwb_enabled)
+@@ -1560,7 +1579,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 		topology.num_lm = 2;
+ 	else if (dpu_kms->catalog->caps->has_3d_merge &&
+ 		 topology.num_dsc == 0)
+-		topology.num_lm = (mode->hdisplay > MAX_HDISPLAY_SPLIT) ? 2 : 1;
++		topology.num_lm = dpu_crtc_num_lm_for_mode(dpu_kms, mode);
+ 	else
+ 		topology.num_lm = 1;
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+index 5bdfd09..22d21f6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+@@ -235,6 +235,37 @@ static int _dpu_rm_get_lm_peer(struct dpu_rm *rm, int primary_idx)
+ 	return -EINVAL;
+ }
+ 
++static bool _dpu_rm_lm_has_dspp(struct dpu_rm *rm, int lm_idx)
++{
++	return lm_idx >= 0 && rm->mixer_blks[lm_idx] &&
++	       to_dpu_hw_mixer(rm->mixer_blks[lm_idx])->cap->dspp;
++}
++
++/**
++ * dpu_rm_get_odd_dspp_lm - find the mixer whose DSPP no mixer pair can use
++ * @rm: DPU Resource Manager handle
++ *
++ * Return: index of a mixer that has a DSPP while its peer has none, or -ENOENT
++ *	if there is none or if no pair has two DSPPs
++ */
++int dpu_rm_get_odd_dspp_lm(struct dpu_rm *rm)
++{
++	int i, odd = -ENOENT;
++	bool pair = false;
++
++	for (i = 0; i < ARRAY_SIZE(rm->mixer_blks); i++) {
++		if (!_dpu_rm_lm_has_dspp(rm, i))
++			continue;
++
++		if (_dpu_rm_lm_has_dspp(rm, _dpu_rm_get_lm_peer(rm, i)))
++			pair = true;
++		else
++			odd = i;
++	}
++
++	return pair ? odd : -ENOENT;
++}
++
+ static int _dpu_rm_reserve_cwb_mux_and_pingpongs(struct dpu_rm *rm,
+ 						 struct dpu_global_state *global_state,
+ 						 uint32_t crtc_id,
+@@ -367,6 +398,13 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 		return -EINVAL;
+ 	}
+ 
++	/* Leave full DSPP pairs to those that need two mixers */
++	i = dpu_rm_get_odd_dspp_lm(rm);
++	if (topology->num_lm == 1 && i >= 0 &&
++	    _dpu_rm_check_lm_and_get_connected_blks(rm, global_state, crtc_id,
++			i, &pp_idx[0], &dspp_idx[0], topology))
++		lm_idx[lm_count++] = i;
++
+ 	/* Find a primary mixer */
+ 	for (i = 0; i < ARRAY_SIZE(rm->mixer_blks) &&
+ 			lm_count < topology->num_lm; i++) {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+index 344182a..14a64e0 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+@@ -73,6 +73,8 @@ int dpu_rm_init(struct drm_device *dev,
+ 		const struct qcom_ubwc_cfg_data *mdss_data,
+ 		void __iomem *mmio);
+ 
++int dpu_rm_get_odd_dspp_lm(struct dpu_rm *rm);
++
+ int dpu_rm_reserve(struct dpu_rm *rm,
+ 		struct dpu_global_state *global_state,
+ 		struct drm_crtc *crtc,

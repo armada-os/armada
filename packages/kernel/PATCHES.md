@@ -33,9 +33,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch`
   source: armada
   upstream: local
+  notes: Keeping the DSPP wired to each mixer and dropping the modeset on colour changes follow patches 1 and 3 of Beat M. Liechti's v5 series (patch 1 with Tyler Baker): https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-1-986dfb46f037@softbase.tech and https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-3-986dfb46f037@softbase.tech.
 - `patches/0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch`
   source: armada
   upstream: local
+- `patches/0068b-drm-msm-drop-the-CTM-modeset-hack-from-msm_atomic_check.patch`
+  source: https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-4-986dfb46f037@softbase.tech
+  upstream: https://lore.kernel.org/r/20261224-dpu-no-resource-swap-v3-v5-4-986dfb46f037@softbase.tech
+  notes: Patch 4 of the v5 series "drm/msm: fix CTL/LM swap on color management changes", taken alone; 0068 already carries what patches 1 and 3 do. Once the series is merged, drop this patch and those parts of 0068.
 - `patches/0069-dt-bindings-display-msm-dpu-lutdma-reg.patch`
   source: armada
   upstream: local
@@ -62,10 +67,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/RetroidPocket/linux/commit/b547718c91dbaf8fe27745afced8de00d1f7415b
   upstream: unknown
   notes: Unmodified Retroid fix that programs and flushes MERGE_3D for command-mode displays using two layer mixers. Required by the uncompressed 1280x960 Nova/Duo panel; otherwise DSI receives half a line and reports FIFO underflow.
-- `patches/0016-rp5-smooth-brightness-adjustment.patch`
-  source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0016-rp5-smooth-brightness-adjustment.patch
-  upstream: unknown
-  notes: Armada limited the ROCKNIX brightness change to SM8250 panels. A [related upstream proposal](https://lore.kernel.org/r/20260706180753.408753-1-kavansmith82@gmail.com) uses a different implementation.
+- `patches/0078b-drm-msm-dpu-finish-queued-vblank-work-before-detaching-the-crtc.patch`
+  source: armada
+  upstream: local
+- `patches/0420-msm-dsi-keep-link-clocks-up-while-display-active.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0420-msm-dsi-keep-link-clocks-up-while-display-active.patch
+  upstream: not submitted
+  notes: The clock skip is limited to SM8250; the latch is not cleared after a transfer because bonded links can overlap. Upstream declined skipping the clocks and [rounds the byte clock instead](https://lore.kernel.org/r/20260706180753.408753-1-kavansmith82@gmail.com), which is in 7.4. Whether SM8250 still needs the skip on 7.4 has not been measured.
 - `patches/0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
   upstream: https://lore.kernel.org/r/20260607-icna35xx-v4-2-64de514add34@gmail.com
@@ -89,7 +97,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0057_DDIC-CH13726A-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0057_DDIC-CH13726A-panel.patch
   upstream: unknown
-  notes: Retains additional compatibles and the 120 ms sleep-out delay; ported to the managed DRM panel allocator and drm_of_get_panel_orientation().
+  notes: Retains additional compatibles and the 120 ms sleep-out delay; ported to the managed DRM panel allocator and drm_of_get_panel_orientation(); brightness writes are skipped until the panel is prepared.
 - `patches/0059-drm-panel-add-brightness-levels-helper.patch`
   source: armada
   upstream: not submitted
@@ -284,6 +292,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1000-input-misc-qcom-hv-haptics-sm8750.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1000-input-misc-qcom-hv-haptics-sm8750.patch
   upstream: unknown
+  notes: Armada removes a debug register read that logged every rumble start and stop as an error, and no longer logs a deferred probe as one.
 - `patches/1001-input-qcom-haptics-update-assign-str.patch`
   source: armada
   upstream: local
@@ -291,6 +300,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1001-haptics-driver-support-periodic-sine-and-fixes.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1001-haptics-driver-support-periodic-sine-and-fixes.patch
   upstream: unknown
+  notes: Armada refreshed one hunk's context after the debug read was removed from 1000.
 - `patches/1002-input-rsinput-sm8750-ff.patch`
   source: https://github.com/ROCKNIX/distribution/blob/47e077d0bbc714abb05afea6b68144b6f28ee19a/projects/ROCKNIX/devices/SM8750/patches/linux/1002-input-rsinput-sm8750-ff.patch
   upstream: unknown
@@ -559,6 +569,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch`
   source: armada
   upstream: local
+- `patches/0908-power-supply-qcom-battmgr-drop-power_now-on-SM8550.patch`
+  source: armada
+  upstream: local
 - `patches/0910-firmware-qcom-scm-allow-QSEECOM-on-OpenABL-s-platforms.patch`
   source: https://github.com/OpenHandheldCollective/OpenABL/blob/8f09253f8f93e7d9ff0b5baf3bda87976f0c54ac/Linux/0001-firmware-qcom-scm-allow-QSEECOM-on-OpenABL-s-platforms.patch
   upstream: unknown
@@ -611,7 +624,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0011-qcom-pm8150b-charger.patch`
   source: https://github.com/ROCKNIX/distribution/blob/7b4da83200a051c27b691f4b86c0e06bb79d2bdb/projects/ROCKNIX/devices/SM8250/patches/linux/0011-qcom-pm8150b-charger.patch
   upstream: unknown
-  notes: Armada refreshed only the Makefile context; charger and fuel-gauge behavior is unchanged.
+  notes: Armada refreshed the Makefile context, reports `online` as 0 or 1 and charging current as positive, and waits up to 3 seconds for charger type detection before restarting it (cause also described at https://www.mail-archive.com/phone-devel@vger.kernel.org/msg01821.html).
+- `patches/0114-power-supply-qcom-fg-read-the-battery-capacity-from-Gen4-gauges.patch`
+  source: armada
+  upstream: local
 - `patches/0005-sm8250-uart.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0005-sm8250-uart.patch
   upstream: unknown
@@ -798,6 +814,15 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch`
   source: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
   upstream: https://lore.kernel.org/r/20261213144138.99522-2-shengchao.guo@oss.qualcomm.com
+- `patches/0536-dmaengine-qcom-gpi-set-IEOB-on-linked-I2C-GO-TRE.patch`
+  source: https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=f7d9c8c1bd779dadb8ea5e6225a5ed2c301abdb2
+  upstream: https://lore.kernel.org/r/20260909175332.304767-1-sevanevorotov29@gmail.com
+- `patches/0538-dmaengine-qcom-gpi-order-ring-writes-before-the-doorbell.patch`
+  source: armada
+  upstream: local
+- `patches/0539-dmaengine-qcom-gpi-read-events-after-the-ring-pointer.patch`
+  source: armada
+  upstream: local
 - `patches/0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch`
   source: armada
   upstream: local
@@ -898,16 +923,16 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/linux/dts/qcom/sm8750-konkr-pf-elite.dts
 - `dts/sm8750-konkr-pf-elite.dts.patch`
   source: armada
-  notes: Armada adapts the Elite touchscreen node to the full ROCKNIX Chipone fork shared with the SM8650 Pocket FIT, keeps volume-up from waking the system, and adds the DisplayPort playback link required for USB-C DP Alt Mode audio; the touchscreen driver is selected only by those two device-tree nodes. Armada also drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, keeps USB from waking the system, idles the codec rails in LPM during s2idle, and points the SoCCP remoteproc at the Elite's own firmware. The WAKE# and USB wakeup removals follow Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada adapts the Elite touchscreen node to the full ROCKNIX Chipone fork shared with the SM8650 Pocket FIT, keeps volume-up from waking the system, and adds the DisplayPort playback link required for USB-C DP Alt Mode audio; the touchscreen driver is selected only by those two device-tree nodes. Armada also drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, keeps USB from waking the system, idles the codec rails in LPM during s2idle, marks the USB controller as a Type-C mode switch for patch 0631, and points the SoCCP remoteproc at the Elite's own firmware. The WAKE# and USB wakeup removals follow Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/cq8725s-ayn-common.dtsi`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0046-arm64-dts-qcom-Add-AYN-CQ8725S-Common.patch
-  notes: Maintained directly by Armada. Shares clocks, regulators, ADSP and CDSP enablement, PMIC-GLINK, speaker I2S wiring and amplifiers, Adreno 830, WCN7860 Wi-Fi, RSInput controller and back paddles, SD, display/touch wiring, keys, fan wiring and USB2 between Odin 3 and Portal. Drops PCIe WAKE# and USB wakeup, following Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c, since both can end suspend.
+  notes: Maintained directly by Armada. Shares clocks, regulators, ADSP and CDSP enablement, PMIC-GLINK, speaker I2S wiring and amplifiers, Adreno 830, WCN7860 Wi-Fi, RSInput controller and back paddles, SD, display/touch wiring, keys, fan wiring and USB2 between Odin 3 and Portal. Drops PCIe WAKE# and USB wakeup, following Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c, since both can end suspend. Marks the USB controller as a Type-C mode switch for patch 0631.
 - `dts/cq8725s-ayn-odin3.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0047-arm64-dts-qcom-Add-AYN-Odin3.patch
   notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings.
 - `dts/qcs8550-ayaneo-pocket-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, and idles the codec rail in LPM during s2idle after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, idles the codec rail in LPM during s2idle, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayaneo-pocketace.dts.patch`
   source: armada
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketace.dts`.
@@ -929,7 +954,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada keeps the AYA Space, Menu, LC, and RC auxiliary keys from waking the system.
 - `dts/qcs8550-ayn-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. It marks `usb_1` as a Type-C mode switch for patch 0631. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayn-odin2.dts.patch`
   source: armada
   upstream: local
@@ -945,13 +970,13 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada disables the inherited Pocket 6 PWM backlight and removes its panel reference so Nova uses its panel driver’s DSI backlight. Matches Retroid’s Nova panel wiring: L11B/L12B/L13B for vdd/vddio/vci, GPIO 70/143 fixed regulators for vdd18/vdd28, and rotation 0. Removes the inherited avdd supply and retains Armada DPU dithering and Nova's own ADSP firmware. The ROCKNIX Nova → RP6 → AYN common inheritance remains unchanged for other systems.
 - `dts/qcs8550-ayn-thor.dts.patch`
   source: armada
-  notes: Armada fixes the hall-sensor pinctrl, makes only the lid-open edge wake, corrects touch orientation, and enables DPU dithering on the top panel after copying `dts/qcs8550-ayn-thor.dts`. It also sets `lid-switch` on the power key so it can't wake the device with the lid closed (patches 1306 and 1307). It marks `usb_1` as a Type-C mode switch, so patch 0631 can run USB 2.0 from the UTMI clock while DisplayPort has all four lanes (#959).
+  notes: Armada fixes the hall-sensor pinctrl, makes only the lid-open edge wake, corrects touch orientation, and enables DPU dithering on the top panel after copying `dts/qcs8550-ayn-thor.dts`. It also sets `lid-switch` on the power key so it can't wake the device with the lid closed (patches 1306 and 1307).
 - `dts/qcs8550-ayn-thor-haptics.patch`
   source: armada
   upstream: local
 - `dts/sm8650-ayaneo-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and keeps the RTC offset in an SDAM cell with the alarm enabled after copying `dts/sm8650-ayaneo-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, keeps the RTC offset in an SDAM cell with the alarm enabled, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/sm8650-ayaneo-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/sm8650-ayaneo-ps2.dts.patch`
   source: armada
   notes: Armada selects the accepted Pocket S2 WSA2 sound-card mapping after copying the ROCKNIX DTS.
@@ -1002,6 +1027,12 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Uses single-channel associated scans with TX draining and home-channel rest. Tested on KONKR Pocket FIT Elite.
+- `patches/1025-wifi-ath12k-settle-the-country-after-a-split-scan.patch`
+  source: armada
+  upstream: local
+- `patches/1026-wifi-ath12k-finish-an-aborted-scan-on-disconnect.patch`
+  source: armada
+  upstream: local
 
 - `patches/1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch`
   source: armada
@@ -1041,7 +1072,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0631-usb-dwc3-qcom-use-the-UTMI-clock-as-PIPE-clock-in-DisplayPort-only-modes.patch`
   source: https://lore.kernel.org/all/20261119124558.1548-3-26rote@gmail.com/
   upstream: https://lore.kernel.org/all/20261119124558.1548-3-26rote@gmail.com/
-  notes: v4, applied unchanged. Only boards whose `usb_1` node has `mode-switch` use it (the Thor, through `dts/qcs8550-ayn-thor.dts.patch`). The dt-binding patch (1/2) is not needed to build. With 0627 the PHY stops the USB3 PIPE clock in DP-only mode; without this the controller then faults on the first s2idle resume (SMMU fault, xHCI Host System Error) and USB stays down until reboot (#959).
+  notes: v4, applied unchanged. The author withdrew the series on 3 December 2026: upstream wants the PHY to notify the controller instead, without a device tree property. When this patch is replaced, remove `mode-switch` from the USB controller nodes in the same change, or DisplayPort never starts. Only boards with `mode-switch` in the USB controller node use it. The SM8250 boards must not get the property: their legacy dwc3-qcom driver registers no mode switch, so the Type-C port would wait for it forever. The dt-binding patch (1/2) is not needed to build. With 0627 the PHY stops the USB3 PIPE clock in DP-only mode; without this the controller then faults on the first s2idle resume (SMMU fault, xHCI Host System Error) and USB stays down until reboot (#959).
 
 - `patches/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch`
   source: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
@@ -1268,6 +1299,11 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
   notes: Enables LUTDMA for Eliza, matching downstream kera (https://git.codelinaro.org/clo/la/platform/vendor/opensource/display-devicetree/-/blob/1c5de2a5c1743f0693d3b0ca5ff7ca158627fc6b/display/kera-sde-common.dtsi). Needs `0068`.
 
+- `patches/1168a-drm-msm-dpu-leave-the-only-dspp-pair-to-crtcs-that-need-it.patch`
+  source: armada
+  upstream: local
+  notes: Workaround until the DPU picks its mixers by their real limits, which Mahadevan P's series does: https://lore.kernel.org/r/20261008-lm_fixes_final-v4-1-fa986071c3c1@oss.qualcomm.com. Drop this patch when that lands. The function name and the clock formula come from it; using one mixer to spare the pair with a DSPP is ours.
+
 - `patches/1169-arm64-dts-qcom-eliza-dpu-lutdma.patch`
   source: armada
   upstream: local
@@ -1351,7 +1387,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `dts/cq8725s-ayn-odin3portal.dts`
   source: Armada; includes the shared `cq8725s-ayn-common.dtsi` base derived from Teguh Sobirin's Odin 3 work.
   upstream: local
-  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream.
+  notes: Speaker playback reuses the Odin 3 topology and amplifier firmware. The Portal stock ACF has identical DSP firmware and tuning, differing only in I2SCTRL1 framing and checksums; Odin 3's 16-bit settings match the current Linux MI2S stream. The Wi-Fi node selects the Portal's own board data, the `bdwlan.elf` from one unit's `persist` partition.
 
 - `patches/1304-drm-panel-vtdr6130-add-odin3portal.patch`
   source: Armada

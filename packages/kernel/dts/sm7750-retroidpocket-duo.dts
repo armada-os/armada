@@ -1416,6 +1416,7 @@
 &usb {
 	dr_mode = "otg";
 	usb-role-switch;
+	mode-switch;
 	status = "okay";
 };
 

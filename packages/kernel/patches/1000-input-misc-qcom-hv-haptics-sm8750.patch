@@ -1,7 +1,7 @@
 diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
 --- /dev/null
 +++ b/drivers/input/misc/qcom-hv-haptics.c
-@@ -0,0 +1,6736 @@
+@@ -0,0 +1,6731 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
@@ -2121,9 +2121,6 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +		dev_err(chip->dev, "Write SPMI_PLAY failed, rc=%d\n", rc);
 +		goto restore;
 +	}
-+
-+	haptics_read(chip, chip->hbst_addr_base, 0x09, &val, 1);
-+	dev_err(chip->dev, "haptics_enable_play, 0xf209=0x%x\n", val);
 +
 +	if (!en)
 +		haptics_wait_brake_complete(chip);
@@ -6312,10 +6309,8 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +
 +	INIT_LIST_HEAD(&chip->mmap_effect_list);
 +	rc = haptics_parse_dt(chip);
-+	if (rc < 0) {
-+		dev_err(chip->dev, "Parse device-tree failed, rc = %d\n", rc);
-+		return rc;
-+	}
++	if (rc < 0)
++		return dev_err_probe(chip->dev, rc, "Parse device-tree failed\n");
 +
 +	rc = haptics_init_custom_effect(chip);
 +	if (rc < 0) {
