@@ -30,6 +30,7 @@ from armada_control.steam import (
 )
 from armada_control.system import (
     bottom_screen_active,
+    device_env,
     reapply_perf,
     panel_calibration,
     panel_rate,
@@ -71,6 +72,9 @@ class Plugin:
 
     async def get_controller_config(self):
         return await asyncio.to_thread(build_controller_config)
+
+    async def get_device_id(self):
+        return await asyncio.to_thread(lambda: device_env().get("ARMADA_DEVICE_ID", ""))
 
     async def get_device_config(self):
         return await asyncio.to_thread(build_device_config)

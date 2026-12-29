@@ -3,6 +3,7 @@ export {};
 declare global {
   interface Window {
     SteamClient?: any;
+    ControllerStore?: any;
     settingsStore?: any;
     SuspendResumeStore?: any;
     downloadsStore?: any;
