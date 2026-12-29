@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:48:54 +0100
+Subject: [PATCH] drm/msm/dp: re-arm video_comp before link maintenance sends
+ video
+
+msm_dp_ctrl_link_maintenance() sends video again after retraining and
+waits for READY_FOR_VIDEO, but unlike msm_dp_ctrl_on_stream() it does
+not re-arm video_comp first. A READY_FOR_VIDEO left over from an earlier
+wait that timed out makes the wait return at once, before the controller
+sends video.
+
+Re-arm the completion before DP_STATE_CTRL_SEND_VIDEO, as
+msm_dp_ctrl_on_stream() does, so whatever runs after the wait sees a
+link that sends video.
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+index 9024abdc2..b3ddbd310 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -2008,6 +2008,7 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl)
+ 
+ 	msm_dp_ctrl_clear_training_pattern(ctrl, DP_PHY_DPRX);
+ 
++	reinit_completion(&ctrl->video_comp);
+ 	msm_dp_write_link(ctrl, REG_DP_STATE_CTRL, DP_STATE_CTRL_SEND_VIDEO);
+ 
+ 	ret = msm_dp_ctrl_wait4video_ready(ctrl);

@@ -1,0 +1,629 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rayek <27492608+Rayekkk@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:46:59 +0100
+Subject: [PATCH] drm/msm/dp: send compressed streams with DSC and FEC
+
+Add the DP controller side of Display Stream Compression, following the
+Qualcomm downstream DP driver where the hardware is concerned:
+
+- build the DSC config for a mode from the sink DSC caps with the DRM
+  DSC helpers: 8 bpc in, 8 bpp out, 4 or 2 slices, slice height chosen
+  like i915 (first even divisor from 108, at least 15000 pixels per
+  slice), DSC 1.2 rate control tables when the sink has DSC 1.2. The
+  limits of a dock or protocol converter in between are respected, and
+  the link budget counts the end-of-chunk padding, FEC and downspread
+- program the compressed stream packing, the DSC DTO (one compressed
+  pixel clock in three) and the PPS SDP before the stream starts
+- send the PPS with every frame: DSC streams use the UPDATE_SDP flush
+  mode and the continuous PPS mode, pulsed through SDP_CFG3. In the
+  SDE_PERIPH_UPDATE mode the PPS flush is never taken
+- set FEC_READY and DSC_ENABLE in the sink before link training, as
+  i915 and amdgpu do, clear the sticky FEC detected flags as i915 does,
+  and start FEC once video is sent, also after link maintenance
+- pass DSC and FEC to the transfer unit calculation, which already
+  handles them
+
+Only SM8750 gets DSC, as in the previous patch. Other SoCs keep the old
+register and DPCD accesses. DSC is chosen in mode_set only for modes
+that do not fit the link uncompressed even at 18 bpp, so all modes that
+work today keep their uncompressed path. The DPU fetches the config
+with msm_dp_get_dsc_config(); msm_dp_needs_dsc() tells it a mode needs
+DSC blocks during atomic check.
+
+No mode needs DSC yet because mode_valid still rejects them.
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c     |  84 ++++++++++++-
+ drivers/gpu/drm/msm/dp/dp_display.c  |  46 +++++++
+ drivers/gpu/drm/msm/dp/dp_panel.c    | 181 ++++++++++++++++++++++++++-
+ drivers/gpu/drm/msm/dp/dp_panel.h    |  13 +-
+ drivers/gpu/drm/msm/dp/dp_reg.h      |  21 ++++
+ drivers/gpu/drm/msm/msm_drv.h        |  14 +++
+ drivers/gpu/drm/msm/msm_dsc_helper.h |  11 ++
+ 7 files changed, 359 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+index b3ddbd310..f557633a5 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -346,8 +346,11 @@ static void msm_dp_setup_peripheral_flush(struct msm_dp_ctrl_private *ctrl)
+ 	u32 mainlink_ctrl;
+ 
+ 	mainlink_ctrl = msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
++	mainlink_ctrl &= ~DP_MAINLINK_CTRL_FLUSH_MODE_MASK;
+ 
+-	if (ctrl->hw_revision >= DP_HW_VERSION_1_2)
++	/* The DSC PPS is latched by the DP controller, not by a DPU flush */
++	if (ctrl->hw_revision >= DP_HW_VERSION_1_2 &&
++	    !ctrl->panel->msm_dp_mode.dsc_en)
+ 		mainlink_ctrl |= DP_MAINLINK_FLUSH_MODE_SDE_PERIPH_UPDATE;
+ 	else
+ 		mainlink_ctrl |= DP_MAINLINK_FLUSH_MODE_UPDATE_SDP;
+@@ -1251,11 +1254,18 @@ static void msm_dp_ctrl_calc_tu_parameters(struct msm_dp_ctrl_private *ctrl,
+ 	in.nlanes = ctrl->link->link_params.num_lanes;
+ 	in.bpp = ctrl->panel->msm_dp_mode.bpp;
+ 	in.pixel_enc = ctrl->panel->msm_dp_mode.out_fmt_is_yuv_420 ? 420 : 444;
+-	in.dsc_en = 0;
+ 	in.async_en = 0;
+-	in.fec_en = 0;
+-	in.num_of_dsc_slices = 0;
+-	in.compress_ratio = 100;
++	if (ctrl->panel->msm_dp_mode.dsc_en) {
++		in.dsc_en = 1;
++		in.fec_en = 1;
++		in.num_of_dsc_slices = ctrl->panel->dsc.slice_count;
++		in.compress_ratio = in.bpp * 100 / MSM_DP_DSC_BPP;
++	} else {
++		in.dsc_en = 0;
++		in.fec_en = 0;
++		in.num_of_dsc_slices = 0;
++		in.compress_ratio = 100;
++	}
+ 
+ 	_dp_ctrl_calc_tu(ctrl, &in, tu_table);
+ }
+@@ -1618,6 +1628,61 @@ static int msm_dp_ctrl_link_train_1_2(struct msm_dp_ctrl_private *ctrl,
+ 	return 0;
+ }
+ 
++/* Some sinks only pick up DSC_ENABLE before link training (as in i915, amdgpu) */
++static void msm_dp_ctrl_fec_prepare(struct msm_dp_ctrl_private *ctrl)
++{
++	bool dsc_en = ctrl->panel->msm_dp_mode.dsc_en;
++	u32 val;
++
++	if (!ctrl->panel->dsc_supported)
++		return;
++
++	val = msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
++	msm_dp_write_link(ctrl, REG_DP_MAINLINK_CTRL, val & ~DP_MAINLINK_CTRL_FEC_EN);
++
++	if (drm_dp_sink_supports_fec(ctrl->panel->fec_cap)) {
++		drm_dp_dpcd_write_byte(ctrl->aux, DP_FEC_CONFIGURATION,
++				       dsc_en ? DP_FEC_READY : 0);
++		/* the detected flags are sticky, clear them as i915 does */
++		if (dsc_en)
++			drm_dp_dpcd_write_byte(ctrl->aux, DP_FEC_STATUS,
++					       DP_FEC_DECODE_EN_DETECTED |
++					       DP_FEC_DECODE_DIS_DETECTED);
++	}
++
++	if (drm_dp_sink_supports_dsc(ctrl->panel->dsc_dpcd) &&
++	    drm_dp_dpcd_write_byte(ctrl->aux, DP_DSC_ENABLE, dsc_en))
++		DRM_ERROR("failed to %s sink DSC\n", str_enable_disable(dsc_en));
++}
++
++/* Start FEC on a trained link that is sending video */
++static void msm_dp_ctrl_fec_enable(struct msm_dp_ctrl_private *ctrl)
++{
++	u8 fec_sts = 0;
++	u32 val;
++	int i;
++
++	if (!ctrl->panel->msm_dp_mode.dsc_en)
++		return;
++
++	/* Retry: the FEC start sequence can collide with BS symbols */
++	for (i = 0; i < 3; i++) {
++		val = msm_dp_read_link(ctrl, REG_DP_MAINLINK_CTRL);
++		val |= DP_MAINLINK_CTRL_FEC_EN | DP_MAINLINK_CTRL_FEC_SEQ_MODE |
++		       DP_MAINLINK_FB_BOUNDARY_SEL;
++		msm_dp_write_link(ctrl, REG_DP_MAINLINK_CTRL, val);
++
++		usleep_range(900, 1000);
++
++		if (!drm_dp_dpcd_read_byte(ctrl->aux, DP_FEC_STATUS, &fec_sts) &&
++		    (fec_sts & DP_FEC_DECODE_EN_DETECTED))
++			break;
++	}
++
++	if (i == 3)
++		DRM_ERROR("sink did not detect FEC, status 0x%x\n", fec_sts);
++}
++
+ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+ 			int *training_step)
+ {
+@@ -1629,6 +1694,7 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+ 	struct msm_dp_link_info link_info = {0};
+ 
+ 	msm_dp_ctrl_config_ctrl(ctrl);
++	msm_dp_ctrl_fec_prepare(ctrl);
+ 
+ 	link_info.num_lanes = ctrl->link->link_params.num_lanes;
+ 	link_info.rate = ctrl->link->link_params.rate;
+@@ -2012,6 +2078,9 @@ static int msm_dp_ctrl_link_maintenance(struct msm_dp_ctrl_private *ctrl)
+ 	msm_dp_write_link(ctrl, REG_DP_STATE_CTRL, DP_STATE_CTRL_SEND_VIDEO);
+ 
+ 	ret = msm_dp_ctrl_wait4video_ready(ctrl);
++
++	/* link training turned FEC off, a DSC stream needs it back */
++	msm_dp_ctrl_fec_enable(ctrl);
+ end:
+ 	return ret;
+ }
+@@ -2534,13 +2603,16 @@ int msm_dp_ctrl_on_stream(struct msm_dp_ctrl *msm_dp_ctrl, bool force_link_train
+ 		pixel_rate_orig,
+ 		ctrl->panel->msm_dp_mode.out_fmt_is_yuv_420);
+ 
+-	msm_dp_panel_clear_dsc_dto(ctrl->panel);
++	msm_dp_panel_config_dsc(ctrl->panel);
+ 
+ 	msm_dp_ctrl_setup_tr_unit(ctrl);
+ 
+ 	msm_dp_write_link(ctrl, REG_DP_STATE_CTRL, DP_STATE_CTRL_SEND_VIDEO);
+ 
+ 	ret = msm_dp_ctrl_wait4video_ready(ctrl);
++
++	/* the sink expects FEC for DSC even if the controller reports late */
++	msm_dp_ctrl_fec_enable(ctrl);
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 93753635a..dd919a315 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -597,6 +597,7 @@ static int msm_dp_display_set_mode(struct msm_dp *msm_dp_display,
+ 	drm_mode_copy(&dp->panel->msm_dp_mode.drm_mode, &mode->drm_mode);
+ 	dp->panel->msm_dp_mode.bpp = mode->bpp;
+ 	dp->panel->msm_dp_mode.out_fmt_is_yuv_420 = mode->out_fmt_is_yuv_420;
++	dp->panel->msm_dp_mode.dsc_en = mode->dsc_en;
+ 	msm_dp_panel_init_panel_info(dp->panel);
+ 	return 0;
+ }
+@@ -681,6 +682,28 @@ static int msm_dp_display_disable(struct msm_dp_display_private *dp)
+ 	return 0;
+ }
+ 
++/* DSC only for modes that do not fit uncompressed even at the lowest bpp */
++static bool msm_dp_display_dsc_mode(struct msm_dp_display_private *dp,
++				    const struct drm_display_mode *mode,
++				    struct drm_dsc_config *dsc)
++{
++	const struct msm_dp_link_info *link_info = &dp->panel->link_info;
++	struct drm_connector *connector = dp->msm_dp_display.connector;
++	u32 bpp;
++
++	/* DP DSC is only carried over the wide bus */
++	if (!dp->panel->dsc_supported || !dp->wide_bus_supported || !connector ||
++	    drm_mode_is_420_only(&connector->display_info, mode))
++		return false;
++
++	bpp = connector->display_info.bpc * 3;
++	bpp = msm_dp_panel_get_mode_bpp(dp->panel, bpp ? bpp : 24, mode->clock);
++	if ((u64)mode->clock * bpp <= link_info->num_lanes * link_info->rate * 8)
++		return false;
++
++	return !msm_dp_panel_populate_dsc_params(dp->panel, mode, dsc);
++}
++
+ /**
+  * msm_dp_bridge_mode_valid - callback to determine if specified mode is valid
+  * @bridge: Pointer to drm bridge structure
+@@ -1296,6 +1319,26 @@ bool msm_dp_needs_periph_flush(const struct msm_dp *msm_dp_display,
+ 	return drm_mode_is_420_only(&msm_dp_display->connector->display_info, mode);
+ }
+ 
++bool msm_dp_needs_dsc(const struct msm_dp *msm_dp_display,
++		      const struct drm_display_mode *mode)
++{
++	struct msm_dp_display_private *dp;
++	struct drm_dsc_config dsc;
++
++	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
++
++	return msm_dp_display_dsc_mode(dp, mode, &dsc);
++}
++
++struct drm_dsc_config *msm_dp_get_dsc_config(const struct msm_dp *msm_dp_display)
++{
++	struct msm_dp_display_private *dp;
++
++	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
++
++	return dp->msm_dp_mode.dsc_en ? &dp->panel->dsc : NULL;
++}
++
+ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display)
+ {
+ 	struct msm_dp_display_private *dp;
+@@ -1476,6 +1519,9 @@ void msm_dp_bridge_mode_set(struct drm_bridge *drm_bridge,
+ 	/* populate wide_bus_support to different layers */
+ 	msm_dp_display->ctrl->wide_bus_en =
+ 		msm_dp_display->msm_dp_mode.out_fmt_is_yuv_420 ? false : msm_dp_display->wide_bus_supported;
++
++	msm_dp_display->msm_dp_mode.dsc_en =
++		msm_dp_display_dsc_mode(msm_dp_display, adjusted_mode, &msm_dp_panel->dsc);
+ }
+ 
+ void msm_dp_bridge_hpd_enable(struct drm_bridge *bridge)
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+index 6a2667bde..6a7d76875 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -6,6 +6,7 @@
+ #include "dp_panel.h"
+ #include "dp_reg.h"
+ #include "dp_utils.h"
++#include "msm_dsc_helper.h"
+ 
+ #include <drm/drm_connector.h>
+ #include <drm/drm_edid.h>
+@@ -14,10 +15,14 @@
+ 
+ #include <linux/io.h>
+ #include <linux/types.h>
++#include <linux/unaligned.h>
+ #include <asm/byteorder.h>
+ 
+ #define DP_INTF_CONFIG_DATABUS_WIDEN     BIT(4)
+ 
++/* PPS0-PPS87 go into the DP PPS registers, the rest of the PPS is reserved */
++#define MSM_DP_PPS_BYTES		88
++
+ struct msm_dp_panel_private {
+ 	struct device *dev;
+ 	struct drm_device *drm_dev;
+@@ -517,12 +522,176 @@ void msm_dp_panel_tpg_config(struct msm_dp_panel *msm_dp_panel, bool enable)
+ 	msm_dp_panel_tpg_enable(msm_dp_panel, &panel->msm_dp_panel.msm_dp_mode.drm_mode);
+ }
+ 
+-void msm_dp_panel_clear_dsc_dto(struct msm_dp_panel *msm_dp_panel)
++/* 0 if the sink decodes @mode at MSM_DP_DSC_BPP and it fits the link compressed */
++int msm_dp_panel_populate_dsc_params(struct msm_dp_panel *msm_dp_panel,
++				     const struct drm_display_mode *mode,
++				     struct drm_dsc_config *dsc)
++{
++	const u8 *dsc_dpcd = msm_dp_panel->dsc_dpcd;
++	const u8 *branch_dpcd = msm_dp_panel->dsc_branch_dpcd;
++	const struct msm_dp_link_info *link_info = &msm_dp_panel->link_info;
++	u32 slice_mask, slice_count, slice_width = 0, slice_height;
++	u32 lanes, chunk, line_bytes;
++	u8 dsc_bpc[3] = {}, minor;
++	int i, n, ret;
++
++	if (!msm_dp_panel->dsc_supported || !link_info->num_lanes ||
++	    !drm_dp_sink_supports_dsc(dsc_dpcd) ||
++	    !drm_dp_sink_supports_fec(msm_dp_panel->fec_cap) ||
++	    !drm_dp_dsc_sink_supports_format(dsc_dpcd, DP_DSC_RGB))
++		return -EOPNOTSUPP;
++
++	n = drm_dp_dsc_sink_supported_input_bpcs(dsc_dpcd, dsc_bpc);
++	for (i = 0; i < n && dsc_bpc[i] != MSM_DP_DSC_BPC; i++)
++		;
++	if (i == n || drm_dp_dsc_sink_line_buf_depth(dsc_dpcd) < MSM_DP_DSC_BPC + 1)
++		return -EOPNOTSUPP;
++
++	/* A dock, hub or protocol converter may have its own limits */
++	n = drm_dp_dsc_branch_max_line_width(branch_dpcd);
++	if (n > 0 && mode->hdisplay > n)
++		return -EOPNOTSUPP;
++	n = drm_dp_dsc_branch_max_overall_throughput(branch_dpcd, true);
++	if (n > 0 && mode->clock > n)
++		return -EOPNOTSUPP;
++	n = drm_dp_downstream_max_dotclock(msm_dp_panel->dpcd, msm_dp_panel->downstream_ports);
++	if (n > 0 && mode->clock > n)
++		return -EOPNOTSUPP;
++
++	/* Two DSC encoders merge into one DP INTF: 4 or 2 slices, 4 validated */
++	slice_mask = drm_dp_dsc_sink_slice_count_mask(dsc_dpcd, false);
++	for (slice_count = 4; slice_count >= 2; slice_count -= 2) {
++		slice_width = mode->hdisplay / slice_count;
++		if (mode->hdisplay % slice_count ||
++		    !(slice_mask & drm_dp_dsc_slice_count_to_mask(slice_count)) ||
++		    slice_width > drm_dp_dsc_sink_max_slice_width(dsc_dpcd) ||
++		    mode->clock / slice_count >
++		    drm_dp_dsc_sink_max_slice_throughput(dsc_dpcd, mode->clock, true))
++			continue;
++		break;
++	}
++	if (slice_count < 2)
++		return -EOPNOTSUPP;
++
++	/* Per chunk one EOC symbol per lane, padded to whole lanes; FEC 2.4%, SSC 0.5% */
++	lanes = link_info->num_lanes;
++	chunk = DIV_ROUND_UP(slice_width * MSM_DP_DSC_BPP, 8);
++	line_bytes = slice_count * (chunk + lanes + (chunk % lanes ? lanes - chunk % lanes : 0));
++	if ((u64)mode->clock * line_bytes * 8 * 1000 * 1000 >
++	    (u64)lanes * link_info->rate * 8 * mode->hdisplay * 976 * 995)
++		return -ENOSPC;
++
++	/* As i915: first even height divisor from 108; DSC needs 15000 px per slice */
++	for (slice_height = 108; slice_height <= mode->vdisplay &&
++	     mode->vdisplay % slice_height; slice_height += 2)
++		;
++	if (slice_height > mode->vdisplay || slice_width * slice_height < 15000)
++		return -EOPNOTSUPP;
++
++	minor = (dsc_dpcd[DP_DSC_REV - DP_DSC_SUPPORT] & DP_DSC_MINOR_MASK) >>
++		DP_DSC_MINOR_SHIFT;
++
++	memset(dsc, 0, sizeof(*dsc));
++	dsc->dsc_version_major = 1;
++	dsc->dsc_version_minor = clamp_t(u8, minor, 1, 2);
++	dsc->pic_width = mode->hdisplay;
++	dsc->pic_height = mode->vdisplay;
++	dsc->slice_count = slice_count;
++	dsc->slice_width = slice_width;
++	dsc->slice_height = slice_height;
++	dsc->bits_per_component = MSM_DP_DSC_BPC;
++	dsc->bits_per_pixel = MSM_DP_DSC_BPP << 4;
++	dsc->block_pred_enable = dsc_dpcd[DP_DSC_BLK_PREDICTION_SUPPORT - DP_DSC_SUPPORT] &
++				 DP_DSC_BLK_PREDICTION_IS_SUPPORTED;
++	dsc->convert_rgb = 1;
++
++	drm_dsc_set_const_params(dsc);
++	drm_dsc_set_rc_buf_thresh(dsc);
++
++	/* The Qualcomm driver uses the DSC 1.2 tables with DSC 1.2 sinks */
++	ret = drm_dsc_setup_rc_params(dsc, dsc->dsc_version_minor == 2 ?
++				      DRM_DSC_1_2_444 : DRM_DSC_1_1_PRE_SCR);
++	if (ret)
++		return ret;
++
++	/* DSC 1.2a: 12 + 0.09 * min(34, slice_height - 8), as i915 and the Qualcomm driver */
++	if (dsc->dsc_version_minor == 2)
++		dsc->first_line_bpg_offset = 12 + 9 * min(34, slice_height - 8) / 100;
++
++	dsc->initial_scale_value = drm_dsc_initial_scale_value(dsc);
++	dsc->line_buf_depth = MSM_DP_DSC_BPC + 1;
++
++	return drm_dsc_compute_rc_parameters(dsc);
++}
++
++void msm_dp_panel_config_dsc(struct msm_dp_panel *msm_dp_panel)
+ {
+ 	struct msm_dp_panel_private *panel =
+ 		container_of(msm_dp_panel, struct msm_dp_panel_private, msm_dp_panel);
++	const struct drm_dsc_config *dsc = &msm_dp_panel->dsc;
++	struct drm_dsc_picture_parameter_set pps;
++	u32 pps_word[MSM_DP_PPS_BYTES / 4];
++	u32 bytes_per_line, val;
++	u8 parity[24] = {};
++	int i;
++
++	if (!msm_dp_panel->msm_dp_mode.dsc_en) {
++		if (msm_dp_panel->dsc_supported) {
++			msm_dp_write_link(panel, REG_DP_COMPRESSION_MODE_CTRL, 0);
++			/* a DSC stream left continuous PPS on: back to the reset value */
++			if (!(msm_dp_read_link(panel, MMSS_DP_FLUSH) & MMSS_DP_FLUSH_PPS_ONESHOT))
++				msm_dp_write_link(panel, MMSS_DP_FLUSH, MMSS_DP_FLUSH_PPS_ONESHOT);
++		}
++		msm_dp_write_p0(panel, MMSS_DP_DSC_DTO, 0);
++		return;
++	}
+ 
+-	msm_dp_write_p0(panel, MMSS_DP_DSC_DTO, 0x0);
++	drm_dsc_pps_payload_pack(&pps, dsc);
++
++	/* one parity byte per PPS word, written as whole registers */
++	BUILD_BUG_ON(sizeof(parity) < (ARRAY_SIZE(pps_word) / 4 + 1) * 4);
++	for (i = 0; i < ARRAY_SIZE(pps_word); i++) {
++		pps_word[i] = get_unaligned_le32((u8 *)&pps + i * 4);
++		parity[i] = msm_dp_utils_calculate_parity(pps_word[i]);
++	}
++
++	/* PPS SDP header HB1 = 0x10 (PPS), HB2 = 0x7f; PB0-PB3 = parity of HB0-HB3 */
++	msm_dp_write_link(panel, REG_DP_PPS_HB_0_3, 0x7F1000);
++	msm_dp_write_link(panel, REG_DP_PPS_PB_0_3, 0xA22300);
++
++	for (i = 0; i < ARRAY_SIZE(pps_word) / 4 + 1; i++)
++		msm_dp_write_link(panel, REG_DP_PPS_PB_4_7 + i * 4,
++				  get_unaligned_le32(&parity[i * 4]));
++
++	for (i = 0; i < ARRAY_SIZE(pps_word); i++)
++		msm_dp_write_link(panel, REG_DP_PPS_PPS_0_3 + i * 4, pps_word[i]);
++
++	/* Pad each line to whole 3-byte symbols */
++	bytes_per_line = msm_dsc_get_bytes_per_line(dsc);
++	val = DP_COMPRESSION_MODE_EN;
++	val |= ((3 - bytes_per_line % 3) % 3) << DP_COMPRESSION_EOL_BYTE_NUM_SHIFT;
++	val |= (dsc->slice_count - 1) << DP_COMPRESSION_SLICE_PER_PKT_SHIFT;
++	val |= 10 << DP_COMPRESSION_BE_IN_LANE_SHIFT;	/* fixed for SST */
++	val |= dsc->slice_chunk_size << DP_COMPRESSION_BYTES_PER_PKT_SHIFT;
++	msm_dp_write_link(panel, REG_DP_COMPRESSION_MODE_CTRL, val);
++
++	/* 8 bpp out of 24 bpp: one compressed pixel clock in three */
++	BUILD_BUG_ON(MSM_DP_DSC_BPC != 8 || MSM_DP_DSC_BPP != 8);
++	msm_dp_write_p0(panel, MMSS_DP_DSC_DTO_COUNT, msm_dsc_dp_dto_count(dsc));
++	msm_dp_write_p0(panel, MMSS_DP_DSC_DTO, DP_DSC_DTO_EN |
++			(1 << DP_DSC_DTO_N_SHIFT) | (3 << DP_DSC_DTO_D_SHIFT));
++
++	drm_dbg_dp(panel->drm_dev,
++		   "dsc: %u slices of %ux%u, chunk %u, compression 0x%x, dto %u\n",
++		   dsc->slice_count, dsc->slice_width, dsc->slice_height,
++		   dsc->slice_chunk_size, val, msm_dsc_dp_dto_count(dsc));
++
++	/* continuous PPS: resent with every frame */
++	val = msm_dp_read_link(panel, MMSS_DP_FLUSH);
++	val &= ~MMSS_DP_FLUSH_PPS_ONESHOT;
++	msm_dp_write_link(panel, MMSS_DP_FLUSH, val | MMSS_DP_FLUSH_PPS);
++	msm_dp_write_link(panel, MMSS_DP_SDP_CFG3, UPDATE_SDP);
++	msm_dp_write_link(panel, MMSS_DP_SDP_CFG3, 0x0);
+ }
+ 
+ static void msm_dp_panel_send_vsc_sdp(struct msm_dp_panel_private *panel, struct dp_sdp *vsc_sdp)
+@@ -760,8 +929,12 @@ int msm_dp_panel_init_panel_info(struct msm_dp_panel *msm_dp_panel)
+ 				drm_mode->clock);
+ 	drm_dbg_dp(panel->drm_dev, "bpp = %d\n", msm_dp_panel->msm_dp_mode.bpp);
+ 
+-	msm_dp_panel->msm_dp_mode.bpp = msm_dp_panel_get_mode_bpp(msm_dp_panel, msm_dp_panel->msm_dp_mode.bpp,
+-						      msm_dp_panel->msm_dp_mode.drm_mode.clock);
++	if (msm_dp_panel->msm_dp_mode.dsc_en)
++		msm_dp_panel->msm_dp_mode.bpp = MSM_DP_DSC_BPC * 3;
++	else
++		msm_dp_panel->msm_dp_mode.bpp = msm_dp_panel_get_mode_bpp(msm_dp_panel,
++				msm_dp_panel->msm_dp_mode.bpp,
++				msm_dp_panel->msm_dp_mode.drm_mode.clock);
+ 
+ 	drm_dbg_dp(panel->drm_dev, "updated bpp = %d\n",
+ 				msm_dp_panel->msm_dp_mode.bpp);
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.h b/drivers/gpu/drm/msm/dp/dp_panel.h
+index df33a285f..1a0e2c9f9 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.h
++++ b/drivers/gpu/drm/msm/dp/dp_panel.h
+@@ -6,6 +6,7 @@
+ #ifndef _DP_PANEL_H_
+ #define _DP_PANEL_H_
+ 
++#include <drm/display/drm_dsc.h>
+ #include <drm/drm_modes.h>
+ #include <drm/msm_drm.h>
+ 
+@@ -14,12 +15,17 @@
+ 
+ struct edid;
+ 
++/* 8 bpp of 24 as in the Qualcomm driver; the DSC DTO and wide bus math need it */
++#define MSM_DP_DSC_BPC		8
++#define MSM_DP_DSC_BPP		8
++
+ struct msm_dp_display_mode {
+ 	struct drm_display_mode drm_mode;
+ 	u32 bpp;
+ 	u32 h_active_low;
+ 	u32 v_active_low;
+ 	bool out_fmt_is_yuv_420;
++	bool dsc_en;
+ };
+ 
+ struct msm_dp_panel_psr {
+@@ -40,6 +46,8 @@ struct msm_dp_panel {
+ 	struct msm_dp_panel_psr psr_cap;
+ 	u8 dsc_dpcd[DP_DSC_RECEIVER_CAP_SIZE];
+ 	u8 fec_cap;
++	/* DSC config of the mode set last, used when msm_dp_mode.dsc_en */
++	struct drm_dsc_config dsc;
+ 	bool video_test;
+ 	bool vsc_sdp_supported;
+ 	u32 hw_revision;
+@@ -63,7 +71,10 @@ int msm_dp_panel_get_modes(struct msm_dp_panel *msm_dp_panel,
+ void msm_dp_panel_handle_sink_request(struct msm_dp_panel *msm_dp_panel);
+ void msm_dp_panel_tpg_config(struct msm_dp_panel *msm_dp_panel, bool enable);
+ 
+-void msm_dp_panel_clear_dsc_dto(struct msm_dp_panel *msm_dp_panel);
++int msm_dp_panel_populate_dsc_params(struct msm_dp_panel *msm_dp_panel,
++				     const struct drm_display_mode *mode,
++				     struct drm_dsc_config *dsc);
++void msm_dp_panel_config_dsc(struct msm_dp_panel *msm_dp_panel);
+ 
+ void msm_dp_panel_enable_vsc_sdp(struct msm_dp_panel *msm_dp_panel, struct dp_sdp *vsc_sdp);
+ void msm_dp_panel_disable_vsc_sdp(struct msm_dp_panel *msm_dp_panel);
+diff --git a/drivers/gpu/drm/msm/dp/dp_reg.h b/drivers/gpu/drm/msm/dp/dp_reg.h
+index 3689642b7..08e47db88 100644
+--- a/drivers/gpu/drm/msm/dp/dp_reg.h
++++ b/drivers/gpu/drm/msm/dp/dp_reg.h
+@@ -124,6 +124,8 @@
+ #define DP_MAINLINK_CTRL_ENABLE			(0x00000001)
+ #define DP_MAINLINK_CTRL_RESET			(0x00000002)
+ #define DP_MAINLINK_CTRL_SW_BYPASS_SCRAMBLER	(0x00000010)
++#define DP_MAINLINK_CTRL_FEC_EN			BIT(12)
++#define DP_MAINLINK_CTRL_FEC_SEQ_MODE		BIT(22)
+ #define DP_MAINLINK_CTRL_FLUSH_MODE_MASK	GENMASK(24, 23)
+ #define DP_MAINLINK_FLUSH_MODE_UPDATE_SDP	FIELD_PREP(DP_MAINLINK_CTRL_FLUSH_MODE_MASK, 1)
+ #define DP_MAINLINK_FLUSH_MODE_SDE_PERIPH_UPDATE	FIELD_PREP(DP_MAINLINK_CTRL_FLUSH_MODE_MASK, 3)
+@@ -268,6 +270,21 @@
+ #define MMSS_DP_AUDIO_INFOFRAME_1		(0x000002AC)
+ #define MMSS_DP_AUDIO_INFOFRAME_2		(0x000002B0)
+ 
++#define REG_DP_COMPRESSION_MODE_CTRL		(0x00000180)
++#define DP_COMPRESSION_MODE_EN			BIT(0)
++#define DP_COMPRESSION_EOL_BYTE_NUM_SHIFT	(3)
++#define DP_COMPRESSION_SLICE_PER_PKT_SHIFT	(5)
++#define DP_COMPRESSION_BE_IN_LANE_SHIFT		(10)
++#define DP_COMPRESSION_BYTES_PER_PKT_SHIFT	(16)
++#define REG_DP_PPS_HB_0_3			(0x00000184)
++#define REG_DP_PPS_PB_0_3			(0x00000188)
++#define REG_DP_PPS_PB_4_7			(0x0000018C)
++#define REG_DP_PPS_PPS_0_3			(0x000001A8)
++
++#define MMSS_DP_FLUSH				(0x000002F8)
++#define MMSS_DP_FLUSH_PPS			BIT(0)
++#define MMSS_DP_FLUSH_PPS_ONESHOT		BIT(2)
++
+ #define MMSS_DP_GENERIC0_0			(0x00000300)
+ #define MMSS_DP_GENERIC0_1			(0x00000304)
+ #define MMSS_DP_GENERIC0_2			(0x00000308)
+@@ -326,6 +343,10 @@
+ 
+ #define MMSS_DP_TPG_MAIN_CONTROL		(0x00000060)
+ #define MMSS_DP_DSC_DTO				(0x0000007C)
++#define DP_DSC_DTO_EN				(BIT(0) | BIT(3))
++#define DP_DSC_DTO_N_SHIFT			(8)
++#define DP_DSC_DTO_D_SHIFT			(16)
++#define MMSS_DP_DSC_DTO_COUNT			(0x00000084)
+ #define DP_TPG_CHECKERED_RECT_PATTERN		(0x00000100)
+ 
+ #define MMSS_DP_TPG_VIDEO_CONFIG		(0x00000064)
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index 3d5679be4..dadc4f9bc 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -359,6 +359,9 @@ void msm_dp_snapshot(struct msm_disp_state *disp_state, struct msm_dp *dp_displa
+ bool msm_dp_needs_periph_flush(const struct msm_dp *dp_display,
+ 			       const struct drm_display_mode *mode);
+ bool msm_dp_wide_bus_available(const struct msm_dp *dp_display);
++bool msm_dp_needs_dsc(const struct msm_dp *dp_display,
++		      const struct drm_display_mode *mode);
++struct drm_dsc_config *msm_dp_get_dsc_config(const struct msm_dp *dp_display);
+ 
+ #else
+ static inline int __init msm_dp_register(void)
+@@ -391,6 +394,17 @@ static inline bool msm_dp_wide_bus_available(const struct msm_dp *dp_display)
+ 	return false;
+ }
+ 
++static inline bool msm_dp_needs_dsc(const struct msm_dp *dp_display,
++				    const struct drm_display_mode *mode)
++{
++	return false;
++}
++
++static inline struct drm_dsc_config *msm_dp_get_dsc_config(const struct msm_dp *dp_display)
++{
++	return NULL;
++}
++
+ #endif
+ 
+ #ifdef CONFIG_DRM_MSM_MDP4
+diff --git a/drivers/gpu/drm/msm/msm_dsc_helper.h b/drivers/gpu/drm/msm/msm_dsc_helper.h
+index 63f95523b..a509c632e 100644
+--- a/drivers/gpu/drm/msm/msm_dsc_helper.h
++++ b/drivers/gpu/drm/msm/msm_dsc_helper.h
+@@ -24,4 +24,15 @@ static inline u32 msm_dsc_get_bytes_per_line(const struct drm_dsc_config *dsc)
+ 	return dsc->slice_count * dsc->slice_chunk_size;
+ }
+ 
++/**
++ * msm_dsc_dp_dto_count() - DP DSC DTO pixel clock count per line, minus one
++ * @dsc: Pointer to drm dsc config struct
++ *
++ * Returns: Value for the DP DSC DTO counter and the DPU INTF data window
++ */
++static inline u32 msm_dsc_dp_dto_count(const struct drm_dsc_config *dsc)
++{
++	return DIV_ROUND_UP(msm_dsc_get_bytes_per_line(dsc), 6) - 1;
++}
++
+ #endif /* MSM_DSC_HELPER_H_ */
