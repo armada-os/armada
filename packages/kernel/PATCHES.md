@@ -343,6 +343,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0061_leds-aw200xx-vdd-supply.patch`
   source: https://github.com/ROCKNIX/distribution/blob/807c74fc46c124891d8aa9b57a68533d38e9a6b2/projects/ROCKNIX/devices/SM8250/patches/linux/0061_leds-aw200xx-vdd-supply.patch
   upstream: unknown
+- `patches/0061a-leds-core-remember-a-brightness-set-while-another-is-pending.patch`
+  source: armada
+  upstream: local
 - `patches/0054_sn3112-pwm-driver.patch`
   source: https://github.com/ROCKNIX/distribution/blob/4609c5017f350e6e2307ec909e328454d5bec062/projects/ROCKNIX/devices/SM8550/patches/linux/0054_sn3112-pwm-driver.patch
   upstream: https://lore.kernel.org/r/20240424-ayn-odin2-initial-v1-2-e0aa05c991fd@gmail.com
