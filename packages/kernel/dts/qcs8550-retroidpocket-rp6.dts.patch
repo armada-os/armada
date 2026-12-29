@@ -1,14 +1,21 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and LRA haptics
+Subject: [PATCH] arm64: dts: qcom: rp6: wire panel supplies and gpio143, use device-specific audio firmware and LRA haptics
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-@@ -129,6 +129,54 @@
+@@ -44,7 +44,7 @@
+ 		regulator-min-microvolt = <2800000>;
+ 		regulator-max-microvolt = <2800000>;
  
- &gamepad {
+-		gpio = <&tlmm 142 GPIO_ACTIVE_HIGH>;
++		gpio = <&tlmm 143 GPIO_ACTIVE_HIGH>;
+ 		enable-active-high;
+ 	};
+ 
+@@ -131,6 +131,54 @@
  	axis-range = <1024>;
-+};
-+
+ };
+ 
 +&pm8550b_hv_haptics {
 +	/*
 +	 * The RP6 has an LRA (~170 Hz), not an ERM. Driving it as an ERM feeds it
@@ -55,10 +62,26 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
 +		qcom,wf-vmax-mv = <1300>;
 +		qcom,wf-auto-res-disable;
 +	};
- };
- 
++};
++
  &{/gpio-keys} {
-@@ -377,15 +425,19 @@
+ 	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
+ 
+@@ -171,8 +219,11 @@
+ 		pinctrl-1 = <&dsi_p_rst_suspend>, <&dsi_p_te_suspend>;
+ 		pinctrl-names = "default", "sleep";
+ 
+-		vddio-supply = <&vdd_disp_1v8>;
+-		avdd-supply = <&vdd_disp_2v8>;
++		vdd-supply = <&vreg_l11b_1p2>;
++		vddio-supply = <&vreg_l12b_1p8>;
++		vci-supply = <&vreg_l13b_3p0>;
++		vdd18-supply = <&vdd_disp_1v8>;
++		vdd28-supply = <&vdd_disp_2v8>;
+ 
+ 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+ 
+@@ -377,15 +428,19 @@
  };
  
  &remoteproc_adsp {
@@ -77,8 +100,8 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &spk_amp_r {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
- };
++};
 +
 +&wcd938x {
 +	qcom,ground-jack-type-normally-closed;
-+};
+ };

@@ -1,16 +1,14 @@
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-@@ -13,8 +13,26 @@
+@@ -12,10 +12,18 @@
+ 	compatible = "retroidpocket,rpnova", "qcom,qcs8550", "qcom,sm8550";
  };
  
 +&backlight {
 +	status = "disabled";
 +};
 +
-+&vdd_disp_2v8 {
-+	gpio = <&tlmm 143 GPIO_ACTIVE_HIGH>;
-+};
 +
  &mdss_dsi0 {
  	panel@0 {
@@ -19,18 +17,12 @@ diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/ar
 +		compatible = "retroidpocket,rpnova-panel";
 +		armada,dpu-8bpc-dither;
 +		/delete-property/ backlight;
-+		/delete-property/ avdd-supply;
-+
-+		vdd-supply = <&vreg_l11b_1p2>;
-+		vddio-supply = <&vreg_l12b_1p8>;
-+		vci-supply = <&vreg_l13b_3p0>;
-+		vdd18-supply = <&vdd_disp_1v8>;
-+		vdd28-supply = <&vdd_disp_2v8>;
 +
 +		rotation = <0>;
  	};
  };
-@@ -33,3 +51,8 @@
+ 
+@@ -33,3 +41,8 @@
  	trigger-left-deadzone = <100>;
  	trigger-right-deadzone = <100>;
  };
