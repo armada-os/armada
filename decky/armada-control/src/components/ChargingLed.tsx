@@ -29,7 +29,7 @@ export function ChargingLed() {
   if (settings?.enabled == null) return null;
   const brightness = settings.enabled ? settings.brightness : undefined;
   return <PanelSection title={t("rgb.chargingLed")}>
-    <ToggleRow label={t("common.enabled")} description={t("rgb.chargingColors")}
+    <ToggleRow label={t("common.enabled")}
       value={settings.enabled} onChange={(enabled) => update({ enabled })}
       bottomSeparator={brightness !== undefined ? "standard" : "none"} />
     {brightness !== undefined && <SliderEdit label={t("common.brightness")} value={brightness}
