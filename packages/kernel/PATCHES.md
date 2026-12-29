@@ -1355,3 +1355,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch
   upstream: local
   notes: Removes a redundant comment from the panel descriptor patch.
+
+- `patches/1319-power-supply-charging-led-brightness.patch`
+  source: armada
+  upstream: local
