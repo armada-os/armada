@@ -2,8 +2,6 @@
 
 # Script copied from https://github.com/OpenGamingCollective/gamescope-session-steam/commit/55e541aa3adb80ee751220c886b9d133504f6e20
 
-source /usr/lib/armada/storage-lib
-
 function short_session_recover {
     mkdir -p ~/.local/share/Steam
     # remove some caches and stateful things known to cause Steam to fail to start if corrupt
@@ -179,7 +177,6 @@ if [[ -e "${HOME}/.local/state/armada/steam-lock" ]]; then
     export GAMESCOPE_COMPANION_WAIT_FOR_LOCK=1
 fi
 CLIENTCMD='/usr/libexec/armada/launch-steam -gamepadui -steamos3 -steampal -steamdeck'
-armada_running_from_internal || CLIENTCMD+=' -noverifyfiles'
 [[ -e /etc/armada/splash-disabled ]] || CLIENTCMD="/usr/libexec/armada/armada-splash-run ${CLIENTCMD}"
 export CLIENTCMD
 
