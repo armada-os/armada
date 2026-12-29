@@ -24,7 +24,9 @@ function findOutlineClass() {
 }
 
 function patchDrawings(svg: string) {
-  const testDrawing = findComponent("touchpadLeftTouchPressure", "highlightL4Grip");
+  // "viewBox" keeps this off the component that picks a drawing per controller
+  // type, which passes the same props on.
+  const testDrawing = findComponent("touchpadLeftTouchPressure", "highlightL4Grip", "viewBox");
   const launchDrawing = findComponent("ThumbstickMoveAnimation", "highlightAButton");
   const outlineClass = findOutlineClass();
 
@@ -69,11 +71,22 @@ function patchDrawings(svg: string) {
         ),
       };
     }
-    return args;
+  };
+
+  // Every element Steam renders passes through here, so a failure must leave
+  // Steam's own element in place.
+  let warned = false;
+  const guarded = (args: any[]) => {
+    try {
+      replace(args);
+    } catch (error) {
+      if (!warned) console.warn("armada: device drawing skipped", error);
+      warned = true;
+    }
   };
 
   const jsx = (window as any).SP_JSX;
-  const patches = [beforePatch(jsx, "jsx", replace), beforePatch(jsx, "jsxs", replace)];
+  const patches = [beforePatch(jsx, "jsx", guarded), beforePatch(jsx, "jsxs", guarded)];
   return () => patches.forEach((patch) => patch.unpatch());
 }
 

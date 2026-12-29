@@ -14,7 +14,8 @@ Supported devices: <https://armadaos.dev/devices/supported-devices/>
 4. Label buttons with what the device sends to Steam (XInput names, L4 and R4
    for the back buttons), not with the printed caps.
    Use outline [Lucide](https://lucide.dev) icons (ISC, `LICENSE.lucide`) and
-   [Inter](https://rsms.me/inter/) letters (OFL, from `@fontsource/inter`).
+   [Inter](https://rsms.me/inter/) letters (OFL, `LICENSE.inter`, from
+   `@fontsource/inter`).
    Do not use Valve's glyphs.
 5. Name parts with the ids in the next table.
 
