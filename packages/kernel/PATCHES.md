@@ -1077,6 +1077,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch`
   source: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
   upstream: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
+- `patches/0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch`
+  source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
+  upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
+  notes: Gianfranco Mariotti's posting contains the same change and more.
 
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
