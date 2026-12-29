@@ -233,10 +233,6 @@ def set_bottom_screen_brightness_sync(enabled):
     return bool(call("set_bottom_screen_brightness_sync", enabled=bool(enabled)).get("enabled"))
 
 
-def set_companion_locked(locked):
-    return bool(call("set_companion_locked", locked=bool(locked)).get("locked"))
-
-
 def desktop_mode() -> str:
     try:
         value = str(call("get_desktop_mode").get("value", ""))
