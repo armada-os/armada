@@ -376,6 +376,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch`
   source: armada
   upstream: local
+- `patches/0516-scsi-ufs-qcom-check-for-the-phy-before-powering-up-the-host.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/aca478a26d5c8506c4c2e1b66e8698e2ff94b272/kernel/patches/1092-scsi-ufs-qcom-check-for-the-phy-before-powering-up-the-host.patch
+  upstream: unknown
 - `patches/0537-usb-xhci-pci-renesas-let-the-controller-power-off-in-suspend.patch`
   source: armada
   upstream: local
