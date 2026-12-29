@@ -46,7 +46,7 @@ index cacd73889c1..acdd6e0136f 100644
 +
 +   if (nir_scalar_is_const(index)) {
 +      int32_t value = nir_scalar_as_int(index);
-+      int32_t extended = util_sign_extend(value, bits);
++      int32_t extended = util_mask_sign_extend(value, bits);
 +      return extended != value ? nir_imm_int(b, extended) : NULL;
 +   }
 +
