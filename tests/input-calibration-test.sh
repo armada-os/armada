@@ -519,12 +519,17 @@ calibration.end_session("modal")
 
 # So is one that disconnects between being opened and being taken.
 def failing_grab_ioctl(fd, request, buffer):
-    raise OSError("no such device")
+    if request == calibration.EVIOCGRAB:
+        raise OSError("device or resource busy")
+    return reconnecting_ioctl(fd, request, buffer)
 
 
 calibration.fcntl.ioctl = failing_grab_ioctl
 assert calibration.begin_session("modal") is False
 assert calibration._session_fd is None
+# Until it can be taken, it is not calibrated.
+state = read_controller_state()
+assert state["supported"] is False and not state.get("canApply")
 calibration.fcntl.ioctl = reconnecting_ioctl
 assert read_controller_state()["navigation"] == []
 assert session_grabs == [1, 1, 1]

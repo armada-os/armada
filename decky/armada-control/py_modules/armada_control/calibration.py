@@ -438,6 +438,9 @@ def read_controller_state():
     event = calibration_event()
     if not event:
         return {"supported": False, "reason": "No controller input device found", "controls": {}, "event": None}
+    if _session_grabbed:
+        # Steam would react to a gamepad that is calibrated without being held.
+        return {"supported": False, "reason": "Another program holds the controller", "controls": {}, "event": event}
     try:
         with open(event["path"], "rb", buffering=0) as f:
             controls = read_backend_controls(f.fileno(), event_backend(event))
