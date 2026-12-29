@@ -117,7 +117,7 @@ export function Content() {
       {(current) => <Profiles config={current} setConfig={setConfig} state={data.fans} />}
     </ConfigSection>,
     Settings: <>
-      <Settings config={config} setConfig={setConfig} state={data.experimental} ssh={
+      <Settings config={config} setConfig={setConfig} state={data.experimental} update={data.update.value} ssh={
         <ConfigSection config={config} state={data.about} loaded={hasSshConfig} compact>
           {ssh => <SshSetting config={ssh} setConfig={setConfig} />}
         </ConfigSection>

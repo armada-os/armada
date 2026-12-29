@@ -3,7 +3,7 @@ import { withReason } from "./lib/backendError";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks, UpdateStatus } from "./types";
 
 const call = <Args extends unknown[], Result>(route: string, ...args: Args): Promise<Result> =>
   deckyCall<Args, Result>(route, ...args).catch((error) => { throw withReason(error); });
@@ -21,6 +21,7 @@ export const getDeviceConfig = () => call<[], DeviceConfig>("get_device_config")
 export const getExperimentalConfig = () => call<[], ExperimentalConfig>("get_experimental_config");
 export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
+export const getUpdateStatus = () => call<[], UpdateStatus | null>("get_update_status");
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
 export const getCompatMappings = () => call<[], Record<string, string>>("get_compat_mappings");
 export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);

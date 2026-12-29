@@ -26,6 +26,7 @@ function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, p
     if (id === "./lib/steamCompat") return app.api;
     if (id === "./lib/steamProfileLocalization") return { registerSteamProfileLocalization: () => () => {} };
     if (id === "./lib/lockWatcher") return { registerLockWatcher: () => () => {} };
+    if (id === "./lib/updateWatcher") return { registerUpdateWatcher: () => () => {} };
     if (id === "./lib/lowPowerDownloads") return { registerLowPowerDownloadEntry: () => () => {} };
     if (id === "./lib/communityLayouts") return { registerCommunityLayouts: () => () => {} };
     if (id === "./lib/gameSettingsShortcut") return { registerGameSettingsShortcut: () => () => {} };

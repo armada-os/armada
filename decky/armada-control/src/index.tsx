@@ -16,6 +16,7 @@ import {
 import { factoryDefaultTransition } from "./lib/protonPolicy";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
 import { registerLockWatcher } from "./lib/lockWatcher";
+import { registerUpdateWatcher } from "./lib/updateWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
 import { registerCommunityLayouts } from "./lib/communityLayouts";
 import { registerGameSettingsShortcut } from "./lib/gameSettingsShortcut";
@@ -25,6 +26,7 @@ export default definePlugin(() => {
   let unregisterLibraryWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
   const unregisterLockWatcher = registerLockWatcher();
+  const unregisterUpdateWatcher = registerUpdateWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterCommunityLayouts = registerCommunityLayouts();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
@@ -125,6 +127,7 @@ export default definePlugin(() => {
       unregisterLibraryWatcher();
       unregisterProfileLocalization();
       unregisterLockWatcher();
+      unregisterUpdateWatcher();
       unregisterLowPowerDownloadEntry();
       unregisterCommunityLayouts();
       unregisterGameSettingsShortcut();
