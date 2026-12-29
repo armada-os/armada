@@ -7,8 +7,8 @@ Subject: [PATCH] feat(drm): run a compositor from the leased output
  src/Backends/DRMBackend.cpp | 189 ++++++++++++++++++++----------------
  src/main.cpp                |  16 +++
  src/main.hpp                |  19 ++++
- src/wlserver.cpp            | 157 +++++++++++++++++++++++++++++-
- 4 files changed, 295 insertions(+), 86 deletions(-)
+ src/wlserver.cpp            | 160 +++++++++++++++++++++++++++++-
+ 4 files changed, 298 insertions(+), 86 deletions(-)
 
 diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
 index 979877a..7815212 100644
@@ -388,7 +388,7 @@ index 6205a7a..08e866b 100644
  
  	wlserver_touch_associate_connector( touch );
  	wlserver_touchmotion( event->x, event->y, event->touch_id, event->time_msec, false, touch->connector );
-@@ -1948,9 +1960,131 @@ void wlserver_refresh_cycle( struct wlr_surface *surface, uint64_t refresh_cycle
+@@ -1948,9 +1960,134 @@ void wlserver_refresh_cycle( struct wlr_surface *surface, uint64_t refresh_cycle
  ///////////////////////
  
  #if HAVE_SESSION
@@ -420,6 +420,9 @@ index 6205a7a..08e866b 100644
 +static int drm_lease_client_disconnected()
 +{
 +	wl_log.errorf( "DRM lease broker disconnected" );
++	// A hung-up socket stays readable, so stop watching it.
++	wl_event_source_remove( g_pDrmLeaseEventSource );
++	g_pDrmLeaseEventSource = nullptr;
 +	raise( SIGTERM );
 +	return 0;
 +}
@@ -521,7 +524,7 @@ index 6205a7a..08e866b 100644
  }
  
  static void handle_session_active( struct wl_listener *listener, void *data )
-@@ -2054,7 +2188,7 @@ bool wlsession_init( void ) {
+@@ -2054,7 +2191,7 @@ bool wlsession_init( void ) {
  	wlserver_set_output_info( &output_info );
  
  #if HAVE_SESSION
@@ -530,7 +533,7 @@ index 6205a7a..08e866b 100644
  	{
  		s_bInitted = true;
  		return true;
-@@ -2087,6 +2221,9 @@ static void kms_device_handle_change( struct wl_listener *listener, void *data )
+@@ -2087,6 +2224,9 @@ static void kms_device_handle_change( struct wl_listener *listener, void *data )
  }
  
  int wlsession_open_kms( const char *device_name ) {
@@ -540,7 +543,7 @@ index 6205a7a..08e866b 100644
  	if ( device_name != nullptr )
  	{
  		wlserver.wlr.device = wlr_session_open_file( wlserver.wlr.session, device_name );
-@@ -2116,6 +2253,20 @@ int wlsession_open_kms( const char *device_name ) {
+@@ -2116,6 +2256,20 @@ int wlsession_open_kms( const char *device_name ) {
  
  void wlsession_close_kms()
  {
@@ -561,7 +564,7 @@ index 6205a7a..08e866b 100644
  	if ( wlserver.wlr.device )
  	{
  		wl_list_remove( &wlserver.wlr.device_change_listener.link );
-@@ -2350,7 +2501,7 @@ bool wlserver_init( void ) {
+@@ -2350,7 +2504,7 @@ bool wlserver_init( void ) {
  
  	wl_signal_add( &wlserver.wlr.multi_backend->events.new_input, &new_input_listener );
  
