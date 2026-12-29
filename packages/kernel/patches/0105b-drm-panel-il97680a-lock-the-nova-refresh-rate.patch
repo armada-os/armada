@@ -1,0 +1,128 @@
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 07:15:00 -0600
+Subject: [PATCH] drm/panel: il97680a: lock the Nova's refresh rate
+
+The Retroid Pocket Nova's panel times its refreshes with its own
+oscillator, which runs slow and drifts: 119.86 to 119.97 Hz in the 120 Hz
+mode and half of that in the 60 Hz mode. The pixel clock does not change
+it.
+
+The panel can steer that oscillator to the DSI link clock ("OSC tracking"
+in OnePlus device trees for panels with the same register pages). Turn it
+on after display on, with a target for each mode. The Nova then runs at
+120.06 to 120.12 Hz and 60.02 Hz.
+
+The osc_tracking parameter turns it off. A change takes effect when the
+display is next turned on, because that also resets the oscillator.
+
+The targets only fit the link clocks of the current modes. The Pocket
+Duo's bottom panel uses the same driver but has not been tested, so it is
+left as it was.
+---
+ drivers/gpu/drm/panel/panel-ilitek-il97680a.c | 49 +++++++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
+index 5d827507ac55b50c8a7ea3f739fdc64e57765ff4..1fc5ef3a379bf215bbd17d4979d9b3ef479d7da4 100644
+--- a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
++++ b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
+@@ -23,6 +23,11 @@
+ #include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
+ 
++static bool osc_tracking = true;
++module_param(osc_tracking, bool, 0644);
++MODULE_PARM_DESC(osc_tracking,
++		 "Lock the refresh rate to the link clock from the next display on (default: true)");
++
+ struct il97680a {
+ 	struct drm_panel panel;
+ 	struct drm_connector *connector;
+@@ -38,9 +43,16 @@ struct il97680a {
+ 	bool enabled;
+ };
+ 
++struct il97680a_osc {
++	u16 target;	/* lower is faster, depends on the link clock */
++	u8 window;
++};
++
+ struct il97680a_desc {
+ 	const struct regulator_bulk_data *supplies;
+ 	unsigned int num_supplies;
++	/* One entry per mode, NULL leaves tracking off */
++	const struct il97680a_osc *osc;
+ };
+ 
+ static const struct regulator_bulk_data il97680a_rpnova_supplies[] = {
+@@ -143,9 +155,17 @@ static int il97680a_init_sequence(struct il97680a *pinfo, unsigned int mode)
+ 	return dsi_ctx.accum_err;
+ }
+ 
++/* Same order as il97680a_retroid_modes */
++static const struct il97680a_osc il97680a_rpnova_osc[] = {
++	{ .target = 918, .window = 250 },	/* 120.07 Hz */
++	{ .target = 455, .window = 248 },	/* 60.02 Hz */
++};
++static_assert(ARRAY_SIZE(il97680a_rpnova_osc) == ARRAY_SIZE(il97680a_retroid_modes));
++
+ static const struct il97680a_desc il97680a_rpnova_desc = {
+ 	.supplies = il97680a_rpnova_supplies,
+ 	.num_supplies = ARRAY_SIZE(il97680a_rpnova_supplies),
++	.osc = il97680a_rpnova_osc,
+ };
+ 
+ static const struct il97680a_desc il97680a_rpduo_desc = {
+@@ -214,21 +234,50 @@ static int il97680a_prepare(struct drm_panel *panel)
+ 	return 0;
+ }
+ 
++/* Lock the panel's oscillator to the DSI link clock. Needs page 0x22. */
++static void il97680a_track_osc(struct mipi_dsi_multi_context *dsi_ctx,
++			       const struct il97680a_osc *osc)
++{
++	u8 reg;
++
++	for (reg = 0xd8; reg <= 0xdb; reg++) {
++		/* The fourth byte is the tolerance */
++		const u8 cmd[] = { reg, osc->target >> 8, osc->target & 0xff,
++				   0x00, 0x10, osc->window, 0x12, 0x12 };
++
++		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, cmd, sizeof(cmd));
++	}
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xdc, 0x84, 0x94, 0xbb, 0x00, 0x20,
++				     0xc4, 0xa1, 0xcc, 0x10);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xe0, 0x02, 0x00, 0x5f, 0x21, 0x00,
++				     0x28);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xde, 0xf1);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xdf, 0x80);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xdd, 0x01);
++}
++
+ static int il97680a_enable(struct drm_panel *panel)
+ {
+ 	struct il97680a *pinfo = to_il97680a(panel);
+ 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
++	int mode;
+ 
+ 	guard(mutex)(&pinfo->lock);
+ 
+ 	if (!pinfo->prepared)
+ 		return -EPERM;
+ 
++	mode = il97680a_get_current_mode(pinfo);
++	if (mode < 0)
++		return mode;
++
+ 	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+ 	mipi_dsi_msleep(&dsi_ctx, 50);
+ 
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x22);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe1, 0x01);
++	if (pinfo->desc->osc && READ_ONCE(osc_tracking))
++		il97680a_track_osc(&dsi_ctx, &pinfo->desc->osc[mode]);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
+ 
+ 	if (!dsi_ctx.accum_err)
+-- 
+2.56.1

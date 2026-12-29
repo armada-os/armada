@@ -41,6 +41,7 @@
 1111-drm-panel-vtdr6130-add-pocket-duo.patch
 0105-dt-bindings-display-panel-retroid-il97680a.patch
 0105a-drm-panel-retroid-il97680a.patch
+0105b-drm-panel-il97680a-lock-the-nova-refresh-rate.patch
 0108-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch
 0109-drm-msm-dpu-sm8250-fetch-qos-fixes.patch
 0110-drm-msm-dpu-offline-sde-rotator.patch
