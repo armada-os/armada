@@ -1122,6 +1122,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/torvalds/linux/commit/ccf17fee1636d8bad77b28a0a2d2cebc201b6d90
   upstream: https://github.com/torvalds/linux/commit/ccf17fee1636d8bad77b28a0a2d2cebc201b6d90
 
+- `patches/1118-drm-msm-a6xx-give-long-running-submits-more-hangcheck-time.patch`
+  source: armada
+  upstream: local
+
 - `patches/1140-wifi-ath12k-move-MSI-state-from-ath12k-pci-to-ath12k-base.patch`
   source: https://github.com/RetroidPocket/linux/commit/be7f234a62cd0a47ce043fa9329faaef509eb030
   upstream: RetroidPocket downstream tree, not confirmed merged in mainline.
