@@ -1852,17 +1852,18 @@ try:
                 ap.apply_gamescope({"gamescopeCores": [3, 4]})
             check(f"only other children get all cores: {name}", widened.called is expected)
 
-    def scheduling(tid):
-        attr = ctypes.create_string_buffer(48)
-        ctypes.CDLL(None).sched_getattr(tid, attr, 48, 0)
-        return struct.unpack("IIQiIQQQ", attr.raw)
+    if hasattr(ctypes.CDLL(None), "sched_setattr"):  # missing in old glibc versions
+        def scheduling(tid):
+            attr = ctypes.create_string_buffer(48)
+            ctypes.CDLL(None).sched_getattr(tid, attr, 48, 0)
+            return struct.unpack("IIQiIQQQ", attr.raw)
 
-    usual = scheduling(xwayland.pid)
-    with patch.object(ap, "gamescope_pids", return_value=[xwayland.pid]):
-        ap.apply_gamescope({"gamescopeNice": 5})
-    _, policy, flags, nice, _, slice_ns, _, _ = scheduling(xwayland.pid)
-    check("gamescope gets a short time slice that its children do not inherit",
-          (policy, flags, nice, slice_ns) == (os.SCHED_OTHER, 1, 5, 100_000) and usual[5] > slice_ns)
+        usual = scheduling(xwayland.pid)
+        with patch.object(ap, "gamescope_pids", return_value=[xwayland.pid]):
+            ap.apply_gamescope({"gamescopeNice": 5})
+        _, policy, flags, nice, _, slice_ns, _, _ = scheduling(xwayland.pid)
+        check("gamescope gets a short time slice that its children do not inherit",
+              (policy, flags, nice, slice_ns) == (os.SCHED_OTHER, 1, 5, 100_000) and usual[5] > slice_ns)
 finally:
     xwayland.kill()
     xwayland.wait()
