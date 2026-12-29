@@ -455,7 +455,8 @@ assert calls[-1][0] == "reload_input_ranges"
 # Without InputPlumber the session holds the gamepad itself.
 grabs = []
 calibration.begin_calibration_intercept = lambda: False
-calibration._session_fd = SimpleNamespace(close=lambda: None)
+calibration.open_session_device = open_session_device
+find_event, calibration.calibration_event = calibration.calibration_event, lambda: {**rsinput_event, "path": "/dev/null"}
 real_ioctl, calibration.fcntl.ioctl = calibration.fcntl.ioctl, lambda *args: grabs.append(args[1:])
 assert calibration.begin_session("modal") is True
 calibration.fcntl.ioctl = real_ioctl
@@ -486,8 +487,7 @@ calibration._session_grabbed = False
 assert "navigation" not in calibration.session_state()
 calibration._session_grabbed = True
 # A gamepad that disconnects during the session is taken again, also when it takes a while to come back.
-calibration.open_session_device = open_session_device
-find_event, session_grabs, gone = calibration.calibration_event, [], True
+session_grabs, gone = [], True
 
 
 def reconnecting_ioctl(fd, request, buffer):
@@ -514,6 +514,20 @@ assert calibration.begin_session("modal") is False
 calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
 assert read_controller_state()["navigation"] == []
 assert session_grabs == [1, 1]
+calibration.end_session("modal")
+
+
+# So is one that disconnects between being opened and being taken.
+def failing_grab_ioctl(fd, request, buffer):
+    raise OSError("no such device")
+
+
+calibration.fcntl.ioctl = failing_grab_ioctl
+assert calibration.begin_session("modal") is False
+assert calibration._session_fd is None
+calibration.fcntl.ioctl = reconnecting_ioctl
+assert read_controller_state()["navigation"] == []
+assert session_grabs == [1, 1, 1]
 calibration.calibration_event = find_event
 calibration.open_session_device = lambda: None
 calibration.fcntl.ioctl = real_ioctl

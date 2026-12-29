@@ -768,16 +768,11 @@ def save_calibration():
 def begin_session(token=None):
     global _calibration_session_token, _session_grabbed
     _calibration_session_token = str(token or "default")
-    _session_grabbed = False
-    open_session_device()
-    if begin_calibration_intercept():
-        return True
     # Without InputPlumber, holding the gamepad keeps Steam from reacting to it until the session closes it.
-    if _session_fd is not None:
-        fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
-    # A gamepad missing now is taken by read_controller_state() once it is back.
-    _session_grabbed = True
-    return _session_fd is not None
+    _session_grabbed = not begin_calibration_intercept()
+    # A gamepad that cannot be taken now is taken by read_controller_state() once it is back.
+    open_session_device()
+    return not _session_grabbed or _session_fd is not None
 
 
 @serialized_session
