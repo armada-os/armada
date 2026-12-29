@@ -811,6 +811,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch`
   source: armada
   upstream: local
+- `patches/0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch`
+  source: armada
+  upstream: local
 - `patches/0528d-ASoC-qcom-sc8280xp-lower-the-Pocket-FIT-and-S2-speaker-limit.patch`
   source: armada
   upstream: local
