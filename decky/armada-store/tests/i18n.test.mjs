@@ -35,6 +35,7 @@ const {
   getCurrentLocale,
   translate,
   t,
+  catalogText,
 } = await import(moduleUrl);
 
 // Dictionary parity: identical keys and identical {placeholders} in every locale.
@@ -168,4 +169,9 @@ assert.equal(t("actions.install"), "安装");
 setCurrentLocale("en");
 assert.equal(t("actions.install"), "Install");
 
-console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, and module locale");
+// Catalog text: a plain string, or one per language falling back to English.
+const text = { en: "Yes?", "pt-BR": "Sim?" };
+assert.equal(catalogText("Plain", "pt-BR"), "Plain");
+assert.equal(catalogText(text, "pt-BR"), "Sim?");
+assert.equal(catalogText(text, "zh-CN"), "Yes?");
+console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, module locale, and catalog text");

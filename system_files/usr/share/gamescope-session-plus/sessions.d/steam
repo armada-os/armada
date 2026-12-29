@@ -2,8 +2,6 @@
 
 # Script copied from https://github.com/OpenGamingCollective/gamescope-session-steam/commit/55e541aa3adb80ee751220c886b9d133504f6e20
 
-source /usr/lib/armada/storage-lib
-
 function short_session_recover {
     mkdir -p ~/.local/share/Steam
     # remove some caches and stateful things known to cause Steam to fail to start if corrupt
@@ -21,6 +19,10 @@ function post_gamescope_start {
 	# steamos-manager starts (orca) read gamescope's displays from here
 	printf 'DISPLAY=%s\nGAMESCOPE_WAYLAND_DISPLAY=%s\n' "$DISPLAY" "$GAMESCOPE_WAYLAND_DISPLAY" \
 		>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gamescope-environment"
+
+	if [[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]]; then
+		systemctl --user --no-block restart armada-bottom-screen-lock.service
+	fi
 
 	# Run steam-tweaks if exists
 	if command -v steam-tweaks > /dev/null; then
@@ -171,8 +173,10 @@ if command -v kwriteconfig6 >/dev/null; then
 fi
 
 export GAMESCOPE_FALLBACK_APPID=0x41524d41
+if [[ -e "${HOME}/.local/state/armada/steam-lock" ]]; then
+    export GAMESCOPE_COMPANION_WAIT_FOR_LOCK=1
+fi
 CLIENTCMD='/usr/libexec/armada/launch-steam -gamepadui -steamos3 -steampal -steamdeck'
-armada_running_from_internal || CLIENTCMD+=' -noverifyfiles'
 [[ -e /etc/armada/splash-disabled ]] || CLIENTCMD="/usr/libexec/armada/armada-splash-run ${CLIENTCMD}"
 export CLIENTCMD
 

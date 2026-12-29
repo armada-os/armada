@@ -1,3 +1,9 @@
 [Wayland]
-InputMethod=/usr/share/applications/wheekboard.desktop
+InputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop
 VirtualKeyboardEnabled=true
+
+[Xwayland]
+XwaylandEisNoPromptApps=steam
+
+[Plugins]
+gamecontrollerEnabled=true

@@ -11,6 +11,9 @@ echo "${SHA256}  /tmp/wheekboard.tar.gz" | sha256sum -c -
 tar -xzf /tmp/wheekboard.tar.gz -C /tmp
 
 spec="/tmp/wheekboard-${COMMIT}/rpm/wheekboard.spec"
+# Cargo uses the manifest Meson writes to builddir, so it ignores the source
+# tree's Cargo.lock. Remove once upstream copies it there.
+sed -i '/^meson compile/i cp Cargo.lock builddir/' "$spec"
 dnf -y builddep "$spec"
 version=$(rpmspec -q --srpm --qf '%{VERSION}' "$spec")
 mkdir -p ~/rpmbuild/SOURCES out

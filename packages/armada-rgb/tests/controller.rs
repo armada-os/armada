@@ -392,12 +392,18 @@ fn pocket_micro2_profile_sends_static_frames_to_the_mcu() {
 }
 
 #[test]
-fn pocket_s2_profile_sends_stick_ring_frames_to_the_mcu() {
+fn pocket_s2_protocol_sends_static_frames_to_the_mcu() {
+    for model in ["AYANEO Pocket DMG", "AYANEO Pocket S2"] {
+        assert_pocket_s2_frames(model);
+    }
+}
+
+fn assert_pocket_s2_frames(model: &str) {
     let fixture: Fixture = Fixture::new();
     let tty: PathBuf = fixture.serial_target("ttyHS0");
     let run = |args: &[&str]| {
         fixture
-            .serial_command_for("AYANEO Pocket S2")
+            .serial_command_for(model)
             .args(args)
             .output()
             .unwrap()

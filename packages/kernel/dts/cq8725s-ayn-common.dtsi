@@ -1191,6 +1191,8 @@
 &usb {
 	/delete-property/ wakeup-source;
 
+	mode-switch;
+
 	status = "okay";
 };
 

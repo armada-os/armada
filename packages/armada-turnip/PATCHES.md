@@ -95,3 +95,7 @@ copies, so each tracks its own Mesa.
 - `patches/0034-tu-zero-ubwc-flags-when-an-image-leaves-undefined-on-a650.patch`
   source: armada
   affects: A650
+- `patches/0035-nir-keep-the-32-bit-wrap-of-shifted-offsets.patch`
+  source: armada
+  upstream: local
+  affects: all GPUs (missing Nanite geometry in Unreal Engine 5 games)

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Service
+Actions=addToSteam;
+
+[Desktop Action addToSteam]
+Name=Add to Steam
+Icon=steam
+Exec=/usr/bin/steamos-add-to-steam %u

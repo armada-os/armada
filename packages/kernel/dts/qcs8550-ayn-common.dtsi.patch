@@ -77,7 +77,16 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
  		pinctrl-0 = <&mcu_en_active>;
  		pinctrl-names = "default";
-@@ -1765,3 +1771,18 @@
+@@ -1733,6 +1739,8 @@
+ };
+ 
+ &usb_1 {
++	mode-switch;
++
+ 	status = "okay";
+ };
+ 
+@@ -1765,3 +1773,18 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

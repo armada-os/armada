@@ -1,0 +1,12 @@
+#!/bin/sh
+# Existing Steam and desktop shortcuts to Heroic and its games run this path.
+app="${HOME}/Applications/Heroic.AppImage"
+
+if [ -f "${app}" ]; then
+    exec /usr/libexec/armada/armada-image-launch "${app}" "$@"
+fi
+
+# Steam's libraries and overlay are not for system programs.
+exec env -u LD_LIBRARY_PATH -u LD_PRELOAD zenity --info --width=480 \
+    --title="Heroic Games Launcher" \
+    --text="Heroic Games Launcher has moved to the Armada Store and needs to be reinstalled. Your installed games and settings have been kept."

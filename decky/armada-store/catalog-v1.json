@@ -3,8 +3,8 @@
   "categories": [
     {
       "id": "applications",
-      "name": "Applications",
-      "nameTranslations": {
+      "name": {
+        "en": "Applications",
         "zh-CN": "应用程序",
         "pt-BR": "Aplicativos",
         "pt-PT": "Aplicações"
@@ -13,8 +13,8 @@
     },
     {
       "id": "android",
-      "name": "Android Apps",
-      "nameTranslations": {
+      "name": {
+        "en": "Android Apps",
         "zh-CN": "安卓应用",
         "pt-BR": "Apps Android",
         "pt-PT": "Aplicações Android"
@@ -23,8 +23,8 @@
     },
     {
       "id": "plugins",
-      "name": "Decky Plugins",
-      "nameTranslations": {
+      "name": {
+        "en": "Decky Plugins",
         "zh-CN": "Decky 插件",
         "pt-BR": "Plugins Decky",
         "pt-PT": "Plugins Decky"
@@ -33,8 +33,8 @@
     },
     {
       "id": "compattools",
-      "name": "Compatibility Tools",
-      "nameTranslations": {
+      "name": {
+        "en": "Compatibility Tools",
         "zh-CN": "Compatibility Tools",
         "pt-BR": "Ferramentas de Compatibilidade",
         "pt-PT": "Ferramentas de Compatibilidade"
@@ -43,8 +43,8 @@
     },
     {
       "id": "turnip",
-      "name": "Turnip Drivers",
-      "nameTranslations": {
+      "name": {
+        "en": "Turnip Drivers",
         "zh-CN": "Turnip 驱动",
         "pt-BR": "Drivers Turnip",
         "pt-PT": "Controladores Turnip"
@@ -127,7 +127,6 @@
       "summary": "Manager for Proton and similar tools",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/vysp3r/ProtonPlus/c09f1de1cb1a40acdd89eee078699f2d/icons/128x128/com.vysp3r.ProtonPlus.png",
-      "note": "Run it from desktop mode",
       "desktopOnly": true,
       "install": {
         "type": "flatpak",
@@ -146,11 +145,42 @@
       "summary": "Launcher for Epic, GOG and Amazon games",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/heroicgameslauncher/hgl/7c9401fb986461cf52a549d0514c83b9/icons/128x128/com.heroicgameslauncher.hgl.png",
-      "note": "Ships with Armada",
       "install": {
         "type": "system",
         "exec": "/usr/bin/heroic",
         "launchOptions": "--no-sandbox"
+      }
+    },
+    {
+      "id": "heroic-appimage",
+      "minStoreVersion": "0.3.0",
+      "name": "Heroic Games Launcher",
+      "summary": "Launcher for Epic, GOG and Amazon games",
+      "category": "applications",
+      "desktopCategory": "Game",
+      "icon": "https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/59fd6cc39418415dec5c99339d63fd4d62f1d584/flatpak/com.heroicgameslauncher.hgl.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest",
+        "asset": "^Heroic-[0-9.]+-linux-arm64\\.AppImage$",
+        "filename": "Heroic.AppImage",
+        "launchOptions": "--no-sandbox --force-device-scale-factor=%scale%"
+      }
+    },
+    {
+      "id": "nexus-launcher",
+      "name": "Nexus Launcher",
+      "summary": "Launcher for PC Game Pass",
+      "category": "applications",
+      "desktopCategory": "Game",
+      "icon": "https://raw.githubusercontent.com/domsvoboda/nexus-launcher/3f048752170de060969b4b9529e92f52a567103d/assets/icon.png",
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/virtudude/nexus-launcher-arm64/releases/latest",
+        "asset": "^Nexus-aarch64\\.AppImage$",
+        "checksum": "^Nexus-aarch64\\.AppImage\\.sha512sum$",
+        "filename": "Nexus-aarch64.AppImage",
+        "version": "^native-v(.+)$"
       }
     },
     {
@@ -159,7 +189,6 @@
       "summary": "Web browser",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
-      "note": "Ships with Armada",
       "install": {
         "type": "system",
         "exec": "/usr/bin/firefox"
@@ -171,7 +200,6 @@
       "summary": "Plasma desktop inside Game Mode",
       "category": "applications",
       "icon": "https://kde.org/stuff/clipart/logo/plasma-logo-colorful.svg",
-      "note": "Ships with Armada",
       "controllerTemplate": "mouse",
       "install": {
         "type": "system",
@@ -184,7 +212,6 @@
       "summary": "Permissions manager for Flatpak apps",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/github/tchx84.Flatseal/462bde383c024a52b3132ae3df79704a/icons/128x128/com.github.tchx84.Flatseal.png",
-      "note": "Run it from desktop mode",
       "desktopOnly": true,
       "install": {
         "type": "flatpak",
@@ -203,7 +230,6 @@
       "summary": "Manager for Distrobox containers",
       "category": "applications",
       "icon": "https://dl.flathub.org/media/com/ranfdev/DistroShelf/a795d9521e32f6b32b6e226d368a25c1/icons/128x128/com.ranfdev.DistroShelf.png",
-      "note": "Run it from desktop mode",
       "desktopOnly": true,
       "install": {
         "type": "flatpak",
@@ -221,8 +247,8 @@
       "name": "Plezy",
       "summary": "Media player for Plex, Jellyfin and Emby",
       "category": "applications",
+      "desktopCategory": "AudioVideo",
       "icon": "https://raw.githubusercontent.com/edde746/plezy/671a0d7b7bf7dacf37dc4a6086b6a9c0734904f7/assets/plezy.png",
-      "note": "Gaming Mode playback requires an Armada image with Gamescope video support. On older images, use Desktop Mode.",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/edde746/plezy/releases/latest",
@@ -232,26 +258,12 @@
       }
     },
     {
-      "id": "quiver-launcher",
-      "name": "Quiver Launcher",
-      "summary": "Installer for GitHub and GitLab apps",
-      "category": "applications",
-      "icon": "https://raw.githubusercontent.com/tgeorgiadis/quiver-launcher/main/apps/launcher/src-tauri/icons/128x128.png",
-      "note": "v3.5.1 and later supported",
-      "install": {
-        "type": "appimage",
-        "releases": "https://api.github.com/repos/tgeorgiadis/quiver-launcher/releases?per_page=15",
-        "asset": "QuiverLauncher-linux-arm64\\.AppImage$",
-        "filename": "QuiverLauncher.AppImage"
-      }
-    },
-    {
       "id": "respec-forever",
       "name": "Respec: Forever",
       "summary": "Launcher and companion for WoW Forever",
       "category": "applications",
+      "desktopCategory": "Game",
       "icon": "https://raw.githubusercontent.com/JPyke3/Respec-Forever/df01bc00ec22078c34eb251b4a650b253d6f2fb3/armada/io.github.JPyke3.Respec.png",
-      "note": "Preview. Set up and play WoW from Steam Gaming Mode. Requires Steam Linux Runtime 4 (ARM64) and compatible Proton and Turnip.",
       "install": {
         "type": "appimage",
         "releases": "https://api.github.com/repos/JPyke3/Respec-Forever/releases?per_page=15",
@@ -377,7 +389,6 @@
       "id": "machlator",
       "name": "Machlator",
       "summary": "Compatibility layer for ARM64 Mac games",
-      "note": "Choose it under a game's Properties > Compatibility; Steam then installs the game's macOS version.",
       "category": "compattools",
       "icon": "https://raw.githubusercontent.com/K1rAQu/Machlator/544576e65184f849aa0ec4dc647a6f59ee016e36/android-app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "devices": [["SM8550", "SM8650", "SM8750"]],

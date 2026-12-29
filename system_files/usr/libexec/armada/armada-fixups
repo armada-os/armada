@@ -11,6 +11,7 @@ STEAM_CONFIGS = (
 )
 HOME_DIR = pathlib.Path("/var/home/armada")
 DESKTOP_DIR = HOME_DIR / "Desktop"
+LOCALE_CONF = pathlib.Path("/etc/locale.conf")
 
 FIXUP_STATE_DIR = pathlib.Path("/var/lib/armada/fixups")
 
@@ -114,10 +115,18 @@ def migrate_sddm_autologin():
     print("Migrated autologin config to zz-holo-autologin.conf")
 
 
+def migrate_default_locale():
+    # Updates keep this file because tmpfiles creates it. Only the fallback has quotes.
+    if LOCALE_CONF.read_text().endswith('\nLANG="C.UTF-8"\n'):
+        LOCALE_CONF.write_text("LANG=en_US.UTF-8\n")
+        print("Changed the default language to en_US.UTF-8")
+
+
 def main():
     fix_desktop_ownership()
     strip_compat_wildcard()
     migrate_sddm_autologin()
+    migrate_default_locale()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="177 162 670 357" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round">
+  <g id="top-edge">
+    <path id="l2" d="M193 210C193 184 211 165 240 165C266 167 283 185 292 210Z"/>
+    <path id="r2" d="M830 210C830 184 812 165 783 165C757 167 740 185 731 210Z"/>
+    <path d="M292 210Q294 202 302 202H721Q729 202 731 210"/>
+    <path d="M189 228Q191 238 205 238H818Q832 238 834 228"/>
+    <rect id="l1" x="189" y="212" width="108" height="16" rx="7"/>
+    <rect id="r1" x="726" y="212" width="108" height="16" rx="7"/>
+    <rect id="volume" x="546" y="214.5" width="65" height="11" rx="5.5"/>
+    <rect id="power" x="631" y="211.5" width="42" height="17" rx="8.5"/>
+  </g>
+
+  <g id="front">
+    <path id="body" d="M256 263H767C805 263 834 289 834 325V452C834 488 805 514 767 514H256C218 514 189 488 189 452V325C189 289 218 263 256 263Z"/>
+    <path id="front-l1" d="M208.25 280.5C214 264 232 254 258 254H315Q318 254 318 258V263H256C237 263 220.25 269.5 208.25 280.5Z"/>
+    <path id="front-r1" d="M814.75 280.5C809 264 791 254 765 254H708Q705 254 705 258V263H767C786 263 802.75 269.5 814.75 280.5Z"/>
+    <path d="M545 263V258H610V263"/>
+    <rect id="screen" x="321" y="281" width="381" height="214.3"/>
+
+    <g id="view">
+      <rect x="279" y="274" width="15" height="14" rx="3"/>
+      <g class="armada-label" transform="translate(281 275.5) scale(0.4583)" stroke-width="3.27"><rect width="18" height="18" x="3" y="3" rx="2"/></g>
+    </g>
+    <g id="options">
+      <rect x="729" y="274" width="15" height="14" rx="3"/>
+      <g class="armada-label" transform="translate(731 275.5) scale(0.4583)" stroke-width="3.27"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></g>
+    </g>
+
+    <g id="left-stick">
+      <circle cx="256" cy="324" r="35"/>
+      <circle cx="256" cy="324" r="23"/>
+      <circle cx="256" cy="324" r="17" stroke-width="1.5"/>
+    </g>
+    <g id="right-stick">
+      <circle cx="761" cy="421" r="35"/>
+      <circle cx="761" cy="421" r="23"/>
+      <circle cx="761" cy="421" r="17" stroke-width="1.5"/>
+    </g>
+
+    <g id="dpad">
+      <circle cx="256" cy="418" r="35" stroke-width="1.5"/>
+      <path id="dpad-up" d="M247 409V392Q247 389 250 389H262Q265 389 265 392V409L256 418Z"/>
+      <path id="dpad-right" d="M265 409H282Q285 409 285 412V424Q285 427 282 427H265L256 418Z"/>
+      <path id="dpad-down" d="M265 427V444Q265 447 262 447H250Q247 447 247 444V427L256 418Z"/>
+      <path id="dpad-left" d="M247 427H230Q227 427 227 424V412Q227 409 230 409H247L256 418Z"/>
+    </g>
+
+    <circle cx="767" cy="327" r="40" stroke-width="1.5"/>
+    <circle id="face-north" cx="767" cy="301" r="12.5"/>
+    <circle id="face-east" cx="793" cy="327" r="12.5"/>
+    <circle id="face-south" cx="767" cy="353" r="12.5"/>
+    <circle id="face-west" cx="741" cy="327" r="12.5"/>
+    <g class="armada-label" fill="currentColor" stroke="none" font-family="Inter, sans-serif" font-size="14" font-weight="bold" text-anchor="middle">
+      <text x="767" y="306">Y</text>
+      <text x="793" y="332">B</text>
+      <text x="767" y="358">A</text>
+      <text x="741" y="332">X</text>
+    </g>
+
+    <g id="left-speaker" stroke-width="1.5">
+      <rect x="222" y="470" width="68" height="23" rx="11.5"/>
+      <path d="M231 487L241 476M241 487L251 476M251 487L261 476"/>
+    </g>
+    <g id="right-speaker" stroke-width="1.5">
+      <rect x="733" y="470" width="68" height="23" rx="11.5"/>
+      <path d="M762 476L772 487M772 476L782 487M782 476L792 487"/>
+    </g>
+
+    <g id="home">
+      <circle cx="278" cy="481.5" r="8.5"/>
+      <g class="armada-label" transform="translate(272.5 476) scale(0.4583)" stroke-width="3.27"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></g>
+    </g>
+    <g id="back">
+      <circle cx="745" cy="481.5" r="8.5"/>
+      <g class="armada-label" transform="translate(739.5 476) scale(0.4583)" stroke-width="3.27"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></g>
+    </g>
+
+    <g id="pointer" transform="translate(480 357) scale(2.5)" fill="currentColor" stroke="none">
+      <path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>
+    </g>
+
+    <g id="paddles" class="armada-back" stroke-dasharray="3 5">
+      <ellipse id="paddle-left" cx="346" cy="398" rx="15" ry="24" transform="rotate(20 346 398)"/>
+      <ellipse id="paddle-right" cx="678" cy="398" rx="15" ry="24" transform="rotate(-20 678 398)"/>
+    </g>
+    <g class="armada-back" fill="currentColor" stroke="none" font-family="Inter, sans-serif" font-size="11" text-anchor="middle">
+      <text x="346" y="402">L4</text>
+      <text x="678" y="402">R4</text>
+    </g>
+  </g>
+</svg>

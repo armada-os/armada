@@ -18,9 +18,9 @@
  		rc = haptics_clear_fault(chip);
  		if (rc < 0)
  			goto restore;
-@@ -2121,9 +2125,12 @@
- 	haptics_read(chip, chip->hbst_addr_base, 0x09, &val, 1);
- 	dev_err(chip->dev, "haptics_enable_play, 0xf209=0x%x\n", val);
+@@ -2118,9 +2122,12 @@
+ 		goto restore;
+ 	}
  
 -	if (!en)
 +	if (!en) {

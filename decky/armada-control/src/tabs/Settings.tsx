@@ -17,11 +17,12 @@ import {
 import { ConfigSection } from "../components/ConfigSection";
 import type { ConfigSectionState } from "../hooks/useConfigSection";
 import { hasExperimentalConfig } from "../lib/configSections";
-import { SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
+import { ReadOnlyRow, SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
 import { useDebouncedApply } from "../hooks/useDebouncedApply";
 import { t, translateLabel } from "../i18n";
 import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
-import type { AboutConfig, Config } from "../types";
+import { updateMessage } from "../lib/updateWatcher";
+import type { AboutConfig, Config, UpdateStatus } from "../types";
 
 const saveMtpEnabled = createConfigMutation("mtpEnabled", applyMtpEnabled, { read: getConfig });
 const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", applyBottomScreenEnabled, { read: getConfig });
@@ -37,8 +38,9 @@ export function SshSetting({ config, setConfig }: {
   return <ToggleRow label={t("settings.enableSsh")} value={config.sshEnabled} onChange={(enabled) => saveSshEnabled(config, setConfig, enabled)} />;
 }
 
-export function Settings({ config, setConfig, state, ssh }: {
+export function Settings({ config, setConfig, state, ssh, update }: {
   config: Config;
+  update: UpdateStatus | null;
   state: ConfigSectionState;
   ssh: ReactNode;
   setConfig: Dispatch<SetStateAction<Config | null>>;
@@ -102,10 +104,10 @@ export function Settings({ config, setConfig, state, ssh }: {
     toaster.toast({ title: t("settings.desktopModeError"), body: String(error) });
   });
 
-
   return (
     <>
       <PanelSection title={t("settings.general")}>
+        {update && <ReadOnlyRow label={t("update.title")} description={updateMessage(update)} />}
         {ssh}
         <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
           {current => <>

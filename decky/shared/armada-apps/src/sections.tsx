@@ -1,7 +1,7 @@
 import { ButtonItem, DialogButton, Focusable, PanelSection, PanelSectionRow, Router } from "@decky/ui";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { AppRow } from "./components/AppRow";
-import { t } from "./i18n";
+import { catalogText, t } from "./i18n";
 import { backIcon, cancelIcon, updatesIcon } from "./icons";
 import { appFocusId, focusPage, restoreMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { isActive, isCompatTool } from "./lib/updates";
@@ -14,8 +14,7 @@ type Manager = ReturnType<typeof useAppManager>;
 // apps whose section the catalog no longer shows.
 export function categoryTitle(category: CatalogCategory, locale: string): string {
   if (category.id === "other") return t("categories.other");
-  if (typeof category.name === "string") return category.name;
-  return category.name[locale] || category.name.en || category.id;
+  return catalogText(category.name, locale) || category.id;
 }
 
 // A mask filled with the text color, so the icon follows focus like the label.
