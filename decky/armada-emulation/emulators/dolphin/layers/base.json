@@ -26,6 +26,9 @@
     "[Hacks]": {
       "SkipDuplicateXFBs": "False"
     },
+    "[Hardware]": {
+      "VSync": "True"
+    },
     "[Settings]": {
       "ShaderCompilationMode": "2",
       "WaitForShadersBeforeStarting": "True",

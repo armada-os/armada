@@ -12,7 +12,7 @@ Counts are config keys, plus whole files:
 | [Azahar RF](azahar-rf/README.md) | 16 | 8 | 4 | 20 |
 | [BigPEmu](bigpemu/README.md) | 8 | 1 | 6 | - |
 | [Cemu](cemu/README.md) | 9 | 2 | 1 | 1 file |
-| [Dolphin](dolphin/README.md) | 15 | 4 | 8 | 99 |
+| [Dolphin](dolphin/README.md) | 16 | 4 | 8 | 99 |
 | [DuckStation](duckstation/README.md) | 21 | 4 | 16 | 34 |
 | [Flycast](flycast/README.md) | 9 | 5 | 5 | 1 file |
 | [MAME](mame/README.md) | 1 | 38 | 5 | - |

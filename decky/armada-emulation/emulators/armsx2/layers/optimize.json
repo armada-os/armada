@@ -29,7 +29,7 @@
       "[EmuCore/GS]": {
         "MaxAnisotropy": "16",
         "HWAA1": "true",
-        "HWAccurateAlphaTest": "true",
+        "HWAccurateAlphaTest": "false",
         "linear_present_mode": "1"
       }
     }
