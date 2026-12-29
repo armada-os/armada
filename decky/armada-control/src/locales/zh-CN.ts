@@ -266,6 +266,8 @@ export const zhCN = {
   "fanCurve.nextPoint": "下一个节点",
   "rgb.loadError": "无法读取 RGB 灯光设置",
   "rgb.changeError": "无法更改 RGB 灯光设置",
+  "rgb.chargingLed": "充电指示灯",
+  "rgb.chargingColors": "充电时为橙色，充满时为绿色。",
   "rgb.title": "RGB 灯光",
   "rgb.saturation": "饱和度",
   "rgb.smartBrightness": "智能亮度",

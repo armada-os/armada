@@ -266,6 +266,8 @@ export const ptPT = {
   "fanCurve.nextPoint": "Próximo ponto",
   "rgb.loadError": "Não foi possível iniciar a iluminação RGB",
   "rgb.changeError": "Não foi possível alterar a iluminação RGB",
+  "rgb.chargingLed": "LED de carregamento",
+  "rgb.chargingColors": "Laranja durante o carregamento e verde quando a bateria está cheia.",
   "rgb.title": "Iluminação RGB",
   "rgb.saturation": "Saturação",
   "rgb.smartBrightness": "Brilho inteligente",
