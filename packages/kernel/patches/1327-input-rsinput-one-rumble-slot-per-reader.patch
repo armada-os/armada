@@ -13,8 +13,8 @@ effect id, and a stop unloads it. Load a slot's effect again before
 playing it when the chip holds another or none. The latest request still
 wins.
 ---
- drivers/input/joystick/rsinput.c | 38 ++++++++++++++++++++++++++++----------
- 1 file changed, 28 insertions(+), 10 deletions(-)
+ drivers/input/joystick/rsinput.c | 43 +++++++++++++++++++++++++++++++++----------
+ 1 file changed, 33 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
 index 5a8bd88..34d01e8 100644
@@ -29,7 +29,7 @@ index 5a8bd88..34d01e8 100644
      /* Keeps frames, paddle events and chord steps from interleaving. */
      spinlock_t report_lock;
      /* What each source holds; see rsinput_code_held(). */
-@@ -657,23 +659,39 @@ static const struct serdev_device_ops rsinput_rx_ops = {
+@@ -657,23 +659,44 @@ static const struct serdev_device_ops rsinput_rx_ops = {
      .receive_buf = rsinput_rx,
  };
  
@@ -65,8 +65,13 @@ index 5a8bd88..34d01e8 100644
 +    struct rsinput_driver *drv =
 +        container_of(work, struct rsinput_driver, rumble_work);
 +    struct ff_device *ff = drv->input->ff;
-+    int effect_id = READ_ONCE(drv->rumble_effect_id);
-+    int val = READ_ONCE(drv->rumble_val);
++    int effect_id, val;
++
++    /* The play callback runs under event_lock, so both values are from one request. */
++    spin_lock_irq(&drv->input->event_lock);
++    effect_id = drv->rumble_effect_id;
++    val = drv->rumble_val;
++    spin_unlock_irq(&drv->input->event_lock);
 +
 +    mutex_lock(&ff->mutex);
 +    if (!val || effect_id == drv->loaded_effect_id ||
@@ -78,7 +83,7 @@ index 5a8bd88..34d01e8 100644
  }
  
  static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
-@@ -1149,7 +1167,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -1149,7 +1172,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
          INIT_WORK(&drv->rumble_work, rsinput_rumble_work);
          input_set_capability(drv->input, EV_FF, FF_PERIODIC);
  
