@@ -1005,11 +1005,19 @@ check("kernel settings stay untouched until turned on", all(f.read_text() == "ol
 with patch.object(powerd.Path, "write_text", side_effect=OSError):
     power.apply_kernel_settings(all_on)
 # The first row also shows that a failed write is tried again.
-for state, expected in ((all_on, ["1", "1", "f8"]), (all_on, ["old"] * 3), (all_off, ["0", "0", f"{full_mask:x}"])):
+for state, expected in ((all_on, ["Y", "Y", "f8"]), (all_on, ["old"] * 3), (all_off, ["N", "N", f"{full_mask:x}"])):
     for f in kernel_files:
         f.write_text("old")
     power.apply_kernel_settings(state)
     check(f"kernel settings for {state}", [f.read_text().strip() for f in kernel_files] == expected)
+for before, after in ((["Y", "Y", "f8"], ["N", "N", f"{full_mask:x}"]), (["Y", "Y", "00000000,000000f8"], ["N", "N", f"{full_mask:x}"]),
+                      (["N", "N", "f"], ["N", "N", "f"])):
+    for f, text in zip(kernel_files, before):
+        f.write_text(f"{text}\n")
+    power.kernel_settings = {}
+    power.apply_kernel_settings(all_off)
+    check(f"after a restart, only settings that were on are turned off: {before}",
+          [f.read_text().strip() for f in kernel_files] == after)
 
 factory_parser = configparser.ConfigParser()
 factory_parser.read(factory)
@@ -1341,6 +1349,7 @@ check("auto restores ondemand", gpu_pinned() == ("simple_ondemand", 305000000, 5
 control = load_script("armada-control")
 gt.OVERRIDES_CONFIG = pathlib.Path(os.path.join(WORK, "game-tweaks.json"))
 ap.STATE_FILE = ap.pathlib.Path(os.path.join(WORK, "perf-state.json"))
+ap.XWAYLAND_LIMITED = ap.pathlib.Path(os.path.join(WORK, "xwayland-limited"))
 ap.device_env = lambda: dict(ENV)
 AUTO_HDR_CONTROL = control.armada_auto_hdr.CONTROL
 AUTO_HDR_ENABLE = (AUTO_HDR_CONTROL, "1")
@@ -1820,6 +1829,20 @@ try:
         check("Xwayland uses gamescope's cores", os.sched_getaffinity(xwayland.pid) == {3, 4})
         ap.apply_gamescope({})
         check("Xwayland gets all cores back", os.sched_getaffinity(xwayland.pid) == set(ALL))
+        os.sched_setaffinity(xwayland.pid, [0])
+        ap.apply_gamescope({})
+        check("Xwayland is left alone again after that", os.sched_getaffinity(xwayland.pid) == {0})
+        # A new thread with the old cores is still there after the first pass.
+        ap.apply_gamescope({"gamescopeCores": [3, 4]})
+        with patch.object(ap, "set_affinity"):
+            ap.apply_gamescope({})
+        check("the first pass does not reach every thread", os.sched_getaffinity(xwayland.pid) == {3, 4})
+        ap.apply_gamescope({})
+        check("the next pass does", os.sched_getaffinity(xwayland.pid) == set(ALL))
+        ap.XWAYLAND_LIMITED.touch()
+        os.sched_setaffinity(xwayland.pid, [3, 4])
+        ap.apply_gamescope({})
+        check("Xwayland gets all cores back after a restart", os.sched_getaffinity(xwayland.pid) == set(ALL))
 
     with patch.object(ap, "gamescope_pids", return_value=[1]), patch.object(ap, "process_tids", return_value=[]), \
             patch.object(ap, "child_pids", return_value=[2]), patch.object(ap, "xwayland_pids", return_value=[]), \
@@ -1854,7 +1877,7 @@ tick.kernel_settings = {}
 tick.env = ENV
 ap.write_state({"global": all_on})
 tick.perf_tick()
-check("perf_tick applies kernel settings", [f.read_text().strip() for f in kernel_files] == ["1", "1", "f8"])
+check("perf_tick applies kernel settings", [f.read_text().strip() for f in kernel_files] == ["Y", "Y", "f8"])
 with ap.STATE_FILE.open("w") as f:
     f.write("{ not json")
 tick.perf_tick()  # corrupt state file: read_state -> {}

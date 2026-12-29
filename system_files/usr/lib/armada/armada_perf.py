@@ -10,6 +10,8 @@ import tempfile
 
 STATE_FILE = pathlib.Path("/run/armada/perf-state.json")
 SESSION_SOCKET = "/run/armada/session.sock"
+# Exists while Xwayland may still be limited to some cores, also after a restart of armada-powerd.
+XWAYLAND_LIMITED = pathlib.Path("/run/armada/xwayland-limited")
 DEVICE_ENV_HELPER = "/usr/libexec/armada/device-env"
 
 CORE_PRESETS = ("all", "big", "prime", "little")
@@ -224,6 +226,13 @@ def set_affinity(pid, cpus):
             continue
 
 
+def affinity(tid):
+    try:
+        return os.sched_getaffinity(tid)
+    except OSError:
+        return None
+
+
 def process_tids(pid):
     try:
         return [int(t) for t in os.listdir(f"/proc/{pid}/task") if t.isdigit()]
@@ -267,11 +276,20 @@ def set_nice_and_slice(tid, nice):
         raise OSError(ctypes.get_errno(), "sched_setattr")
 
 
-xwayland_limited = False
+def limit_xwayland(gamescope, mask, limited):
+    if limited:
+        XWAYLAND_LIMITED.touch()
+    elif not XWAYLAND_LIMITED.exists():
+        return
+    pids = [pid for parent in gamescope for pid in xwayland_pids(parent)]
+    for pid in pids:
+        set_affinity(pid, mask)
+    # A thread that started meanwhile can still have the old cores. The next pass gets it.
+    if not limited and all(affinity(tid) in (mask, None) for pid in pids for tid in process_tids(pid)):
+        XWAYLAND_LIMITED.unlink(missing_ok=True)
 
 
 def apply_gamescope(values):
-    global xwayland_limited
     # RESET_ON_FORK covers negative nice in children but not affinity.
     nice = clamp(values.get("gamescopeNice", 0), GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX)
     cores = values.get("gamescopeCores") or None
@@ -279,7 +297,8 @@ def apply_gamescope(values):
     mask = set(cores) & all_cpus if cores else all_cpus
     if not mask:
         mask = all_cpus
-    for pid in gamescope_pids():
+    gamescope = gamescope_pids()
+    for pid in gamescope:
         for tid in process_tids(pid):
             policy = _policy(tid)
             try:
@@ -299,8 +318,5 @@ def apply_gamescope(values):
                 except OSError:
                     continue
                 set_affinity(child, all_cpus)
-        # X11 games wait on Xwayland for every frame.
-        if mask != all_cpus or xwayland_limited:
-            for xwayland in xwayland_pids(pid):
-                set_affinity(xwayland, mask)
-    xwayland_limited = mask != all_cpus
+    # X11 games wait on Xwayland for every frame.
+    limit_xwayland(gamescope, mask, mask != all_cpus)

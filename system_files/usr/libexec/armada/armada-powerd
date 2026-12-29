@@ -534,18 +534,25 @@ class ArmadaPower:
             cpus = armada_perf.online_cpus()
         return sum(1 << c for c in cpus)
 
+    def kernel_setting_text(self, key, value):
+        if key != "kernelWorkerCores":
+            return "Y" if value else "N"
+        cores = armada_perf.resolve_cores("big" if value else "all", self.env)
+        return f"{sum(1 << c for c in cores):x}"
+
     def apply_kernel_settings(self, values):
         for key, path in armada_perf.KERNEL_SETTINGS.items():
             value = values[key]
-            # The kernel's value stays until the setting is turned on for the first time.
-            if value == self.kernel_settings.get(key, False) or not path.exists():
+            if not path.exists():
                 continue
             try:
-                text = int(value)
-                if key == "kernelWorkerCores":
-                    cores = armada_perf.resolve_cores("big" if value else "all", self.env)
-                    text = f"{sum(1 << c for c in cores):x}"
-                path.write_text(f"{text}\n")
+                if key not in self.kernel_settings:
+                    # Still on if this service was restarted. Any other value stays until the setting is turned on.
+                    on, off = (self.kernel_setting_text(key, v) for v in (True, False))
+                    self.kernel_settings[key] = path.read_text().strip().replace(",", "").lstrip("0") == on != off
+                if value == self.kernel_settings[key]:
+                    continue
+                path.write_text(f"{self.kernel_setting_text(key, value)}\n")
                 self.kernel_settings[key] = value
             except (OSError, ValueError) as exc:
                 print(f"armada-powerd: {path} failed: {exc}", file=sys.stderr)
