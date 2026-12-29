@@ -141,6 +141,7 @@
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
 0510-soc-qcom-ice-unwind-clocks-on-resume-failure.patch
 0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch
+0516-scsi-ufs-qcom-check-for-the-phy-before-powering-up-the-host.patch
 0537-usb-xhci-pci-renesas-let-the-controller-power-off-in-suspend.patch
 0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch
 0567-clk-qcom-gcc-sm8650-let-the-pcie-gdscs-collapse-in-suspend.patch
