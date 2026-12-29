@@ -1,0 +1,45 @@
+From e9177010db177e63966b6d1373efc2a6c582a428 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Mon, 26 Oct 2026 13:24:17 +0100
+Subject: [PATCH] freedreno: Add QCTDD08049535_numnonposvar_alignment for a7xx
+ gen1/gen2
+
+Copies the workaround from Turnip:
+
+On a7xx gen1/gen2, when the FS varyings in VPC take an odd number of
+vec4 slots (+ some conditions about number of contexts and visible
+prims that are impossible to detect), VPC_PS_CNTL::NUMNONPOSVAR has to
+be padded by one more vec4. Otherwise something goes wrong with varying
+storage alloc/dealloc: sometimes we get garbage in loaded varyings,
+unless (ei) is removed or moved much later. The padding of
+::NUMNONPOSVAR is what prop driver is doing on a7xx gen1/gen2 and
+doesn't do on gen3.
+
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/45615>
+---
+ src/gallium/drivers/freedreno/a6xx/fd6_program.cc | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+index 8c94b0e30610..a59616883fab 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+@@ -990,8 +990,13 @@ emit_vpc(fd_crb &crb, const struct program_builder *b)
+       crb.add(SP_RENDER_CNTL(CHIP, .fs_disable = false));
+    }
+ 
++   unsigned num_nonpos_var = b->fs->total_in;
++   if (FD_QUIRK(b->ctx->screen->info, QCTDD08049535_numnonposvar_alignment) &&
++       (DIV_ROUND_UP(num_nonpos_var, 4) & 1))
++      num_nonpos_var += 4;
++
+    crb.add(VPC_PS_CNTL(CHIP,
+-      .numnonposvar = b->fs->total_in,
++      .numnonposvar = num_nonpos_var,
+       .primidloc = linkage.primid_loc,
+       .varying = !!b->fs->total_in,
+       .viewidloc = linkage.viewid_loc,
+-- 
+GitLab
+
