@@ -11,6 +11,7 @@ from .system import (
     freq_limits,
     gyro_state,
     mtp_enabled,
+    vibration_state,
     os_version,
     perf_info,
     panel_calibration,
@@ -72,6 +73,7 @@ def build_controller_config(env=None):
     return {
         "controllerType": controller_type(),
         "gyro": gyro_state(),
+        "vibration": vibration_state(),
         **calibration_metadata(),
         "controllerTypes": [
             {"data": key, "label": CONTROLLER_TYPES[key]} for key in inputplumber_targets(env)

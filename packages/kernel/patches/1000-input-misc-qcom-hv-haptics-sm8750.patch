@@ -1,7 +1,7 @@
 diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
 --- /dev/null
 +++ b/drivers/input/misc/qcom-hv-haptics.c
-@@ -0,0 +1,6736 @@
+@@ -0,0 +1,6775 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
@@ -1555,11 +1555,14 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	return 0;
 +}
 +
-+static int __haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv)
++static int __haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv,
++		bool *written)
 +{
 +	int rc = 0;
 +	u8 val, vmax_step;
 +
++	if (written)
++		*written = false;
 +	if (vmax_mv > chip->max_vmax_mv) {
 +		dev_dbg(chip->dev, "vmax (%d) exceed the max value: %d\n",
 +					vmax_mv, chip->max_vmax_mv);
@@ -1574,6 +1577,8 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +		dev_err(chip->dev, "config VMAX failed, rc=%d\n", rc);
 +		return rc;
 +	}
++	if (written)
++		*written = true;
 +
 +	dev_dbg(chip->dev, "Set Vmax to %u mV\n", vmax_mv);
 +	rc = haptics_check_hpwr_status(chip);
@@ -1596,11 +1601,17 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	return rc;
 +}
 +
-+static int haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv)
++static int haptics_set_vmax_mv(struct haptics_chip *chip, u32 vmax_mv,
++		bool *written)
 +{
-+	int rc = 0;
++	int rc = 0, saved_rc;
 +	u32 nominal_ohm, vmax_hdrm_mv;
-+	u8 cl_vdrv_ctl;
++	u8 cl_vdrv_ctl = 0;
++	bool zx_enabled = false;
++	bool cl_disabled = false;
++
++	if (written)
++		*written = false;
 +
 +	mutex_lock(&chip->vmax_lock);
 +	if (vmax_mv > chip->clamped_vmax_mv)
@@ -1639,12 +1650,13 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +			dev_err(chip->dev, "enable PDM_ZX_TO_FAULT failed, rc=%d\n", rc);
 +			goto unlock;
 +		}
++		zx_enabled = true;
 +
 +		rc = haptics_read(chip, chip->ptn_addr_base,
 +				HAP_PTN_CL_VDRIVE_CTL_REG, &cl_vdrv_ctl, 1);
 +		if (rc < 0) {
 +			dev_err(chip->dev, "Read CL_VDRIVE_CTL failed, rc=%d\n", rc);
-+			goto unlock;
++			goto restore_ctrl;
 +		}
 +
 +		rc = haptics_masked_write(chip, chip->ptn_addr_base,
@@ -1652,17 +1664,18 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +				EN_CL_VDRIVE_BIT, 0);
 +		if (rc < 0) {
 +			dev_err(chip->dev, "disable CL_VDRIVE_CTL failed, rc=%d\n", rc);
-+			goto unlock;
++			goto restore_ctrl;
 +		}
++		cl_disabled = true;
 +
 +		rc = haptics_clear_fault(chip);
 +		if (rc < 0)
-+			goto unlock;
++			goto restore_ctrl;
 +	}
 +
-+	rc = __haptics_set_vmax_mv(chip, vmax_mv);
++	rc = __haptics_set_vmax_mv(chip, vmax_mv, written);
 +	if (rc < 0)
-+		goto unlock;
++		goto restore_ctrl;
 +
 +	if (chip->hw_type == HAP530_HV) {
 +		rc = haptics_masked_write(chip, chip->cfg_addr_base,
@@ -1670,14 +1683,37 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +				EN_PDN_ZX_TO_FAULT_BIT, 0);
 +		if (rc < 0) {
 +			dev_err(chip->dev, "disable PDM_ZX_TO_FAULT failed, rc=%d\n", rc);
-+			goto unlock;
++			goto restore_ctrl;
 +		}
++		zx_enabled = false;
 +
++		rc = haptics_write(chip, chip->ptn_addr_base,
++				HAP_PTN_CL_VDRIVE_CTL_REG, &cl_vdrv_ctl, 1);
++		if (rc < 0) {
++			dev_err(chip->dev, "restore CL_VDRIVE_CTL failed, rc=%d\n", rc);
++			goto restore_ctrl;
++		}
++		cl_disabled = false;
++	}
++
++	goto unlock;
++
++restore_ctrl:
++	saved_rc = rc;
++	if (zx_enabled) {
++		rc = haptics_masked_write(chip, chip->cfg_addr_base,
++				HAP_CFG_ZX_SYNC_CFG,
++				EN_PDN_ZX_TO_FAULT_BIT, 0);
++		if (rc < 0)
++			dev_err(chip->dev, "restore PDM_ZX_TO_FAULT failed, rc=%d\n", rc);
++	}
++	if (cl_disabled) {
 +		rc = haptics_write(chip, chip->ptn_addr_base,
 +				HAP_PTN_CL_VDRIVE_CTL_REG, &cl_vdrv_ctl, 1);
 +		if (rc < 0)
 +			dev_err(chip->dev, "restore CL_VDRIVE_CTL failed, rc=%d\n", rc);
 +	}
++	rc = saved_rc;
 +
 +unlock:
 +	mutex_unlock(&chip->vmax_lock);
@@ -2638,7 +2674,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	/* configure VMAX in case it was changed in previous effect playing */
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +	if (rc < 0)
 +		goto unlock;
 +
@@ -2679,7 +2715,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +
 +	play->effect = effect;
 +	/* Clamp VMAX for different vibration strength */
-+	rc = haptics_set_vmax_mv(chip, play->vmax_mv);
++	rc = haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	if (rc < 0)
 +		return rc;
 +
@@ -2922,7 +2958,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	play->effect = chip->custom_effect;
 +	play->brake = NULL;
 +	play->vmax_mv = (magnitude * chip->custom_effect->vmax_mv) / 0x7fff;
-+	rc = haptics_set_vmax_mv(chip, play->vmax_mv);
++	rc = haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	if (rc < 0)
 +		goto cleanup;
 +
@@ -3481,7 +3517,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +		vmax_mv = CLAMPED_VMAX_MV;
 +
 +	play->vmax_mv = ((u32)(gain * vmax_mv)) / 0x7fff;
-+	haptics_set_vmax_mv(chip, play->vmax_mv);
++	haptics_set_vmax_mv(chip, play->vmax_mv, NULL);
 +	mutex_unlock(&play->lock);
 +}
 +
@@ -3980,7 +4016,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	/* Set the initial clamped vmax value when hBoost is used by charger firmware */
 +	chip->clamped_vmax_mv = MAX_HV_VMAX_MV;
 +	/* Config VMAX */
-+	return haptics_set_vmax_mv(chip, chip->config.vmax_mv);
++	return haptics_set_vmax_mv(chip, chip->config.vmax_mv, NULL);
 +}
 +
 +static int haptics_config_wa(struct haptics_chip *chip)
@@ -5208,7 +5244,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	dev_dbg(chip->dev, "Set %u mV Vmax for impedance detection\n", vmax_mv);
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +	if (rc < 0)
 +		return rc;
 +
@@ -5443,7 +5479,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	}
 +
 +	/* Set square drive waveform, 10V Vmax, no HDRM */
-+	rc = __haptics_set_vmax_mv(chip, 10000);
++	rc = __haptics_set_vmax_mv(chip, 10000, NULL);
 +	if (rc < 0)
 +		goto restore;
 +
@@ -5530,7 +5566,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +#define LRA_CALIBRATION_VMAX_HDRM_MV	500
 +static int haptics_detect_lra_frequency(struct haptics_chip *chip)
 +{
-+	int rc;
++	int rc, saved_rc;
 +	u8 autores_cfg, drv_duty_cfg, amplitude, mask, val = 0;
 +	u32 vmax_mv = chip->config.vmax_mv;
 +
@@ -5591,7 +5627,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	if (is_haptics_external_powered(chip))
 +		vmax_mv = chip->hpwr_voltage_mv - LRA_CALIBRATION_VMAX_HDRM_MV;
 +
-+	rc = haptics_set_vmax_mv(chip, vmax_mv);
++	rc = haptics_set_vmax_mv(chip, vmax_mv, NULL);
 +
 +	if (rc < 0)
 +		goto restore;
@@ -5663,6 +5699,7 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +	haptics_config_openloop_lra_period(chip, chip->config.cl_t_lra_us);
 +
 +restore:
++	saved_rc = rc;
 +	/* Disable play in case it's not been disabled */
 +	haptics_enable_play(chip, false);
 +	rc = haptics_enable_hpwr_vreg(chip, false);
@@ -5676,8 +5713,10 @@ diff -Naur a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-h
 +
 +	rc = haptics_write(chip, chip->cfg_addr_base,
 +			HAP_CFG_DRV_DUTY_CFG_REG, &drv_duty_cfg, 1);
++	if (rc < 0)
++		return rc;
 +
-+	return rc;
++	return saved_rc;
 +}
 +
 +static int haptics_auto_brake_manual_config(struct haptics_chip *chip)

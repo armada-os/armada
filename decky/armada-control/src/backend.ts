@@ -3,7 +3,7 @@ import { withReason } from "./lib/backendError";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks, VibrationLevel } from "./types";
 
 const call = <Args extends unknown[], Result>(route: string, ...args: Args): Promise<Result> =>
   deckyCall<Args, Result>(route, ...args).catch((error) => { throw withReason(error); });
@@ -58,6 +58,7 @@ export const setSleepLogsEnabled = (enabled: boolean) => call<[boolean], boolean
 export const reapplyPerf = () => call<[], { pids?: number }>("reapply_perf");
 export const restartGameMode = () => call<[], boolean>("restart_game_mode");
 export const setControllerType = (value: string) => call<[string], string>("set_controller_type", value);
+export const setVibrationLevel = (level: VibrationLevel) => call<[VibrationLevel], VibrationLevel>("set_vibration_level", level);
 export const getRgb = () => call<[], RgbConfig | null>("get_rgb");
 export const setRgb = (
   enabled: boolean,
