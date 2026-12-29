@@ -95,6 +95,21 @@ printf 'timeout 10\n' > "${esp}/loader/loader.conf"
 run > "${work}/log"
 printf 'timeout 10\n' | cmp - "${esp}/loader/loader.conf"
 
+# Each replaced file is written out, and flushed by the next file's sync,
+# before another is replaced.
+for tool in sync mv; do
+    printf '#!/bin/sh\necho %s "$@" >> "%s/calls"\nexec %s "$@"\n' \
+        "${tool}" "${work}" "$(command -v "${tool}")" > "${work}/bin/${tool}"
+    chmod +x "${work}/bin/${tool}"
+done
+sed -i 's/quiet/quiet splash/' "${boot}/loader/entries"/*.conf
+run > "${work}/log"
+for entry in "${esp}/loader/entries"/armada-ostree-{1,2}.conf; do
+    printf '%s\n' "sync ${entry}.new" "mv -f ${entry}.new ${entry}" "sync -f ${entry}"
+done > "${work}/expected"
+grep -F /loader/entries/ "${work}/calls" | cmp - "${work}/expected"
+rm "${work}/bin/sync" "${work}/bin/mv"
+
 # Without enough space, nothing is replaced.
 printf kernel-new > "${bootdir}/vmlinuz"
 cat > "${work}/bin/df" <<'EOF'
