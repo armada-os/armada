@@ -118,6 +118,3 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0037-freedreno-pad-numnonposvar-to-an-even-number-of-vec4s-on-a7xx-gen1-gen2.patch`
   source: https://gitlab.freedesktop.org/mesa/mesa/-/commit/e9177010db177e63966b6d1373efc2a6c582a428.patch
   affects: A722, A740 (a7xx gen1 and gen2; freedreno GL)
-- `patches/0038-nir-keep-the-32-bit-wrap-of-shifted-offsets.patch`
-  source: armada
-  affects: all GPUs (missing Nanite geometry in Unreal Engine 5 games)
