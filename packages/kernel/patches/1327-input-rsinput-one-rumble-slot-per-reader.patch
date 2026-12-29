@@ -10,17 +10,17 @@ the slot.
 
 The haptics chip holds only the last uploaded effect and ignores the
 effect id, and a stop unloads it. Load a slot's effect again before
-playing it when the chip holds another or none. The latest request still
-wins.
+playing it when the chip holds another or none. The latest played effect
+wins, and uploads and stops for the other slots leave it alone.
 
 The worker loads from the driver's own copy, because unregistering the
 input device frees its effects while the final stop is still queued.
 ---
- drivers/input/joystick/rsinput.c | 51 ++++++++++++++++++++++++++++++++++------
- 1 file changed, 44 insertions(+), 7 deletions(-)
+ drivers/input/joystick/rsinput.c | 58 +++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 51 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 5a8bd88..1b9e92b 100644
+index 5a8bd88..751f9ef 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -187,6 +187,9 @@ module_param(axis_righty_antideadzone,int,0660);
@@ -45,7 +45,7 @@ index 5a8bd88..1b9e92b 100644
      /* Keeps frames, paddle events and chord steps from interleaving. */
      spinlock_t report_lock;
      /* What each source holds; see rsinput_code_held(). */
-@@ -657,23 +665,51 @@ static const struct serdev_device_ops rsinput_rx_ops = {
+@@ -657,23 +665,53 @@ static const struct serdev_device_ops rsinput_rx_ops = {
      .receive_buf = rsinput_rx,
  };
  
@@ -67,14 +67,16 @@ index 5a8bd88..1b9e92b 100644
                                   struct ff_effect *old)
  {
 +    struct rsinput_driver *drv = input_get_drvdata(dev);
-+    int error;
++    int error = 0;
 +
      if (!rumble_enable)
          return 0;
  
 -    return qcom_spmi_haptics_global_upload(effect);
++    /* The worker loads the other slots when they play, so they do not disturb this one. */
 +    mutex_lock(&drv->rumble_lock);
-+    error = rsinput_rumble_load(drv, effect);
++    if (effect->id == drv->loaded_effect_id)
++        error = rsinput_rumble_load(drv, effect);
 +    if (!error)
 +        drv->rumble_effects[effect->id] = *effect;
 +    mutex_unlock(&drv->rumble_lock);
@@ -103,11 +105,23 @@ index 5a8bd88..1b9e92b 100644
  }
  
  static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
-@@ -1146,10 +1182,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -683,6 +721,10 @@ static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
+     if (!rumble_enable)
+         return 0;
+ 
++    /* A stop for a slot that did not play last must not end the current rumble. */
++    if (!val && effect_id != drv->rumble_effect_id)
++        return 0;
++
+     /*
+      * Called under dev->event_lock and the bridge sleeps; latest request
+      * wins, and the freezable queue keeps it off a suspending chip.
+@@ -1146,10 +1188,12 @@ static int rsinput_probe(struct serdev_device *serdev) {
  
      if (device_property_present(&serdev->dev, "rumble-haptics")) {
          input_set_drvdata(drv->input, drv);
 +        mutex_init(&drv->rumble_lock);
++        drv->loaded_effect_id = -1;
          INIT_WORK(&drv->rumble_work, rsinput_rumble_work);
          input_set_capability(drv->input, EV_FF, FF_PERIODIC);
  
