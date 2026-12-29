@@ -3,7 +3,7 @@ import test from "node:test";
 import { elements } from "./helpers/elements.ts";
 import { loadModule } from "./helpers/loadModule.ts";
 import { configChanges } from "../src/lib/configPatch.ts";
-import { createConfigMutation, markConfigFieldChange, readAfterPendingConfigMutations, recordConfigFieldRead } from "../src/lib/configMutation.ts";
+import { configFieldSaving, createConfigMutation, markConfigFieldChange, readAfterPendingConfigMutations, recordConfigFieldRead } from "../src/lib/configMutation.ts";
 
 function owner(controllerType = "deck-uhid") {
   let config: any = { controllerType, sshEnabled: false };
@@ -102,14 +102,14 @@ test("loaded Controller state distinguishes calibration dates and gates gyro and
   const paddles: any[] = [];
   const { Controller } = loadModule("tabs/Controller.tsx", {
     "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
-    react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
+    react: { useState: () => [0, () => {}] },
     "../backend": {
       setGyroOrientation: async (value: string) => { orientations.push(value); return value; },
       setPaddles: async (value: any) => { paddles.push(value); return value; },
     }, "../components/Calibration": {},
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
-    "../lib/configMutation": { createConfigMutation, markConfigFieldChange },
+    "../lib/configMutation": { configFieldSaving, createConfigMutation, markConfigFieldChange },
   });
   for (const [hasCalibration, calibratedAt, gyroSupported, expected] of [
     [false, null, true, "common.never"], [true, null, false, "common.unknown"], [true, "2026-10-26T12:00:00Z", true, "Oct 26, 2026"],
@@ -141,4 +141,13 @@ test("loaded Controller state distinguishes calibration dates and gates gyro and
   // Both rows still hold the old config; the second save would put the first side back.
   await Promise.all([left.props.onChange("x"), right.props.onChange("y")]);
   assert.deepEqual(paddles.slice(1).map((value) => ({ ...value })), [{ supported: true, left: "x", right: "b" }]);
+
+  // A tab opened again while a save runs shows the old values and waits for the save as well.
+  const paddleRow = (side: string) => elements(Controller({ config: app.config, setConfig: app.set })).find(row => row.props?.label === `controller.paddle${side}`);
+  const saving = paddleRow("Left").props.onChange("a");
+  assert.equal(paddleRow("Right").props.disabled, true);
+  await paddleRow("Right").props.onChange("y");
+  await saving;
+  assert.deepEqual(paddles.slice(2).map((value) => ({ ...value })), [{ supported: true, left: "a", right: "b" }]);
+  assert.equal(paddleRow("Right").props.disabled, false);
 });

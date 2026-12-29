@@ -773,11 +773,11 @@ def begin_session(token=None):
     if begin_calibration_intercept():
         return True
     # Without InputPlumber, holding the gamepad keeps Steam from reacting to it until the session closes it.
-    if _session_fd is None:
-        return False
-    fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
+    if _session_fd is not None:
+        fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
+    # A gamepad missing now is taken by read_controller_state() once it is back.
     _session_grabbed = True
-    return True
+    return _session_fd is not None
 
 
 @serialized_session

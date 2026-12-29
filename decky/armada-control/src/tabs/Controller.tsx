@@ -1,12 +1,12 @@
 import { toaster } from "@decky/api";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { PanelSection } from "@decky/ui";
 import type { Dispatch, SetStateAction } from "react";
 import { getControllerConfig, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType, setPaddles as applyPaddles } from "../backend";
 import { openCalibration } from "../components/Calibration";
 import { ButtonRow, ReadOnlyRow, SectionDescription, SelectEdit, ToggleRow } from "../components/widgets";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
-import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
+import { configFieldSaving, createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
 import type { Config, ControllerConfig, GyroOrientation } from "../types";
 
 const saveGyro = createConfigMutation("gyro", async (gyro) => ({ ...gyro, enabled: await applyGyroEnabled(gyro.enabled) }), { optimistic: false, read: getControllerConfig });
@@ -22,29 +22,24 @@ const paddleButtons = () => [
 ];
 
 /** Ignores a save while the previous one is running, because each save sends every value of its section. */
-function useSingleSave(): [boolean, (save: () => Promise<void>) => Promise<void>] {
-  const [saving, setSaving] = useState(false);
-  const pending = useRef(false);
+function useSingleSave(setConfig: Dispatch<SetStateAction<Config | null>>, field: keyof Config): [boolean, (save: () => Promise<void>) => Promise<void>] {
+  // The end of a save renders again through setConfig, its start does not.
+  const [, renderStart] = useState(0);
   const run = async (save: () => Promise<void>) => {
-    if (pending.current) return;
-    pending.current = true;
-    setSaving(true);
-    try {
-      await save();
-    } finally {
-      pending.current = false;
-      setSaving(false);
-    }
+    if (configFieldSaving(setConfig, field)) return;
+    const saved = save();
+    renderStart((count) => count + 1);
+    await saved;
   };
-  return [saving, run];
+  return [configFieldSaving(setConfig, field), run];
 }
 
 export function Controller({ config, setConfig }: {
   config: Config & ControllerConfig;
   setConfig: Dispatch<SetStateAction<Config | null>>;
 }) {
-  const [gyroSaving, saveGyroOnce] = useSingleSave();
-  const [paddlesSaving, savePaddlesOnce] = useSingleSave();
+  const [gyroSaving, saveGyroOnce] = useSingleSave(setConfig, "gyro");
+  const [paddlesSaving, savePaddlesOnce] = useSingleSave(setConfig, "paddles");
   const updateGyro = (value: ControllerConfig["gyro"], save: typeof saveGyro) =>
     saveGyroOnce(() => save(config, setConfig, value, (error) => {
       toaster.toast({ title: t("settings.gyroError"), body: String(error) });

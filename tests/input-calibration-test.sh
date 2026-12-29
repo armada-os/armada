@@ -507,6 +507,13 @@ gone = False
 calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
 assert read_controller_state()["navigation"] == []
 assert calibration._session_fd is not None and session_grabs == [1]
+calibration.end_session("modal")
+# So is one that is missing when the session starts.
+calibration.calibration_event = lambda: None
+assert calibration.begin_session("modal") is False
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+assert read_controller_state()["navigation"] == []
+assert session_grabs == [1, 1]
 calibration.calibration_event = find_event
 calibration.open_session_device = lambda: None
 calibration.fcntl.ioctl = real_ioctl
