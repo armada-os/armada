@@ -2,7 +2,6 @@ import type { TranslationKey } from "./en";
 
 export const zhCN = {
   "common.loading": "加载中",
-  "navigation.tabs": "标签页",
   "common.back": "返回",
   "common.cancel": "取消",
   "common.failed": "操作失败",

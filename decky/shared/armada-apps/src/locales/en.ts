@@ -1,6 +1,5 @@
 export const en = {
   "common.loading": "Loading",
-  "navigation.tabs": "Tabs",
   "common.back": "Back",
   "common.cancel": "Cancel",
   "common.failed": "Failed",

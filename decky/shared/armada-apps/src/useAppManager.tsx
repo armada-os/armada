@@ -96,7 +96,7 @@ export interface AppManagerOptions {
   onShortcutAdded?: (app: CatalogApp, appid: number) => Promise<void> | void;
   // Names the plugin's own queued tasks (profile.tasks) for their result toast.
   taskLabel?: (action: string) => string;
-  // The body of that toast when the task succeeds without a message of its own.
+  // The body of that toast when the task succeeds.
   taskDone?: (action: string) => string;
 }
 
@@ -232,7 +232,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
         toast(title, job.error || t("common.failed"));
       } else if (job.phase === "done") {
         if (task) {
-          toast(title, job.message || options.taskDone?.(job.action) || t("jobs.done"));
+          toast(title, options.taskDone?.(job.action) || t("jobs.done"));
         } else if (job.action !== "uninstall") {
           finished = true;
           // Steam lists compatibility tools only at startup.

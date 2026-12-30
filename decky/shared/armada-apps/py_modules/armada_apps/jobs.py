@@ -24,7 +24,6 @@ class Job:
         self.phase = "queued"
         self.percent = None
         self.error = ""
-        self.message = ""
         self.finished_at = None
         self.cancel = threading.Event()
         self.app = app
@@ -37,7 +36,6 @@ class Job:
             "phase": self.phase,
             "percent": self.percent,
             "error": self.error,
-            "message": self.message,
         }
 
 
@@ -263,7 +261,7 @@ def _execute(job):
             def on_progress(percent):
                 job.percent = None if percent is None else max(0, min(100, int(percent)))
 
-            job.message = profile.tasks[job.action](app, job.cancel, on_progress) or ""
+            profile.tasks[job.action](app, job.cancel, on_progress)
         elif job.action in ("install", "replace"):
             # Taken first: the install records the new packaging, which hides
             # a change from the recorded one.

@@ -14,7 +14,7 @@ class Profile:
     # on_download) and uninstall(app); removable = False hides Uninstall.
     kinds = {}
     # Plugin work queued with the installs, by action name: each runs
-    # task(app, cancel, on_progress(percent)) and returns a short message or None.
+    # task(app, cancel, on_progress(percent)).
     tasks = {}
     extra_apps = staticmethod(lambda: [])  # apps from outside the catalog
     # The folder under ~/.local/share/armada whose *.json catalogs a user adds;

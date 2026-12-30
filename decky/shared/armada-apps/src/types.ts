@@ -26,7 +26,6 @@ export interface CatalogApp {
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;
-  // Added or replaced by a file in the user's own catalog folder.
   desktopOnly: boolean;
   removable: boolean;
   // Another release can be installed over the current one.
@@ -36,7 +35,7 @@ export interface CatalogApp {
   // Picked by Guided Setup's Recommended button.
   recommended?: boolean;
   launch: LaunchSpec | null;
-  // Slot names, not URLs.
+  // The slots there is art for.
   art?: string[];
 }
 
@@ -69,7 +68,6 @@ export interface Job {
   phase: string;
   percent: number | null;
   error: string;
-  message?: string;
 }
 
 export interface Conflict {

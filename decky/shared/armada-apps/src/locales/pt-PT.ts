@@ -2,7 +2,6 @@ import type { TranslationKey } from "./en";
 
 export const ptPT = {
   "common.loading": "A carregar",
-  "navigation.tabs": "Separadores",
   "common.back": "Voltar",
   "common.cancel": "Cancelar",
   "common.failed": "Falhou",
