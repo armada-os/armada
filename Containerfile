@@ -1,5 +1,5 @@
 ARG CHUNKAH_IMAGE=quay.io/coreos/chunkah@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708
-ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:44
+ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:45
 
 # Package images, resolved by content hash. The Packages workflow publishes each
 # as ghcr.io/<owner>/armada/pkg/<name>:<tag>, tagged by packages/package-hash.sh
@@ -14,6 +14,7 @@ ARG GAMESCOPE_SESSION_REF
 ARG GAMESCOPE_SESSION_STEAM_REF
 ARG KWIN_REF
 ARG POWERDEVIL_REF
+ARG PLASMA_KEYBOARD_REF
 ARG PROTONTRICKS_REF
 ARG KERNEL_REF
 ARG INPUTPLUMBER_REF
@@ -24,6 +25,7 @@ ARG STEAMOS_MANAGER_REF
 ARG NETWORKMANAGER_REF
 ARG WPA_SUPPLICANT_REF
 ARG WIREPLUMBER_REF
+ARG PIPEWIRE_REF
 ARG SCX_SCHEDS_REF
 ARG JUPITER_HW_SUPPORT_REF
 ARG MESA_ANDROID_REF
@@ -61,6 +63,8 @@ FROM ${KWIN_REF} AS kwin
 
 FROM ${POWERDEVIL_REF} AS powerdevil
 
+FROM ${PLASMA_KEYBOARD_REF} AS plasma-keyboard
+
 FROM ${PROTONTRICKS_REF} AS protontricks
 
 FROM ${KERNEL_REF} AS kernel
@@ -80,6 +84,8 @@ FROM ${NETWORKMANAGER_REF} AS networkmanager
 FROM ${WPA_SUPPLICANT_REF} AS wpa_supplicant
 
 FROM ${WIREPLUMBER_REF} AS wireplumber
+
+FROM ${PIPEWIRE_REF} AS pipewire
 
 FROM ${SCX_SCHEDS_REF} AS scx-scheds
 
@@ -152,6 +158,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=gamescope-session-steam,source=/rpms,target=/packages/gamescope-session-steam \
     --mount=type=bind,from=kwin,source=/rpms,target=/packages/kwin \
     --mount=type=bind,from=powerdevil,source=/rpms,target=/packages/powerdevil \
+    --mount=type=bind,from=plasma-keyboard,source=/rpms,target=/packages/plasma-keyboard \
     --mount=type=bind,from=protontricks,source=/rpms,target=/packages/protontricks \
     --mount=type=bind,from=kernel,source=/kernel,target=/packages/kernel \
     --mount=type=bind,from=inputplumber,source=/rpms,target=/packages/inputplumber \
@@ -162,6 +169,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=networkmanager,source=/rpms,target=/packages/networkmanager \
     --mount=type=bind,from=wpa_supplicant,source=/rpms,target=/packages/wpa_supplicant \
     --mount=type=bind,from=wireplumber,source=/rpms,target=/packages/wireplumber \
+    --mount=type=bind,from=pipewire,source=/rpms,target=/packages/pipewire \
     --mount=type=bind,from=scx-scheds,source=/rpms,target=/packages/scx-scheds \
     --mount=type=bind,from=jupiter-hw-support,source=/rpms,target=/packages/jupiter-hw-support \
     --mount=type=bind,from=mesa-android,source=/,target=/packages/mesa-android \
@@ -198,6 +206,7 @@ RUN --mount=from=armada-rootfs,target=/chunkah,ro \
         start=${SECONDS}; \
         chunkah build --verbose --compressed --compression-level 6 \
             --arch arm64 --max-layers 128 --source-date-epoch 0 \
+            --annotation "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \
             --config-str "${CHUNKAH_CONFIG_STR}" \

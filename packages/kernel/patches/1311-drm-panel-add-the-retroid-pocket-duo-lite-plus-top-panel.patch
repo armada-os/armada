@@ -24,16 +24,17 @@ Lite's description in panel-hx83112a.c (0566); its supplies, reset and
 power sequence are not, so this is a driver of its own.
 
 retroforge: not posted. HW 2026-12-13 on a Duo Lite Plus.
+
 ---
  .../panel/retroidpocket,duolite-plus-hx83112a.yaml |  89 +++++
  drivers/gpu/drm/panel/Kconfig                      |  10 +
  drivers/gpu/drm/panel/Makefile                     |   1 +
- .../panel/panel-retroid-duolite-plus-hx83112a.c    | 402 +++++++++++++++++++++
- 4 files changed, 502 insertions(+)
+ .../panel/panel-retroid-duolite-plus-hx83112a.c    | 403 +++++++++++++++++++++
+ 4 files changed, 503 insertions(+)
 
 diff --git a/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-hx83112a.yaml b/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-hx83112a.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..75dd77558adb606dbd142792a0ce2c6e9fcea063
+index 000000000000..75dd77558adb
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/display/panel/retroidpocket,duolite-plus-hx83112a.yaml
 @@ -0,0 +1,89 @@
@@ -127,10 +128,10 @@ index 0000000000000000000000000000000000000000..75dd77558adb606dbd142792a0ce2c6e
 +
 +...
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index f481ca6b7ec3c4f7100be981777a86581a10070d..6780c9e3f8a94597ed07f3206260c3325302c1ec 100644
+index d89d62665292..f3a5f8d3d51d 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -913,6 +913,16 @@ config DRM_PANEL_RENESAS_R69328
+@@ -1019,6 +1019,16 @@ config DRM_PANEL_RENESAS_R69328
  	  This panel controller can be found in LG Optimus 4X P895 smartphone
  	  in combination with LCD panel.
  
@@ -148,12 +149,12 @@ index f481ca6b7ec3c4f7100be981777a86581a10070d..6780c9e3f8a94597ed07f3206260c332
  	tristate "Ronbo Electronics RB070D30 panel"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index fffad19912886000c69554651b019cdbbee7bf59..2f519298be448279b239d63f815921a1207df113 100644
+index 4f6461e3416b..c7c0e9e7bc71 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -88,6 +88,7 @@ obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM692E5) += panel-raydium-rm692e5.o
- obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM69380) += panel-raydium-rm69380.o
+@@ -97,6 +97,7 @@ obj-$(CONFIG_DRM_PANEL_RAYDIUM_RM69380) += panel-raydium-rm69380.o
  obj-$(CONFIG_DRM_PANEL_RENESAS_R61307) += panel-renesas-r61307.o
+ obj-$(CONFIG_DRM_PANEL_RENESAS_R63419) += panel-renesas-r63419.o
  obj-$(CONFIG_DRM_PANEL_RENESAS_R69328) += panel-renesas-r69328.o
 +obj-$(CONFIG_DRM_PANEL_RETROID_DUOLITE_PLUS_HX83112A) += panel-retroid-duolite-plus-hx83112a.o
  obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
@@ -161,10 +162,10 @@ index fffad19912886000c69554651b019cdbbee7bf59..2f519298be448279b239d63f815921a1
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS639RQ08) += panel-samsung-ams639rq08.o
 diff --git a/drivers/gpu/drm/panel/panel-retroid-duolite-plus-hx83112a.c b/drivers/gpu/drm/panel/panel-retroid-duolite-plus-hx83112a.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3bb03113dd31e9a47221a990eb061d71ba2cb9d
+index 000000000000..c00425cff719
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-retroid-duolite-plus-hx83112a.c
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,403 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/delay.h>
@@ -177,6 +178,7 @@ index 0000000000000000000000000000000000000000..f3bb03113dd31e9a47221a990eb061d7
 +
 +#include <drm/drm_mipi_dsi.h>
 +#include <drm/drm_modes.h>
++#include <drm/drm_of.h>
 +#include <drm/drm_panel.h>
 +#include <drm/drm_probe_helper.h>
 +
@@ -509,7 +511,7 @@ index 0000000000000000000000000000000000000000..f3bb03113dd31e9a47221a990eb061d7
 +		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 +				     "Failed to get reset-gpios\n");
 +
-+	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
++	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
 +	if (ret < 0)
 +		return dev_err_probe(dev, ret, "Failed to get orientation\n");
 +

@@ -20,14 +20,16 @@ stream open found the link still running at the clock cut in 22
 suspends and dropped the devices on 19 resumes, all after one of those
 22, with 6 bus clashes and 4 parity errors. With the wait, 40 cycles on
 the same boot dropped them on none, with no clashes or parity errors.
+
 ---
  drivers/soundwire/qcom.c | 30 ++++++++++++++++++++++++++++++
  1 file changed, 30 insertions(+)
 
 diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index efc07dee44a2..51218ea67769 100644
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c
-@@ -872,6 +872,33 @@
+@@ -930,6 +930,33 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
  	return ret;
  }
  
@@ -61,7 +63,7 @@ diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
  static bool swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
  {
  	int retry = SWRM_LINK_STATUS_RETRY_CNT;
-@@ -1848,6 +1875,9 @@
+@@ -1941,6 +1968,9 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
  			dev_err(dev, "bus clock stop failed %d", ret);
  			return ret;
  		}
@@ -70,4 +72,4 @@ diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
 +			swrm_wait_for_clock_stop(ctrl);
  	}
  
- 	clk_disable_unprepare(ctrl->hclk);
+ 	disable_irq(ctrl->irq);

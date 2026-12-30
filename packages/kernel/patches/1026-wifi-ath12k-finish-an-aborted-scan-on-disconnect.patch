@@ -1,0 +1,34 @@
+From b124c3d2d44f021220e1d6d5ddf840a615b41eeb Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 12:00:00 -0500
+Subject: [PATCH] wifi: ath12k: finish an aborted scan on disconnect
+
+Losing the channel context aborts a running scan but leaves its
+completion to a work item. When Wi-Fi is turned off, the interface can
+be down before that runs. cfg80211 then drops the completion, and every
+later scan fails with -EBUSY.
+
+Complete the scan right after the abort.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/net/wireless/ath/ath12k/mac.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+index 2b0800b..f00c340 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -12892,6 +12892,12 @@ ath12k_mac_op_unassign_vif_chanctx(struct ieee80211_hw *hw,
+ 	if (ar->scan.arvif == arvif && ar->scan.state == ATH12K_SCAN_RUNNING) {
+ 		ath12k_scan_abort(ar);
+ 		ar->scan.arvif = NULL;
++
++		/* Report the scan as done now. cfg80211 ignores a report that
++		 * arrives after the interface is down and stays busy.
++		 */
++		wiphy_work_cancel(hw->wiphy, &ar->scan.vdev_clean_wk);
++		ath12k_scan_vdev_clean_work(hw->wiphy, &ar->scan.vdev_clean_wk);
+ 	}
+ }
+ EXPORT_SYMBOL(ath12k_mac_op_unassign_vif_chanctx);

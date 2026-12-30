@@ -14,15 +14,21 @@ the firmware predates. Mirrors ath11k's WCN6750 handling.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
 Source: https://github.com/RetroidPocket/linux/commit/444bb9b352908ce84ab7425a1e747772bc7ec6da
+
 ---
+ drivers/net/wireless/ath/ath12k/hw.h  |  3 +++
+ drivers/net/wireless/ath/ath12k/qmi.c | 30 +++++++++++++++++++++++++-----
+ 2 files changed, 28 insertions(+), 5 deletions(-)
+
 diff --git a/drivers/net/wireless/ath/ath12k/hw.h b/drivers/net/wireless/ath/ath12k/hw.h
+index a069d80b71f5..81c2f86529d3 100644
 --- a/drivers/net/wireless/ath/ath12k/hw.h
 +++ b/drivers/net/wireless/ath/ath12k/hw.h
-@@ -198,6 +198,9 @@
- 	bool supports_aspm:1;
+@@ -199,6 +199,9 @@ struct ath12k_hw_params {
  	bool current_cc_support:1;
+ 	bool supports_cong_ctrl_max_msdus:1;
  
 +	/* fixed MSA region: no request_mem/fw_mem_ready, host_cap -> BDF directly */
 +	bool fixed_fw_mem:1;
@@ -31,9 +37,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/hw.h b/drivers/net/wireless/ath/ath
  	u32 hal_shadow_base_addr;
  
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/ath12k/qmi.c
+index d4efde426c52..06112c743652 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
-@@ -2466,10 +2466,17 @@
+@@ -2517,10 +2517,17 @@ static int ath12k_qmi_fw_ind_register_send(struct ath12k_base *ab)
  	req->client_id = QMI_WLANFW_CLIENT_ID;
  	req->fw_ready_enable_valid = 1;
  	req->fw_ready_enable = 1;
@@ -55,7 +62,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	req->cal_done_enable_valid = 1;
  	req->cal_done_enable = 1;
  	req->fw_init_done_enable_valid = 1;
-@@ -3888,7 +3895,11 @@
+@@ -3991,7 +3998,11 @@ int ath12k_qmi_event_server_arrive(struct ath12k_qmi *qmi)
  	struct ath12k_hw_group *ag = ab->ag;
  	int ret;
  
@@ -68,12 +75,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  
  	ret = ath12k_qmi_fw_ind_register_send(ab);
  	if (ret < 0) {
-@@ -4136,6 +4147,15 @@
- 		ath12k_warn(ab, "failed to send qmi host cap for device id %d: %d\n",
- 			    ab->device_id, ret);
+@@ -4241,6 +4252,15 @@ static int ath12k_qmi_event_host_cap(struct ath12k_qmi *qmi)
  		return ret;
-+	}
-+
+ 	}
+ 
 +	/* no memory request round trip; go straight to BDF (ath11k WCN6750) */
 +	if (ab->hw_params->fixed_fw_mem) {
 +		ret = ath12k_qmi_event_load_bdf(qmi);
@@ -81,6 +86,8 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
 +			ath12k_warn(ab, "qmi failed to download BDF: %d\n", ret);
 +			return ret;
 +		}
- 	}
- 
++	}
++
  	return ret;
+ }
+ 

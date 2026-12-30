@@ -1,0 +1,55 @@
+From 5ed8d2dbe848c4b122397b21d5757a100f687c0a Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 16:38:08 -0500
+Subject: [PATCH 12/12] Exit at once on SIGTERM
+
+KWin stops the keyboard with SIGTERM and blocks until it is gone.
+Quitting cleanly destroys the clipboard, whose thread waits for KWin in
+turn, so both hang: changing keyboards freezes the desktop for 30
+seconds, and leaving a session can take 10 seconds or more.
+
+Revert upstream da8f5d5, which quits cleanly so that tests can report
+coverage. The keyboard has nothing to save.
+---
+ src/main.cpp | 21 ---------------------
+ 1 file changed, 21 deletions(-)
+
+diff --git a/src/main.cpp b/src/main.cpp
+index a2ea78a..b836343 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -24,13 +24,6 @@
+ #include <QWindow>
+ #include <qpa/qwindowsysteminterface.h>
+ 
+-// signal handler for SIGINT & SIGTERM
+-#ifdef Q_OS_UNIX
+-#include <KSignalHandler>
+-#include <signal.h>
+-#include <unistd.h>
+-#endif
+-
+ int main(int argc, char **argv)
+ {
+     QGuiApplication application(argc, argv);
+@@ -99,20 +92,6 @@ int main(int argc, char **argv)
+     });
+     view.load(QUrl(QStringLiteral("qrc:/qt/qml/org/kde/plasma/keyboard/main.qml")));
+ 
+-#ifdef Q_OS_UNIX
+-    /**
+-     * Set up signal handler for SIGINT and SIGTERM
+-     */
+-    KSignalHandler::self()->watchSignal(SIGINT);
+-    KSignalHandler::self()->watchSignal(SIGTERM);
+-    QObject::connect(KSignalHandler::self(), &KSignalHandler::signalReceived, &application, [](int signal) {
+-        if (signal == SIGINT || signal == SIGTERM) {
+-            qCDebug(PlasmaKeyboard) << "Received signal" << signal << ", exiting now.";
+-            QCoreApplication::quit();
+-        }
+-    });
+-#endif
+-
+     qCDebug(PlasmaKeyboard) << "Starting Plasma Keyboard application";
+ 
+     return application.exec();

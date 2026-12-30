@@ -5,10 +5,11 @@ import subprocess
 import threading
 import time
 
-from . import icons, records, target
+from . import icons, installers, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
+from .text import english
 
 
 _flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}, "commits": {}}
@@ -57,6 +58,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9_+@-][A-Za-z0-9._+@ -]{0,127}")
 # flatpak command line as an option.
 FLATPAK_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+")
 OSLIST = re.compile(r"[a-z0-9]{1,32}")
+DESKTOP_CATEGORY = re.compile(r"[A-Za-z0-9-]{1,64}")
 VERSION = re.compile(r"\d{1,6}(\.\d{1,6}){0,3}")
 
 
@@ -147,6 +149,12 @@ def _str(value, required=False):
     return isinstance(value, str) and (bool(value) or not required)
 
 
+# Any language key passes, so a catalog adding one does not hide the item.
+def _text(value, required=True):
+    return _str(value, required) or (isinstance(value, dict) and _str(value.get("en"), True)
+                                     and all(_str(text, True) for text in value.values()))
+
+
 def _safe_name(value):
     return isinstance(value, str) and bool(SAFE_NAME.fullmatch(value)) and value not in (".", "..")
 
@@ -214,10 +222,7 @@ def category_problem(category):
         return "bad id"
     if category["id"] == OTHER_CATEGORY:
         return "reserved id"
-    name = category.get("name")
-    # Any language key passes, so a catalog adding one does not hide the section.
-    if not (_str(name, True) or (isinstance(name, dict) and _str(name.get("en"), True)
-                                 and all(_str(text, True) for text in name.values()))):
+    if not _text(category.get("name")):
         return "bad name"
     if category.get("icon") is not None and icons.name_problem(category["icon"]):
         return "bad icon"
@@ -234,12 +239,15 @@ def entry_problem(app, categories=None, removal=False):
         return "not an object"
     if not (isinstance(app.get("id"), str) and APP_ID.fullmatch(app["id"])):
         return "bad id"
-    for key in ("name", "category", "icon"):
+    if not _text(app.get("name")):
+        return "bad name"
+    for key in ("category", "icon"):
         if not _str(app.get(key), key != "icon"):
             return "bad " + key
-    for key in ("summary", "note"):
-        if app.get(key) is not None and not _str(app.get(key)):
-            return "bad " + key
+    if app.get("summary") is not None and not _text(app["summary"], False):
+        return "bad summary"
+    if app.get("note") is not None and not _str(app["note"]):
+        return "bad note"
     if app.get("desktopOnly") is not None and not isinstance(app["desktopOnly"], bool):
         return "bad desktopOnly"
     template = app.get("controllerTemplate")
@@ -261,6 +269,12 @@ def entry_problem(app, categories=None, removal=False):
         return "unsupported install type " + install["type"]
     if removal:
         return None
+    # Hidden rather than installed unasked when the question is malformed.
+    if app.get("confirmation") is not None and not _text(app["confirmation"]):
+        return "bad confirmation"
+    menu = app.get("desktopCategory")
+    if menu is not None and not (isinstance(menu, str) and DESKTOP_CATEGORY.fullmatch(menu)):
+        return "bad desktopCategory"
     # Well formed; now whether this Store and image can handle it.
     if set(install) - INSTALL_FIELDS[install["type"]]:
         return "unsupported install field " + ", ".join(sorted(set(install) - INSTALL_FIELDS[install["type"]]))
@@ -293,20 +307,6 @@ def _log_skip(revision, what, item_id, problem):
         print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
 
 
-def _with_translations(category):
-    """The category with nameTranslations merged into its name. They are a key
-    of their own because older Stores hide a section whose name has a language
-    they lack; those Stores show the English name instead. A malformed
-    translation is dropped."""
-    extra = category.get("nameTranslations")
-    if not isinstance(extra, dict):
-        return category
-    name = category["name"]
-    merged = {key: text for key, text in extra.items() if isinstance(key, str) and _str(text, True)}
-    merged.update({"en": name} if isinstance(name, str) else name)
-    return {**category, "name": merged}
-
-
 def catalog_categories(current=None):
     """The active catalog's categories this plugin can show, before empty ones
     are dropped."""
@@ -315,7 +315,7 @@ def catalog_categories(current=None):
     for category in current["categories"]:
         problem = category_problem(category)
         if problem is None:
-            shown.append(_with_translations(category))
+            shown.append(category)
         else:
             item_id = category.get("id") if isinstance(category, dict) else category
             _log_skip(current["revision"], "category", str(item_id), problem)
@@ -373,6 +373,16 @@ def retired_apps(offered, state=None):
 def all_apps(current=None, state=None):
     offered = catalog_apps(current)
     return offered + retired_apps(offered, state) + profile.extra_apps()
+
+
+def switchable(app):
+    """Whether another release of the app can be installed: it downloads from a
+    release feed that offers more than one release. A plugin with a fixed
+    folder only ever moves to a newer version."""
+    install = app.get("install") or {}
+    return (install.get("type") in ("appimage", "deckyplugin", *COMPONENT_TYPES)
+            and bool(install.get("releases")) and not install.get("url") and not install.get("dir")
+            and installers.release_list_url(install["releases"]) is not None)
 
 
 def find_app(app_id):
@@ -447,6 +457,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "system":
         return {"installed": bool(install.get("exec")) and os.path.exists(install["exec"])}
@@ -458,6 +470,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "deckyplugin":
         if install.get("dir"):
@@ -480,6 +494,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind in profile.kinds:
         return profile.kinds[kind].installed_info(app)
@@ -560,7 +576,7 @@ def _launch_command(app):
     install = app.get("install") or {}
     kind = install.get("type")
     home = str(user_home())
-    name = app.get("name") or app.get("id") or "App"
+    name = english(app.get("name")) or app.get("id") or "App"
     extra = (install.get("launchOptions") or "").strip()
     if kind in profile.kinds:
         return profile.kinds[kind].launch_command(app)
@@ -631,6 +647,7 @@ def catalog_payload():
             "category": category,
             "icon": icons.app_icon(app),
             "note": app.get("note") or "",
+            "confirmation": app.get("confirmation") or "",
             "installType": install.get("type") or "",
             "imported": install.get("type") in profile.kinds and bool(install.get("path")),
             "canInstall": app.get("canInstall", True) and not retired,
@@ -638,6 +655,7 @@ def catalog_payload():
             "removable": removable(app),
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
+            "switchVersion": switchable(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

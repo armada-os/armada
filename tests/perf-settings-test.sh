@@ -239,32 +239,6 @@ launch = load_script("armada-game-launch")
 with open(os.path.join(LIBEXEC, "armada-game-launch"), "rb") as f:
     check("wrapper interpreter is PATH-independent", f.readline() == b"#!/usr/bin/python3\n")
 
-appimage = pathlib.Path(WORK) / "test.AppImage"
-appimage.write_bytes(b"\x7fELF" + b"\0" * 4 + b"AI\x02")
-not_appimage = pathlib.Path(WORK) / "not-an-appimage"
-not_appimage.write_bytes(b"#!/bin/sh\n")
-fifo = pathlib.Path(WORK) / "argv-fifo"
-os.mkfifo(fifo)
-check("non-regular argv rejected", not launch.is_appimage(str(fifo)))
-saved_path = os.environ.get("PATH")
-try:
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(appimage)])
-    check("AppImage command chain gets system PATH first",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin"
-    launch.prepare_appimage_path(["/steam-launch-wrapper", "--", str(not_appimage)])
-    check("non-AppImage PATH unchanged", os.environ["PATH"] == "/steam/runtime/bin")
-    os.environ["PATH"] = "/steam/runtime/bin:/bin"
-    launch.prepare_appimage_path([str(appimage)])
-    check("existing PATH preserved as suffix",
-          os.environ["PATH"] == "/usr/bin:/usr/local/bin:/bin:/steam/runtime/bin:/bin")
-finally:
-    if saved_path is None:
-        os.environ.pop("PATH", None)
-    else:
-        os.environ["PATH"] = saved_path
-
 id_keys = ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")
 saved_ids = {key: os.environ.pop(key) for key in id_keys if key in os.environ}
 try:
@@ -601,6 +575,74 @@ with patch.dict(os.environ, {"DXVK_HDR": "1"}):
     launch.apply_hdr({"hdr": "off"})
     check("hdr off replaces Steam's DXVK_HDR", os.environ["DXVK_HDR"] == "0")
     check("hdr off disables HDR in the WSI layer", os.environ["GAMESCOPE_WSI_DISABLE_HDR"] == "1")
+
+# --- armada-game-launch: Firefox fills the screen in Game Mode ----------------
+size = ["--width", "1280", "--height", "720"]
+wrapped = ["/steam/reaper", "SteamLaunch", "AppId=1", "--"]
+with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "GDK_CORE_DEVICE_EVENTS": "1"}), \
+        patch.object(launch, "screen_size", return_value=(1920, 1080)):
+    os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION", None)
+    os.environ.pop("GDK_DPI_SCALE", None)
+    for other in (["/usr/bin/game", "firefox"], ["/usr/bin/flatpak", "run", "org.App"], []):
+        check(f"no size is added to {other}", launch.apply_app_fixup(other) == other
+              and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ
+              and "GDK_CORE_DEVICE_EVENTS" in os.environ)
+    check("firefox opens at the screen's size",
+          launch.apply_app_fixup(["/usr/bin/firefox", "https://a"])
+          == ["/usr/bin/firefox", *size, "https://a"])
+    check("firefox is found behind Steam's wrappers",
+          launch.apply_app_fixup([*wrapped, "/usr/bin/firefox"])
+          == [*wrapped, "/usr/bin/firefox", *size])
+    check("firefox draws no frame around that",
+          os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION") == "system")
+    check("firefox gets touch input", "GDK_CORE_DEVICE_EVENTS" not in os.environ)
+    check("firefox is scaled up on a 1080p screen", os.environ.pop("GDK_DPI_SCALE") == "1.5")
+    with patch.object(launch, "screen_size", return_value=(1024, 600)):
+        check("firefox is never scaled down", launch.apply_app_fixup(["/usr/bin/firefox"])
+              == ["/usr/bin/firefox", "--width", "1024", "--height", "600"]
+              and os.environ.pop("GDK_DPI_SCALE") == "1")
+    os.environ.pop("MOZ_GTK_TITLEBAR_DECORATION")
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY")
+    check("firefox keeps its own size outside gamescope",
+          launch.apply_app_fixup(["/usr/bin/firefox"]) == ["/usr/bin/firefox"]
+          and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ)
+
+# --- armada-game-launch: %scale% in launch options ----------------------------
+scaled = [*wrapped, "/x/App.AppImage", "--no-sandbox", "--scale=%scale%"]
+unscaled = [*wrapped, "/x/App.AppImage", "--no-sandbox"]
+with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}), \
+        patch.object(launch, "screen_size", return_value=(1080, 1920)) as measured:
+    check("a command without %scale% is unchanged",
+          launch.apply_scale(unscaled) == unscaled and not measured.called)
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    check("%scale% becomes the screen's scale in Game Mode",
+          launch.apply_scale(scaled) == [*unscaled, "--scale=1.5"]
+          and os.environ["QT_SCALE_FACTOR"] == "1.5")
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    measured.side_effect = OSError("no X display")
+    check("an unknown screen size leaves the scale out",
+          launch.apply_scale(scaled) == unscaled and "QT_SCALE_FACTOR" not in os.environ)
+    measured.side_effect = None
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY")
+    check("Desktop Mode leaves the scale out",
+          launch.apply_scale(scaled) == unscaled and "QT_SCALE_FACTOR" not in os.environ)
+
+# --- armada-game-launch: Firefox uses the system's libraries ------------------
+steam_libs = "/steam/ubuntu12_64:/steam/linuxarm64"
+with patch.dict(os.environ, {"STEAM_ROOT": "/steam", "LD_LIBRARY_PATH": steam_libs}):
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY", None)
+    for other in (["/usr/bin/game", "firefox"], ["/usr/bin/flatpak", "run", "org.App"], []):
+        launch.drop_steam_libraries({}, other)
+        check(f"Steam's libraries are kept for {other}", os.environ["LD_LIBRARY_PATH"] == steam_libs)
+    launch.drop_steam_libraries({"env": {"LD_LIBRARY_PATH": steam_libs}}, ["/usr/bin/firefox"])
+    check("a library path from the game's settings wins for firefox",
+          os.environ["LD_LIBRARY_PATH"] == steam_libs)
+    for command in (["/usr/bin/firefox"], [*wrapped, "/usr/bin/firefox"]):
+        os.environ["LD_LIBRARY_PATH"] = f"/opt/mylibs:{steam_libs}"
+        launch.drop_steam_libraries({"env": {"A": "1"}}, command)
+        check(f"only Steam's libraries are dropped for {command}",
+              os.environ["LD_LIBRARY_PATH"] == "/opt/mylibs")
 
 # --- armada-game-launch: prefix links into other compat tools ---------------
 links_root = pathlib.Path(WORK) / "foreign-links"

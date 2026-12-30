@@ -1,4 +1,4 @@
-import type { CatalogApp, Job, Status } from "../types";
+import type { CatalogApp, InstalledInfo, Job, Release, Status } from "../types";
 
 type Jobs = Map<string, Job>;
 
@@ -19,13 +19,17 @@ export function isCompatTool(app: CatalogApp): boolean {
   return app.installType === "compattool";
 }
 
+// Replacing a compatibility tool deletes files a running game still loads.
+export function heldByGame(app: CatalogApp, gameRunning: boolean): boolean {
+  return gameRunning && isCompatTool(app);
+}
+
 export function startableUpdates(apps: CatalogApp[], status: Status, jobs: Jobs, gameRunning: boolean): CatalogApp[] {
   return apps.filter((app) => status.updates?.[app.id]
     && app.canInstall !== false
     && !status.installed?.[app.id]?.conflicts?.length
     && !isActive(jobs.get(app.id))
-    // An update deletes the tree a running game still loads files from.
-    && !(gameRunning && isCompatTool(app)));
+    && !heldByGame(app, gameRunning));
 }
 
 export function runningUpdates(apps: CatalogApp[], jobs: Jobs): CatalogApp[] {
@@ -46,4 +50,12 @@ export function displayVersion(locale: string, value?: string, date?: string) {
     version = `${version} ${day}`;
   }
   return version;
+}
+
+// As the update check does: a reused tag like "nightly" names every build,
+// so the upload date decides when both are known.
+export function isInstalledRelease(release: Release, info?: InstalledInfo | null): boolean {
+  if (!info?.installed) return false;
+  if (release.stamp && info.date) return release.stamp === info.date;
+  return release.version === info.version;
 }

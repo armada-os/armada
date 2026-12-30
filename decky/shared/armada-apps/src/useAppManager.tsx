@@ -1,15 +1,16 @@
 import { toaster } from "@decky/api";
-import { Menu, MenuItem, Router, showContextMenu } from "@decky/ui";
+import { ConfirmModal, Menu, MenuGroup, MenuItem, Router, showContextMenu, showModal } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { flagComponent } from "./lib/removedComponents";
-import { displayVersion, isActive, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, heldByGame, isActive, isCompatTool, isInstalledRelease, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { stateIcons } from "./icons";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
-import type { Catalog, CatalogApp, Job, Status } from "./types";
-import { t, type TranslationKey } from "./i18n";
-import { forgetMenuFocus, type PageFocus } from "./lib/focus";
+import type { Catalog, CatalogApp, CatalogData, Job, Release, Status } from "./types";
+import { catalogText, getCurrentLocale, t, type TranslationKey } from "./i18n";
+import { forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { useLocale } from "./hooks/useLocale";
 
 // Catalog, status and job handling shared by every Armada app panel: polling,
@@ -24,6 +25,25 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
+// The release list loads inside the Switch Version submenu, so the app menu
+// stays open instead of closing back to the panel while releases are fetched.
+function ReleaseItems({ load, item, note }: {
+  load: () => Promise<Release[]>;
+  item: (release: Release) => ReactNode;
+  note: (text: string) => ReactNode;
+}) {
+  const [releases, setReleases] = useState<Release[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    load().then((found) => { if (live) setReleases(found); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, []);
+  const text = failed ? t("notifications.couldNotListReleases") : !releases ? t("common.loading")
+    : !releases.length ? t("notifications.noOtherReleases") : null;
+  return text ? <MenuItem disabled>{note(text)}</MenuItem> : <>{releases!.map(item)}</>;
+}
+
 let rememberedView: string | null = null;
 // Set by a view change and taken by the page it shows; going back targets
 // the row of the view just left.
@@ -35,7 +55,7 @@ function takePageFocus() {
   return pending;
 }
 let catalogInFlight: Promise<void> | null = null;
-let cachedCatalog: Catalog | null = null;
+let cachedCatalog: CatalogData | null = null;
 let cachedStatus: Status | null = null;
 // Finished rows stay listed so focus does not jump.
 const keptUpdates = new Set<string>();
@@ -60,7 +80,7 @@ function notify(title: string, body?: string) {
 }
 
 function reportEnded(job: Job) {
-  const name = job.name || job.appId;
+  const name = job.name ? catalogText(job.name, getCurrentLocale()) : job.appId;
   if (job.phase === "error") notify(name, job.error || t("common.failed"));
   if (job.phase !== "done") return;
   if (job.action === "uninstall") {
@@ -91,6 +111,21 @@ function reportJobs(status: Status): boolean {
   return fresh.some((job) => job.phase === "done");
 }
 
+function localizeCatalog(data: CatalogData, locale: string): Catalog {
+  return {
+    ...data,
+    apps: data.apps.map((app) => ({
+      ...app,
+      name: catalogText(app.name, locale),
+      summary: catalogText(app.summary, locale),
+      confirmation: catalogText(app.confirmation, locale),
+    })),
+  };
+}
+
+// Steam's minimum menu width; CSS cannot follow the menu, a sibling of the title.
+const MENU_WIDTH = "280px";
+
 export function useAppManager(title: string) {
   const locale = useLocale();
   const fontClass = locale === "zh-CN" ? "armada-store-zh-cn" : undefined;
@@ -102,12 +137,13 @@ export function useAppManager(title: string) {
       {text}
     </span>
   );
-  const [catalog, setCatalogState] = useState<Catalog | null>(cachedCatalog);
+  const [catalogData, setCatalogState] = useState<CatalogData | null>(cachedCatalog);
+  const catalog = useMemo(() => catalogData && localizeCatalog(catalogData, locale), [catalogData, locale]);
   const [status, setStatus] = useState<Status | null>(cachedStatus);
   const staleStatus = useRef(cachedStatus);
   const [view, setViewState] = useState<string | null>(rememberedView);
   const [message, setMessage] = useState<string | null>(null);
-  const setCatalog = useCallback((next: Catalog | null) => {
+  const setCatalog = useCallback((next: CatalogData | null) => {
     cachedCatalog = next;
     setCatalogState(next);
   }, []);
@@ -319,6 +355,48 @@ export function useAppManager(title: string) {
     await backend.uninstallApp(app.id);
   };
 
+  const releaseItem = (app: CatalogApp) => (release: Release) => {
+    // The installed release stays selectable, so a stale version record
+    // never hides the way back to it.
+    const installedNow = isInstalledRelease(release, status?.installed?.[app.id]);
+    return (
+      <MenuItem
+        key={release.tag}
+        onSelected={() => {
+          // A game may have started while the menu was open.
+          if (heldByGame(app, !!Router.MainRunningApp)) toast(app.name, t("updates.gameRunning"));
+          else run(backend.switchVersion(app.id, release.tag));
+        }}
+      >
+        <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 12 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {menuText(displayVersion(locale, release.version, release.stamp) || release.tag)}
+          </span>
+          {installedNow && stateIcons.installed}
+        </div>
+      </MenuItem>
+    );
+  };
+
+  const confirmInstall = (app: CatalogApp, install: () => void) => {
+    if (!app.confirmation) return install();
+    // The menu already handed focus back, so the dialog sends it to the row.
+    const close = (accepted: boolean) => {
+      returnFocusAfterMenu(app.id);
+      if (accepted) install();
+    };
+    showModal(
+      <ConfirmModal
+        strTitle={menuText(app.name)}
+        strDescription={<span style={{ whiteSpace: "pre-line" }}>{menuText(app.confirmation)}</span>}
+        strOKButtonText={menuText(t("actions.install"))}
+        strCancelButtonText={menuText(t("common.cancel"))}
+        onOK={() => close(true)}
+        onCancel={() => close(false)}
+      />,
+    );
+  };
+
   const openMenu = (app: CatalogApp) => {
     const job = jobs.get(app.id) || null;
     const active = isActive(job);
@@ -326,21 +404,24 @@ export function useAppManager(title: string) {
     const conflicts = status?.installed?.[app.id]?.conflicts || [];
     const shortcut = status?.shortcuts?.[app.id];
     const items: ReactNode[] = [];
-    const update = installed ? updates[app.id] : undefined;
+    // For a pinned app, the newer release it is held back from.
+    const update = installed ? updates[app.id] || status?.pinned?.[app.id] : undefined;
+    const info = installed ? status?.installed?.[app.id] : undefined;
     if (installed && !active) {
-      const info = status?.installed?.[app.id];
-      const version = update ? displayVersion(locale, update.latest, update.date) : displayVersion(locale, info?.version, info?.date);
+      const version = displayVersion(locale, info?.version, info?.date);
       // Whatever the Store cannot remove came with the image.
       const builtIn = !app.removable;
-      const label = update
-        ? version ? t("status.updateVersion", { version }) : t("status.update")
+      const label = info?.pinned && version
+        ? t("status.pinnedVersion", { version })
         : builtIn
           ? version ? t("status.builtInVersion", { version }) : t("status.builtIn")
           : version ? t("status.installedVersion", { version }) : t("common.installed");
       items.push(<MenuItem key="status" disabled>{menuText(label)}</MenuItem>);
     }
     if (active) {
-      items.push(<MenuItem key="cancel" onSelected={() => run(backend.cancelJob(app.id))}>{menuText(t("common.cancel"))}</MenuItem>);
+      // Not "Cancel": Steam's entry that only closes the menu has that name.
+      const stop = job?.action === "uninstall" ? "actions.stopUninstall" : installed ? "actions.stopUpdate" : "actions.stopInstall";
+      items.push(<MenuItem key="stop" onSelected={() => run(backend.cancelJob(app.id))}>{menuText(t(stop))}</MenuItem>);
     } else {
       if (job?.phase === "error") {
         items.push(<MenuItem key="dismiss" onSelected={() => run(backend.dismissJob(app.id))}>{menuText(t("actions.dismissError"))}</MenuItem>);
@@ -376,16 +457,26 @@ export function useAppManager(title: string) {
         // this replaces the Install action rather than sitting next to it.
         const kind = conflicts[0].type === "appimage" ? "AppImage" : "Flatpak";
         items.push(
-          <MenuItem key="replace" onSelected={() => run(backend.replaceApp(app.id))}>
+          <MenuItem key="replace" onSelected={() => confirmInstall(app, () => run(backend.replaceApp(app.id)))}>
             {menuText(t("actions.replaceVersion", { kind }))}
           </MenuItem>,
         );
       } else if ((!installed || update) && app.canInstall !== false) {
-        // The status line above names the version.
+        const latest = update && displayVersion(locale, update.latest, update.date);
+        const install = () => run(backend.installApp(app.id));
+        // Updates don't ask again: the app is already there.
         items.push(
-          <MenuItem key="install" onSelected={() => run(backend.installApp(app.id))}>
-            {menuText(installed ? t("actions.updateLatest") : t("actions.install"))}
+          <MenuItem key="install" onSelected={() => installed ? install() : confirmInstall(app, install)}>
+            {menuText(!installed ? t("actions.install")
+              : latest ? t("actions.updateTo", { version: latest }) : t("actions.updateLatest"))}
           </MenuItem>,
+        );
+      }
+      if (installed && app.switchVersion && app.canInstall !== false && !heldByGame(app, !!Router.MainRunningApp)) {
+        items.push(
+          <MenuGroup key="switch-version" label={t("actions.switchVersion")}>
+            <ReleaseItems load={() => backend.listReleases(app.id)} item={releaseItem(app)} note={menuText} />
+          </MenuGroup>,
         );
       }
       if (!installed && app.canInstall === false && app.note) {
@@ -429,7 +520,14 @@ export function useAppManager(title: string) {
         );
       }
     }
-    showContextMenu(<Menu label={app.name}>{items}</Menu>);
+    const label = app.summary ? (
+      <>
+        {app.name}
+        <div style={{ fontSize: "0.75em", lineHeight: 1.3, opacity: 0.7, maxWidth: MENU_WIDTH, margin: "4px auto 0" }}>{menuText(app.summary)}</div>
+      </>
+    ) : app.name;
+    // Steam renders any node here, but Decky types the label as a string.
+    showContextMenu(<Menu label={label as string}>{items}</Menu>);
   };
 
   // Apps of one section, alphabetically.

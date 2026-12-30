@@ -21,8 +21,10 @@ Replace the corresponding `-tplg.bin` in `system_files` after regeneration.
 The Duo source, `eliza/ELIZA-RetroidPocket-I2S.m4`, comes from
 [Retroid's topology tree](https://github.com/RetroidPocket/audioreach-topology/tree/2c2f735ae853e450ea50142435a6585c32711509).
 Its two speaker format declarations change from `S16_LE` to `S32_LE`;
-the headphone and microphone paths are unchanged. Speaker output was confirmed
-on the Duo after a clean boot with kernel patches 1179–1180 on 2026-10-22.
+the headphone and microphone paths are unchanged. MultiMedia5 and
+`DISPLAY_PORT_RX_0` are added for displays over USB-C, in the form of the
+SM8750 topologies. Speaker output was confirmed on the Duo after a clean boot
+with kernel patches 1179–1180 on 2026-10-22.
 Ship the updated topology and both kernel patches together; updating only the
 kernel package does not replace the topology supplied by the system image.
 

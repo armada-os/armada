@@ -279,6 +279,18 @@ export async function specifyCompatTool(appid: string, toolName: string): Promis
   for (const listener of compatListeners.get(appid) || []) listener(state);
 }
 
+export async function selectCompatTool(appid: string, selection: string, saved?: string): Promise<void> {
+  const savedTool = saved && saved !== FOLLOW_STEAM_COMPAT && saved !== USE_DEFAULT_COMPAT;
+  // Writing an empty tool makes Steam run a shortcut with its default Proton. To avoid that and allow
+  // native games to launch normally, nothing is written for a shortcut that has no tool.
+  if (selection === FOLLOW_STEAM_COMPAT && !savedTool && isShortcutType(await resolveOverviewType(appid))) {
+    const state = await resolveCompatState(appid);
+    if (!state) throw new Error("Steam compatibility settings are unavailable");
+    if (state.priority < 250) return;
+  }
+  await specifyCompatTool(appid, selection);
+}
+
 const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 function requestAppDetails(appid: string): void {

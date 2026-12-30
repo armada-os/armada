@@ -1,9 +1,17 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and rumble, fix PCIe WAKE# polarity, codec rail sleep modes and gamepad MCU supply
+Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and rumble, drop PCIe WAKE#, codec rail sleep modes and gamepad MCU supply
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi
-@@ -51,7 +51,6 @@
+@@ -17,6 +17,7 @@
+ /delete-node/ &aop_image_mem;
+ /delete-node/ &aop_config_mem;
+ /delete-node/ &camera_mem;
++/delete-node/ &ipa;
+ /delete-node/ &ipa_fw_mem;
+ /delete-node/ &ipa_gsi_mem;
+ /delete-node/ &mpss_dsm_mem;
+@@ -51,7 +52,6 @@
  			gpios = <&pm8550_gpios 6 GPIO_ACTIVE_LOW>;
  			linux,code = <KEY_VOLUMEUP>;
  			linux,can-disable;
@@ -11,7 +19,18 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		};
  	};
  
-@@ -467,7 +466,6 @@
+@@ -355,7 +355,9 @@
+ 				"IN1_HPHL", "HPHL_OUT",
+ 				"IN2_HPHR", "HPHR_OUT",
+ 				"AMIC2", "MIC BIAS2",
+-				"TX SWR_INPUT1", "ADC2_OUTPUT";
++				"TX SWR_INPUT1", "ADC2_OUTPUT",
++				"DMIC3", "MIC BIAS3",
++				"TX SWR_INPUT7", "DMIC3_OUTPUT";
+ 
+ 		speaker-i2s-dai-link {
+ 			link-name = "Primary MI2S Playback";
+@@ -467,7 +469,6 @@
  		startup-delay-us = <10000>;
  
  		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
@@ -19,7 +38,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		regulator-boot-on;
  		enable-active-high;
  	};
-@@ -1063,6 +1061,14 @@
+@@ -1063,6 +1064,14 @@
  	sound-name-prefix = "Display Port0";
  };
  
@@ -34,16 +53,17 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  &mdss_dsi1 {
  	vdda-supply = <&vreg_l3e_1p2>;
  	status = "okay";
-@@ -1096,7 +1102,7 @@
+@@ -1095,8 +1104,7 @@
+ 	status = "okay";
  };
  
- &pcieport0 {
+-&pcieport0 {
 -	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
-+	wake-gpios = <&tlmm 96 GPIO_ACTIVE_LOW>;
++&pcie0_port0 {
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1462,7 +1468,6 @@
+@@ -1462,7 +1470,6 @@
  	no-mmc;
  
  	qcom,dll-config = <0x0007442c>;
@@ -51,7 +71,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  	status = "okay";
  };
-@@ -1700,6 +1705,7 @@
+@@ -1700,6 +1707,7 @@
  
  	gamepad: gamepad {
  		compatible = "gamepad,rsinput";
@@ -59,7 +79,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  		gamepad-name = "AYN Odin2 Gamepad";
  		gamepad-bus = <0x0003>;
-@@ -1707,7 +1713,7 @@
+@@ -1707,7 +1715,7 @@
  		gamepad-pid = <0x3001>;
  		gamepad-rev = <0x0001>;
  
@@ -68,7 +88,16 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
  		pinctrl-0 = <&mcu_en_active>;
  		pinctrl-names = "default";
-@@ -1765,3 +1771,18 @@
+@@ -1733,6 +1741,8 @@
+ };
+ 
+ &usb_1 {
++	mode-switch;
++
+ 	status = "okay";
+ };
+ 
+@@ -1765,3 +1775,18 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

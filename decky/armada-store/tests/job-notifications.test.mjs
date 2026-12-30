@@ -16,6 +16,8 @@ function harness() {
     reportedThrough: null,
     notify: (...args) => out.toasts.push(args),
     flagComponent: (kind, id, removed) => out.flags.set(id, removed),
+    catalogText: (name, locale) => typeof name === "string" ? name : name[locale] || name.en,
+    getCurrentLocale: () => "pt-BR",
     t: (key) => key,
   });
   vm.runInContext(code, context);
@@ -45,8 +47,8 @@ const ended = (appId, installType, action, phase = "done") =>
   context.reportJobs({ ended: [ended("f", "flatpak", "install")] });
   context.reportJobs({ ended: [] });
   assert.deepEqual(out.toasts, []);
-  assert.equal(context.reportJobs({ ended: [ended("f", "flatpak", "install")] }), true);
-  assert.deepEqual(out.toasts, [["F", "common.installed"]]);
+  assert.equal(context.reportJobs({ ended: [{ ...ended("f", "flatpak", "install"), name: { en: "F", "pt-BR": "Aplicativo" } }] }), true);
+  assert.deepEqual(out.toasts, [["Aplicativo", "common.installed"]]);
 }
 
 // A Proton install tells the user Steam must restart; other installs do not.

@@ -70,8 +70,15 @@ display_on() {
 mute_audio()   { as_session wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true; }
 unmute_audio() { as_session wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 2>/dev/null || true; }
 
-lights_off() { timeout 5 /usr/bin/armada-rgb sleep || log "armada-rgb sleep failed"; }
-lights_on()  { timeout 5 /usr/bin/armada-rgb wake || log "armada-rgb wake failed"; }
+# The watcher follows the screen as it dims and would turn the light back on.
+lights_off() {
+    systemctl stop armada-rgb-brightness-watch.service || true
+    timeout 5 /usr/bin/armada-rgb sleep || log "armada-rgb sleep failed"
+}
+lights_on() {
+    timeout 5 /usr/bin/armada-rgb wake || log "armada-rgb wake failed"
+    systemctl start --no-block armada-rgb-brightness-watch.service || true
+}
 
 radio_soft_blocked() {
     rfkill list "$1" 2>/dev/null | grep -q 'Soft blocked: yes'

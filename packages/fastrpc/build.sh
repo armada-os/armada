@@ -8,7 +8,7 @@ REST="${SRPM#fastrpc-}"
 FR_VER="${REST%%-*}"
 FR_REL="${REST#*-}"
 FR_REL="${FR_REL%.fc*}"
-DIST=".fc44.armada" # sorts above stock .fc44 so dnf upgrades to the armada build
+DIST=".fc45.armada" # sorts above stock .fc45 so dnf upgrades to the armada build
 
 # -devel carries the unversioned libcdsprpc.so that NPU runtimes dlopen by name.
 SUBPKGS="fastrpc fastrpc-services fastrpc-devel"
@@ -30,7 +30,7 @@ koji download-build --arch=src "${SRPM}"
 rpm -i "${SRPM}.src.rpm"
 SPEC="$HOME/rpmbuild/SPECS/fastrpc.spec"
 
-# Force the stock numeric release so .fc44.armada sorts just above the base
+# Force the stock numeric release so .fc45.armada sorts just above the base
 # build, whatever release macro the spec uses.
 sed -i "s/^Release:.*/Release:    ${FR_REL}%{?dist}/" "$SPEC"
 sed -i "/^%autochangelog/d" "$SPEC"

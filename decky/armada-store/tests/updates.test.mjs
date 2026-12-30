@@ -6,7 +6,7 @@ const source = await readFile(new URL("../src/armada-apps/lib/updates.ts", impor
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 });
-const { listedUpdates, startableUpdates, runningUpdates } =
+const { heldByGame, isInstalledRelease, listedUpdates, startableUpdates, runningUpdates } =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const ids = (apps) => apps.map((app) => app.id);
@@ -30,4 +30,19 @@ assert.deepEqual(ids(startableUpdates(apps, status, new Map([job("z", "queued"),
 
 assert.deepEqual(ids(runningUpdates(apps, new Map([job("z", "queued"), job("b", "done"), job("done", "removing", "uninstall")]))), ["z"]);
 
-console.log("updates tests passed: listed, startable and running apps");
+// A running game holds Proton only, for updates and version switches alike.
+assert.equal(heldByGame(app("proton", { installType: "compattool" }), true), true);
+assert.equal(heldByGame(app("proton", { installType: "compattool" }), false), false);
+assert.equal(heldByGame(app("z"), true), false);
+
+// The installed release is marked by its date, as the update check tells builds apart, else by name.
+const release = (version, stamp) => ({ tag: version, version, stamp });
+const have = (version, date) => ({ installed: true, version, date });
+assert.equal(isInstalledRelease(release("1.2", "a"), have("1.2", "a")), true);
+assert.equal(isInstalledRelease(release("1.2", "b"), have("1.2", "a")), false, "a re-uploaded asset is another build");
+assert.equal(isInstalledRelease(release("1.2", "a"), have("1.2")), true);
+assert.equal(isInstalledRelease(release("nightly", "b"), have("nightly", "a")), false, "an older nightly was marked installed");
+assert.equal(isInstalledRelease(release("nightly"), have("nightly", "a")), true);
+assert.equal(isInstalledRelease(release("1.2", "a"), { installed: false, version: "1.2", date: "a" }), false);
+
+console.log("updates tests passed: listed, startable and running apps, apps a game holds, and the installed release");

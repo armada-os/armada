@@ -1,0 +1,66 @@
+From 14dd733a0ca53afed6e867773856df518f5a8432 Mon Sep 17 00:00:00 2001
+From: Christopher Obbard <chris.obbard@oss.qualcomm.com>
+Date: Thu, 26 Nov 2026 08:56:45 +0000
+Subject: soundwire: qcom: Fix off-by-one error in port exhaustion check
+
+Qualcomm SoundWire master ports are indexed from 1, with bit 0 of
+port_mask reserved. Valid port numbers therefore range from 1 to
+maxport.
+
+Commit 6ccec91c3535 ("soundwire: qcom: Fix port exhaustion check in
+stream_alloc_ports") changed the port exhaustion check from
+pn > maxport to pn >= maxport which rejects the last valid port.
+
+On RB3gen2 (QCS6490), two WSA883x speaker amplifiers are connected
+to swr2, which has qcom,dout-ports = <6> and qcom,din-ports = <2>
+(8 ports). Each amplifier uses one port for playback and another for
+voltage and current sensing (VISENSE). The right amplifier's
+qcom,port-mapping is <4 5 6 8>, so its VISENSE port is master port 8,
+which is rejected by the new check.
+
+Since all ports in a SoundWire stream are allocated together during
+hw_params, this causes the stream to fail with:
+
+    qcom-soundwire 3250000.soundwire: All ports busy
+
+The -EBUSY propagates through hw_params, preventing speaker playback.
+Disabling VISENSE works around the issue. Speaker protection is not
+enabled on this device in upstream, but with AudioReach userspace the
+userspace PAL mixer paths enable VISENSE on every speaker stream, so a
+mixer change alone does not avoid the failure.
+
+The original fix addressed an exhaustion check that could never
+trigger because find_first_zero_bit() returns maxport when all
+searched bits are set. Include the reserved bit 0 in the search so
+exhaustion returns maxport + 1 and restore the pn > maxport check.
+
+Tested on RB3gen2 with a v7.4-rc3 based kernel and AudioReach
+userspace: with the stock PAL mixer paths, which enable VISENSE on
+both amplifiers, speaker playback through the PAL speaker sink is
+audible and no longer fails with "All ports busy".
+
+Fixes: 6ccec91c3535 ("soundwire: qcom: Fix port exhaustion check in stream_alloc_ports")
+Cc: stable@vger.kernel.org
+Signed-off-by: Christopher Obbard <chris.obbard@oss.qualcomm.com>
+Reviewed-by: Srinivas Kandagatla <srinivas.kandagatla@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261126-wip-obbardc-soundwire-qcom-fix-port-off-by-one-v2-1-c424edf85968@oss.qualcomm.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+---
+ drivers/soundwire/qcom.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1465,9 +1465,9 @@ static int qcom_swrm_stream_alloc_ports(
+ 				if (m_port)
+ 					pn = m_port;
+ 				else
+-					pn = find_first_zero_bit(port_mask, maxport);
++					pn = find_first_zero_bit(port_mask, maxport + 1);
+ 
+-				if (pn >= maxport) {
++				if (pn > maxport) {
+ 					dev_err(ctrl->dev, "All ports busy\n");
+ 					return -EBUSY;
+ 				}

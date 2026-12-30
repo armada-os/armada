@@ -7,6 +7,9 @@ export interface LaunchSpec {
   controllerTemplate?: string;
 }
 
+// Catalog text: a plain string, or one per UI language with "en" present.
+export type CatalogText = string | Record<string, string>;
+
 export interface CatalogApp {
   id: string;
   name: string;
@@ -14,22 +17,28 @@ export interface CatalogApp {
   category: string;
   icon: string;
   note: string;
+  // Empty when installing asks nothing.
+  confirmation: string;
   installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;
   desktopOnly: boolean;
   removable: boolean;
+  // Another release can be installed over the current one.
+  switchVersion?: boolean;
   // The app has config templates it can restore.
   hasConfig?: boolean;
   launch: LaunchSpec | null;
 }
 
+type AppText = "name" | "summary" | "confirmation";
+export type CatalogAppData = Omit<CatalogApp, AppText> & Record<AppText, CatalogText>;
+
 export interface CatalogCategory {
   id: string;
-  // A plain string, or text per UI language with "en" always present. Empty
-  // for the Store's own "other" section.
-  name: string | Record<string, string>;
+  // Empty for the Store's own "other" section.
+  name: CatalogText;
   // The section icon as an SVG data: URI, or empty when there is none.
   icon: string;
 }
@@ -43,11 +52,13 @@ export interface Catalog {
   revision?: string;
 }
 
+export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
+
 export interface Job {
   // Increases with each job.
   id?: number;
   appId: string;
-  name?: string;
+  name?: CatalogText;
   installType?: string;
   action: "install" | "uninstall" | "replace";
   phase: string;
@@ -66,7 +77,16 @@ export interface InstalledInfo {
   version?: string;
   // When the installed release asset was uploaded.
   date?: string;
+  // The user switched to this release; Update All leaves it alone.
+  pinned?: boolean;
   conflicts?: Conflict[];
+}
+
+export interface Release {
+  tag: string;
+  // The tag as the Store shows versions.
+  version: string;
+  stamp?: string;
 }
 
 export interface Update {
@@ -85,6 +105,8 @@ export interface Status {
   shortcuts: Record<string, number>;
   pending: string[];
   updates?: Updates;
+  // The newer release each pinned app is held back from.
+  pinned?: Updates;
   // Empty until the first check.
   updateCheck?: "" | "checking" | "done" | "incomplete";
   // Updated plugins, by Decky name, still running their old code.

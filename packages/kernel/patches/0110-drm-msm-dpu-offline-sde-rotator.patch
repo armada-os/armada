@@ -65,29 +65,26 @@ Known limitations, not fixed here:
 Authored by sunshineinabox <aqemail@gmail.com>, two patches squashed
 into one because they move as a unit; the author notes the register
 logic was written with AI assistance. Never posted.
+
 ---
- drivers/gpu/drm/msm/Makefile                  |   2 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c   |  56 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h   |   4 +
- .../gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c    | 945 ++++++++++++++++++
- .../gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h    |  90 ++
- drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |  11 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h       |   2 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |  43 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h     |   7 +
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 346 +++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h |  34 +
+ drivers/gpu/drm/msm/Makefile                   |   2 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c    |  56 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h    |   4 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c | 945 +++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h |  90 +++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c        |  11 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h        |   2 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c      |  43 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h      |   7 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c  | 346 +++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h  |  34 +
  11 files changed, 1521 insertions(+), 19 deletions(-)
- create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
- create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h
- create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
- create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
 
 diff --git a/drivers/gpu/drm/msm/Makefile b/drivers/gpu/drm/msm/Makefile
-index 45f4c2cf3..222824c9b 100644
+index f7c7a083cf22..f22b7f03d43d 100644
 --- a/drivers/gpu/drm/msm/Makefile
 +++ b/drivers/gpu/drm/msm/Makefile
-@@ -86,6 +86,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
+@@ -88,6 +88,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
  	disp/dpu1/dpu_hw_intf.o \
  	disp/dpu1/dpu_hw_lm.o \
  	disp/dpu1/dpu_hw_pingpong.o \
@@ -95,7 +92,7 @@ index 45f4c2cf3..222824c9b 100644
  	disp/dpu1/dpu_hw_sspp.o \
  	disp/dpu1/dpu_hw_sspp_v13.o \
  	disp/dpu1/dpu_hw_dspp.o \
-@@ -97,6 +98,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
+@@ -99,6 +100,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
  	disp/dpu1/dpu_hw_wb.o \
  	disp/dpu1/dpu_kms.o \
  	disp/dpu1/dpu_plane.o \
@@ -104,7 +101,7 @@ index 45f4c2cf3..222824c9b 100644
  	disp/dpu1/dpu_vbif.o \
  	disp/dpu1/dpu_writeback.o
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c
-index 590922c4f..dabd1b4e3 100644
+index 590922c4f69b..dabd1b4e31b0 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.c
 @@ -55,7 +55,7 @@ static void _dpu_get_v_h_subsample_rate(
@@ -232,7 +229,7 @@ index 590922c4f..dabd1b4e3 100644
  					    struct dpu_hw_fmt_layout *layout)
  {
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h
-index dc03f522e..38e299951 100644
+index dc03f522e616..38e299951895 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_formats.h
 @@ -38,4 +38,8 @@ int dpu_format_populate_plane_sizes(
@@ -246,7 +243,7 @@ index dc03f522e..38e299951 100644
  #endif /*_DPU_FORMATS_H */
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
 new file mode 100644
-index 000000000..c84d36eee
+index 000000000000..c84d36eee95c
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
 @@ -0,0 +1,945 @@
@@ -1197,7 +1194,7 @@ index 000000000..c84d36eee
 +};
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h
 new file mode 100644
-index 000000000..a898e9668
+index 000000000000..a898e9668db6
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.h
 @@ -0,0 +1,90 @@
@@ -1292,7 +1289,7 @@ index 000000000..a898e9668
 +
 +#endif
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-index dcee66588..22822f939 100644
+index 14875bd4bad5..e85b804143e0 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 @@ -32,6 +32,7 @@
@@ -1346,7 +1343,7 @@ index dcee66588..22822f939 100644
 +	platform_driver_unregister(&dpu_hw_rotator_driver);
  }
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
-index 5c7365717..592c3b0f2 100644
+index 5c7365717a62..592c3b0f2ad9 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
 @@ -63,6 +63,8 @@ struct dpu_kms {
@@ -1359,7 +1356,7 @@ index 5c7365717..592c3b0f2 100644
  	void __iomem *mmio, *vbif;
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-index ee969c0e4..a268da614 100644
+index 8cc92179358f..5e192c94c4cd 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 @@ -28,6 +28,7 @@
@@ -1467,7 +1464,7 @@ index ee969c0e4..a268da614 100644
  
  	__drm_atomic_helper_plane_duplicate_state(plane, &pstate->base);
  
-@@ -1928,6 +1965,8 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
+@@ -1924,6 +1961,8 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
  
  	if (inline_rotation)
  		supported_rotations |= DRM_MODE_ROTATE_MASK;
@@ -1477,7 +1474,7 @@ index ee969c0e4..a268da614 100644
  	drm_plane_create_rotation_property(plane,
  		    DRM_MODE_ROTATE_0, supported_rotations);
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
-index d2e7c8c25..8e45bde1d 100644
+index d2e7c8c25115..8e45bde1dd73 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.h
 @@ -14,6 +14,8 @@
@@ -1503,7 +1500,7 @@ index d2e7c8c25..8e45bde1d 100644
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
 new file mode 100644
-index 000000000..27eb97b67
+index 000000000000..632fd3a95228
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
 @@ -0,0 +1,346 @@
@@ -1627,7 +1624,7 @@ index 000000000..27eb97b67
 +	bufs->vm = dpu_kms->base.vm;
 +
 +	for (i = 0; i < 3; i++) {
-+		bufs->bo[i] = msm_gem_new(plane->dev, sz, MSM_BO_WC);
++		bufs->bo[i] = msm_gem_new(plane->dev, sz, MSM_BO_WC, NULL);
 +		if (IS_ERR(bufs->bo[i])) {
 +			ret = PTR_ERR(bufs->bo[i]);
 +			bufs->bo[i] = NULL;
@@ -1855,7 +1852,7 @@ index 000000000..27eb97b67
 +}
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
 new file mode 100644
-index 000000000..62a4b80dd
+index 000000000000..62a4b80ddb8f
 --- /dev/null
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
 @@ -0,0 +1,34 @@
