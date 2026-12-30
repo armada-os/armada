@@ -1101,6 +1101,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 
+- `patches/0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch`
+  source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+  upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
