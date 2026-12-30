@@ -37,19 +37,13 @@
     "appimage": {
       "data": ".config/ppsspp",
       "config": ".config/ppsspp/PSP/SYSTEM/ppsspp.ini",
-      "controls": ".config/ppsspp/PSP/SYSTEM/controls.ini",
-      "saves": ".config/ppsspp/PSP/SAVEDATA",
-      "states": ".config/ppsspp/PSP/PPSSPP_STATE",
-      "textures": ".config/ppsspp/PSP/TEXTURES"
+      "controls": ".config/ppsspp/PSP/SYSTEM/controls.ini"
     },
     "flatpak": {
       "data": ".var/app/org.ppsspp.PPSSPP/config/ppsspp",
       "primary": true,
       "config": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/ppsspp.ini",
-      "controls": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/controls.ini",
-      "saves": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SAVEDATA",
-      "states": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/PPSSPP_STATE",
-      "textures": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/TEXTURES"
+      "controls": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/controls.ini"
     }
   }
 }

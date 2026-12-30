@@ -80,15 +80,11 @@
     "appimage": {
       "data": ".local/share/azahar-emu",
       "primary": true,
-      "config": ".config/azahar-emu/qt-config.ini",
-      "saves": ".local/share/azahar-emu/sdmc",
-      "textures": ".local/share/azahar-emu/load/textures"
+      "config": ".config/azahar-emu/qt-config.ini"
     },
     "flatpak": {
       "data": ".var/app/org.azahar_emu.Azahar/data/azahar-emu",
-      "config": ".var/app/org.azahar_emu.Azahar/config/azahar-emu/qt-config.ini",
-      "saves": ".var/app/org.azahar_emu.Azahar/data/azahar-emu/sdmc",
-      "textures": ".var/app/org.azahar_emu.Azahar/data/azahar-emu/load/textures"
+      "config": ".var/app/org.azahar_emu.Azahar/config/azahar-emu/qt-config.ini"
     }
   }
 }

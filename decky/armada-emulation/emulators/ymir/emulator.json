@@ -36,25 +36,16 @@
   "paths": {
     "appimage": {
       "data": ".local/share/StrikerX3/Ymir",
-      "config": ".local/share/StrikerX3/Ymir/Ymir.toml",
-      "saves": "",
-      "states": ".local/share/StrikerX3/Ymir/savestates",
-      "bios": ".local/share/StrikerX3/Ymir/roms"
+      "config": ".local/share/StrikerX3/Ymir/Ymir.toml"
     },
     "flatpak": {
       "data": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir",
       "primary": true,
-      "config": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml",
-      "saves": "",
-      "states": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/savestates",
-      "bios": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/roms"
+      "config": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml"
     },
     "portable": {
       "data": "Applications/Ymir",
-      "config": "Applications/Ymir/Ymir.toml",
-      "saves": "",
-      "states": "Applications/Ymir/savestates",
-      "bios": "Applications/Ymir/roms"
+      "config": "Applications/Ymir/Ymir.toml"
     }
   }
 }

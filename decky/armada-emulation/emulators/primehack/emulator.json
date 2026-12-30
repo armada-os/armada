@@ -44,9 +44,7 @@
         ".var/app/io.github.shiiion.primehack/config/dolphin-emu/GCPadNew.ini",
         ".var/app/io.github.shiiion.primehack/config/dolphin-emu/WiimoteNew.ini"
       ],
-      "graphics": ".var/app/io.github.shiiion.primehack/config/dolphin-emu/GFX.ini",
-      "saves": ".var/app/io.github.shiiion.primehack/data/dolphin-emu/Wii",
-      "states": ".var/app/io.github.shiiion.primehack/data/dolphin-emu/StateSaves"
+      "graphics": ".var/app/io.github.shiiion.primehack/config/dolphin-emu/GFX.ini"
     }
   }
 }

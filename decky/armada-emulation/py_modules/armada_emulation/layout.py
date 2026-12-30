@@ -41,11 +41,8 @@ def folder(emulator: dict[str, Any]) -> str:
 
 
 def roms(emulator: dict[str, Any]) -> list[str]:
-    """Its ROM folders; RetroArch's come from its cores."""
-    found = set((emulator.get("home") or {}).get("roms") or [])
-    for core in emulator.get("cores") or []:
-        found.update(core.get("roms") or [])
-    return sorted(found)
+    """Its ROM folders."""
+    return sorted(set((emulator.get("home") or {}).get("roms") or []))
 
 
 @dataclass(frozen=True)

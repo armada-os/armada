@@ -39,8 +39,7 @@
     "appimage": {
       "data": ".local/share/Vita3K/Vita3K",
       "primary": true,
-      "config": ".config/Vita3K/config.yml",
-      "saves": ".local/share/Vita3K/Vita3K/ux0/user/00/savedata"
+      "config": ".config/Vita3K/config.yml"
     }
   }
 }

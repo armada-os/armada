@@ -45,11 +45,7 @@
       "data": ".config/ARMSX2",
       "primary": true,
       "config": ".config/ARMSX2/inis/PCSX2.ini",
-      "controls": ".config/ARMSX2/inputprofiles/*.ini",
-      "saves": ".config/ARMSX2/memcards",
-      "states": ".config/ARMSX2/sstates",
-      "bios": ".config/ARMSX2/bios",
-      "textures": ".config/ARMSX2/textures"
+      "controls": ".config/ARMSX2/inputprofiles/*.ini"
     }
   }
 }

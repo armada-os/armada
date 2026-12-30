@@ -41,8 +41,7 @@
     "flatpak": {
       "data": ".var/app/org.scummvm.ScummVM/data/scummvm",
       "primary": true,
-      "config": ".var/app/org.scummvm.ScummVM/config/scummvm/scummvm.ini",
-      "saves": ".var/app/org.scummvm.ScummVM/data/scummvm/saves"
+      "config": ".var/app/org.scummvm.ScummVM/config/scummvm/scummvm.ini"
     }
   }
 }

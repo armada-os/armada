@@ -37,11 +37,7 @@
     "flatpak": {
       "data": ".bigpemu_userdata",
       "primary": true,
-      "config": ".bigpemu_userdata/BigPEmuConfig.bigpcfg",
-      "saves": ".bigpemu_userdata",
-      "savesRegex": "game[A-Z0-9]+_eeprom.bigpeep$",
-      "states": ".bigpemu_userdata",
-      "statesRegex": "game[A-Z0-9]+_state[0-9]+.bigpstate$"
+      "config": ".bigpemu_userdata/BigPEmuConfig.bigpcfg"
     }
   }
 }

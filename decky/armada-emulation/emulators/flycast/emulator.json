@@ -40,9 +40,7 @@
       "data": ".var/app/org.flycast.Flycast/data/flycast",
       "primary": true,
       "config": ".var/app/org.flycast.Flycast/config/flycast/emu.cfg",
-      "controls": ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg",
-      "saves": ".var/app/org.flycast.Flycast/data/flycast",
-      "states": ".var/app/org.flycast.Flycast/data/flycast"
+      "controls": ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg"
     }
   }
 }

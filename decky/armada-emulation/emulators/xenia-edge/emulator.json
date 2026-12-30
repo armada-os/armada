@@ -60,8 +60,7 @@
     "appimage": {
       "data": ".local/share/Xenia",
       "primary": true,
-      "config": ".local/share/Xenia/xenia-edge.config.toml",
-      "saves": ".local/share/Xenia/content"
+      "config": ".local/share/Xenia/xenia-edge.config.toml"
     }
   }
 }

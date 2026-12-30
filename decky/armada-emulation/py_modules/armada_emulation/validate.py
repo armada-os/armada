@@ -419,10 +419,6 @@ def emulator_problem(emulator: Any, common: dict[str, dict[str, Any]]) -> None:
     _home(emulator)
     _settings(emulator, names, common)
     _migrations(emulator, names)
-    for index, core in enumerate(emulator.get("cores") or []):
-        if not (isinstance(core, dict) and isinstance(core.get("roms"), list)
-                and all(isinstance(name, str) and ROM_FOLDER.fullmatch(name) for name in core["roms"])):
-            _fail(f"cores[{index}] roms must be ROM folder names")
     _apps(emulator)
     if "esde" in emulator:
         _esde(emulator["esde"])

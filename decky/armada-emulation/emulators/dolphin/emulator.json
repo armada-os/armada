@@ -42,10 +42,7 @@
         ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GCPadNew.ini",
         ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/WiimoteNew.ini"
       ],
-      "graphics": ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GFX.ini",
-      "saves": ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC",
-      "states": ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/StateSaves",
-      "textures": ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Load/Textures"
+      "graphics": ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GFX.ini"
     }
   }
 }

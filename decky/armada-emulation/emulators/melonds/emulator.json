@@ -44,16 +44,10 @@
   "paths": {
     "appimage": {
       "primary": true,
-      "config": ".config/melonDS/melonDS.toml",
-      "cheats": ".config/melonDS/cheats",
-      "saves": ".config/melonDS/saves",
-      "states": ".config/melonDS/states"
+      "config": ".config/melonDS/melonDS.toml"
     },
     "flatpak": {
-      "config": ".var/app/net.kuribo64.melonDS/config/melonDS/melonDS.toml",
-      "cheats": ".config/melonDS/cheats",
-      "saves": ".config/melonDS/saves",
-      "states": ".config/melonDS/states"
+      "config": ".var/app/net.kuribo64.melonDS/config/melonDS/melonDS.toml"
     }
   }
 }

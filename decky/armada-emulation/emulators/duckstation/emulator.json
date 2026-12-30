@@ -45,19 +45,11 @@
     "appimage": {
       "data": ".local/share/duckstation",
       "primary": true,
-      "config": ".local/share/duckstation/settings.ini",
-      "saves": ".local/share/duckstation/memcards",
-      "states": ".local/share/duckstation/savestates",
-      "bios": ".local/share/duckstation/bios",
-      "textures": ".local/share/duckstation/textures"
+      "config": ".local/share/duckstation/settings.ini"
     },
     "flatpak": {
       "data": ".var/app/org.duckstation.DuckStation/config/duckstation",
-      "config": ".var/app/org.duckstation.DuckStation/config/duckstation/settings.ini",
-      "saves": ".var/app/org.duckstation.DuckStation/config/duckstation/memcards",
-      "states": ".var/app/org.duckstation.DuckStation/config/duckstation/savestates",
-      "bios": ".var/app/org.duckstation.DuckStation/config/duckstation/bios",
-      "textures": ".var/app/org.duckstation.DuckStation/config/duckstation/textures"
+      "config": ".var/app/org.duckstation.DuckStation/config/duckstation/settings.ini"
     }
   }
 }

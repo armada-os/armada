@@ -48,8 +48,7 @@
       "data": ".local/share/Cemu",
       "primary": true,
       "config": ".config/Cemu/settings.xml",
-      "controls": ".config/Cemu/controllerProfiles/*.xml",
-      "saves": ".local/share/Cemu/mlc01"
+      "controls": ".config/Cemu/controllerProfiles/*.xml"
     }
   }
 }

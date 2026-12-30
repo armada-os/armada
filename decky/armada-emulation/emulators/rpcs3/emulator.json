@@ -50,17 +50,13 @@
       "primary": true,
       "config": ".config/rpcs3/config.yml",
       "controls": ".config/rpcs3/input_configs/**/*",
-      "filesystem": ".config/rpcs3/vfs.yml",
-      "saves": ".config/rpcs3/dev_hdd0/home/00000001/savedata",
-      "states": ".config/rpcs3/savestates"
+      "filesystem": ".config/rpcs3/vfs.yml"
     },
     "flatpak": {
       "data": ".var/app/net.rpcs3.RPCS3/config/rpcs3",
       "config": ".var/app/net.rpcs3.RPCS3/config/rpcs3/config.yml",
       "controls": ".var/app/net.rpcs3.RPCS3/config/rpcs3/input_configs/**/*",
-      "filesystem": ".var/app/net.rpcs3.RPCS3/config/rpcs3/vfs.yml",
-      "saves": ".var/app/net.rpcs3.RPCS3/config/rpcs3/dev_hdd0/home/00000001/savedata",
-      "states": ".var/app/net.rpcs3.RPCS3/config/rpcs3/savestates"
+      "filesystem": ".var/app/net.rpcs3.RPCS3/config/rpcs3/vfs.yml"
     }
   }
 }

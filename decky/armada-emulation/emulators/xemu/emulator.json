@@ -44,19 +44,11 @@
     "appimage": {
       "data": ".local/share/xemu/xemu",
       "primary": true,
-      "config": ".local/share/xemu/xemu/xemu.toml",
-      "bios": ".local/share/xemu/xemu",
-      "saves": ".local/share/xemu/xemu",
-      "states": "",
-      "hdd": ".local/share/xemu/xemu/xbox_hdd.qcow2"
+      "config": ".local/share/xemu/xemu/xemu.toml"
     },
     "flatpak": {
       "data": ".var/app/app.xemu.xemu/data/xemu/xemu",
-      "config": ".var/app/app.xemu.xemu/data/xemu/xemu/xemu.toml",
-      "bios": ".var/app/app.xemu.xemu/data/xemu/xemu",
-      "saves": ".var/app/app.xemu.xemu/data/xemu/xemu",
-      "states": "",
-      "hdd": ".var/app/app.xemu.xemu/data/xemu/xemu/xbox_hdd.qcow2"
+      "config": ".var/app/app.xemu.xemu/data/xemu/xemu/xemu.toml"
     }
   }
 }
