@@ -55,7 +55,11 @@ export interface Catalog {
 export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
 
 export interface Job {
+  // Increases with each job.
+  id?: number;
   appId: string;
+  name?: CatalogText;
+  installType?: string;
   action: "install" | "uninstall" | "replace";
   phase: string;
   percent: number | null;
@@ -95,6 +99,8 @@ export type Updates = Record<string, Update>;
 export interface Status {
   catalogRevision?: string;
   jobs: Job[];
+  // Jobs that ended recently, oldest first.
+  ended?: Job[];
   installed: Record<string, InstalledInfo>;
   shortcuts: Record<string, number>;
   pending: string[];
