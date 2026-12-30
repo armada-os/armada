@@ -4,7 +4,8 @@ import { squareGridHeightRatio } from "../lib/fanChartLayout";
 const graphMaxHeight = `${squareGridHeightRatio * 100}cqi`;
 
 export const visualStyles = `
-  .armada-control-dialog .armada-measured-rate { font-size: ${theme.textDisplay}; font-weight: 600; }
+  .armada-control-dialog .armada-measured-rate { display: inline-flex; align-items: center; gap: ${theme.spaceMedium}; font-size: ${theme.textDisplay}; font-weight: 600; }
+  .armada-control-dialog .armada-measuring-spinner { inline-size: 1em; block-size: 1em; flex: none; }
   .armada-calibration-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

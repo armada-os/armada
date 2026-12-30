@@ -1,5 +1,5 @@
 import { toaster } from "@decky/api";
-import { DialogButton, DialogButtonPrimary, DialogControlsSection, Focusable } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, Focusable, Spinner } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import { calibratePanel, getPanelCalibration, getPanelRate, savePanel, setPanel, stepPanel } from "../backend";
 import { t } from "../i18n";
@@ -132,7 +132,8 @@ function PanelCalibrationModal({ closeModal }: { closeModal?: () => void }) {
   // Positive is faster: a lower frame length is a faster refresh.
   const offset = live != null && fallback != null ? fallback - live : null;
   const headline = offset == null ? "-" : offset < 0 ? `−${-offset}` : `+${offset}`;
-  const measured = rate === undefined || busy === "measuring" || busy === "calibrating"
+  const measuring = rate === undefined || busy === "measuring" || busy === "calibrating";
+  const measured = measuring
     ? t("display.measuring")
     : rate?.hz != null
       ? formatHz(rate.hz)
@@ -146,7 +147,11 @@ function PanelCalibrationModal({ closeModal }: { closeModal?: () => void }) {
       <ArmadaDialogHeader>{t("display.label")}</ArmadaDialogHeader>
       <ArmadaDialogBody>
         <DialogControlsSection>
-          <ReadOnlyRow label={<span className="armada-measured-rate">{measured}</span>} />
+          <ReadOnlyRow label={<span className="armada-measured-rate">
+            {measured}
+            {/* The Pocket Nova only settles while the picture moves. */}
+            {measuring && <Spinner className="armada-measuring-spinner" aria-hidden="true" />}
+          </span>} />
           <ButtonRow layout="below" onClick={auto} disabled={controlsDisabled}>
             {t(busy === "calibrating" ? "display.calibrating" : "display.autoCalibrate")}
           </ButtonRow>
