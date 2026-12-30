@@ -7,8 +7,6 @@ export type SetupAction =
   | "backupSaves"
   | "restoreSaves"
   | "deleteBackup"
-  | "createFolder"
-  | "migrateData"
   | "homeSetUp"
   | "homeMove"
   | "homeStop"
@@ -16,13 +14,10 @@ export type SetupAction =
   | "restoreEmulatorConfigs"
   | "installEmulatorConfigs"
   | "installRetroArchConfigs"
-  | "setAllControls"
-  | "updateRetroArchAssets"
-  | "updateRetroArchCores";
+  | "setAllControls";
 
 export interface SetupActionOptions {
   action: SetupAction;
-  dryRun?: boolean;
   emulationRoot?: string;
   emulators?: string[];
   keep?: string[];
@@ -88,14 +83,6 @@ export interface SetupActionJobStatus {
   messages: string[];
   result: Record<string, unknown> | null;
   error: string | null;
-  startedAt: string;
-  endedAt: string | null;
-}
-
-export interface EmulationDefinitions {
-  _version?: string;
-  emulators?: unknown[];
-  common?: unknown[];
 }
 
 export interface EmulationHomeState {
@@ -185,9 +172,9 @@ export const createBackupFolder = (parent: string, name: string) =>
 export const getEmulatorShortcuts = () =>
   call<[], Record<string, string>>("get_emulator_shortcuts");
 export const getEmulatorCatalog = () =>
-  call<[], { emulators: unknown[]; common: unknown[] }>("get_emulator_catalog");
+  call<[], { emulators: unknown[] }>("get_emulator_catalog");
 export const getEmulationDefinitions = () =>
-  call<[], EmulationDefinitions>("get_emulation_defs");
+  call<[], { emulators: unknown[] }>("get_emulation_defs");
 export const getEmulationHomeState = () =>
   call<[], EmulationHomeState>("get_emulation_home_state");
 export const getEmulatorConfigBackups = () =>

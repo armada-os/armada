@@ -1,9 +1,8 @@
 import { ConfirmModal, DialogButton, DialogControlsSection, DialogControlsSectionHeader, Dropdown, Field, Focusable, showModal, ToggleField } from "@decky/ui";
-import { toaster } from "@decky/api";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "../armada-apps/lib/errors";
 import * as backend from "../backend";
-import { formatSize, ProgressLine } from "../dialogs";
+import { formatSize, notSaved, ProgressLine, toggled } from "../dialogs";
 import { panelClass } from "../theme";
 import { changeLocation, dismissNotice, setLocation, setUp, stopUsing, targetLabel, useHome, useHomeView, type Target } from "../home";
 import { t, type Key } from "../i18n";
@@ -189,13 +188,6 @@ function Dashboard({ health, status, lines, space, sizes }: {
 function Buttons({ children }: { children: ReactNode }) {
   return <Focusable className="armada-emulation-settings-app-buttons" flow-children="row">{children}</Focusable>;
 }
-
-const toggled = (set: Set<string>, id: string, on: boolean) => {
-  const next = new Set(set);
-  if (on) next.add(id);
-  else next.delete(id);
-  return next;
-};
 
 // Whether the Emulation home's card is not inserted.
 const cardMissing = (home: backend.EmulationHomeState | null) => home?.state === "info" && home.isSymlink && !home.isSymlinkValid;
@@ -409,8 +401,7 @@ export function DataPage() {
             selectedOption={prefs.syncIgnore}
             menuLabel={t("data.syncIgnore")}
             disabled={busy}
-            onChange={(option) => void savePrefs({ syncIgnore: option.data as backend.Prefs["syncIgnore"] })
-              .catch((reason) => toaster.toast({ title: t("settings.notSaved"), body: errorText(reason), duration: 4000 }))}
+            onChange={(option) => void savePrefs({ syncIgnore: option.data as backend.Prefs["syncIgnore"] }).catch(notSaved)}
           />
         </Field>
       ) : null}

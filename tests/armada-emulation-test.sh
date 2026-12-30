@@ -752,7 +752,7 @@ import main
 import shutil
 from armada_emulation import actions, configs, defs, home as emu_home, settings, setup
 
-loaded = defs.load_defs()
+loaded = {"emulators": defs.emulators(), "common": defs.validate.read_json(emu / "data/common.json")}
 assert loaded["emulators"] and loaded["common"], "defs did not load from emulators/"
 # Defs paths are under the user's home, never root's.
 assert defs.user_path("~/.config/x") == home / ".config/x"

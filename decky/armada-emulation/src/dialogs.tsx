@@ -1,6 +1,7 @@
 import { FileSelectionType, openFilePicker, toaster } from "@decky/api";
 import { ConfirmModal, DialogBody, DialogButton, DialogFooter, ModalRoot, showModal, TextField } from "@decky/ui";
 import { useState } from "react";
+import { errorText } from "./armada-apps/lib/errors";
 import * as backend from "./backend";
 import { t } from "./i18n";
 import { theme } from "./theme";
@@ -58,17 +59,20 @@ export const showResult = (label: string, content: string) => showModal(<ResultM
 
 const MAX_PROBLEMS = 12;
 
+// The backend's messages for files that failed.
+export const problemLines = (messages: unknown) => ((messages as string[] | undefined) ?? [])
+  .filter((line) => line.startsWith("ERROR ")).map((line) => line.slice("ERROR ".length));
+
+export const shownProblems = (problems: string[]) => [
+  ...problems.slice(0, MAX_PROBLEMS),
+  ...(problems.length > MAX_PROBLEMS ? [t("common.more", { count: problems.length - MAX_PROBLEMS })] : []),
+];
+
 // The result modal for a job that failed, or that could not move every file.
 export const jobDetails = (status: backend.SetupActionJobStatus) => {
   if (status.status !== "ok") return t("common.error", { error: status.error ?? "" });
-  const { moved = 0, failed = 0, messages = [] } = status.result as { moved?: number; failed?: number; messages?: string[] };
-  const problems = messages.filter((line) => line.startsWith("ERROR ")).map((line) => line.slice("ERROR ".length));
-  return [
-    t("home.moveFailed", { moved, failed }),
-    "",
-    ...problems.slice(0, MAX_PROBLEMS),
-    ...(problems.length > MAX_PROBLEMS ? [t("common.more", { count: problems.length - MAX_PROBLEMS })] : []),
-  ].join("\n");
+  const { moved = 0, failed = 0, messages } = status.result as { moved?: number; failed?: number; messages?: string[] };
+  return [t("home.moveFailed", { moved, failed }), "", ...shownProblems(problemLines(messages))].join("\n");
 };
 
 export const confirm = (title: string, description: string, okLabel: string) =>
@@ -84,6 +88,16 @@ export const confirm = (title: string, description: string, okLabel: string) =>
       />,
     );
   });
+
+export const notSaved = (error: unknown) =>
+  toaster.toast({ title: t("settings.notSaved"), body: errorText(error), duration: 4000 });
+
+export const toggled = (set: Set<string>, id: string, on: boolean) => {
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+};
 
 export const formatSize = (bytes: number) => {
   const units = ["B", "KB", "MB", "GB", "TB"];

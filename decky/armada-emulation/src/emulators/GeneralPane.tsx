@@ -1,11 +1,11 @@
-import { ConfirmModal, DialogButton, DialogControlsSection, DialogControlsSectionHeader, Field, showModal, TextField, ToggleField } from "@decky/ui";
+import { DialogButton, DialogControlsSection, DialogControlsSectionHeader, Field, TextField, ToggleField } from "@decky/ui";
 import { useState } from "react";
 import { RESETS, runAction, useActiveAction } from "../actions";
 import { optimizeAll, type OptimizeAllResult } from "../backend";
-import { ProgressLine } from "../dialogs";
+import { confirm, notSaved, ProgressLine, showResult } from "../dialogs";
 import { t, type Key } from "../i18n";
 import { savePrefs, SWITCHES, usePrefs } from "../prefs";
-import { report, setSwitch, turnOffAutoApply, turnOnAutoApply, useCollectionName } from "../tabs/Settings";
+import { setSwitch, useCollectionName } from "../tabs/Settings";
 import { openGuidedSetup } from "./routes";
 import { errorText } from "../armada-apps/lib/errors";
 
@@ -14,19 +14,6 @@ const optimizeText = (result: OptimizeAllResult) => {
   if (result.failed.length) lines.push("", t("general.notChanged"), ...result.failed);
   return lines.join("\n");
 };
-
-const confirmed = (title: string, text: string, ok: string) => new Promise<boolean>((resolve) => showModal(
-  <ConfirmModal
-    strTitle={title}
-    strDescription={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
-    strOKButtonText={ok}
-    onOK={() => resolve(true)}
-    onCancel={() => resolve(false)}
-  />,
-));
-
-const showMessage = (title: string, text: string) =>
-  showModal(<ConfirmModal strTitle={title} strDescription={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>} bAlertDialog />);
 
 const RESET_BUTTONS: Partial<Record<string, Key>> = {
   setAllControls: "actions.setControls",
@@ -37,7 +24,7 @@ function Preferences() {
   const [collectionName, setCollectionName] = useCollectionName(prefs);
 
   if (!prefs) return <Field label={t("common.loading")} />;
-  const save = (changes: Parameters<typeof savePrefs>[0]) => savePrefs(changes).catch(report);
+  const save = (changes: Parameters<typeof savePrefs>[0]) => savePrefs(changes).catch(notSaved);
 
   return (
     <DialogControlsSection>
@@ -57,7 +44,7 @@ function Preferences() {
         label={t("settings.autoApply")}
         description={t("settings.autoApplyDescription")}
         checked={prefs.autoApplyConfigs}
-        onChange={(checked) => (checked ? turnOnAutoApply() : turnOffAutoApply()).catch(report)}
+        onChange={(checked) => savePrefs({ autoApplyConfigs: checked }).catch(notSaved)}
       />
       {SWITCHES.map((switchInfo) => (
         <ToggleField
@@ -67,7 +54,7 @@ function Preferences() {
           checked={prefs[switchInfo.pref]}
           disabled={!prefs.autoApplyConfigs}
           indentLevel={1}
-          onChange={(checked) => setSwitch(switchInfo, checked).catch(report)}
+          onChange={(checked) => setSwitch(switchInfo, checked).catch(notSaved)}
         />
       ))}
     </DialogControlsSection>
@@ -81,14 +68,14 @@ export function GeneralPane({ onApplied }: { onApplied: () => void }) {
   const prefs = usePrefs();
 
   const optimize = async () => {
-    if (!(await confirmed(t("general.optimizeTitle"), t("general.optimizeText"), t("editor.optimizeRun")))) return;
+    if (!(await confirm(t("general.optimizeTitle"), t("general.optimizeText"), t("editor.optimizeRun")))) return;
     setBusy(true);
     try {
       const result = await optimizeAll();
       onApplied();
-      showMessage(result.failed.length ? t("general.optimizeSomeFailed") : t("general.optimized"), optimizeText(result));
+      showResult(result.failed.length ? t("general.optimizeSomeFailed") : t("general.optimized"), optimizeText(result));
     } catch (error) {
-      showMessage(t("general.notOptimized"), errorText(error));
+      showResult(t("general.notOptimized"), errorText(error));
     } finally {
       setBusy(false);
     }
@@ -128,7 +115,7 @@ export function GeneralPane({ onApplied }: { onApplied: () => void }) {
             label={t("setup.showInPanel")}
             description={t("setup.showInPanelDescription")}
             checked={!prefs.onboarded}
-            onChange={(checked) => savePrefs({ onboarded: !checked }).catch(report)}
+            onChange={(checked) => savePrefs({ onboarded: !checked }).catch(notSaved)}
           />
         ) : null}
       </DialogControlsSection>

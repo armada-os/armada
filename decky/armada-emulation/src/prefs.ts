@@ -1,20 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createBackupFolder, getPrefs, setPrefs, type Prefs } from "./backend";
+import { createStore } from "./store";
 
-// Module scope: the QAM remounts the panel constantly, and the settings page
-// and Apps tab read the same values.
-let cached: Prefs | null = null;
+const cached = createStore<Prefs | null>(null);
 let loading: Promise<Prefs> | null = null;
-const listeners = new Set<(prefs: Prefs) => void>();
 
 const publish = (prefs: Prefs) => {
-  cached = prefs;
-  listeners.forEach((listener) => listener(prefs));
+  cached.set(prefs);
   return prefs;
 };
 
 export function loadPrefs(): Promise<Prefs> {
-  if (cached) return Promise.resolve(cached);
+  const prefs = cached.get();
+  if (prefs) return Promise.resolve(prefs);
   loading ??= getPrefs().then(publish).finally(() => {
     loading = null;
   });
@@ -22,6 +20,7 @@ export function loadPrefs(): Promise<Prefs> {
 }
 
 export const savePrefs = (changes: Partial<Prefs>) => setPrefs(changes).then(publish);
+export const newBackupFolder = (parent: string, name: string) => createBackupFolder(parent, name).then(publish);
 
 // The Optimize switches, with their preference and labels.
 export const SWITCHES = [
@@ -29,16 +28,10 @@ export const SWITCHES = [
   { name: "quality", pref: "optimizeQuality", label: "settings.optimizeQuality", short: "editor.optimizeQuality", description: "settings.optimizeQualityDescription" },
   { name: "latency", pref: "optimizeLatency", label: "settings.optimizeLatency", short: "editor.optimizeLatency", description: "settings.optimizeLatencyDescription" },
 ] as const;
-export const newBackupFolder = (parent: string, name: string) => createBackupFolder(parent, name).then(publish);
 
 export function usePrefs(): Prefs | null {
-  const [prefs, setState] = useState(cached);
   useEffect(() => {
-    listeners.add(setState);
     loadPrefs().catch(() => {});
-    return () => {
-      listeners.delete(setState);
-    };
   }, []);
-  return prefs;
+  return cached.use();
 }

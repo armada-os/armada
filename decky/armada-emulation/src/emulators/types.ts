@@ -14,12 +14,8 @@ export interface EmulatorSettingDefinition {
   key: string;
   label: string;
   category?: string;
-  file?: string;
-  section?: string;
-  property?: string;
-  // Instead of property, for a setting that writes several keys.
-  properties?: Array<{ section?: string; property: string }>;
-  configType?: string;
+  // For a setting that writes several keys.
+  properties?: unknown[];
   options?: EmulatorSettingOption[];
 }
 
@@ -32,17 +28,9 @@ export interface EmulatorMetadata {
   summary?: string;
   note?: string;
   icon?: string;
-  configType?: string;
-  paths?: Record<string, { primary?: boolean } | undefined>;
   settings?: EmulatorSettingDefinition[];
   // The catalog apps that install it, its own id among them.
   appIds?: string[];
-}
-
-export interface CommonSetting {
-  id: string;
-  label: string;
-  options: Array<{ label: string; value: string }>;
 }
 
 export interface EmulatorEntry extends EmulatorMetadata {
@@ -50,6 +38,7 @@ export interface EmulatorEntry extends EmulatorMetadata {
   // The Optimize switches it has values for.
   optimize?: Array<"resolution" | "quality" | "latency">;
   installed?: boolean;
+  // Its install variant in use, such as flatpak or appimage.
   installType?: string | null;
   version?: string | null;
   // The release's date, shown with a version that has no number in it, as the Store does.

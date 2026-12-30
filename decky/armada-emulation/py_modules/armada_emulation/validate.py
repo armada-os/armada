@@ -106,8 +106,7 @@ def name_common(settings: Any, common: dict[str, dict[str, Any]]) -> None:
 
 
 def _common_tags(setting: dict[str, Any], label: str, common: dict[str, dict[str, Any]], seen: set[str]) -> None:
-    """A setting tagged common is one the General page sets for every emulator;
-    its tagged options name which common value each stands for."""
+    """A tag must name an entry of common.json, and its options' tags values of it."""
     if "common" not in setting:
         return
     shared = common.get(setting["common"]) if isinstance(setting["common"], str) else None

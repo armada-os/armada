@@ -1,5 +1,5 @@
 """Emulator settings the defs describe: reading and writing them in the user's
-config files, and the General page's settings shared across emulators.
+config files.
 
 Reads and writes run in the user worker (see useros): the files are the
 user's. formats is imported only inside them, because the plugin process runs
@@ -117,14 +117,10 @@ def read_emulator_settings(emulator_name: str) -> dict[str, Any]:
     return values
 
 
-def _editable(emulator: dict[str, Any], installed: Container[str]) -> bool:
-    return emulator.get("id") in installed
-
-
 def read_all_settings(installed: Container[str] = ()) -> dict[str, dict[str, Any]]:
     """Every emulator installed, by name: what the settings page shows."""
     return {emulator["name"]: read_emulator_settings(emulator["name"])
-            for emulator in defs.emulators() if _editable(emulator, installed)}
+            for emulator in defs.emulators() if emulator["id"] in installed}
 
 
 def write_emulator_setting(emulator_name: str, key: str, value: Any) -> dict[str, Any]:
@@ -213,15 +209,17 @@ def _installed() -> set[str]:
 
 def emulator_catalog() -> dict[str, Any]:
     """The emulator defs, each with whether its config exists, the install variant
-    in use and its installed version, and the common settings."""
+    in use and its installed version."""
+    from . import optimize
     emulators = defs.emulators()
     installed = _installed()
-    from . import optimize
-    emulators = [{**{key: value for key, value in emulator.items() if key not in defs.INTERNAL},
-                  "settings": defs.offered_settings(emulator, installed), "configFound": defs.config_exists(emulator), "installed": emulator.get("id") in installed, "installType": defs.emulator_variant(emulator)[0],
-                  "optimize": [switch for switch in optimize.SWITCHES if switch in optimize.table(emulator["id"])],
-                  **version} for emulator, version in zip(emulators, _versions(emulators))]
-    return {"emulators": emulators, "common": defs.load_defs()["common"]}
+    return {"emulators": [{**defs.panel_fields(emulator),
+                           "settings": defs.offered_settings(emulator, installed),
+                           "configFound": defs.config_exists(emulator),
+                           "installed": emulator["id"] in installed,
+                           "installType": defs.emulator_variant(emulator)[0],
+                           "optimize": [switch for switch in optimize.SWITCHES if switch in optimize.table(emulator["id"])],
+                           **version} for emulator, version in zip(emulators, _versions(emulators))]}
 
 
 def emulator_shortcuts() -> dict[str, str]:

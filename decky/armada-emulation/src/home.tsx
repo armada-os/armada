@@ -1,9 +1,10 @@
 import { toaster } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { errorText } from "./armada-apps/lib/errors";
 import * as backend from "./backend";
-import { runSetupJob, toastDone } from "./dialogs";
+import { problemLines, runSetupJob, shownProblems, toastDone } from "./dialogs";
 import { t } from "./i18n";
+import { createStore } from "./store";
 
 export type Target = backend.EmulationHomeState["targets"][number];
 
@@ -12,7 +13,7 @@ export const targetLabel = (target: Target) => target.kind === "internal"
   ? t("home.internal")
   : t("home.externalNamed", { name: target.path.split("/").slice(-2, -1)[0] ?? "" });
 
-export interface HomeJob {
+interface HomeJob {
   label: string;
   percent: number;
   text: string;
@@ -28,14 +29,9 @@ interface HomeView {
   notice: string | null;
 }
 
-// Module scope: a page or panel that started a change may be gone by the time it ends.
-let view: HomeView = { home: null, space: null, job: null, notice: null };
-const listeners = new Set<(next: HomeView) => void>();
+const view = createStore<HomeView>({ home: null, space: null, job: null, notice: null });
 
-const update = (changes: Partial<HomeView>) => {
-  view = { ...view, ...changes };
-  listeners.forEach((listener) => listener(view));
-};
+const update = (changes: Partial<HomeView>) => view.set({ ...view.get(), ...changes });
 
 export const refresh = async () => {
   try {
@@ -53,29 +49,20 @@ const withoutSpace = (home: backend.EmulationHomeState | null) => JSON.stringify
 
 // Picks up a card inserted or removed, and files added, while a page is open.
 const poll = async () => {
-  const before = view.home;
-  if (view.job || !before) return;
+  const before = view.get().home;
+  if (view.get().job || !before) return;
   try {
     const home = await backend.getHomeSummary();
-    if (view.job || view.home !== before) return;
+    if (view.get().job || view.get().home !== before) return;
     if (withoutSpace(home) !== withoutSpace(before)) update({ home, space: home.space });
-    else if (home.space?.free !== view.space?.free || home.space?.total !== view.space?.total) update({ space: home.space });
+    else if (home.space?.free !== view.get().space?.free || home.space?.total !== view.get().space?.total) update({ space: home.space });
   } catch {
     // The next poll tries again.
   }
 };
 
 // The shared state as it is, kept fresh by the page that uses useHome.
-export function useHomeView() {
-  const [current, setCurrent] = useState(view);
-  useEffect(() => {
-    listeners.add(setCurrent);
-    return () => {
-      listeners.delete(setCurrent);
-    };
-  }, []);
-  return current;
-}
+export const useHomeView = view.use;
 
 export function useHome() {
   const current = useHomeView();
@@ -98,19 +85,15 @@ const progressText = (status: backend.SetupActionJobStatus) => {
   return "";
 };
 
-const MAX_PROBLEMS = 12;
-
 // What a finished job left to read, or null when everything moved.
 const noticeText = (result: Record<string, unknown>) => {
-  const messages = (result.messages as string[] | undefined) ?? [];
-  const problems = messages.filter((line) => line.startsWith("ERROR ")).map((line) => line.slice("ERROR ".length));
+  const problems = problemLines(result.messages);
   const stayed = (result.stayed as string[] | undefined) ?? [];
   const left = (result.left as string[] | undefined) ?? [];
   const conflicts = result.conflictsPath as string | null | undefined;
   const lines = [
     ...(stayed.length ? [t("data.stayed", { emulators: stayed.join(", ") })] : []),
-    ...(problems.length ? [t("home.moveFailed", { moved: Number(result.moved ?? 0), failed: problems.length }), ...problems.slice(0, MAX_PROBLEMS)] : []),
-    ...(problems.length > MAX_PROBLEMS ? [t("common.more", { count: problems.length - MAX_PROBLEMS })] : []),
+    ...(problems.length ? [t("home.moveFailed", { moved: Number(result.moved ?? 0), failed: problems.length }), ...shownProblems(problems)] : []),
     ...(conflicts ? [t("home.conflicts", { path: conflicts })] : []),
     ...(left.length ? [t("home.left", { paths: left.join(", ") })] : []),
   ];
@@ -119,7 +102,7 @@ const noticeText = (result: Record<string, unknown>) => {
 
 // One change at a time; resolves to whether it finished.
 async function run(label: string, done: string, options: backend.SetupActionOptions, emulator?: string) {
-  if (view.job) return false;
+  if (view.get().job) return false;
   update({ job: { label, percent: 0, text: "", emulator }, notice: null });
   try {
     const status = await runSetupJob(options, (percent, current) =>
@@ -156,7 +139,7 @@ export const setLocation = (emulator: backend.DataEmulator, location: "home" | "
 
 export const dismissNotice = () => update({ notice: null });
 
-export const currentNotice = () => view.notice;
+export const currentNotice = () => view.get().notice;
 
 const NOTIFIED = "armada-emulation:new-data";
 

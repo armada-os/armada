@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { getEmulationDefinitions, getEmulatorCatalog } from "../backend";
 import { errorText } from "../armada-apps/lib/errors";
-import type { CommonSetting, EmulatorEntry, EmulatorMetadata } from "./types";
+import type { EmulatorEntry, EmulatorMetadata } from "./types";
 
 export interface EmulatorCatalog {
   emulators: EmulatorEntry[] | null;
-  common: CommonSetting[];
   error: string | null;
 }
 
@@ -30,7 +29,7 @@ const loadCatalog = async (): Promise<EmulatorCatalog> => {
   const emulators = (loaded.emulators as EmulatorEntry[])
     .filter((emulator) => emulator?.id && emulator.name)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const next = { emulators, common: loaded.common as CommonSetting[], error: null };
+  const next = { emulators, error: null };
   if (!last || JSON.stringify(next) !== JSON.stringify(last)) last = next;
   return last;
 };
@@ -46,13 +45,13 @@ export function preloadCatalog() {
 
 // Which configs exist changes as emulators are installed and run, so every visit loads it again.
 export function useEmulatorCatalog(): EmulatorCatalog {
-  const [catalog, setCatalog] = useState<EmulatorCatalog>(() => last ?? { emulators: null, common: [], error: null });
+  const [catalog, setCatalog] = useState<EmulatorCatalog>(() => last ?? { emulators: null, error: null });
 
   useEffect(() => {
     let cancelled = false;
     loadCatalog()
       .then((loaded) => !cancelled && setCatalog(loaded))
-      .catch((error) => !cancelled && setCatalog((current) => (current.emulators ? current : { emulators: [], common: [], error: errorText(error) })));
+      .catch((error) => !cancelled && setCatalog((current) => (current.emulators ? current : { emulators: [], error: errorText(error) })));
     return () => {
       cancelled = true;
     };

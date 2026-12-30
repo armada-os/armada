@@ -1,35 +1,27 @@
-import { useEffect, useState } from "react";
 import { errorText } from "./armada-apps/lib/errors";
 import * as backend from "./backend";
 import { confirm, jobDetails, runSetupJob, showResult, toastDone } from "./dialogs";
 import { t, type Key } from "./i18n";
+import { createStore } from "./store";
 
 interface ActiveAction {
   action: backend.SetupAction;
   percent: number;
 }
 
-// Module scope: a job keeps running, and reporting, while the QAM is closed or
-// the tab remounts.
-let active: ActiveAction | null = null;
-const listeners = new Set<(next: ActiveAction | null) => void>();
-
-const publish = (next: ActiveAction | null) => {
-  active = next;
-  listeners.forEach((listener) => listener(next));
-};
+const active = createStore<ActiveAction | null>(null);
 
 async function startAction(label: string, options: backend.SetupActionOptions) {
-  if (active) return;
-  publish({ action: options.action, percent: 0 });
+  if (active.get()) return;
+  active.set({ action: options.action, percent: 0 });
   try {
-    const status = await runSetupJob(options, (percent) => publish({ action: options.action, percent }));
+    const status = await runSetupJob(options, (percent) => active.set({ action: options.action, percent }));
     if (status.status === "ok") toastDone(label, status.result?.status === "empty" ? t("actions.nothingToBackUp") : undefined);
     else showResult(label, jobDetails(status));
   } catch (error) {
     showResult(label, t("common.error", { error: errorText(error) }));
   } finally {
-    publish(null);
+    active.set(null);
   }
 }
 
@@ -60,13 +52,4 @@ export const runAction = async (label: string, action: backend.SetupAction) => {
   await startAction(label, { action });
 };
 
-export function useActiveAction(): ActiveAction | null {
-  const [current, setCurrent] = useState(active);
-  useEffect(() => {
-    listeners.add(setCurrent);
-    return () => {
-      listeners.delete(setCurrent);
-    };
-  }, []);
-  return current;
-}
+export const useActiveAction = active.use;

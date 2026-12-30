@@ -3,9 +3,10 @@ import { ConfirmModal, DialogButton, DialogControlsSection, DialogControlsSectio
 import { useEffect, useState } from "react";
 import { errorText } from "../armada-apps/lib/errors";
 import * as backend from "../backend";
-import { confirm, formatSize, jobDetails, pickFolder, pickNewFolder, ProgressLine, runSetupJob, showResult, toastDone } from "../dialogs";
+import { confirm, formatSize, jobDetails, notSaved, pickFolder, pickNewFolder, ProgressLine, runSetupJob, showResult, toastDone, toggled } from "../dialogs";
 import { t } from "../i18n";
 import { newBackupFolder, savePrefs, usePrefs } from "../prefs";
+import { createStore } from "../store";
 
 const chooseBackupFolder = async (start: string) => {
   const path = await pickFolder(start);
@@ -24,27 +25,13 @@ interface SaveJob {
   done: number;
 }
 
-// Module scope, like the panel's jobs: a backup keeps going while the tabs change.
-let job: SaveJob = { running: null, percent: 0, done: 0 };
-const listeners = new Set<(next: SaveJob) => void>();
-const publish = (changes: Partial<SaveJob>) => {
-  job = { ...job, ...changes };
-  listeners.forEach((listener) => listener(job));
-};
+const job = createStore<SaveJob>({ running: null, percent: 0, done: 0 });
+const publish = (changes: Partial<SaveJob>) => job.set({ ...job.get(), ...changes });
 
-export function useSaveJob() {
-  const [current, setCurrent] = useState(job);
-  useEffect(() => {
-    listeners.add(setCurrent);
-    return () => {
-      listeners.delete(setCurrent);
-    };
-  }, []);
-  return current;
-}
+export const useSaveJob = job.use;
 
 const runSaveJob = async (key: string, label: string, options: backend.SetupActionOptions) => {
-  if (job.running) return null;
+  if (job.get().running) return null;
   publish({ running: key, percent: 0 });
   try {
     const status = await runSetupJob(options, (percent) => publish({ percent }));
@@ -57,7 +44,7 @@ const runSaveJob = async (key: string, label: string, options: backend.SetupActi
     showResult(label, t("common.error", { error: errorText(error) }));
     return null;
   } finally {
-    publish({ running: null, percent: 0, done: job.done + 1 });
+    publish({ running: null, percent: 0, done: job.get().done + 1 });
   }
 };
 
@@ -98,12 +85,7 @@ function RestoreSavesModal({ backup, onDone, closeModal }: { backup: backend.Sav
               label={entry.name}
               description={t("backups.files", { count: entry.files, size: formatSize(entry.bytes) })}
               checked={chosen.has(entry.id)}
-              onChange={(on) => {
-                const next = new Set(chosen);
-                if (on) next.add(entry.id);
-                else next.delete(entry.id);
-                setChosen(next);
-              }}
+              onChange={(on) => setChosen(toggled(chosen, entry.id, on))}
             />
           )) : null}
           <ToggleField label={t("backups.replace")} description={t("backups.replaceDescription")} checked={replace} onChange={setReplace} />
@@ -154,9 +136,6 @@ const saveLine = (backup: backend.SaveBackup) => {
 const configLine = (backup: backend.EmulatorConfigBackupArchive) =>
   [backupTitle(backup.modifiedAt, backup.name), formatSize(backup.size)].join(" - ");
 
-const report = (error: unknown) =>
-  toaster.toast({ title: t("settings.notSaved"), body: errorText(error), duration: 4000 });
-
 export function BackupsPage() {
   const prefs = usePrefs();
   const current = useSaveJob();
@@ -188,9 +167,9 @@ export function BackupsPage() {
         <DialogControlsSectionHeader>{t("backup.location")}</DialogControlsSectionHeader>
         <Field label={prefs?.backupLabel ?? t("common.loading")} description={prefs?.backupMissing ? t("backup.missing") : undefined}>
           <Focusable className="armada-emulation-settings-app-buttons" flow-children="row">
-            <DialogButton disabled={!prefs} onClick={() => prefs && chooseBackupFolder(prefs.backupPath).catch(report)}>{t("settings.chooseFolder")}</DialogButton>
-            <DialogButton disabled={!prefs} onClick={() => prefs && createBackupFolder(prefs.backupPath).catch(report)}>{t("settings.newFolder")}</DialogButton>
-            {prefs?.backupDir ? <DialogButton onClick={() => savePrefs({ backupDir: "" }).catch(report)}>{t("settings.useDefault")}</DialogButton> : null}
+            <DialogButton disabled={!prefs} onClick={() => prefs && chooseBackupFolder(prefs.backupPath).catch(notSaved)}>{t("settings.chooseFolder")}</DialogButton>
+            <DialogButton disabled={!prefs} onClick={() => prefs && createBackupFolder(prefs.backupPath).catch(notSaved)}>{t("settings.newFolder")}</DialogButton>
+            {prefs?.backupDir ? <DialogButton onClick={() => savePrefs({ backupDir: "" }).catch(notSaved)}>{t("settings.useDefault")}</DialogButton> : null}
           </Focusable>
         </Field>
       </DialogControlsSection>

@@ -271,15 +271,11 @@ def _signature() -> tuple[Any, ...]:
 def _read() -> dict[str, Any]:
     """Shipped folders, then the user's. Shipped data that fails is a bug and
     raises; a user's folder is skipped and logged."""
-    common_list = validate.read_json(data_dir() / "common.json")
-    common = validate.common_values(common_list)
-
     def problem(folder: Path, user: bool, error: Exception) -> None:
         if not user:
             raise error
         user_catalogs.log_skip(str(folder), str(error) or type(error).__name__)
-    found = _collect([(_folders(shipped_dir()), False), (_folders(user_dir(), MAX_FOLDERS), True)], common, problem)
-    return {**found, "common": common_list}
+    return _collect([(_folders(shipped_dir()), False), (_folders(user_dir(), MAX_FOLDERS), True)], common_values(), problem)
 
 
 def check(folders: list[Path]) -> list[tuple[Path, str]]:
@@ -343,16 +339,13 @@ def layer_json(app_id: str, path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) or shipped(app_id) else {}
 
 
-def load_defs() -> dict[str, Any]:
-    loaded = _loaded()
-    return {"emulators": loaded["emulators"], "common": loaded["common"]}
+def panel_fields(emulator: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in emulator.items() if key not in INTERNAL}
 
 
 def payload() -> dict[str, Any]:
     """The emulator list for the panel."""
-    loaded = _loaded()
-    return {"emulators": [{**{key: value for key, value in emulator.items() if key not in INTERNAL}, "appIds": sorted(app_ids(emulator))}
-                          for emulator in loaded["emulators"]], "common": loaded["common"]}
+    return {"emulators": [{**panel_fields(emulator), "appIds": sorted(app_ids(emulator))} for emulator in emulators()]}
 
 
 def emulators() -> list[dict[str, Any]]:

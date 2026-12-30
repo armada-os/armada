@@ -23,7 +23,6 @@ import { localeStyle, t } from "../i18n";
 import { tabIcons } from "../icons";
 import { loadPrefs, savePrefs, SWITCHES, usePrefs } from "../prefs";
 import { addShortcutToCollection, taskDone, taskLabel } from "../tabs/Apps";
-import { turnOffAutoApply, turnOnAutoApply } from "../tabs/Settings";
 
 type SwitchPref = (typeof SWITCHES)[number]["pref"];
 
@@ -82,9 +81,6 @@ const styles = `
     display: block;
     text-align: right;
     white-space: nowrap;
-  }
-  .armada-setup-page .armada-files-action-path {
-    font-size: 14px;
   }
   .armada-setup-leave {
     position: relative;
@@ -373,7 +369,7 @@ export function GuidedSetupPage() {
       }
       setPhase({ kind: "applying", step: t("setup.stepSettings") });
       const current = await loadPrefs();
-      if (draft.autoApply !== current.autoApplyConfigs) await (draft.autoApply ? turnOnAutoApply() : turnOffAutoApply());
+      if (draft.autoApply !== current.autoApplyConfigs) await savePrefs({ autoApplyConfigs: draft.autoApply });
       const name = draft.collectionName.trim();
       await savePrefs({
         ...draft.switches,

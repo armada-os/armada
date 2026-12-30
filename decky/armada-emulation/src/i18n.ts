@@ -279,14 +279,6 @@ export const en = {
   "general.optimizeSomeFailed": "Some emulators were not optimized",
   "general.notOptimized": "Emulators not optimized",
 
-  "common.render_scale": "Internal Resolution",
-  "common.aspect_ratio": "Aspect Ratio",
-  "common.integer_scaling": "Integer Scaling",
-  "common.vsync": "VSync",
-  "common.widescreen": "Widescreen",
-  "common.skip_duplicate_frames": "Skip Duplicate Frames",
-  "common.option.auto": "Auto",
-  "common.option.stretch": "Stretch to Fill",
   "common.option.on": "On",
   "common.option.off": "Off",
 };
@@ -569,14 +561,6 @@ const zhCN: Record<Key, string> = {
   "general.optimizeSomeFailed": "部分模拟器未优化",
   "general.notOptimized": "模拟器未优化",
 
-  "common.render_scale": "内部分辨率",
-  "common.aspect_ratio": "宽高比",
-  "common.integer_scaling": "整数缩放",
-  "common.vsync": "垂直同步",
-  "common.widescreen": "宽屏",
-  "common.skip_duplicate_frames": "跳过重复帧",
-  "common.option.auto": "自动",
-  "common.option.stretch": "拉伸填满",
   "common.option.on": "开",
   "common.option.off": "关",
 };
@@ -586,17 +570,6 @@ const strings: Record<string, Record<Key, string>> = { en, "zh-CN": zhCN };
 export function t(key: Key, variables?: Record<string, string | number>): string {
   const text = (strings[getCurrentLocale()] ?? en)[key] ?? en[key];
   return Object.entries(variables ?? {}).reduce((result, [name, value]) => result.split(`{${name}}`).join(String(value)), text);
-}
-
-// The General page's settings come from data/common.json; known ones are translated.
-export function commonLabel(id: string, fallback: string): string {
-  const key = `common.${id}` as Key;
-  return key in en ? t(key) : fallback;
-}
-
-export function commonOptionLabel(value: string, fallback: string): string {
-  const key = `common.option.${value}` as Key;
-  return key in en ? t(key) : fallback;
 }
 
 export const localeStyle = (locale: Locale): CSSProperties | undefined =>
