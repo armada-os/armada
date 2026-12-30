@@ -99,8 +99,8 @@ export type Updates = Record<string, Update>;
 export interface Status {
   catalogRevision?: string;
   jobs: Job[];
-  // Jobs that ended recently, oldest first.
-  ended?: Job[];
+  // Completion IDs follow finish order, even when a queued job is canceled.
+  ended?: (Job & { completionId: number })[];
   installed: Record<string, InstalledInfo>;
   shortcuts: Record<string, number>;
   pending: string[];

@@ -113,8 +113,8 @@ function reportEnded(job: Job) {
 // brings the removal flags in line. Returns whether a job finished.
 function reportJobs(status: Status): boolean {
   const first = reportedThrough === null;
-  const fresh = (status.ended || []).filter((job) => first || (job.id ?? 0) > (reportedThrough ?? 0));
-  reportedThrough = Math.max(reportedThrough ?? 0, ...fresh.map((job) => job.id ?? 0));
+  const fresh = (status.ended ?? []).filter((job) => job.completionId > (reportedThrough ?? 0));
+  reportedThrough = Math.max(reportedThrough ?? 0, ...fresh.map((job) => job.completionId));
   for (const job of fresh) {
     if (job.phase === "done" && (job.installType === "compattool" || job.installType === "turnip")) {
       // Armada Control knows compatibility tools as "proton".

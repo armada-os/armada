@@ -31,9 +31,9 @@ function harness() {
   return { context, steam, out };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-let nextId = 1;
-const ended = (appId, installType, action, phase = "done") =>
-  ({ id: nextId++, appId, name: appId.toUpperCase(), installType, action, phase, percent: null, error: "" });
+let nextCompletionId = 1;
+const ended = (appId, installType, action, phase = "done", id = nextCompletionId) =>
+  ({ id, completionId: nextCompletionId++, appId, name: appId.toUpperCase(), installType, action, phase, percent: null, error: "" });
 
 // An ended job is reported once however often it comes back, and the removal flags follow it.
 {
@@ -46,6 +46,18 @@ const ended = (appId, installType, action, phase = "done") =>
   await flush();
   assert.equal(out.toasts.length, 3);
   assert.deepEqual(out.flags, new Map([["p", true], ["t", false]]));
+}
+
+{
+  const { context, out } = harness();
+  const cancelled = ended("f", "flatpak", "install", "cancelled", 2);
+  const uninstalled = ended("p", "compattool", "uninstall", "done", 1);
+  context.reportJobs({ ended: [] });
+  assert.equal(context.reportJobs({ ended: [cancelled] }), false);
+  assert.equal(context.reportJobs({ ended: [cancelled, uninstalled] }), true);
+  assert.equal(context.reportJobs({ ended: [cancelled, uninstalled] }), false);
+  assert.deepEqual(out.toasts, [["P", "common.uninstalled"]]);
+  assert.equal(out.flags.get("p"), true);
 }
 
 // Jobs that ended before the first status are not reported again.

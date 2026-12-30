@@ -950,6 +950,16 @@ for index in range(jobs._ended.maxlen + 2):
         jobs._finish(jobs.Job("log-{}".format(index), "install"))
 logged = jobs.ended()
 assert len(logged) == jobs._ended.maxlen and logged[-1]["appId"] == "log-{}".format(jobs._ended.maxlen + 1)
+with jobs._lock:
+    older = jobs.Job("older", "uninstall")
+    newer = jobs.Job("newer", "install")
+    newer.phase = "cancelled"
+    jobs._finish(newer)
+    older.phase = "done"
+    jobs._finish(older)
+cancelled, uninstalled = jobs.ended()[-2:]
+assert cancelled["id"] > uninstalled["id"]
+assert cancelled["completionId"] + 1 == uninstalled["completionId"]
 print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 

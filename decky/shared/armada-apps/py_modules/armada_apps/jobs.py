@@ -16,6 +16,7 @@ _jobs = OrderedDict()
 _queue = []
 _worker = None
 _job_ids = itertools.count(1)
+_completion_ids = itertools.count(1)
 # Ended jobs in order, so a panel that polls late or reloads still reports each one once.
 _ended = deque(maxlen=50)
 
@@ -167,7 +168,7 @@ def dismiss(app_id):
 
 def _finish(job):
     job.finished_at = time.monotonic()
-    _ended.append(job.snapshot())
+    _ended.append(dict(job.snapshot(), completionId=next(_completion_ids)))
 
 
 def ended():
