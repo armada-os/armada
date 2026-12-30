@@ -1,6 +1,15 @@
 #!/bin/bash
 set -euxo pipefail
 
+# Updated devices can keep an old /etc/passwd, whose accounts have IDs from 979 down.
+taken=$(awk -F: '$3 > 200 && $3 < 979 { print FILENAME, $1, $3 }' /usr/lib/passwd /usr/lib/group)
+if [[ -n "$taken" ]]; then
+    echo "ERROR: base image accounts can clash with accounts on updated devices:" >&2
+    echo "$taken" >&2
+    echo "Handle the clash in armada-fixups, then update the range here." >&2
+    exit 1
+fi
+
 # useradd misses groups defined in /usr/lib/group.
 systemd-sysusers
 for group in wheel video render input audio seat gamemode fastrpc; do
