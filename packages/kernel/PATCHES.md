@@ -781,7 +781,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch`
   source: armada
   upstream: local
-  notes: AYANEO Pocket S2 and Pocket FIT fix. The WSA884x amplifier's POST_PMU sequence selects the SoundWire compander, but the unmute path immediately overrode it with the fixed CSR gain, discarding the boards' matched compander plus digital-volume configuration. The driver now keeps the compander selection when its port is enabled, gated on the `ayaneo,pocket-s2` and `konkr,pocket-fit` machine compatibles, so every other WSA884x machine keeps the original fixed-gain behavior. This requires a matching UCM that enables both macro companders, initializes both PA controls to 17 (hardware gain index 14, unity), and uses digital volume. Scoped to the Armada distribution; not a Linux upstream submission.
+  notes: Applies only to the `ayaneo,pocket-s2` and `konkr,pocket-fit` machines, whose UCM must enable both macro companders, set both PA controls to 17 and use digital volume.
 - `patches/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
   upstream: unknown
@@ -790,6 +790,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
   notes: Armada added this follow-up to limit `0612` to playback MI2S DAIs; without it, the ROCKNIX change would affect every playback DAI using the shared q6apm driver.
 - `patches/0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch`
+  source: armada
+  upstream: local
+- `patches/0528d-ASoC-qcom-sc8280xp-lower-the-Pocket-FIT-and-S2-speaker-limit.patch`
   source: armada
   upstream: local
 - `patches/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch`
@@ -932,7 +935,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings.
 - `dts/qcs8550-ayaneo-pocket-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, idles the codec rail in LPM during s2idle, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, routes the microphone bias to DMIC2 and DMIC3 for the Pocket EVO's second microphone, idles the codec rail in LPM during s2idle, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayaneo-pocketace.dts.patch`
   source: armada
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketace.dts`.
@@ -954,7 +957,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada keeps the AYA Space, Menu, LC, and RC auxiliary keys from waking the system.
 - `dts/qcs8550-ayn-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. It marks `usb_1` as a Type-C mode switch for patch 0631. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. It marks `usb_1` as a Type-C mode switch for patch 0631. It routes the internal microphone and its bias supply. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayn-odin2.dts.patch`
   source: armada
   upstream: local
@@ -963,7 +966,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Adds the back buttons from the Odin 2 DTS into the Odin 2 Portal DTS
 - `dts/qcs8550-retroidpocket-rp6.dts.patch`
   source: armada
-  notes: Armada switches Pocket 6 from ROCKNIX's Odin 2 fallback to audio firmware extracted from a Pocket 6 vendor image, and drives its haptics actuator as an LRA with the stock Android values (board-id 0x1001f overlay) instead of the inherited Odin 2 ERM config.
+  notes: Armada switches Pocket 6 from ROCKNIX's Odin 2 fallback to audio firmware extracted from a Pocket 6 vendor image, and drives its haptics actuator as an LRA with the stock Android values (board-id 0x1001f overlay) instead of the inherited Odin 2 ERM config. It also routes the internal microphone, which Android reads as `DMIC6` on `SWR_MIC10`, instead of the Odin 2 one.
 - `dts/qcs8550-retroidpocket-rpnova.dts.patch`
   source: armada
   reference: https://github.com/RetroidPocket/linux/blob/2209a42da1a891d0d140293f5831c50e4aa9cc61/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
@@ -976,7 +979,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   upstream: local
 - `dts/sm8650-ayaneo-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, keeps the RTC offset in an SDAM cell with the alarm enabled, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/sm8650-ayaneo-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, wires the upstream SY7758 driver, drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, keeps the RTC offset in an SDAM cell with the alarm enabled, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/sm8650-ayaneo-common.dtsi`. It points the capture link at the TX SoundWire master's first capture DAI, as upstream did for X1E80100 (https://git.kernel.org/linus/74de2ecf1c418c96d2bffa7770953b8991425dd2), and routes the internal microphone with its bias supply. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/sm8650-ayaneo-ps2.dts.patch`
   source: armada
   notes: Armada selects the accepted Pocket S2 WSA2 sound-card mapping after copying the ROCKNIX DTS.
@@ -1011,6 +1014,19 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Handles the controller's AUTO_ENUM_FAILED interrupt, which mainline logs as "SWR unknown interrupt value: 2048", by restarting the hardware enumeration as the vendor driver does (v2.0 and later controllers only, where the bit has that meaning; at most five restarts per runtime resume). A safety net for devices that still lose sync; before 0090 it brought the KONKR Pocket FIT's WCD9395 RX device back after resumes where it would otherwise have stayed unattached.
+- `patches/0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch`
+  source: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
+  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
+  notes: Adapted to 7.4, which has neither the second exhaustion check nor the rollback next to it.
+- `patches/0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch`
+  source: https://github.com/portare-ch/portareos/blob/0eebe13357cf608c28f406d502c5a4f4af725b36/projects/PortareOS/devices/SM8550/patches/linux/1136-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+  upstream: unknown
+- `patches/0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch`
+  source: armada
+  upstream: local
+- `patches/0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch`
+  source: armada
+  upstream: local
 - `patches/0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch`
   source: armada
   upstream: local
@@ -1339,10 +1355,22 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: qcom_snd_sdw_prepare() skips a stream still marked prepared, so a SoundWire stream open across s2idle is never re-enabled and headphones come back thin and distorted. Tear the streams down in suspend_post and re-enable them in resume_pre. Needs 0528 and 0530.
+- `patches/0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch`
+  source: armada
+  upstream: local
 
 - `patches/1180-ASoC-qcom-q6apm-allow-s32-playback.patch`
   source: armada
   upstream: local
+- `patches/0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch`
+  source: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
+  upstream: https://github.com/torvalds/linux/commit/a81d29df131fa3f8b3777f3b8118d6c964af731f
+- `patches/0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch`
+  source: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
+  upstream: https://github.com/torvalds/linux/commit/64ee142146ba8c857c57e7d0ca8dfc3ee15878a7
+- `patches/0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch`
+  source: https://github.com/torvalds/linux/commit/b610f9cd00f4eb4da2fd3f77bf6ec507b49e4765
+  upstream: https://github.com/torvalds/linux/commit/b610f9cd00f4eb4da2fd3f77bf6ec507b49e4765
 
 - `patches/1181-cpufreq-dt-platdev-blocklist-eliza.patch`
   source: Armada

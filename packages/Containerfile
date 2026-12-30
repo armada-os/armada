@@ -190,6 +190,15 @@ FROM scratch AS out-wireplumber
 COPY --from=pkg-wireplumber /work/out/ /rpms/
 
 
+FROM builder-base AS pkg-pipewire
+COPY pipewire/ /work/
+WORKDIR /work
+RUN ./build.sh && /src/scrub-scratch.sh
+
+FROM scratch AS out-pipewire
+COPY --from=pkg-pipewire /work/out/ /rpms/
+
+
 FROM builder-base AS pkg-scx-scheds
 COPY scx-scheds/ /work/
 WORKDIR /work

@@ -1,0 +1,56 @@
+From e3f54fde5a709508265a86e66dd37af5276cb28d Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 28 Dec 2026 11:27:06 -0500
+Subject: [PATCH] alsa: give new nodes their volume after a profile change
+
+A profile change replaces the nodes of the card, but the ACP devices
+keep their volume. When a session manager then restores that same
+volume, acp_device_set_volume() sees no change and reports nothing, so
+the new node keeps playing at full scale while the route shows the
+saved volume. Mute and latency offset are lost the same way.
+
+Seen when plugging in a headset switches the profile: headphones saved
+at 10% play about 24 dB too loud.
+
+Send the volume, mute and latency offset of each device after its node.
+
+f544e4d87c ("acp: reset volume when enabling a device") fixed this only
+for devices without a hardware volume. Resetting it for the others in
+device_enable() does not help when the session manager selects the
+ports: no port is active yet, so the volume cannot be read back.
+---
+ spa/plugins/alsa/alsa-acp-device.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/spa/plugins/alsa/alsa-acp-device.c b/spa/plugins/alsa/alsa-acp-device.c
+index 17742a6..c73b7fe 100644
+--- a/spa/plugins/alsa/alsa-acp-device.c
++++ b/spa/plugins/alsa/alsa-acp-device.c
+@@ -910,6 +910,9 @@ static const struct spa_device_methods impl_device = {
+ 	.set_param = impl_set_param,
+ };
+ 
++static void on_volume_changed(void *data, struct acp_device *dev);
++static void on_mute_changed(void *data, struct acp_device *dev);
++
+ static void card_props_changed(void *data)
+ {
+ 	struct impl *this = data;
+@@ -949,7 +952,13 @@ static void card_profile_changed(void *data, uint32_t old_index, uint32_t new_in
+ 		spa_device_emit_object_info(&this->hooks, index, NULL);
+ 	}
+ 	for (i = 0; i < np->n_devices; i++) {
+-		emit_node(this, np->devices[i]);
++		struct acp_device *d = np->devices[i];
++
++		emit_node(this, d);
++		/* later events only report values that change */
++		on_volume_changed(this, d);
++		on_mute_changed(this, d);
++		on_latency_changed(this, d);
+ 	}
+ 	setup_sources(this);
+ 
+-- 
+2.56.1
+

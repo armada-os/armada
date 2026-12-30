@@ -281,6 +281,7 @@
 0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
 0613-ASoC-q6apm-scope-prepare-start-to-MI2S.patch
 0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch
+0528d-ASoC-qcom-sc8280xp-lower-the-Pocket-FIT-and-S2-speaker-limit.patch
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-qcom-sc8280xp-release-the-board-i2s-clock-across-system-suspend.patch
@@ -309,6 +310,10 @@
 0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
+0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 
 # ============== Firmware ==============
@@ -357,7 +362,11 @@
 1177-dt-bindings-describe-eliza-audio-resources.patch
 1179-ASoC-qcom-fix-duo-speaker-slot-width.patch
 0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch
+0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
+0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch
+0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch
+0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
