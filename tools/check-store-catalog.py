@@ -2,7 +2,9 @@
 """Check Armada Store catalogs the way a Store built from this checkout reads
 them: every category and entry must pass, and every category icon must be a
 usable SVG. Merging publishes, so a rejected entry would vanish from every
-Store. Usage: tools/check-store-catalog.py [catalog ...]"""
+Store. The Emulation catalog gets the same checks, and no app, package or
+folder may belong to two entries across them.
+Usage: tools/check-store-catalog.py [catalog ...]"""
 import os
 import re
 import shlex
@@ -13,6 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "decky/armada-store"
+EMULATION = ROOT / "decky/armada-emulation"
+LOCALES = ROOT / "decky/shared/armada-apps/src/locales"
 DEVICE_ENV = ROOT / "system_files/usr/libexec/armada/device-env"
 DEVICE_DIR = ROOT / "system_files/usr/lib/armada/devices"
 SSC_DATA = ROOT / "packages/armada-ssc/data"
@@ -26,9 +30,16 @@ from armada_apps import catalog, icons, target  # noqa: E402
 
 # A feature no profile exports yet still needs its name here.
 FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
-# Older Stores hide a category whose name map has any other language, so
-# other languages go in nameTranslations.
-NAME_LANGUAGES = ("en", "zh-CN")
+# Stores skip what they don't know, so a misspelled key would pass unnoticed.
+CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
+APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
+            "desktopOnly", "desktopCategory", "controllerTemplate", "minStoreVersion", "devices"}
+TEXT_KEYS = ("name", "summary", "confirmation")
+# Desktop menus have no section for an entry with any other category.
+MAIN_CATEGORIES = ("AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office",
+                   "Science", "Settings", "System", "Utility")
+# Each one names something on the device, so two entries must not share it.
+OWNED = {"flatpak": "ref", "appimage": "filename", "deckyplugin": "dir"}
 
 
 def models():
@@ -113,18 +124,59 @@ def devices_problems(app, profiles_tags, vocabulary):
     return errors
 
 
+def ui_languages():
+    return {path.stem for path in LOCALES.glob("*.ts")}
+
+
+def format_problems(doc):
+    """What a Store would pass over silently, for any plugin's catalog."""
+    languages = ui_languages()
+    found = []
+    items = [("category", item, CATEGORY_KEYS) for item in doc["categories"]]
+    items += [("app", item, APP_KEYS) for item in doc["apps"]]
+    for what, item, keys in items:
+        if not isinstance(item, dict):
+            continue
+        errors = ["unknown key " + key for key in sorted(set(item) - keys)]
+        for key in TEXT_KEYS:
+            text = item.get(key)
+            if isinstance(text, dict) and set(text) - languages:
+                errors.append("{} has languages the UI lacks: {}".format(key, ", ".join(sorted(set(text) - languages))))
+        if (item.get("install") or {}).get("type") == "appimage":
+            if item.get("desktopCategory") not in MAIN_CATEGORIES:
+                errors.append("desktopCategory must be one of " + ", ".join(MAIN_CATEGORIES))
+        elif "desktopCategory" in item:
+            errors.append("desktopCategory is only for AppImages")
+        found += ["{} {}: {}".format(what, item.get("id"), error) for error in errors]
+    return found
+
+
+def owned_problems(docs):
+    """Entries sharing an id, package, file or folder would remove each other's app."""
+    catalogs, owners, found = {}, {}, []
+    for index, doc in enumerate(docs):
+        for app in (app for app in doc["apps"] if isinstance(app, dict) and isinstance(app.get("id"), str)):
+            app_id = app["id"]
+            if catalogs.setdefault(app_id, index) != index:
+                found.append("app {}: in more than one catalog".format(app_id))
+            install = app.get("install") if isinstance(app.get("install"), dict) else {}
+            key = OWNED.get(install.get("type"))
+            value = install.get(key) if key else None
+            if isinstance(value, str) and value:
+                owner = owners.setdefault((key, value), app_id)
+                if owner != app_id:
+                    found.append("app {}: {} {} is also app {}'s".format(app_id, key, value, owner))
+    return found
+
+
 def problems(path, devices=None, vocabulary=()):
     doc = catalog.parse_document(Path(path).read_bytes())
-    found, shown = [], set()
+    found, shown = format_problems(doc), set()
     for category in doc["categories"]:
         problem = catalog.category_problem(category)
-        name = category.get("name") if isinstance(category, dict) else None
-        if not problem and isinstance(name, dict) and set(name) - set(NAME_LANGUAGES):
-            problem = "name has languages older Stores lack, use nameTranslations: " + ", ".join(
-                sorted(set(name) - set(NAME_LANGUAGES)))
         if not problem and category.get("icon"):
             try:
-                data = (STORE / icons.FOLDER / category["icon"]).read_bytes()
+                data = (Path(path).parent / icons.FOLDER / category["icon"]).read_bytes()
             except OSError:
                 problem = "icon file missing: " + category["icon"]
             else:
@@ -150,11 +202,15 @@ def main(paths):
     failed = bool(failed_profiles)
     for problem in failed_profiles:
         print("::error::{}".format(problem))
-    for path in paths or sorted(str(p) for p in STORE.glob("catalog-v*.json")):
-        for problem in problems(path, devices, vocabulary):
-            print("::error::{}: {}".format(path, problem))
-            failed = True
-    return 1 if failed else 0
+    paths = paths or sorted(str(p) for p in STORE.glob("catalog-v*.json"))
+    emulation = EMULATION / "catalog.json"
+    found = [(path, problem) for path in paths + [emulation] for problem in problems(path, devices, vocabulary)]
+    # The newest Store catalog only: older schema versions list the same apps.
+    docs = [catalog.parse_document(Path(path).read_bytes()) for path in paths[-1:] + [emulation]]
+    found += [("catalogs", problem) for problem in owned_problems(docs)]
+    for path, problem in found:
+        print("::error::{}: {}".format(path, problem))
+    return 1 if failed or found else 0
 
 
 if __name__ == "__main__":

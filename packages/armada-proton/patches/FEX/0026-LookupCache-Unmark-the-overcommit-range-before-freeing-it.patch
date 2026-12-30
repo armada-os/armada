@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 17:46:20 -0500
+Subject: [PATCH] LookupCache: Unmark the overcommit range before freeing it
+
+On Windows, a lookup cache only reserves its memory. Pages are
+committed when they fault, as long as the range is marked for
+overcommit.
+
+When a thread exits, its cache was freed before the range was
+unmarked. A thread starting in between could get the same range and
+mark it, and then lose the mark to the exiting thread. Its first
+lookup crashed, usually while it held the loader lock, so the whole
+process hung.
+---
+ FEXCore/Source/Interface/Core/LookupCache.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 0b230306f..23e8b6457 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -71,8 +71,9 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+ }
+ 
+ LookupCache::~LookupCache() {
+-  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
++  // Unmark first: once freed, a new thread's cache can get the same range and mark it.
+   ctx->SyscallHandler->UnmarkOvercommitRange(PagePointer, TotalCacheSize);
++  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+ 
+   // No need to free BlockLinks map.
+   // These will get freed when their memory allocators are deallocated.

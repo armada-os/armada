@@ -2,6 +2,7 @@ import json
 import threading
 
 from .paths import state_root
+from .text import english
 
 STATE_FILE = "state.json"
 
@@ -54,27 +55,33 @@ def _mutate_state(mutate):
         return state
 
 
-def record_appimage(app_id, filename, tag, stamp=""):
+# pinned: the user switched to this release, so Update All leaves it alone.
+# Every install writes the record anew, so an update drops the pin.
+def _release(tag, stamp, pinned, **where):
+    return {**where, "tag": tag, "stamp": stamp, **({"pinned": True} if pinned else {})}
+
+
+def record_appimage(app_id, filename, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("appimages", {}).__setitem__(
-        app_id, {"filename": filename, "tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned, filename=filename)))
 
 
 def clear_appimage(app_id):
     _mutate_state(lambda s: s.setdefault("appimages", {}).pop(app_id, None))
 
 
-def record_plugin(app_id, dirname, tag, stamp=""):
+def record_plugin(app_id, dirname, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("plugins", {}).__setitem__(
-        app_id, {"dir": dirname, "tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned, dir=dirname)))
 
 
 def clear_plugin(app_id):
     _mutate_state(lambda s: s.setdefault("plugins", {}).pop(app_id, None))
 
 
-def record_component(app_id, tag, stamp=""):
+def record_component(app_id, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("components", {}).__setitem__(
-        app_id, {"tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned)))
 
 
 def clear_component(app_id):
@@ -161,17 +168,24 @@ def pending_shortcuts():
     return list(load_state().get("pendingShortcuts") or [])
 
 
+# In the shape older Stores accept, so one an OS rollback brings back can still remove the app.
+def _entry(app):
+    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry.update({key: english(entry[key]) for key in ("name", "summary") if key in entry})
+    return entry
+
+
 # The catalog entry an app was installed from, so it stays manageable after
 # the catalog drops or stops supporting it.
 def record_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).__setitem__(app_id, entry))
 
 
 # For installs from before entries were recorded; never replaces one an
 # install has written meanwhile.
 def adopt_entry(app_id, app):
-    entry = {key: value for key, value in app.items() if key != "retired"}
+    entry = _entry(app)
     _mutate_state(lambda s: s.setdefault("entries", {}).setdefault(app_id, entry))
 
 

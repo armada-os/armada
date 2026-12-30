@@ -34,6 +34,11 @@ done
 # feedbackd's role-routing sinks can wedge Steam audio during session startup.
 rm -f /usr/share/wireplumber/wireplumber.conf.d/media-role-nodes.conf
 
+# chronyd slows the clock by up to 8.3% to correct it, which starves PipeWire's
+# timers and makes sound crackle. 500 ppm is the kernel's own NTP limit.
+grep -q '^makestep' /etc/chrony.conf
+echo 'maxslewrate 500' >> /etc/chrony.conf
+
 # CachyOS Proton's ARM64 GStreamer asks for Arch's libbz2 soname.
 ln -sf libbz2.so.1 /usr/lib64/libbz2.so.1.0
 
@@ -71,8 +76,8 @@ chmod 0755 /usr/libexec/os-session-select
 sed -i '/const allPanels/,$d' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/armada-pins.js' /usr/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js
 
-# Terminal-only tools
-sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop}.desktop
+# Terminal-only tools, and a keyboard that is chosen in System Settings
+sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop,wheekboard-uinput}.desktop
 
 # plasma-mobile's task switcher does not load with Qt 6.12
 # (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).

@@ -1,0 +1,39 @@
+From: Wangao Wang <wangao.wang@oss.qualcomm.com>
+Date: Tue, 17 Nov 2026 14:34:30 +0800
+Subject: [PATCH v3 1/5] dt-bindings: media: qcom,sm8550-iris: Document
+ Eliza IRIS accelerator
+
+Add the qcom,eliza-iris compatible for the IRIS video decoder/encoder
+accelerator found on the Eliza platform.
+
+Eliza belongs to the same IRIS v3 family as SM8550 and SM8650, and uses
+VPU3.3 with an SM8650-compatible clock and reset configuration. Like
+SM8650, it requires the bus, xo, and core resets, so include it in the
+existing allOf constraint that enforces resets minItems: 3.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Wangao Wang <wangao.wang@oss.qualcomm.com>
+---
+ Documentation/devicetree/bindings/media/qcom,sm8550-iris.yaml | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/media/qcom,sm8550-iris.yaml b/Documentation/devicetree/bindings/media/qcom,sm8550-iris.yaml
+index 0400ca1bff05dcef6b742c3fbf77e38adca9f280..e06f2d844bd2614f6bc5237e3a246056daf28821 100644
+--- a/Documentation/devicetree/bindings/media/qcom,sm8550-iris.yaml
++++ b/Documentation/devicetree/bindings/media/qcom,sm8550-iris.yaml
+@@ -23,6 +23,7 @@ properties:
+               - qcom,x1e80100-iris
+           - const: qcom,sm8550-iris
+       - enum:
++          - qcom,eliza-iris
+           - qcom,qcs8300-iris
+           - qcom,sm8550-iris
+           - qcom,sm8650-iris
+@@ -106,6 +107,7 @@ allOf:
+       properties:
+         compatible:
+           enum:
++            - qcom,eliza-iris
+             - qcom,sm8650-iris
+     then:
+       properties:

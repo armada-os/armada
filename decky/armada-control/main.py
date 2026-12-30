@@ -30,6 +30,7 @@ from armada_control.steam import (
 )
 from armada_control.system import (
     bottom_screen_active,
+    device_env,
     reapply_perf,
     panel_calibration,
     panel_rate,
@@ -41,7 +42,6 @@ from armada_control.system import (
     set_bottom_screen_brightness,
     set_bottom_screen_brightness_sync,
     set_bottom_screen_enabled,
-    set_companion_locked,
     get_sleep_logs_enabled,
     get_sleep_logs_status,
     set_mtp_enabled,
@@ -52,6 +52,7 @@ from armada_control.system import (
     set_sleep_logs_enabled,
     set_ssh_enabled,
     set_swipe_gestures_enabled,
+    update_status,
 )
 from armada_control.tweaks import load_compat_applied, patch_tweaks, save_compat_applied, save_tweaks
 from armada_control.fan_curves import get_state as get_fans_state, save_all as save_fan_curves, save_charging_pwm
@@ -72,6 +73,9 @@ class Plugin:
     async def get_controller_config(self):
         return await asyncio.to_thread(build_controller_config)
 
+    async def get_device_id(self):
+        return await asyncio.to_thread(lambda: device_env().get("ARMADA_DEVICE_ID", ""))
+
     async def get_device_config(self):
         return await asyncio.to_thread(build_device_config)
 
@@ -80,6 +84,9 @@ class Plugin:
 
     async def get_about_config(self):
         return await asyncio.to_thread(build_about_config)
+
+    async def get_update_status(self):
+        return await asyncio.to_thread(update_status)
 
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)
@@ -161,9 +168,6 @@ class Plugin:
 
     async def set_bottom_screen_brightness_sync(self, enabled):
         return await asyncio.to_thread(set_bottom_screen_brightness_sync, enabled)
-
-    async def set_companion_locked(self, locked):
-        return await asyncio.to_thread(set_companion_locked, locked)
 
     async def get_bottom_screen_active(self):
         return await asyncio.to_thread(bottom_screen_active)
