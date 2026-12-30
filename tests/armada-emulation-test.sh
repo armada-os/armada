@@ -940,7 +940,7 @@ for key in ("savefile_directory", "system_directory"):
 assert control_formats.get("cfg", restored, {"property": "savestate_directory"}) == "~/Elsewhere/states"
 ra_home_cfg.write_text(written)
 left_state = asyncio.run(plugin.get_emulation_home_state())
-assert (left_state["saves"], left_state["keptSaves"]) == (["Azahar"], []), left_state
+assert left_state["saves"] == ["Azahar"], left_state
 # A blank folder memory card is not data, gives way to a card file, and never replaces a card in use.
 save(".config/ARMSX2/memcards/Mcd001.ps2/_pcsx2_superblock", "")
 assert "ARMSX2" not in asyncio.run(plugin.get_emulation_home_state())["saves"]
@@ -1019,8 +1019,6 @@ for emulator in defs.emulators():
 defs.config_file(defs.find_emulator("Dolphin")).unlink()
 # Installed apps only: Ymir's config is one an uninstall left behind.
 setup._installed = lambda: {emulator["id"] for emulator in defs.emulators()} - {"dolphin", "ymir"}
-result = run("installEmulatorConfigs", dryRun=True)
-assert (home / ".config/melonDS/melonDS.toml").read_text() == "mine\n"
 run("installEmulatorConfigs")
 for emulator in defs.emulators():
     path = defs.config_file(emulator)
@@ -1322,7 +1320,7 @@ assert not [path for path in home.iterdir() if ".armada-" in path.name], "scratc
 blocker = actions.Job(actions._normalize({"action": "backup"}))
 actions._jobs[blocker.job_id] = blocker
 try:
-    asyncio.run(plugin.start_setup_action({"action": "createFolder", "dryRun": True}))
+    asyncio.run(plugin.start_setup_action({"action": "createFolder"}))
     raise AssertionError("started a second action while one was running")
 except RuntimeError:
     pass
@@ -1336,7 +1334,7 @@ spec = asyncio.run(plugin.prepare_shortcut(str(tool)))
 assert spec["name"] == "my tool" and spec["exe"] == str(tool) and os.access(tool, os.X_OK), spec
 
 # Jobs: the panel starts one and polls it to the end.
-job = asyncio.run(plugin.start_setup_action({"action": "createFolder", "dryRun": True}))
+job = asyncio.run(plugin.start_setup_action({"action": "createFolder"}))
 for _ in range(200):
     snapshot = asyncio.run(plugin.get_setup_action_status(job["jobId"]))
     if snapshot["status"] != "running":
@@ -1360,9 +1358,9 @@ with zipfile.ZipFile(source_zip, "w") as archive:
     for name in ("repo-main/README.md", "repo-main/shaders_slang/a.slangp", "repo-main/shaders_slang/shaders/a.slang",
                  "repo-main/shaders_glsl/extras/b.glslp", "repo-main/tests/verify.py"):
         archive.writestr(name, "x")
-real_fetch, retroarch._fetch = retroarch._fetch, lambda url, out, timeout, retries: out.write(source_zip.getvalue())
+real_fetch, retroarch._fetch = retroarch._fetch, lambda url, out: out.write(source_zip.getvalue())
 try:
-    assert retroarch._run(shimmerless, 1, 0, False) == 3
+    assert retroarch._run(shimmerless) == 3
 finally:
     retroarch._fetch = real_fetch
 shaders = retroarch.config_dir() / "shaders"
@@ -1382,12 +1380,12 @@ with tarfile.open(fileobj=release_tar, mode="w:gz") as tar:
 listing = {"assets": [{"name": "hakux-lr-1.0-x86_64.tar.gz", "browser_download_url": "https://x/x86.tar.gz"},
                       {"name": "hakux-lr-1.0-aarch64.tar.gz", "browser_download_url": "https://x/hakux-lr-1.0-aarch64.tar.gz"}]}
 fetched = []
-def fake_fetch(url, out, timeout, retries):
+def fake_fetch(url, out):
     fetched.append(url)
     out.write(_json.dumps(listing).encode() if "api.github.com" in url else release_tar.getvalue())
 real_fetch, retroarch._fetch = retroarch._fetch, fake_fetch
 try:
-    assert retroarch._run(haku, 1, 0, False) == 2
+    assert retroarch._run(haku) == 2
     assert fetched == ["https://api.github.com/repos/portare-ch/hakuX-lr/releases/latest", "https://x/hakux-lr-1.0-aarch64.tar.gz"], fetched
     ra = retroarch.config_dir()
     assert (ra / "cores/hakux-lr_libretro.so").read_bytes() == b"ELF" and os.access(ra / "cores/hakux-lr_libretro.so", os.X_OK)
@@ -1395,7 +1393,7 @@ try:
     assert not list(ra.rglob("extra.txt")), "copied a file the entry does not name"
     listing["assets"] = listing["assets"][:1]
     try:
-        retroarch._run(haku, 1, 0, False)
+        retroarch._run(haku)
         raise AssertionError("used an asset that does not match")
     except RuntimeError:
         pass
@@ -1409,20 +1407,21 @@ def answer(error):
         raise error
     return opened
 real_open = retroarch.urlopen
+real_attempts, retroarch.ATTEMPTS = retroarch.ATTEMPTS, 1
 try:
     for error, retryable in ((HTTPError("u", 404, "gone", {}, None), 0), (HTTPError("u", 503, "busy", {}, None), 1), (URLError("offline"), 1)):
         retroarch.urlopen = answer(error)
-        result = retroarch._update([shimmerless], "x", timeout=1, retries=0, dry_run=False, progress=None)
+        result = retroarch._update([shimmerless], "x", None)
         assert (result["failed"], result["retryable"]) == (1, retryable), (error, result)
 finally:
-    retroarch.urlopen = real_open
+    retroarch.urlopen, retroarch.ATTEMPTS = real_open, real_attempts
 
 listed = retroarch._core_jobs()
 for name in ("snes9x_libretro.so", "2048_libretro.so", "mine_libretro.so", "gw_libretro.so", "gw_libretro.so.lck", "mgba_libretro.so.lck"):
     (ra / "cores" / name).write_text("x")
 index = b"2026-12-01 0a1b2c3d 2048_libretro.so.zip\n2026-12-01 0a1b2c3d gw_libretro.so.zip\n2026-12-01 0a1b2c3d other_libretro.so.zip\n"
-retroarch._fetch = lambda url, out, timeout, retries: out.write(index)
-extra = retroarch._installed_core_jobs(listed, 1, 0)
+retroarch._fetch = lambda url, out: out.write(index)
+extra = retroarch._installed_core_jobs(listed)
 assert [(job.label, job.url) for job in extra] == [("core:2048", setup.CORES_URL + "2048_libretro.so.zip"), ("core:gw", setup.CORES_URL + "gw_libretro.so.zip")], extra
 real_update, retroarch._update = retroarch._update, lambda jobs, *args, **kwargs: [job.label for job in jobs]
 labels = retroarch.update_retroarch_cores()
@@ -2193,10 +2192,10 @@ for app_id, switch in (("osprey", "resolution"), ("scummvm", "all"), ("armsx2", 
     except ValueError:
         pass
 setup.save_prefs({"optimizeResolution": True})
-assert optimize.switches_on("armsx2") == ["resolution", "quality", "latency"]
+assert optimize.switches_on() == ["resolution", "quality", "latency"]
 # Per-emulator overrides from an earlier build are dropped on the next save.
 pathlib.Path(os.environ["ARMADA_EMULATION_STATE_DIR"], "prefs.json").write_text('{"autoApplyConfigs": true, "optimizeResolution": true, "optimizeQuality": true, "optimizeLatency": true, "optimizeOverrides": {"armsx2": {"latency": false}}}')
-assert "optimizeOverrides" not in prefs.get() and optimize.switches_on("armsx2") == ["resolution", "quality", "latency"]
+assert "optimizeOverrides" not in prefs.get() and optimize.switches_on() == ["resolution", "quality", "latency"]
 prefs.update({"listBy": "name"})
 assert "optimizeOverrides" not in pathlib.Path(os.environ["ARMADA_EMULATION_STATE_DIR"], "prefs.json").read_text()
 # The settings page offers an emulator the switches it has values for.

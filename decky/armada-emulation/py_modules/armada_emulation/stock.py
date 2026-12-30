@@ -24,11 +24,14 @@ def relative(emulator: dict[str, Any], variant: str | None, name: str) -> str | 
     return named
 
 
-def _place(emulator: dict[str, Any], name: str) -> Path | None:
-    """Laid out by each emulator's primary variant."""
+def primary(emulator: dict[str, Any]) -> str | None:
+    """The variant stock/ is laid out by."""
     variants = emulator.get("paths") or {}
-    primary = next((key for key, value in variants.items() if isinstance(value, dict) and value.get("primary")), next(iter(variants), None))
-    place = relative(emulator, primary, name)
+    return next((key for key, value in variants.items() if isinstance(value, dict) and value.get("primary")), next(iter(variants), None))
+
+
+def _place(emulator: dict[str, Any], name: str) -> Path | None:
+    place = relative(emulator, primary(emulator), name)
     return defs.folder(emulator["id"]) / "stock" / place if place else None
 
 

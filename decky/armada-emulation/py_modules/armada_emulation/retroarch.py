@@ -30,6 +30,8 @@ SHARP_SHIMMERLESS_2 = "https://github.com/SteveLTN/Sharp-Shimmerless-Shader-2/ar
 GITHUB_API = "https://api.github.com/repos/"
 # Where a file from a GitHub release goes, under RetroArch's config folder.
 RELEASE_FOLDERS = ("cores", "info")
+ATTEMPTS = 3
+TIMEOUT = 60.0
 
 
 class Unavailable(RuntimeError):
@@ -100,7 +102,7 @@ def _core_jobs() -> list[UpdateJob]:
     return jobs
 
 
-def _installed_core_jobs(listed: list[UpdateJob], timeout: float, retries: int) -> list[UpdateJob]:
+def _installed_core_jobs(listed: list[UpdateJob]) -> list[UpdateJob]:
     """The other installed cores the buildbot has; one from elsewhere is left alone."""
     cores_dir = config_dir() / "cores"
     labels = {job.label for job in listed}
@@ -109,7 +111,7 @@ def _installed_core_jobs(listed: list[UpdateJob], timeout: float, retries: int) 
     if not others:
         return []
     with tempfile.TemporaryFile() as body:
-        _fetch(setup.CORES_URL + ".index-extended", body, timeout, retries)
+        _fetch(setup.CORES_URL + ".index-extended", body)
         body.seek(0)
         offered = {line.split()[-1] for line in body.read().decode("utf-8", "replace").splitlines() if line.strip()}
     names = ((key, f"{key}_libretro.so.zip") for key in others)
@@ -131,13 +133,13 @@ def _check_github(key: str, github: Any) -> None:
         raise ValueError(f"{where} needs files mapped to one of: {', '.join(RELEASE_FOLDERS)}")
 
 
-def _release_asset_url(github: dict[str, Any], timeout: float, retries: int) -> str:
+def _release_asset_url(github: dict[str, Any]) -> str:
     """The download url of the release asset whose name matches the pattern.
     "latest" is the newest stable release; anything else is a tag."""
     release = github["release"]
     path = "releases/latest" if release == "latest" else f"releases/tags/{release}"
     with tempfile.TemporaryFile() as body:
-        _fetch(f"{GITHUB_API}{github['repo']}/{path}", body, timeout, retries)
+        _fetch(f"{GITHUB_API}{github['repo']}/{path}", body)
         body.seek(0)
         assets = json.load(body).get("assets") or []
     pattern = re.compile(github["asset"])
@@ -160,14 +162,14 @@ def _place(data: BinaryIO, folder: Path, name: str) -> None:
         partial.unlink(missing_ok=True)
 
 
-def _run_github(job: UpdateJob, timeout: float, retries: int) -> int:
+def _run_github(job: UpdateJob) -> int:
     """Copies only the files the entry names, by file name, into fixed folders."""
     assert job.github is not None
     wanted: dict[str, str] = job.github["files"]
-    url = _release_asset_url(job.github, timeout, retries)
+    url = _release_asset_url(job.github)
     placed: set[str] = set()
     with tempfile.TemporaryFile() as download:
-        _fetch(url, download, timeout, retries)
+        _fetch(url, download)
         download.seek(0)
         name = Path(urlsplit(url).path).name
         if name in wanted:
@@ -196,37 +198,35 @@ def _run_github(job: UpdateJob, timeout: float, retries: int) -> int:
     return len(placed)
 
 
-def _fetch(url: str, out: BinaryIO, timeout: float, retries: int) -> None:
+def _fetch(url: str, out: BinaryIO) -> None:
     """Streams the download into out: asset and shader zips run to hundreds of MB."""
     errors: list[str] = []
     gone = False
     context = ssl.create_default_context()
-    for attempt in range(1, retries + 2):
+    for attempt in range(1, ATTEMPTS + 1):
         out.seek(0)
         out.truncate()
         try:
             request = Request(url, headers={"User-Agent": "armada-emulation"})
-            with urlopen(request, timeout=timeout, context=context) as response:
+            with urlopen(request, timeout=TIMEOUT, context=context) as response:
                 shutil.copyfileobj(response, out, 1 << 20)
             out.flush()
             return
         except (HTTPError, URLError, TimeoutError, HTTPException, ConnectionError) as error:
-            errors.append(f"attempt {attempt}/{retries + 1}: {error}")
+            errors.append(f"attempt {attempt}/{ATTEMPTS}: {error}")
             gone = isinstance(error, HTTPError) and error.code in (404, 410)
     raise (Unavailable if gone else RuntimeError)(f"Failed download: {url} ({'; '.join(errors)})")
 
 
-def _run(job: UpdateJob, timeout: float, retries: int, dry_run: bool) -> int:
-    if dry_run:
-        return 0
+def _run(job: UpdateJob) -> int:
     if job.mode == "github":
-        return _run_github(job, timeout, retries)
+        return _run_github(job)
     if job.mode == "file":
         job.dest.parent.mkdir(parents=True, exist_ok=True)
         partial = job.dest.with_name("." + job.dest.name + ".partial")
         try:
             with partial.open("wb") as out:
-                _fetch(job.url, out, timeout, retries)
+                _fetch(job.url, out)
             partial.chmod(0o755)
             partial.rename(job.dest)
         finally:
@@ -234,7 +234,7 @@ def _run(job: UpdateJob, timeout: float, retries: int, dry_run: bool) -> int:
         return 1
     job.dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as download:
-        _fetch(job.url, download, timeout, retries)
+        _fetch(job.url, download)
         # zipfile drops absolute paths and ".." from member names.
         with zipfile.ZipFile(download) as archive:
             if job.folders:
@@ -260,8 +260,7 @@ def _extract_folders(archive: zipfile.ZipFile, dest: Path, folders: dict[str, st
     return count
 
 
-def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int, dry_run: bool,
-            progress: ProgressCallback | None) -> dict[str, Any]:
+def _update(jobs: list[UpdateJob], action: str, progress: ProgressCallback | None) -> dict[str, Any]:
     succeeded = failed = retryable = downloaded = 0
     messages: list[str] = []
 
@@ -275,7 +274,7 @@ def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int,
         source = Path(urlsplit(job.url).path).name or job.url
         say(int((index - 1) * 100 / total), f"[{job.label}] {source} -> {display_path(job.dest)}")
         try:
-            downloaded += _run(job, timeout, retries, dry_run)
+            downloaded += _run(job)
             succeeded += 1
             say(int(index * 100 / total), f"Completed: {job.label}")
         except (RuntimeError, ValueError, zipfile.BadZipFile, tarfile.TarError, OSError) as error:
@@ -295,16 +294,13 @@ def _update(jobs: list[UpdateJob], action: str, *, timeout: float, retries: int,
     }
 
 
-def update_retroarch_assets(*, dry_run: bool = False, timeout: float = 60.0, retries: int = 2,
-                            progress: ProgressCallback | None = None) -> dict[str, Any]:
-    return _update(_asset_jobs(), "update_retroarch_assets", timeout=timeout, retries=retries, dry_run=dry_run, progress=progress)
+def update_retroarch_assets(progress: ProgressCallback | None = None) -> dict[str, Any]:
+    return _update(_asset_jobs(), "update_retroarch_assets", progress)
 
 
-def update_retroarch_cores(*, dry_run: bool = False, timeout: float = 60.0, retries: int = 2,
-                           progress: ProgressCallback | None = None) -> dict[str, Any]:
+def update_retroarch_cores(progress: ProgressCallback | None = None) -> dict[str, Any]:
     # Core info comes along, so that a core's own is read with the rest.
     jobs = _core_jobs()
-    if not dry_run:
-        jobs += _installed_core_jobs(jobs, timeout, retries)
+    jobs += _installed_core_jobs(jobs)
     jobs = [_info_job(), *filter(_unlocked, jobs)]
-    return _update(jobs, "update_retroarch_cores", timeout=timeout, retries=retries, dry_run=dry_run, progress=progress)
+    return _update(jobs, "update_retroarch_cores", progress)

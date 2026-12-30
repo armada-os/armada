@@ -8,8 +8,7 @@
     "watch": "npm run sync-shared && rollup -c -w",
     "test": "npm run sync-shared && npx tsc --noEmit",
     "defs:validate": "python3 scripts/validate-emulators.py",
-    "package": "node scripts/package-plugin.mjs",
-    "deploy:handheld": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-handheld.ps1"
+    "package": "node scripts/package-plugin.mjs"
   },
   "dependencies": {
     "@decky/api": "1.1.3",

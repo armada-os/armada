@@ -9,16 +9,16 @@ alone. The plugin keeps that record; the files are handled in the user worker.""
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import shutil
 import threading
 from pathlib import Path
 from typing import Any, Container, Iterable
 
-from armada_apps.paths import state_root, user_home
+from armada_apps import records
+from armada_apps.paths import user_home
 
-from . import cores, datalock, defs, downloads, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
+from . import cores, datalock, defs, downloads, fileops, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
 from .report import display_path
 from .stock import names as stock_names, relative as _relative, text as _stock
 
@@ -45,10 +45,7 @@ def _state() -> dict[str, Any]:
     """owned: what was written, per emulator. pending: the layers waiting for an
     emulator to close or for the Emulation home. kept: emulators whose saves the
     user chose not to migrate, so their save paths stay."""
-    try:
-        stored = json.loads((state_root() / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        stored = None
+    stored = records.read(STATE_FILE, None)
     stored = stored if isinstance(stored, dict) else {}
     state = {part: stored[part] if isinstance(stored.get(part), dict) else {} for part in ("owned", "pending", "kept")}
     state["pending"] = {app_id: sorted({RENAMED.get(layer, layer) for layer in found})
@@ -57,11 +54,7 @@ def _state() -> dict[str, Any]:
 
 
 def _save(state: dict[str, Any]) -> None:
-    root = state_root()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    scratch = root / (STATE_FILE + ".tmp")
-    scratch.write_text(json.dumps(state) + "\n", encoding="utf-8")
-    scratch.replace(root / STATE_FILE)
+    records.write(STATE_FILE, state)
 
 
 def _running(emulators: list[str]) -> set[str]:
@@ -570,7 +563,7 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
         try:
             needed = migrate.back_size(entries)
             own = next((entry.own for entry in entries if entry.own is not None), None)
-            if needed and own is not None and shutil.disk_usage(migrate._existing(own)).free < needed:
+            if needed and own is not None and shutil.disk_usage(fileops.existing(own)).free < needed:
                 raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
             count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by != "link"], aside, step)
             moved, conflicts = moved + count, conflicts + clashes

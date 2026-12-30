@@ -55,10 +55,6 @@ def _location(entry: layout.Entry, own: bool) -> Path:
     return entry.target
 
 
-def _regular(path: Path) -> bool:
-    return path.is_file() and not path.is_symlink()
-
-
 def _matches(base: Path, pattern: str) -> Iterable[Path]:
     """Files a sync pattern names under base: a folder it names counts whole."""
     if not pattern:
@@ -68,7 +64,7 @@ def _matches(base: Path, pattern: str) -> Iterable[Path]:
     else:
         found = []
     for path in found:
-        if _regular(path):
+        if fileops.regular(path):
             yield path
         elif path.is_dir() and not path.is_symlink():
             yield from layout._files(path, ())
@@ -294,7 +290,7 @@ def restore(*, backup_path: str, emulators: list[str], own: list[str], replace: 
     plans = []
     for emulator in chosen:
         archive = path / f"{emulator['id']}{SUFFIX}" if path.is_dir() else path
-        if not _regular(archive):
+        if not fileops.regular(archive):
             raise FileNotFoundError(f"Save backup is missing {archive.name}")
         items = {_key(item): (item, entry) for item, entry in _items(emulator)}
         with tarfile.open(archive, "r:gz") as tar:

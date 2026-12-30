@@ -5,12 +5,12 @@ current def no longer offers, and a move only writes a key that is absent."""
 
 from __future__ import annotations
 
-import json
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from armada_apps import records
 from armada_apps.paths import state_root
 
 from . import defs, useros
@@ -31,20 +31,8 @@ def current() -> dict[str, int]:
 
 
 def recorded() -> dict[str, int]:
-    try:
-        stored = json.loads((state_root() / VERSIONS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    stored = records.read(VERSIONS_FILE, None)
     return {key: value for key, value in stored.items() if isinstance(value, int)} if isinstance(stored, dict) else {}
-
-
-def _save(versions: dict[str, int]) -> None:
-    root = state_root()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = root / VERSIONS_FILE
-    scratch = path.with_name(path.name + ".tmp")
-    scratch.write_text(json.dumps(versions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    scratch.replace(path)
 
 
 def log(lines: list[str]) -> None:
@@ -91,7 +79,7 @@ def run(*, rerun_all: bool = False) -> dict[str, Any]:
             else:
                 updated[app_id] = max(latest[app_id], known.get(app_id, 0))
         if updated != known:
-            _save(updated)
+            records.write(VERSIONS_FILE, updated)
         log(lines)
         return outcome
 

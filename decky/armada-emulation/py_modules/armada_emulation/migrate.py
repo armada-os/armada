@@ -10,7 +10,6 @@ one is used and the other goes to ~/Emulation/conflicts/<time>/<id>."""
 
 from __future__ import annotations
 
-import filecmp
 import os
 import shutil
 from dataclasses import dataclass, field
@@ -131,10 +130,6 @@ def _find(root: Path, relative: str) -> Path | None:
     return path
 
 
-def _regular(path: Path) -> bool:
-    return path.is_file() and not path.is_symlink()
-
-
 def _blank(path: Path) -> bool:
     """A new card's empty superblock: moved over a used card it would unformat it."""
     return path.name == memcards.SUPERBLOCK and path.stat().st_size == 0
@@ -167,7 +162,7 @@ def _all_files(source: Path, only: Iterable[str] = ()) -> Iterator[Path]:
         seen = set()
         for pattern in patterns:
             for path in sorted(source.glob(pattern)):
-                if path.is_file() and not path.is_symlink() and path not in seen:
+                if fileops.regular(path) and path not in seen:
                     seen.add(path)
                     yield path
         return
@@ -175,7 +170,7 @@ def _all_files(source: Path, only: Iterable[str] = ()) -> Iterator[Path]:
         dirs[:] = sorted(name for name in dirs if not os.path.islink(os.path.join(folder, name)))
         for name in sorted(names):
             path = Path(folder) / name
-            if path.is_file() and not path.is_symlink():
+            if fileops.regular(path):
                 yield path
 
 
@@ -214,7 +209,7 @@ def _mgba(emulation: Path) -> list[Move]:
             for name in sorted(names):
                 kind = MGBA_FILES.get(Path(name).suffix.lower())
                 path = Path(root) / name
-                if kind and path.stem in stems and _regular(path):
+                if kind and path.stem in stems and fileops.regular(path):
                     moves.append(Move(path, base / kind / name))
     return moves
 
@@ -276,8 +271,7 @@ def summary(plan: Plan) -> dict[str, Any]:
             size += path.stat().st_size
             count += 1
     return {"id": plan.id, "name": plan.emulator.get("name") or plan.id, "bytes": size, "files": count,
-            "copies": any(_crosses(move) for move in plan.moves),
-            "sources": sorted({display_path(move.source) for move in plan.moves})}
+            "copies": any(_crosses(move) for move in plan.moves)}
 
 
 def preview(root: str | None = None) -> list[dict[str, Any]]:
@@ -290,10 +284,6 @@ def preview(root: str | None = None) -> list[dict[str, Any]]:
             item["copies"] = any(move.copy or _device(move.source) != device for move in plan.moves)
         found.append(item)
     return sorted(found, key=lambda item: item["name"].lower())
-
-
-def _same(left: Path, right: Path) -> bool:
-    return left.stat().st_size == right.stat().st_size and filecmp.cmp(left, right, shallow=False)
 
 
 def _place(path: Path, target: Path, cross: bool, keep: bool) -> None:
@@ -385,10 +375,10 @@ def _move(plan: Plan, move: Move, keep: bool, emulation: Path, aside: Path, step
                 shutil.rmtree(target)
             if target.is_dir():
                 raise OSError(f"a folder by that name is already in {display_path(target.parent)}")
-            if _regular(target) and _blank(target):
+            if fileops.regular(target) and _blank(target):
                 target.unlink()
             there, copied = target, cross
-            if target.exists() and _same(path, target):
+            if target.exists() and fileops.same_content(path, target):
                 copied = True
             else:
                 if target.exists():
@@ -463,7 +453,7 @@ def _clean_old(emulation: Path, chosen: Iterable[str]) -> list[str]:
     return left
 
 
-def run(chosen: list[str], keep: list[str], *, dry_run: bool = False, progress: ProgressCallback | None = None) -> dict[str, Any]:
+def run(chosen: list[str], keep: list[str], *, progress: ProgressCallback | None = None) -> dict[str, Any]:
     """Moves the chosen emulators' data. keep: those whose originals stay when copied to another drive."""
     report = SetupReport("migrate_data", progress=progress)
     report.add("Counting files", percent=0)
@@ -480,17 +470,12 @@ def run(chosen: list[str], keep: list[str], *, dry_run: bool = False, progress: 
             done[1] = percent
             report.add(f"Moved {done[0]} of {total} files", percent=percent)
 
-    if dry_run:
-        report.add("Mode: dry-run, would move: " + (", ".join(plan.id for plan in work) or "nothing"), percent=100)
-        return report.as_dict()
     needed = sum(path.stat().st_size for plan in work for move in plan.moves if _crosses(move) for path in _files(move.source, move.only))
-    if needed and shutil.disk_usage(_existing(emulation / layout.DATA)).free < needed:
+    if needed and shutil.disk_usage(fileops.existing(emulation / layout.DATA)).free < needed:
         raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
     moved = conflicts = 0
     problems: list[str] = []
     aside = layout.conflicts_folder()
-    if "flycast" in chosen:
-        _flycast_rest(emulation)
     for plan in work:
         plan_keep = plan.id in keep
         kept = []
@@ -545,7 +530,7 @@ def _gci_back(emulator: dict[str, Any], emulation: Path) -> int:
     moved = 0
     found = [(path, path.parent.name) for path in gc.glob("*/*.gci")] + [(path, None) for path in gc.glob("*.gci")]
     for path, region in found:
-        if not _regular(path):
+        if not fileops.regular(path):
             continue
         if region is None:
             code = path.name.split("-")[1] if path.name.count("-") >= 2 else ""
@@ -574,7 +559,7 @@ def _gci_back(emulator: dict[str, Any], emulation: Path) -> int:
 def _gci_left(emulator: dict[str, Any], emulation: Path) -> bool:
     """Cards outside the default layout, or the setting that put them there."""
     gc = emulation / layout.DATA / layout.folder(emulator) / "GC"
-    if any(_regular(path) for pattern in ("*.gci", "*/*.gci") for path in gc.glob(pattern)):
+    if any(fileops.regular(path) for pattern in ("*.gci", "*/*.gci") for path in gc.glob(pattern)):
         return True
     config = defs.find_file(defs.emulator_paths(emulator), "Dolphin.ini")
     text = config.read_text(encoding="utf-8", errors="replace") if config is not None and config.is_file() else ""
@@ -607,7 +592,7 @@ def _back_files(entry: layout.Entry) -> list[tuple[Path, Path]]:
     if entry.own is None or fileops.same_place(entry.own, entry.target):
         return []
     if entry.file:
-        return [(entry.target, entry.own)] if _regular(entry.target) else []
+        return [(entry.target, entry.own)] if fileops.regular(entry.target) else []
     if entry.target.is_symlink() or not entry.target.is_dir():
         return []
     globs = entry.files if entry.by == "setting" else ()
@@ -644,10 +629,10 @@ def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], aside: 
                 stamp = fileops.stamp(path)
                 if own.is_dir() and not own.is_symlink():
                     raise OSError(f"a folder by that name is already in {display_path(own.parent)}")
-                if _regular(own) and _blank(own):
+                if fileops.regular(own) and _blank(own):
                     own.unlink()
                 there, copied = own, _device(path) != _device(own)
-                if own.exists() and _same(path, own):
+                if own.exists() and fileops.same_content(path, own):
                     copied = True
                 else:
                     if own.exists():
@@ -671,12 +656,6 @@ def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], aside: 
             # _prune stops at a folder it removed itself.
             _prune(entry.target.parent, emulation / layout.DATA)
     return moved, conflicts, problems
-
-
-def _existing(path: Path) -> Path:
-    while not path.exists():
-        path = path.parent
-    return path
 
 
 def _set_aside(moves: list[Move]) -> None:

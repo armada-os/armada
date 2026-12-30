@@ -96,25 +96,26 @@ def resolve(value: Any, display: str | None, chip: str | None) -> Any:
     return _by_soc(found, chip) if isinstance(found, dict) and per_soc(found) else found
 
 
-def chosen(app_id: str, settings: dict[str, Any]) -> list[str]:
+def chosen(settings: dict[str, Any]) -> list[str]:
     """The switches these settings turn on."""
     from . import prefs
     return [switch for switch in SWITCHES if settings[prefs.SWITCH_KEYS[switch]]]
 
 
-def switches_on(app_id: str) -> list[str]:
+def switches_on() -> list[str]:
     """The plugin's side (prefs are root's): none while the plugin does not set
     up configs."""
     from . import prefs
     settings = prefs.get()
-    return chosen(app_id, settings) if settings["autoApplyConfigs"] else []
+    return chosen(settings) if settings["autoApplyConfigs"] else []
 
 
 def context(emulators: list[str], switches: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """What the worker needs to write the switches: the screen and SoC are found
     here, where the device profile can be read."""
+    on = switches_on()
     return {"screen": screen(), "soc": soc(),
-            "switches": {app_id: list((switches or {}).get(app_id, switches_on(app_id) if switches is None else [])) for app_id in emulators}}
+            "switches": {app_id: list(on if switches is None else switches.get(app_id, [])) for app_id in emulators}}
 
 
 def keys(app_id: str) -> dict[str, dict[str, dict[str, Any]]]:

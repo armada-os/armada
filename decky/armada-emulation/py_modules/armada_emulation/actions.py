@@ -1,4 +1,4 @@
-"""Setup actions the Setup and Files tabs run, and the jobs that track them
+"""Setup actions the panel runs, and the jobs that track them
 while the panel polls."""
 
 from __future__ import annotations
@@ -18,31 +18,31 @@ from .report import ProgressCallback
 
 # Each takes the panel's options and a progress callback; all run as the user.
 ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], dict[str, Any]]] = {
-    "backup": lambda o, p: configs.backup_emulator_configs(backup_dir=o["backupDir"], dry_run=o["dryRun"], progress=p),
+    "backup": lambda o, p: configs.backup_emulator_configs(backup_dir=o["backupDir"], progress=p),
     "restoreEmulatorConfigs": lambda o, p: configs.restore_emulator_configs(
-        archive_path=_required(o, "archivePath"), backup_dir=o["backupDir"], dry_run=o["dryRun"], progress=p),
+        archive_path=_required(o, "archivePath"), backup_dir=o["backupDir"], progress=p),
     "createFolder": lambda o, p: home.create_emulation_folder(
-        emulation_root=o.get("emulationRoot"), dry_run=o["dryRun"], installed=o["installed"], progress=p),
-    "migrateData": lambda o, p: migrate.run(o["emulators"], o["keep"], dry_run=o["dryRun"], progress=p),
+        emulation_root=o["emulationRoot"], installed=o["installed"], progress=p),
+    "migrateData": lambda o, p: migrate.run(o["emulators"], o["keep"], progress=p),
     "backupSaves": lambda o, p: saves.backup(emulators=o["emulators"], own=o["own"], states=o["states"],
                                              backup_dir=o["backupDir"], progress=p),
     "restoreSaves": lambda o, p: saves.restore(backup_path=_required(o, "archivePath"), emulators=o["emulators"], own=o["own"],
                                                replace=o["replace"], backup_dir=o["backupDir"], progress=p),
     "deleteBackup": lambda o, p: _delete_backup(_required(o, "archivePath"), o["backupDir"]),
-    "moveHome": lambda o, p: home.move_home(emulation_root=o["emulationRoot"], mode=o["mode"], dry_run=o["dryRun"], progress=p),
-    "updateRetroArchAssets": lambda o, p: retroarch.update_retroarch_assets(dry_run=o["dryRun"], progress=p),
-    "updateRetroArchCores": lambda o, p: retroarch.update_retroarch_cores(dry_run=o["dryRun"], progress=p),
+    "moveHome": lambda o, p: home.move_home(emulation_root=o["emulationRoot"], mode=o["mode"], progress=p),
+    "updateRetroArchAssets": lambda o, p: retroarch.update_retroarch_assets(p),
+    "updateRetroArchCores": lambda o, p: retroarch.update_retroarch_cores(p),
 }
 
 # These start in the plugin, which keeps the layers' record and sees what is open.
 PLUGIN_ACTIONS: dict[str, Callable[[dict[str, Any], ProgressCallback | None], dict[str, Any]]] = {
-    "installRetroArchConfigs": lambda o, p: setup.reset_retroarch(o, p),
-    "installEmulatorConfigs": lambda o, p: setup.reset_all(dry_run=o["dryRun"], progress=p),
-    "setAllControls": lambda o, p: setup.set_all_controls(dry_run=o["dryRun"], progress=p),
-    "homeSetUp": lambda o, p: setup.home_set_up(o, p),
-    "homeMove": lambda o, p: setup.home_move(o, p),
-    "homeStop": lambda o, p: setup.home_stop(o, p),
-    "emulatorLocation": lambda o, p: setup.emulator_location(o, p),
+    "installRetroArchConfigs": lambda o, p: setup.reset_retroarch(p),
+    "installEmulatorConfigs": lambda o, p: setup.reset_all(p),
+    "setAllControls": lambda o, p: setup.set_all_controls(p),
+    "homeSetUp": setup.home_set_up,
+    "homeMove": setup.home_move,
+    "homeStop": setup.home_stop,
+    "emulatorLocation": setup.emulator_location,
 }
 
 # Finished jobs kept for the panel to read back.
@@ -78,7 +78,6 @@ def _normalize(options: Any) -> dict[str, Any]:
 
     return {
         "action": action.strip(),
-        "dryRun": bool(options.get("dryRun", False)),
         "emulators": names("emulators"),
         "keep": names("keep"),
         "emulationRoot": root if isinstance(root, str) and root else None,
@@ -109,17 +108,17 @@ def run(options: Any, progress: ProgressCallback | None = None) -> dict[str, Any
 def _run(options: dict[str, Any], progress: ProgressCallback | None) -> dict[str, Any]:
     if options["action"] in PLUGIN_ACTIONS:
         return PLUGIN_ACTIONS[options["action"]](options, progress)
-    if options["action"] == "restoreEmulatorConfigs" and not options["dryRun"]:
+    if options["action"] == "restoreEmulatorConfigs":
         layers.require_closed([emulator["id"] for emulator in defs.emulators()])
     if options["action"] in ("backupSaves", "restoreSaves"):
         # Where each emulator's saves are follows from its config.
         options["own"] = setup.on_own_folders()
-        if options["action"] == "restoreSaves" and not options["dryRun"]:
+        if options["action"] == "restoreSaves":
             layers.require_closed(options["emulators"])
     if options["action"] == "createFolder":
         # Its ROM folders are those of the emulators installed.
         options["installed"] = setup.installed()
-    if options["action"] != "migrateData" or options["dryRun"]:
+    if options["action"] != "migrateData":
         return useros.call("action", options, progress, timeout=None)
     layers.require_closed(options["emulators"])
     try:
@@ -209,10 +208,10 @@ def _execute(job: Job) -> None:
             result = run(job.options, progress)
         finally:
             setup.apply_pending()
-        if job.options["action"] == "restoreEmulatorConfigs" and not job.options["dryRun"]:
+        if job.options["action"] == "restoreEmulatorConfigs":
             # A backup can hold configs from any def version.
             migrations.run(rerun_all=True)
-        if job.options["action"] == "createFolder" and not job.options["dryRun"]:
+        if job.options["action"] == "createFolder":
             setup.refresh_sync_patterns()
         with _lock:
             job.status, job.result = "ok", result

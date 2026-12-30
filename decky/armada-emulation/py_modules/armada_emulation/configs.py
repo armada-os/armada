@@ -76,7 +76,7 @@ def backup_folder(backup_dir: str | None) -> Path:
     return folder
 
 
-def backup_emulator_configs(*, backup_dir: str | None = None, dry_run: bool = False,
+def backup_emulator_configs(*, backup_dir: str | None = None,
                             progress: ProgressCallback | None = None) -> dict[str, Any]:
     home = user_home()
     stamp = timestamp()
@@ -112,10 +112,6 @@ def backup_emulator_configs(*, backup_dir: str | None = None, dry_run: bool = Fa
         if progress is not None:
             progress(100, "No config files found")
         return {**result, "status": "empty", "summary": "No config files found"}
-    if dry_run:
-        if progress is not None:
-            progress(100, f"Dry run complete: {len(captured)} file(s) would be captured")
-        return {**result, "status": "dry-run", "summary": f"{len(captured)} file(s) would be captured"}
 
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp)
@@ -181,18 +177,13 @@ def delete_emulator_config_backup(*, archive_path: str, backup_dir: str | None =
     return {"status": "ok", "summary": f"Deleted {archive.name}"}
 
 
-def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None, dry_run: bool = False,
+def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None,
                              progress: ProgressCallback | None = None) -> dict[str, Any]:
     home = user_home()
     archive = _config_backup(archive_path, backup_dir)
 
     report = SetupReport("restore_emulator_configs", progress=progress)
     report.add(f"Restoring archive: {archive.name}", percent=10)
-    if dry_run:
-        report.add("Mode: dry-run")
-        report.add("Done", percent=100)
-        report.update(summary=f"Dry run: would restore {archive.name}")
-        return report.as_dict()
 
     with tarfile.open(archive, "r:gz") as tar:
         members = [member for member in tar.getmembers() if member.name not in (".", "./status.txt", "status.txt")]

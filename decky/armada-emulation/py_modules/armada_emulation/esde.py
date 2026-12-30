@@ -24,21 +24,6 @@ _lock = threading.Lock()
 _seen: dict[str, Any] = {"emulators": None}
 
 
-def _load(name: str) -> Any:
-    try:
-        return json.loads((state_root() / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def _save(record: dict[str, Any]) -> None:
-    root = state_root()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    scratch = root / (STATE_FILE + ".tmp")
-    scratch.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    scratch.replace(root / STATE_FILE)
-
-
 def appimage() -> Path | None:
     entry = (records.load_state().get("appimages") or {}).get(APP_ID)
     filename = entry.get("filename") if isinstance(entry, dict) else None
@@ -64,9 +49,9 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
             raise RuntimeError("ES-DE is not installed")
         return {}
     with _lock:
-        record = _load(STATE_FILE)
+        record = records.read(STATE_FILE, None)
         record = record if isinstance(record, dict) else {}
-        earlier = _load(EARLIER_STATE)
+        earlier = records.read(EARLIER_STATE, None)
         is_open = running.appimage_open(path)
         if reset and is_open:
             raise RuntimeError("Close first: ES-DE")
@@ -83,7 +68,7 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
             return outcome
         if settings != wanted or home_keys != in_home:
             outcome["record"]["stamp"] = None
-        _save(outcome["record"])
+        records.write(STATE_FILE, outcome["record"])
         (state_root() / EARLIER_STATE).unlink(missing_ok=True)
         return outcome
 

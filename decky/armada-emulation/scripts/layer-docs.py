@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(PLUGIN.parent / "shared/armada-apps/py_modules"), str(PLUGIN / "py_modules")]
 
 from armada_emulation import cores, defs, formats, layers, optimize  # noqa: E402
+from armada_emulation.stock import primary, relative, text as stock_text  # noqa: E402
 
 ROOT = PLUGIN / "emulators"
 TITLES = {"base": "Base", "home": "Emulation home","optimize": "Optimize", "controls": "Controls"}
@@ -60,15 +61,18 @@ def screen_table(rows):
     return ["| Key | Setting | Stock | Screen | " + " | ".join(optimize.SOCS) + " |", "|---" * (4 + len(optimize.SOCS)) + "|", *rows, ""]
 
 
+def file_heading(emulator, name):
+    path = relative(emulator, primary(emulator), name)
+    return [f"`~/{path}`" + ("" if stock_text(emulator, name) else " (no stock copy)"), ""]
+
+
 def key_tables(emulator, layer, found=None):
     known = settings_by_key(emulator)
     kind = defs.config_type(emulator)
     lines = []
     for name, sections in (layers.patches(emulator["id"], [layer], dual=False) if found is None else found).items():
-        variants = emulator.get("paths") or {}
-        primary = next((key for key, value in variants.items() if isinstance(value, dict) and value.get("primary")), next(iter(variants), None))
-        stock = layers._stock(emulator, name)
-        lines += [f"`~/{layers._relative(emulator, primary, name)}`" + ("" if stock else " (no stock copy)"), ""]
+        stock = stock_text(emulator, name)
+        lines += file_heading(emulator, name)
         rows, screens = [], []
         for section, keys in sections.items():
             for key, value in keys.items():
@@ -97,14 +101,12 @@ def optimize_tables(emulator):
     per screen with the value each SoC gets."""
     known = settings_by_key(emulator)
     kind = defs.config_type(emulator)
-    variants = emulator.get("paths") or {}
-    primary = next((key for key, value in variants.items() if isinstance(value, dict) and value.get("primary")), next(iter(variants), None))
     lines = []
     for switch, group in optimize.table(emulator["id"]).items():
         lines += [f"## {SWITCH_TITLES[switch]}", ""]
         for name, sections in group.items():
-            stock = layers._stock(emulator, name)
-            lines += [f"`~/{layers._relative(emulator, primary, name)}`" + ("" if stock else " (no stock copy)"), ""]
+            stock = stock_text(emulator, name)
+            lines += file_heading(emulator, name)
             plain, screens = [], []
             for section, keys in sections.items():
                 for key, value in keys.items():

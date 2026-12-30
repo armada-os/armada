@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 from pathlib import Path
 from typing import Any
 
-from armada_apps.paths import state_root
+from armada_apps import records
 
 PREFS_FILE = "prefs.json"
 
@@ -35,10 +34,7 @@ _lock = threading.Lock()
 
 
 def _read() -> dict[str, Any]:
-    try:
-        stored = json.loads((state_root() / PREFS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    stored = records.read(PREFS_FILE, None)
     return stored if isinstance(stored, dict) else {}
 
 
@@ -91,12 +87,7 @@ def update(changes: Any) -> dict[str, Any]:
         stored = {key: value for key, value in _read().items() if key in DEFAULTS}
         for key, value in changes.items():
             stored[key] = _check(key, value, saving=True)
-        root = state_root()
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = root / PREFS_FILE
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        records.write(PREFS_FILE, stored)
     return snapshot()
 
 

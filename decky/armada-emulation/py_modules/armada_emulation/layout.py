@@ -7,7 +7,6 @@ waits for the migration: pointing the emulator away would hide that data."""
 
 from __future__ import annotations
 
-import filecmp
 import os
 import shutil
 from dataclasses import dataclass
@@ -81,23 +80,19 @@ def entries(emulator: dict[str, Any]) -> list[Entry]:
     return found
 
 
-def _regular(path: Path) -> bool:
-    return path.is_file() and not path.is_symlink()
-
-
 def _files(path: Path, globs: Iterable[str]) -> Iterable[Path]:
     """A new memory card's empty superblock is not data, nor is half a copy."""
     if path.is_symlink() or not path.is_dir():
         return ()
     return (found for pattern in (tuple(globs) or ("**/*",)) for found in path.glob(pattern)
-            if _regular(found) and not fileops.is_scratch(found) and not (found.name == memcards.SUPERBLOCK and found.stat().st_size == 0))
+            if fileops.regular(found) and not fileops.is_scratch(found) and not (found.name == memcards.SUPERBLOCK and found.stat().st_size == 0))
 
 
 def has_data(path: Path | None, entry: Entry) -> bool:
     if path is None:
         return False
     if entry.file:
-        return _regular(path)
+        return fileops.regular(path)
     return any(True for _ in _files(path, entry.files))
 
 
@@ -120,7 +115,7 @@ def lacking(entry: Entry) -> bool:
     if found is None:
         return False
     if entry.file:
-        return _regular(found) and not entry.target.exists()
+        return fileops.regular(found) and not entry.target.exists()
     return any(not (entry.target / path.relative_to(found)).exists() for path in _files(found, entry.files))
 
 
@@ -143,7 +138,7 @@ def waits(entry: Entry) -> bool:
     for path in _files(entry.target, entry.files):
         own = found / path.relative_to(entry.target)
         # exFAT keeps times to 2 seconds.
-        if not _regular(own) or path.stat().st_mtime > own.stat().st_mtime + 2:
+        if not fileops.regular(own) or path.stat().st_mtime > own.stat().st_mtime + 2:
             return False
     return True
 
@@ -176,7 +171,7 @@ def _clashes(own: Path, target: Path) -> list[str]:
             if not fileops.same_place(path, there):
                 found.append(path.relative_to(own).as_posix())
             continue
-        if fileops.same_place(path, there) or path.is_dir() != there.is_dir() or (_regular(path) and not (_regular(there) and filecmp.cmp(path, there, shallow=False))):
+        if fileops.same_place(path, there) or path.is_dir() != there.is_dir() or (fileops.regular(path) and not (fileops.regular(there) and fileops.same_content(path, there))):
             found.append(path.relative_to(own).as_posix())
     return found
 
@@ -224,7 +219,7 @@ def _set_configs_aside(emulator: dict[str, Any], entry: Entry, clash: list[str])
     rest, aside = [], conflicts_folder() / emulator["id"]
     for name in clash:
         there = entry.target / name
-        if not entry.files or Path(name) in data or not (_regular(entry.own / name) and _regular(there)) or fileops.same_place(entry.own / name, there):
+        if not entry.files or Path(name) in data or not (fileops.regular(entry.own / name) and fileops.regular(there)) or fileops.same_place(entry.own / name, there):
             rest.append(name)
             continue
         parked = fileops.free_name(aside / name)
@@ -279,7 +274,7 @@ def unlink(emulator: dict[str, Any]) -> list[str]:
             entry.own.mkdir()
             data = set(_files(entry.target, entry.files))
             for path in sorted(entry.target.rglob("*")) if entry.files else ():
-                if _regular(path) and path not in data:
+                if fileops.regular(path) and path not in data:
                     back = entry.own / path.relative_to(entry.target)
                     back.parent.mkdir(parents=True, exist_ok=True)
                     fileops.move(path, back)

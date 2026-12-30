@@ -4,7 +4,7 @@ import shutil
 from armada_apps import catalog, installers, records, userfs
 from armada_apps.paths import user_home
 
-from . import datalock, defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, settings, useros
+from . import datalock, defs, downloads, esde, home, layers, layout, migrate, optimize, prefs, running, saves, useros
 from .report import ProgressCallback, SetupReport, display_path
 
 # Setup each emulator gets after every install or update. Updates reinstall,
@@ -122,22 +122,21 @@ def after_uninstall(app):
 def save_prefs(changes):
     """A switch turned on writes its values; "Set Up Emulators Automatically"
     turned on does not: the switches' values come with the next install."""
-    present = _present()
     old = prefs.get()
     saved = prefs.update(changes)
     if saved["syncIgnore"] != old["syncIgnore"] and home.in_use():
         write_sync_patterns()
     if not saved["autoApplyConfigs"]:
         layers.drop_pending(("home",) if saved["emulationHome"] else ())
-    else:
-        _switched_on({app_id: sorted(set(optimize.chosen(app_id, saved)) - set(optimize.chosen(app_id, old))) for app_id in present})
+    elif turned := sorted(set(optimize.chosen(saved)) - set(optimize.chosen(old))):
+        _switched_on({app_id: turned for app_id in _present()})
     return saved
 
 
 def _switched_on(turned: dict[str, list[str]]) -> None:
     """A switch turned on writes its values, replacing the user's for its keys
     (the old file kept as .bak). An open emulator gets them once it closes."""
-    turned = {app_id: switches for app_id, switches in turned.items() if switches and layers.has(app_id, layers.OPTIMIZE)}
+    turned = {app_id: switches for app_id, switches in turned.items() if layers.has(app_id, layers.OPTIMIZE)}
     if not turned:
         return
     opened = running.among([emulator for emulator in defs.emulators() if emulator["id"] in turned])
@@ -182,13 +181,10 @@ def _names(app_ids):
 
 
 def home_state(saves=None):
-    """The Emulation home, with the emulators the user chose to keep on their
-    own folders apart from those still to decide on."""
+    """The Emulation home, without the emulators the user chose to keep on their
+    own folders among those with data to move in."""
     state = home.get_emulation_home_state(saves)
-    kept = layers.kept()
-    names = {emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in kept}
-    state["keptSaves"] = [name for name in state["saves"] if name in names]
-    state["saves"] = [name for name in state["saves"] if name not in names]
+    state["saves"] = [name for name in state["saves"] if name not in _names(layers.kept())]
     return state
 
 
@@ -245,7 +241,6 @@ def data_overview():
             "mode": mode,
             # What the user chose: the Emulation home unless kept on its own folders.
             "location": "own" if app_id in kept else "home",
-            "toMove": app_id in waiting,
             "saves": [display_path(path) for path in saves.folders(emulator, app_id not in in_home)],
         })
     emulators.sort(key=lambda entry: entry["name"].lower())
@@ -417,7 +412,6 @@ def emulator_location(options, progress=None):
     return report.as_dict()
 
 
-
 def apply_pending():
     """Configs that were waiting for their emulator to close or the Emulation
     home. While another thread's action moves data, they wait on for its end."""
@@ -466,10 +460,10 @@ def reset_config(app_id):
         raise RuntimeError("This app has nothing to reset.")
 
 
-def _run_all(action, app_ids, dry_run, progress, work):
+def _run_all(action, app_ids, progress, work):
     report = SetupReport(action, progress=progress)
-    report.add(("Mode: dry-run, " if dry_run else "") + "Emulators: " + (", ".join(_names(app_ids)) or "none"), percent=10)
-    results = work(app_ids) if app_ids and not dry_run else {}
+    report.add("Emulators: " + (", ".join(_names(app_ids)) or "none"), percent=10)
+    results = work(app_ids) if app_ids else {}
     names = {emulator["id"]: emulator.get("name") or emulator["id"] for emulator in defs.emulators()}
     for app_id, files in results.items():
         changed = [name for name, result in files.items() if result.get("changed")]
@@ -477,7 +471,8 @@ def _run_all(action, app_ids, dry_run, progress, work):
     failed = layers.failures(results)
     if failed:
         raise RuntimeError("\n".join(failed))
-    return report
+    report.add("Done", percent=100)
+    return report.as_dict()
 
 
 def _present():
@@ -487,18 +482,14 @@ def _present():
     return [emulator["id"] for emulator in defs.emulators() if layers.covers(emulator["id"]) and emulator["id"] in installed]
 
 
-def reset_all(*, dry_run: bool = False, progress: ProgressCallback | None = None):
-    report = _run_all("install_emulator_configs", _present(), dry_run, progress, _reset)
-    report.add("Done", percent=100)
-    return report.as_dict()
+def reset_all(progress: ProgressCallback | None = None):
+    return _run_all("install_emulator_configs", _present(), progress, _reset)
 
 
-def set_all_controls(*, dry_run: bool = False, progress: ProgressCallback | None = None):
+def set_all_controls(progress: ProgressCallback | None = None):
     app_ids = [app_id for app_id in _present() if layers.has(app_id, "controls")]
-    report = _run_all("set_all_controls", app_ids, dry_run, progress,
+    return _run_all("set_all_controls", app_ids, progress,
                       lambda chosen: layers.run(chosen, layers=("controls",), overwrite=True))
-    report.add("Done", percent=100)
-    return report.as_dict()
 
 
 def use_downloads():
@@ -554,13 +545,11 @@ def read_all_settings():
     return useros.call("read_all_settings", {"installed": sorted(_installed())})
 
 
-def reset_retroarch(options, progress: ProgressCallback | None = None):
+def reset_retroarch(progress: ProgressCallback | None = None):
     """RetroArch's per-core settings: the cores layer's overrides, shaders and core options."""
     layers.require_closed(["retroarch"])
-    report = _run_all("reset_retroarch", ["retroarch"], options["dryRun"], progress,
+    return _run_all("reset_retroarch", ["retroarch"], progress,
                       lambda app_ids: layers.run(app_ids, layers=(layers.CORES,), overwrite=True))
-    report.add("Done", percent=100)
-    return report.as_dict()
 
 
 def payload_extra(app):

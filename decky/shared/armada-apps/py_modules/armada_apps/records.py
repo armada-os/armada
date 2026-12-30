@@ -9,7 +9,7 @@ STATE_FILE = "state.json"
 _lock = threading.RLock()
 
 
-def _read(name, default):
+def read(name, default):
     try:
         with open(state_root() / name, encoding="utf-8") as fh:
             return json.load(fh)
@@ -17,7 +17,7 @@ def _read(name, default):
         return default() if callable(default) else default
 
 
-def _write(name, data):
+def write(name, data):
     root = state_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / name
@@ -37,7 +37,7 @@ def _upgrade(state):
 
 
 def _read_state():
-    return _upgrade(_read(STATE_FILE, dict))
+    return _upgrade(read(STATE_FILE, dict))
 
 
 def load_state():
@@ -51,7 +51,7 @@ def _mutate_state(mutate):
         before = json.dumps(state, sort_keys=True)
         mutate(state)
         if json.dumps(state, sort_keys=True) != before:
-            _write(STATE_FILE, state)
+            write(STATE_FILE, state)
         return state
 
 

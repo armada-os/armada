@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import filecmp
 import os
 import re
 import shutil
@@ -22,14 +23,27 @@ def is_scratch(path: Path) -> bool:
 
 def clear_scratch(folder: Path) -> None:
     for path in folder.rglob(".*.armada-*") if folder.is_dir() else ():
-        if is_scratch(path) and path.is_file() and not path.is_symlink():
+        if is_scratch(path) and regular(path):
             path.unlink()
 
 
-def device(path: Path) -> int:
+def regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def existing(path: Path) -> Path:
+    """path, or the nearest folder above it that is there."""
     while not path.exists():
         path = path.parent
-    return path.stat().st_dev
+    return path
+
+
+def device(path: Path) -> int:
+    return existing(path).stat().st_dev
+
+
+def same_content(left: Path, right: Path) -> bool:
+    return filecmp.cmp(left, right, shallow=False)
 
 
 def same_place(left: Path, right: Path) -> bool:

@@ -38,8 +38,6 @@ export interface DataEmulator {
   installed: boolean;
   // none: no Emulation home; home: its config has the Emulation home's paths; waiting: data still to move in.
   mode: "home" | "own" | "waiting" | "none";
-  // Has data in its own folders that the Emulation home lacks.
-  toMove: boolean;
   // Where the user chose for it: own when kept on its own folders.
   location: "home" | "own";
   // The folders its save backups come from.
@@ -88,7 +86,6 @@ export interface SetupActionJobStatus {
 export interface EmulationHomeState {
   state: "setup" | "info";
   currentPath: string | null;
-  realPath: string | null;
   // Fully resolved, with no ~.
   physicalPath: string | null;
   // Where it really is: a link to a folder on a card is external.
@@ -100,16 +97,13 @@ export interface EmulationHomeState {
   activeTarget: string | null;
   targets: Array<{
     kind: "internal" | "external";
-    label: string;
     path: string;
     // A card's Emulation folder that is already there.
     existing?: boolean;
   }>;
   setUp: boolean;
-  // Emulators with data to move in.
+  // Emulators with data to move in, but for those the user chose to keep on their own folders.
   saves: string[];
-  // The same, for emulators the user chose to keep on their own folders.
-  keptSaves: string[];
   oldLayout: boolean;
   // Only from getHomeSummary, which leaves saves empty.
   space?: { free: number; total: number } | null;
@@ -126,7 +120,6 @@ export interface MigrationPlanItem {
   files: number;
   // Goes to another drive, so it is a copy.
   copies: boolean;
-  sources: string[];
 }
 
 export const readEmulatorSettings = (emulatorName: string) =>

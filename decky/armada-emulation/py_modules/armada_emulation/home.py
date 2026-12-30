@@ -21,7 +21,7 @@ def default_home() -> Path:
 
 
 def is_set_up() -> bool:
-    """Whether the Files tab has set it up: a lone ~/Emulation some emulator
+    """Whether the Data tab has set it up: a lone ~/Emulation some emulator
     created does not count, nor a link to a missing card."""
     return all((default_home() / name).is_dir() for name in TOP_LEVEL)
 
@@ -89,11 +89,10 @@ def _media_mounts() -> list[Path]:
 
 
 def _targets() -> list[dict[str, Any]]:
-    targets: list[dict[str, Any]] = [{"kind": "internal", "label": "Internal Storage", "path": str(default_home())}]
+    targets: list[dict[str, Any]] = [{"kind": "internal", "path": str(default_home())}]
     for mount in _media_mounts():
         path = mount / "Emulation"
-        targets.append({"kind": "external", "label": f"External Storage ({mount.name})", "path": str(path),
-                        "existing": path.is_dir()})
+        targets.append({"kind": "external", "path": str(path), "existing": path.is_dir()})
     return targets
 
 
@@ -131,7 +130,6 @@ def get_emulation_home_state(saves: list[str] | None = None) -> dict[str, Any]:
         return {
             "state": "setup",
             "currentPath": None,
-            "realPath": None,
             "physicalPath": None,
             "location": None,
             "isSymlink": False,
@@ -143,14 +141,12 @@ def get_emulation_home_state(saves: list[str] | None = None) -> dict[str, Any]:
             "oldLayout": _old_layout(current if current.exists() else None),
         }
 
-    is_symlink = current.is_symlink()
     return {
         "state": "info",
         "currentPath": display_path(current),
-        "realPath": display_path(current.resolve(strict=False)) if is_symlink else None,
         "physicalPath": str(current.resolve(strict=False)),
         "location": _location(current),
-        "isSymlink": is_symlink,
+        "isSymlink": current.is_symlink(),
         "isSymlinkValid": not broken,
         "cardChecking": broken and card_checking(),
         "targets": targets,
@@ -204,7 +200,7 @@ def _old_layout(current: Path | None) -> bool:
         (current / name).is_dir() for name in migrate.OLD_ROOTS)
 
 
-def create_emulation_folder(*, emulation_root: str | None = None, dry_run: bool = False,
+def create_emulation_folder(*, emulation_root: str | None = None,
                             installed: Iterable[str] = (), progress: ProgressCallback | None = None) -> dict[str, Any]:
     home = user_home()
     default = default_home()
@@ -213,12 +209,6 @@ def create_emulation_folder(*, emulation_root: str | None = None, dry_run: bool 
         raise ValueError("This location is no longer available. Insert its storage and try again.")
 
     report = SetupReport("create_emulation_folder", progress=progress)
-    if dry_run:
-        report.add("Mode: dry-run")
-        report.add("Done", percent=100)
-        report.update(summary=f"Dry run: would prepare {emu_home}")
-        return report.as_dict()
-
     report.add(f"Preparing Emulation root: {emu_home}", percent=10)
     _ensure_dir(emu_home)
     if emu_home != default:
@@ -263,11 +253,6 @@ def _walk(root: Path) -> Iterable[tuple[Path, list[str], list[str]]]:
 
 def _copy_file(path: Path, target: Path) -> None:
     fileops.copy(path, target)
-
-
-def _same_file(left: Path, right: Path) -> bool:
-    import filecmp
-    return left.stat().st_size == right.stat().st_size and filecmp.cmp(left, right, shallow=False)
 
 
 class _Copy:
@@ -345,7 +330,7 @@ class _Copy:
             _copy_file(path, dest)
             self.made.add(dest)
             self.placed.add(dest)
-        elif dest.is_symlink() or not dest.is_file() or not _same_file(path, dest):
+        elif dest.is_symlink() or not dest.is_file() or not fileops.same_content(path, dest):
             parked = fileops.free_name(self.conflicts / dest.relative_to(self.target))
             parked.parent.mkdir(parents=True, exist_ok=True)
             if path.stat().st_mtime > dest.lstat().st_mtime:
@@ -372,7 +357,7 @@ def _remove(path: Path) -> bool:
     return True
 
 
-def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, progress: ProgressCallback | None = None) -> dict[str, Any]:
+def move_home(*, emulation_root: str | None, mode: str, progress: ProgressCallback | None = None) -> dict[str, Any]:
     """~/Emulation to another location. move copies everything there, with
     what changes meanwhile, and once it is all on the drive points ~/Emulation
     at it and deletes the old copy; a failure leaves the old one in use. link points ~/Emulation at a card's
@@ -384,7 +369,7 @@ def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, p
     if mode == "link":
         if chosen["kind"] != "external" or not chosen.get("existing"):
             raise ValueError("There is no Emulation folder there to use.")
-        return create_emulation_folder(emulation_root=emulation_root, dry_run=dry_run, progress=progress)
+        return create_emulation_folder(emulation_root=emulation_root, progress=progress)
     if mode != "move":
         raise ValueError(f"Unknown mode: {mode}")
 
@@ -405,9 +390,6 @@ def move_home(*, emulation_root: str | None, mode: str, dry_run: bool = False, p
     report = SetupReport("move_emulation_home", progress=progress)
     report.add("Counting files", percent=0)
     total = max(1, sum(len(names) for _folder, _dirs, names in _walk(source)))
-    if dry_run:
-        report.add(f"Mode: dry-run, would move {total} files to {display_path(Path(chosen['path']))}", percent=100)
-        return report.as_dict()
     needed = sum((folder / name).stat().st_size for folder, _dirs, names in _walk(source) for name in names
                  if (folder / name).is_file() and not (folder / name).is_symlink())
     free_at = dest.parent if not dest.exists() else dest
