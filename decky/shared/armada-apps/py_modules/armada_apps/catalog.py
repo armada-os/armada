@@ -375,8 +375,8 @@ def all_apps(current=None, state=None):
     return offered + retired_apps(offered, state) + profile.extra_apps()
 
 
-def rollbackable(app):
-    """Whether older releases of the app can be installed: it downloads from a
+def switchable(app):
+    """Whether another release of the app can be installed: it downloads from a
     release feed that offers more than one release. A plugin with a fixed
     folder only ever moves to a newer version."""
     install = app.get("install") or {}
@@ -457,6 +457,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "system":
         return {"installed": bool(install.get("exec")) and os.path.exists(install["exec"])}
@@ -468,6 +470,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "deckyplugin":
         if install.get("dir"):
@@ -490,6 +494,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind in profile.kinds:
         return profile.kinds[kind].installed_info(app)
@@ -649,7 +655,7 @@ def catalog_payload():
             "removable": removable(app),
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
-            "rollback": rollbackable(app),
+            "switchVersion": switchable(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

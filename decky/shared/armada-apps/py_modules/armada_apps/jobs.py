@@ -57,19 +57,20 @@ def start(app_id, action, tag=None):
         return _enqueue(app_id, action, app, tag).snapshot()
 
 
-def rollback(app_id, tag):
+def switch_version(app_id, tag):
     """Installs one of the releases list_releases offers over the installed
-    copy. The installed release can be chosen too, so a stale version record
-    never hides the way back to it."""
+    copy, and pins the app to it unless it is the release an update would
+    install. The installed release can be chosen too, so a stale version
+    record never hides the way back to it."""
     if not tag or not isinstance(tag, str):
         raise ValueError("No release chosen")
     app = catalog.find_app(app_id)
-    if (app is None or not catalog.rollbackable(app) or not app.get("canInstall", True)
+    if (app is None or not catalog.switchable(app) or not app.get("canInstall", True)
             or app.get("retired")):
         raise ValueError("This app has no other releases")
     # Checked under the lock against this same definition, the one queued, so
     # an uninstall or catalog change in between is not undone or swapped in.
-    # No rollbackable type is a Flatpak, so no Flatpak refs are needed.
+    # No switchable type is a Flatpak, so no Flatpak refs are needed.
     with _lock:
         if _active(app_id):
             raise ValueError("Already in progress")
@@ -80,7 +81,7 @@ def rollback(app_id, tag):
 
 def list_releases(app_id):
     app = catalog.find_app(app_id)
-    if app is None or not catalog.rollbackable(app):
+    if app is None or not catalog.switchable(app):
         return []
     install = app["install"]
     return [{**release, "version": catalog.version_label(app, release["tag"])}
@@ -126,7 +127,7 @@ def cancel(app_id):
 
 
 def cancel_updates(app_ids):
-    # One lock hold, so no queued update starts mid-cancel. A rollback chosen
+    # One lock hold, so no queued update starts mid-cancel. A release chosen
     # after the request was sent is not an update, so it is left alone.
     with _lock:
         return [app_id for app_id in app_ids
@@ -298,7 +299,7 @@ def _execute_install(job, app, install, kind):
         previous = ((records.load_state().get("appimages") or {}).get(job.app_id) or {}).get("filename")
         filename, tag, stamp = installers.install_appimage(
             install, job.cancel, _download_progress(job), job.tag)
-        records.record_appimage(job.app_id, filename, tag, stamp)
+        records.record_appimage(job.app_id, filename, tag, stamp, _pins(job, install, tag, stamp))
         records.record_entry(job.app_id, app)
         # A catalog filename change (ES-DE matches emulators by name) would
         # otherwise strand the old download in ~/Applications.
@@ -313,8 +314,8 @@ def _execute_install(job, app, install, kind):
         except Exception as error:
             print("{}: desktop entry skipped: {}".format(profile.name, error))
         # An app with no launch spec can never become a shortcut, so a pending
-        # record for it would never clear. Updates and rollbacks keep the
-        # user's choice of shortcut.
+        # record for it would never clear. Updates and version switches keep
+        # the user's choice of shortcut.
         if catalog.launch_spec(app) and not job.batch and not job.tag:
             records.add_pending_shortcut(job.app_id)
     elif kind == "deckyplugin":
@@ -329,7 +330,7 @@ def _execute_install(job, app, install, kind):
             _extract_progress(job, EXTRACT_SPAN),
             job.tag,
         )
-        records.record_plugin(job.app_id, dirname, tag, stamp)
+        records.record_plugin(job.app_id, dirname, tag, stamp, _pins(job, install, tag, stamp))
         records.record_entry(job.app_id, app)
         if previous and previous != dirname:
             try:
@@ -352,10 +353,20 @@ def _execute_install(job, app, install, kind):
             english(app.get("name")),
             tag=job.tag,
         )
-        records.record_component(job.app_id, tag, stamp)
+        records.record_component(job.app_id, tag, stamp, _pins(job, install, tag, stamp))
         records.record_entry(job.app_id, app)
     else:
         raise RuntimeError("Unknown install type: " + str(kind))
+
+
+def _pins(job, install, tag, stamp):
+    """Whether the install pins the app: the user chose its release, and the
+    feed does not confirm that an update would install the same one. A feed
+    with no answer pins, so the choice is never undone by Update All."""
+    if not job.tag:
+        return False
+    latest = updates.checked_release(install)
+    return not (latest and latest[0]) or updates.differs(tag, stamp, *latest)
 
 
 def _execute_uninstall(job, install, kind, app=None):
@@ -392,13 +403,15 @@ def status_payload():
     hidden = profile.hidden_ids
     active = status()
     busy = any(job["phase"] in ACTIVE_PHASES for job in active)
+    found, pinned = updates.scan(current)
     return {
         "catalogRevision": current["revision"],
         "jobs": active,
         "installed": catalog.installed_map(current),
         "shortcuts": {key: value for key, value in records.shortcuts().items() if key not in hidden},
         "pending": [app_id for app_id in records.pending_shortcuts() if app_id not in hidden],
-        "updates": updates.known(current),
+        "updates": found,
+        "pinned": pinned,
         "updateCheck": updates.state(),
         # A failed reload restarts Decky, losing this plugin's queue.
         "reload": [] if busy else records.pending_reloads(),

@@ -47,7 +47,7 @@ export function AppRow({ app, job, info, update, locale, detailed, onMenu }: {
   } else if (conflicted || (installed && update)) {
     state = stateIcons.update;
     stateClass += " armada-store-update";
-  } else if (installed) state = stateIcons.installed;
+  } else if (installed) state = info?.pinned ? stateIcons.pinned : stateIcons.installed;
   let detail = "";
   if (detailed && job && !(update && job.phase === "done")) detail = jobLabel(job);
   else if (detailed && update) detail = displayVersion(locale, update.latest, update.date) || t("status.update");

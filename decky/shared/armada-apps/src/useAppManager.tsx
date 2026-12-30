@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
-import { displayVersion, heldByGame, isActive, isCompatTool, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { displayVersion, heldByGame, isActive, isCompatTool, isInstalledRelease, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
+import { stateIcons } from "./icons";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, CatalogData, Job, Release, Status } from "./types";
 import { catalogText, t, type TranslationKey } from "./i18n";
@@ -23,8 +24,8 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
 
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
-// The release list loads inside the Rollback submenu, so the app menu stays
-// open instead of closing back to the panel while releases are fetched.
+// The release list loads inside the Switch Version submenu, so the app menu
+// stays open instead of closing back to the panel while releases are fetched.
 function ReleaseItems({ load, item, note }: {
   load: () => Promise<Release[]>;
   item: (release: Release) => ReactNode;
@@ -337,24 +338,24 @@ export function useAppManager(title: string) {
   };
 
   const releaseItem = (app: CatalogApp) => (release: Release) => {
-    const label = displayVersion(locale, release.version, release.stamp);
-    const date = release.stamp ? new Date(release.stamp) : null;
-    const when = date && !isNaN(date.getTime()) ? date.toLocaleDateString(locale) : "";
     // The installed release stays selectable, so a stale version record
     // never hides the way back to it.
-    const installedNow = release.version === status?.installed?.[app.id]?.version;
-    const text = [label, release.prerelease ? t("status.prerelease") : "", installedNow ? t("common.installed") : "", when]
-      .filter(Boolean).join("  ");
+    const installedNow = isInstalledRelease(release, status?.installed?.[app.id]);
     return (
       <MenuItem
         key={release.tag}
         onSelected={() => {
           // A game may have started while the menu was open.
           if (heldByGame(app, !!Router.MainRunningApp)) toast(app.name, t("updates.gameRunning"));
-          else run(backend.rollbackApp(app.id, release.tag));
+          else run(backend.switchVersion(app.id, release.tag));
         }}
       >
-        {menuText(text)}
+        <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 12 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {menuText(displayVersion(locale, release.version, release.stamp) || release.tag)}
+          </span>
+          {installedNow && stateIcons.installed}
+        </div>
       </MenuItem>
     );
   };
@@ -385,14 +386,15 @@ export function useAppManager(title: string) {
     const conflicts = status?.installed?.[app.id]?.conflicts || [];
     const shortcut = status?.shortcuts?.[app.id];
     const items: ReactNode[] = [];
-    const update = installed ? updates[app.id] : undefined;
+    // For a pinned app, the newer release it is held back from.
+    const update = installed ? updates[app.id] || status?.pinned?.[app.id] : undefined;
+    const info = installed ? status?.installed?.[app.id] : undefined;
     if (installed && !active) {
-      const info = status?.installed?.[app.id];
-      const version = update ? displayVersion(locale, update.latest, update.date) : displayVersion(locale, info?.version, info?.date);
+      const version = displayVersion(locale, info?.version, info?.date);
       // Whatever the Store cannot remove came with the image.
       const builtIn = !app.removable;
-      const label = update
-        ? version ? t("status.updateVersion", { version }) : t("status.update")
+      const label = info?.pinned && version
+        ? t("status.pinnedVersion", { version })
         : builtIn
           ? version ? t("status.builtInVersion", { version }) : t("status.builtIn")
           : version ? t("status.installedVersion", { version }) : t("common.installed");
@@ -442,18 +444,19 @@ export function useAppManager(title: string) {
           </MenuItem>,
         );
       } else if ((!installed || update) && app.canInstall !== false) {
-        // The status line above names the version.
+        const latest = update && displayVersion(locale, update.latest, update.date);
         const install = () => run(backend.installApp(app.id));
         // Updates don't ask again: the app is already there.
         items.push(
           <MenuItem key="install" onSelected={() => installed ? install() : confirmInstall(app, install)}>
-            {menuText(installed ? t("actions.updateLatest") : t("actions.install"))}
+            {menuText(!installed ? t("actions.install")
+              : latest ? t("actions.updateTo", { version: latest }) : t("actions.updateLatest"))}
           </MenuItem>,
         );
       }
-      if (installed && app.rollback && app.canInstall !== false && !heldByGame(app, !!Router.MainRunningApp)) {
+      if (installed && app.switchVersion && app.canInstall !== false && !heldByGame(app, !!Router.MainRunningApp)) {
         items.push(
-          <MenuGroup key="rollback" label={t("actions.rollback")}>
+          <MenuGroup key="switch-version" label={t("actions.switchVersion")}>
             <ReleaseItems load={() => backend.listReleases(app.id)} item={releaseItem(app)} note={menuText} />
           </MenuGroup>,
         );

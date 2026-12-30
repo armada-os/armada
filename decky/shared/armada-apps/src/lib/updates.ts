@@ -1,4 +1,4 @@
-import type { CatalogApp, Job, Status } from "../types";
+import type { CatalogApp, InstalledInfo, Job, Release, Status } from "../types";
 
 type Jobs = Map<string, Job>;
 
@@ -50,4 +50,12 @@ export function displayVersion(locale: string, value?: string, date?: string) {
     version = `${version} ${day}`;
   }
   return version;
+}
+
+// As the update check does: a reused tag like "nightly" names every build,
+// so the upload date decides when both are known.
+export function isInstalledRelease(release: Release, info?: InstalledInfo | null): boolean {
+  if (!info?.installed) return false;
+  if (release.stamp && info.date) return release.stamp === info.date;
+  return release.version === info.version;
 }

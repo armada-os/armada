@@ -56,8 +56,8 @@ class Plugin:
     async def list_releases(self, app_id):
         return await asyncio.to_thread(_guarded(jobs.list_releases), app_id)
 
-    async def rollback_app(self, app_id, tag):
-        return await asyncio.to_thread(_guarded(jobs.rollback), app_id, tag)
+    async def switch_version(self, app_id, tag):
+        return await asyncio.to_thread(_guarded(jobs.switch_version), app_id, tag)
 
     async def uninstall_app(self, app_id):
         return await asyncio.to_thread(_guarded(jobs.start), app_id, "uninstall")

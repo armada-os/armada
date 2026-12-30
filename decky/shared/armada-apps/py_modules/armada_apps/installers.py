@@ -101,8 +101,8 @@ RELEASE_LIST_LIMIT = 15
 
 def release_list_url(releases_url):
     """The releases feed as a list of releases, or None when the catalog pins
-    a single release."""
-    if re.search(r"/releases/(\d+|tags/[^/]+)$", releases_url):
+    a single release or asks the feed for one."""
+    if re.search(r"/releases/(\d+|tags/[^/]+)$|[?&](per_page|limit)=1(&|$)", releases_url):
         return None
     if releases_url.endswith("/releases/latest"):
         return releases_url[:-len("/latest")] + "?per_page=" + str(RELEASE_LIST_LIMIT)
@@ -119,6 +119,12 @@ def _fetch_releases(releases_url):
     return [data] if isinstance(data, dict) else data
 
 
+def _recent_releases(releases_url):
+    feed = release_list_url(releases_url)
+    releases = _fetch_json(feed) if feed else []
+    return releases if isinstance(releases, list) else []
+
+
 def _matching_asset(release, pattern, checksum):
     """(url, asset date, checksum url) of the release's asset, or None when it
     has none or lacks the checksum file the asset must come with."""
@@ -133,59 +139,41 @@ def _matching_asset(release, pattern, checksum):
     return None
 
 
-def _installable(releases, pattern, checksum):
-    """(release, matching asset) of each non-draft release that has one."""
-    for release in releases:
-        if isinstance(release, dict) and not release.get("draft"):
-            found = _matching_asset(release, pattern, checksum)
-            if found:
-                yield release, found
+def _offered(releases, pattern, checksum):
+    """(release, matching asset) of the releases an install may pick, newest
+    first: the non-draft ones that have the asset. Prereleases lose to any
+    stable build, but a project that publishes nothing else must stay
+    installable."""
+    found = [(release, asset) for release in releases if isinstance(release, dict) and not release.get("draft")
+             for asset in [_matching_asset(release, pattern, checksum)] if asset]
+    stable = [item for item in found if not item[0].get("prerelease")]
+    # By date, not feed order: RPCS3's arm64 feed is ordered by tag string,
+    # so taking the head of the list picked a build a year stale.
+    return sorted(stable or found, key=lambda item: _release_date(item[0]), reverse=True)
 
 
 def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None):
     """(tag, asset url, stamp, checksum url) of the newest matching release,
-    or of the one with the given tag; the checksum file must come from the
-    same release as the asset."""
+    or of the one list_releases offers with the given tag; the checksum file
+    must come from the same release as the asset."""
     pattern = re.compile(asset_pattern)
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
+    releases = _recent_releases(releases_url) if tag else _fetch_releases(releases_url)
+    for release, found in _offered(releases, pattern, checksum):
+        if not tag or release.get("tag_name") == tag:
+            return release.get("tag_name") or "", found[0], found[1] or _release_date(release), found[2]
     if tag:
-        feed = release_list_url(releases_url)
-        for release, found in _installable(_fetch_releases(feed) if feed else [], pattern, checksum):
-            if release.get("tag_name") == tag:
-                return tag, found[0], found[1] or _release_date(release), found[2]
         raise RuntimeError("Release " + tag + " is no longer available")
-    releases = _fetch_releases(releases_url)
-    # Prereleases lose to any stable build, but a project that publishes
-    # nothing else must stay installable.
-    for skip_prerelease in (True, False):
-        best = None
-        for release, found in _installable(releases, pattern, checksum):
-            if skip_prerelease and release.get("prerelease"):
-                continue
-            # RPCS3's arm64 feed is ordered by tag string, so taking
-            # the head of the list pinned a build a year stale.
-            date = _release_date(release)
-            if best is None or date > best[0]:
-                best = (date, release.get("tag_name") or "", found[0], found[1] or date, found[2])
-        if best is not None:
-            return best[1], best[2], best[3], best[4]
     raise RuntimeError("No release asset matched " + asset_pattern)
 
 
 def list_releases(releases_url, asset_pattern, checksum_pattern=None):
-    """[{tag, stamp, prerelease}] of the installable releases, newest first;
-    empty when the catalog pins a single release."""
-    feed = release_list_url(releases_url)
-    releases = _fetch_json(feed) if feed else []
-    if not isinstance(releases, list):
-        return []
+    """[{tag, stamp}] of the recent releases an install may pick, newest first."""
     pattern = re.compile(asset_pattern)
     checksum = re.compile(checksum_pattern) if checksum_pattern else None
-    found = [(_release_date(release), {"tag": release["tag_name"], "stamp": asset[1] or _release_date(release),
-                                       "prerelease": bool(release.get("prerelease"))})
-             for release, asset in _installable(releases, pattern, checksum) if release.get("tag_name")]
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [entry for _, entry in found[:RELEASE_LIST_LIMIT]]
+    offered = _offered(_recent_releases(releases_url), pattern, checksum)
+    return [{"tag": release["tag_name"], "stamp": asset[1] or _release_date(release)}
+            for release, asset in offered if release.get("tag_name")][:RELEASE_LIST_LIMIT]
 
 
 CHECKSUM_LIMIT = 65536
