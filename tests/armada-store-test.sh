@@ -1662,6 +1662,14 @@ assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,"
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"iconFile": "../x.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({}) == ""
+shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
+for armada_id in ("armada-proton", "armada-turnip"):
+    listed = next(a for a in shipped if a["id"] == armada_id)
+    assert (store / "icons" / listed["iconFile"]).is_file(), armada_id
+    assert icons.app_icon(listed).startswith("data:image/svg+xml;base64,"), armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1829,6 +1837,9 @@ assert check_name("Applications", icon="wrench.svg") == ["category applications:
 (work / checker.icons.FOLDER).mkdir(exist_ok=True)
 (work / checker.icons.FOLDER / "wrench.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>')
 assert check_name("Applications", icon="wrench.svg") == []
+assert check(dict(entry("ok"), iconFile="wrench.svg")) == []
+assert check(dict(entry("ok"), iconFile="missing.svg")) == ["app ok: icon file missing: missing.svg"]
+assert check(dict(entry("ok"), iconFile="../wrench.svg")) == ["app ok: bad icon"]
 assert check_name({"pt-BR": "P"}) == ["category applications: bad name"]
 # What Stores pass over silently is caught before publishing.
 def fmt(apps, categories=({"id": "applications", "name": "Applications"},)):
