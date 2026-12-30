@@ -1097,6 +1097,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
   upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
   notes: Gianfranco Mariotti's posting contains the same change and more.
+- `patches/0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch`
+  source: armada
+  upstream: local
 
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada

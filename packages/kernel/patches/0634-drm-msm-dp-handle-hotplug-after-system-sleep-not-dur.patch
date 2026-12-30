@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 29 Dec 2026 11:56:41 -0500
+Subject: [PATCH] drm/msm/dp: handle hotplug after system sleep, not during it
+
+A Type-C port manager whose thread is not frozen (TCPM) reports
+DisplayPort hotplug while the system suspends, for example the IRQ_HPD
+a sink sends when the link goes down. Runtime PM does not stop the
+handler: a forced suspend leaves a device that holds references marked
+as active, so pm_runtime_resume_and_get() succeeds and the handler
+reads and writes a controller whose clocks are off. The runtime suspend
+callback can also power the controller and the PHY down under a running
+handler.
+
+Take plugged_lock for all of msm_dp_bridge_hpd_notify() and in the
+system sleep callbacks, so that suspend waits for a running handler.
+Until resume, record a change of the plug state and handle it then,
+and let detect report the last status.
+
+On a Retroid Pocket 5 (SM8250) 7 of 9 suspends reset the device
+once a USB-C display had played sound. With this change 0 of 8 did, and
+"read dpcd failed -5" is no longer logged during suspend. The resets
+were only seen with Armada's SM8250 sound card patches applied. Why
+those expose it is not known.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 88 ++++++++++++++++++++++++++---
+ 1 file changed, 81 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 7bf9eea..3c9d6bb 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -57,6 +57,11 @@ struct msm_dp_display_private {
+ 	struct mutex plugged_lock;
+ 	bool plugged;
+ 
++	/* system sleep: hotplug is recorded here and handled by resume */
++	bool suspended;
++	bool unplug_pending;
++	bool plug_pending;
++
+ 	struct drm_device *drm_dev;
+ 
+ 	struct drm_dp_aux *aux;
+@@ -416,7 +421,7 @@ static int msm_dp_hpd_plug_handle(struct msm_dp_display_private *dp)
+ 			dp->msm_dp_display.connector_type,
+ 			dp->link->sink_count);
+ 
+-	guard(mutex)(&dp->plugged_lock);
++	lockdep_assert_held(&dp->plugged_lock);
+ 
+ 	ret = pm_runtime_resume_and_get(&pdev->dev);
+ 	if (ret) {
+@@ -457,7 +462,7 @@ static int msm_dp_hpd_unplug_handle(struct msm_dp_display_private *dp)
+ {
+ 	struct platform_device *pdev = dp->msm_dp_display.pdev;
+ 
+-	guard(mutex)(&dp->plugged_lock);
++	lockdep_assert_held(&dp->plugged_lock);
+ 
+ 	dp->panel->video_test = false;
+ 
+@@ -508,7 +513,7 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
+ 	u32 sink_request;
+ 	int rc = 0;
+ 
+-	guard(mutex)(&dp->plugged_lock);
++	lockdep_assert_held(&dp->plugged_lock);
+ 
+ 	/* irq_hpd can happen at either connected or disconnected state */
+ 	drm_dbg_dp(dp->drm_dev, "Before, type=%d, sink_count=%d\n",
+@@ -637,8 +642,10 @@ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ 
+ 	drm_dbg_dp(dp->drm_dev, "sink_count=%d\n", dp->link->sink_count);
+ 
+-	if (msm_dp_display->is_edp)
++	if (msm_dp_display->is_edp) {
++		guard(mutex)(&dp->plugged_lock);
+ 		msm_dp_hpd_plug_handle(dp);
++	}
+ 
+ 	rc = pm_runtime_resume_and_get(&msm_dp_display->pdev->dev);
+ 	if (rc) {
+@@ -912,6 +919,9 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 	priv = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+ 
+ 	guard(mutex)(&priv->plugged_lock);
++	if (priv->suspended)
++		return connector->status;
++
+ 	ret = pm_runtime_resume_and_get(&dp->pdev->dev);
+ 	if (ret) {
+ 		DRM_ERROR("failed to pm_runtime_resume\n");
+@@ -1359,10 +1369,60 @@ static int msm_dp_pm_runtime_resume(struct device *dev)
+ 	return 0;
+ }
+ 
++/*
++ * Hotplug still arrives while the system suspends and resumes: the Type-C
++ * port manager is not frozen. Runtime PM does not stop its handlers, as a
++ * forced suspend leaves a device that holds references marked as active.
++ * Wait for a running handler, then record what comes in until resume.
++ */
++static int msm_dp_pm_suspend(struct device *dev)
++{
++	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
++	int ret;
++
++	scoped_guard(mutex, &dp->plugged_lock)
++		dp->suspended = true;
++
++	ret = pm_runtime_force_suspend(dev);
++	if (ret) {
++		guard(mutex)(&dp->plugged_lock);
++		dp->suspended = false;
++	}
++
++	return ret;
++}
++
++static int msm_dp_pm_resume(struct device *dev)
++{
++	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
++	struct drm_connector *connector = dp->msm_dp_display.connector;
++	struct drm_bridge *bridge = dp->msm_dp_display.bridge;
++	bool unplug, plug;
++	int ret;
++
++	ret = pm_runtime_force_resume(dev);
++
++	scoped_guard(mutex, &dp->plugged_lock) {
++		unplug = dp->unplug_pending;
++		plug = dp->plug_pending;
++		dp->unplug_pending = false;
++		dp->plug_pending = false;
++		dp->suspended = false;
++	}
++
++	if (unplug)
++		msm_dp_bridge_hpd_notify(bridge, connector,
++					 connector_status_disconnected);
++	if (plug)
++		msm_dp_bridge_hpd_notify(bridge, connector,
++					 connector_status_connected);
++
++	return ret;
++}
++
+ static const struct dev_pm_ops msm_dp_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(msm_dp_pm_runtime_suspend, msm_dp_pm_runtime_resume, NULL)
+-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+-				pm_runtime_force_resume)
++	SET_SYSTEM_SLEEP_PM_OPS(msm_dp_pm_suspend, msm_dp_pm_resume)
+ };
+ 
+ static struct platform_driver msm_dp_display_driver = {
+@@ -1556,8 +1616,10 @@ void msm_dp_display_atomic_post_disable(struct msm_dp *dp)
+ 
+ 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+ 
+-	if (dp->is_edp)
++	if (dp->is_edp) {
++		guard(mutex)(&msm_dp_display->plugged_lock);
+ 		msm_dp_hpd_unplug_handle(msm_dp_display);
++	}
+ 
+ 	msm_dp_display_audio_notify_disable(msm_dp_display);
+ 
+@@ -1610,6 +1672,18 @@ void msm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
+ 	struct msm_dp_display_private *dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
+ 	u32 hpd_link_status = 0;
+ 
++	guard(mutex)(&dp->plugged_lock);
++
++	if (dp->suspended) {
++		if (status == connector_status_connected) {
++			dp->plug_pending = !dp->plugged || dp->unplug_pending;
++		} else {
++			dp->unplug_pending = dp->plugged;
++			dp->plug_pending = false;
++		}
++		return;
++	}
++
+ 	if (pm_runtime_resume_and_get(&msm_dp_display->pdev->dev)) {
+ 		DRM_ERROR("failed to pm_runtime_resume\n");
+ 		return;
+-- 
+2.56.1
+
