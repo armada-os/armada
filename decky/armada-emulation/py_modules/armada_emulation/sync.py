@@ -15,9 +15,6 @@ NAME = ".stignore"
 # Where the .stignore files go: none, data/ only, or each data/<folder>.
 MODES = ("off", "data", "emulator")
 DEFAULT = "off"
-# What earlier versions wrote, for a share's .stignore to #include.
-EARLIER = ".stignore-armada"
-EARLIER_HEADER = "// Written by Armada Emulation and rewritten when it updates."
 
 
 def emulators() -> list[dict[str, Any]]:
@@ -103,29 +100,6 @@ def _remove(path: Path) -> bool:
     return True
 
 
-def _earlier(folder: Path, text: str | None) -> None:
-    """The file an earlier version wrote: kept up to date while the share's
-    .stignore includes it, else removed."""
-    earlier = folder / EARLIER
-    if not earlier.is_file() or earlier.is_symlink():
-        return
-    current = earlier.read_text(encoding="utf-8", errors="replace")
-    if not current.startswith(EARLIER_HEADER):
-        return
-    stignore = folder / NAME
-    if stignore.is_file() and any(line.strip() == f"#include {EARLIER}"
-                                  for line in stignore.read_text(encoding="utf-8", errors="replace").splitlines()):
-        if text is None:
-            return
-        header = "".join(line + "\n" for line in current.splitlines() if line.startswith("//"))
-        if current != header + text:
-            scratch = earlier.with_name(earlier.name + ".tmp")
-            scratch.write_text(header + text, encoding="utf-8")
-            scratch.replace(earlier)
-        return
-    earlier.unlink()
-
-
 def write(mode: str = DEFAULT) -> int:
     """For the data folders there are, where mode puts them; Armada's files
     elsewhere are removed. Returns how many files changed."""
@@ -138,5 +112,4 @@ def write(mode: str = DEFAULT) -> int:
     for folder, text, wanted in [*((data / layout.folder(emulator), emulator_text(emulator), mode == "emulator") for emulator in present),
                                  (data, all_text(present), mode == "data")]:
         changed += _write(folder / NAME, text) if wanted else _remove(folder / NAME)
-        _earlier(folder, text if wanted else None)
     return changed

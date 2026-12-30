@@ -339,11 +339,9 @@ def _fresh(name: str, entries: dict[str, ET.Element]) -> str:
     return HEADER + f"<{root}>\n" + "".join(_xml(element) for element in entries.values()) + f"</{root}>\n"
 
 
-def merge(name: str, text: str, entries: dict[str, ET.Element], recorded: dict[str, str] | None,
-          touched: bool) -> tuple[str, dict[str, str], list[str]]:
+def merge(name: str, text: str, entries: dict[str, ET.Element], recorded: dict[str, str] | None) -> tuple[str, dict[str, str], list[str]]:
     """The user's file with Armada's entries brought up to date: (text, record,
-    names kept as the user's). recorded is None before this ever ran on the
-    file; touched says an earlier version added systems to it."""
+    names kept as the user's). recorded is None before this ever ran on the file."""
     root, tag = FILES[name]
     _parse(text)
     earlier, comments = _earlier(name)
@@ -360,7 +358,7 @@ def merge(name: str, text: str, entries: dict[str, ET.Element], recorded: dict[s
         ours = (recorded or {}).get(entry_name) == current or current in earlier.get(entry_name, ())
         blocks.append((match, entry_name, ours))
     # With no record yet, what an earlier version wrote and is gone was removed by the user.
-    migrating = recorded is None and (touched or any(ours for _, _, ours in blocks))
+    migrating = recorded is None and any(ours for _, _, ours in blocks)
     removed = set(recorded or {}) | (set(earlier) if migrating else set())
     present = {entry_name for _, entry_name, _ in blocks if entry_name is not None}
 
@@ -470,7 +468,7 @@ def _stamp(appimage: Path, settings: bool, home: bool, installed: list[str], spe
     return digest.hexdigest()[:16]
 
 
-def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: bool = False, force: bool = True,
+def apply(appimage: str, record: dict[str, Any], reset: bool = False, force: bool = True,
           settings: bool = False, installed: list[str] | None = None, home: bool = False) -> dict[str, Any]:
     """force: run even if nothing changed since the last run. reset: start the
     files over with Armada's entries, the old ones kept as .bak. Returns the
@@ -508,7 +506,7 @@ def apply(appimage: str, record: dict[str, Any], touched: bool = False, reset: b
         else:
             recorded = record.get(name) if isinstance(record.get(name), dict) else None
             try:
-                updated, new_record, kept = merge(name, current, entries, recorded, touched and name == "es_systems.xml")
+                updated, new_record, kept = merge(name, current, entries, recorded)
             except ET.ParseError as error:
                 outcome["kept"].append(f"{name}: not valid XML ({error}), left as it is")
                 if recorded is not None:

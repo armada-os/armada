@@ -225,11 +225,10 @@ def plans(only: Iterable[str] | None = None, before: bool = False) -> list[Plan]
     for emulator in emulators():
         if chosen is not None and emulator["id"] not in chosen:
             continue
-        gci = emulator["id"] in GCI_SETTINGS and _gci_left(emulator, emulation)
-        plan = Plan(emulator, [*old.get(emulator["id"], []), *_own(emulator)], emulator["id"] in old or gci)
+        plan = Plan(emulator, [*old.get(emulator["id"], []), *_own(emulator)], emulator["id"] in old)
         if emulator["id"] == "mgba":
             plan.moves += _mgba(emulation)
-        if plan.moves or plan.earlier:
+        if plan.moves:
             found.append(plan)
     return found
 
@@ -515,57 +514,6 @@ def has_old(emulator: dict[str, Any]) -> bool:
     return (emulation / layout.DATA).is_dir() and emulator["id"] in _old(emulation)
 
 
-# An earlier version set these to a folder holding the cards without the
-# default layout; the whole GC folder links in now, as on other platforms.
-GCI_SETTINGS = {"dolphin": "GCIFolderAPath", "primehack": "GCIFolderAPathOverride"}
-# GCI file names hold the game code, whose last letter is the region.
-GCI_REGIONS = {"E": "USA", "J": "JAP", "N": "USA"}
-
-
-def _gci_back(emulator: dict[str, Any], emulation: Path) -> int:
-    """Cards in data/<folder>/GC as that setting left them go back to
-    GC/<region>/Card A, and the setting goes from the config."""
-    from . import formats  # worker only: formats needs tomllib and xml.etree
-    gc = emulation / layout.DATA / layout.folder(emulator) / "GC"
-    moved = 0
-    found = [(path, path.parent.name) for path in gc.glob("*/*.gci")] + [(path, None) for path in gc.glob("*.gci")]
-    for path, region in found:
-        if not fileops.regular(path):
-            continue
-        if region is None:
-            code = path.name.split("-")[1] if path.name.count("-") >= 2 else ""
-            region = GCI_REGIONS.get(code[3:4], "EUR" if code else "USA")
-        target = gc / {"JPN": "JAP"}.get(region, region) / "Card A" / path.name
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(path, target)
-            moved += 1
-    for region in gc.iterdir() if gc.is_dir() else ():
-        if region.is_dir() and not region.is_symlink() and not any(region.iterdir()):
-            region.rmdir()
-    config = defs.find_file(defs.emulator_paths(emulator), "Dolphin.ini")
-    place = {"section": "[Core]", "property": GCI_SETTINGS[emulator["id"]]}
-    text = config.read_text(encoding="utf-8", errors="replace") if config is not None and config.is_file() else ""
-    if place["property"] in text:
-        try:
-            value = formats.get("ini", text, place)
-        except Exception:  # noqa: BLE001 - a config it cannot read is left as it is
-            value = None
-        if isinstance(value, str) and f"/{layout.DATA}/" in value:
-            config.write_text(formats.remove("ini", text, place, False), encoding="utf-8")
-    return moved
-
-
-def _gci_left(emulator: dict[str, Any], emulation: Path) -> bool:
-    """Cards outside the default layout, or the setting that put them there."""
-    gc = emulation / layout.DATA / layout.folder(emulator) / "GC"
-    if any(fileops.regular(path) for pattern in ("*.gci", "*/*.gci") for path in gc.glob(pattern)):
-        return True
-    config = defs.find_file(defs.emulator_paths(emulator), "Dolphin.ini")
-    text = config.read_text(encoding="utf-8", errors="replace") if config is not None and config.is_file() else ""
-    return any(line.split("=")[0].strip() == GCI_SETTINGS[emulator["id"]] and f"/{layout.DATA}/" in line for line in text.splitlines())
-
-
 def reorganize(emulator: dict[str, Any], aside: Path | None = None) -> dict[str, Any]:
     """The earlier layout's data of one emulator, into its data folder. It is
     Armada's own folder on the same drive, so nothing is asked: a rename."""
@@ -574,8 +522,6 @@ def reorganize(emulator: dict[str, Any], aside: Path | None = None) -> dict[str,
     plan = Plan(emulator, moves)
     moved = conflicts = 0
     problems: list[str] = []
-    if emulator["id"] in GCI_SETTINGS:
-        moved += _gci_back(emulator, emulation)
     if moves and emulator["id"] == "flycast":
         _flycast_rest(emulation)
     for move in moves:

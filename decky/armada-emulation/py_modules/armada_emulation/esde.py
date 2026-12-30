@@ -10,14 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from armada_apps import records
-from armada_apps.paths import apps_dir, state_root
+from armada_apps.paths import apps_dir
 
 from . import defs, home, prefs, running, useros
 
 APP_ID = "es-de"
 STATE_FILE = "es-de.json"
-# Systems an earlier version added to an existing es_systems.xml; read once to migrate.
-EARLIER_STATE = "es-systems-added.json"
 
 _lock = threading.Lock()
 # The emulator list ES-DE was last refreshed for.
@@ -51,7 +49,6 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
     with _lock:
         record = records.read(STATE_FILE, None)
         record = record if isinstance(record, dict) else {}
-        earlier = records.read(EARLIER_STATE, None)
         is_open = running.appimage_open(path)
         if reset and is_open:
             raise RuntimeError("Close first: ES-DE")
@@ -62,14 +59,13 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
         home_keys = in_home and not is_open
         from . import setup  # setup imports this module
         outcome = useros.call("es_de", {"appimage": str(path), "record": record, "reset": reset, "force": force,
-                                        "settings": settings, "home": home_keys, "touched": isinstance(earlier, list) and bool(earlier),
+                                        "settings": settings, "home": home_keys,
                                         "installed": setup.installed_apps()})
         if outcome.get("record") is None:
             return outcome
         if settings != wanted or home_keys != in_home:
             outcome["record"]["stamp"] = None
         records.write(STATE_FILE, outcome["record"])
-        (state_root() / EARLIER_STATE).unlink(missing_ok=True)
         return outcome
 
 

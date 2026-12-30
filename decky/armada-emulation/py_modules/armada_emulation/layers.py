@@ -27,8 +27,6 @@ PROFILE = "steamos-handheld"
 # The switches' values: after base, which they replace for their keys.
 OPTIMIZE = "optimize"
 LAYERS = ("base", "home", OPTIMIZE, "controls")
-# Layers since merged into base.
-RENAMED = {"setup": "base", "tuning": "base"}
 # base-dual.json and the like: on a device with a second screen, its keys replace its layer's.
 DUAL = "-dual"
 # Files of their own: a reset leaves them to the one that resets only these.
@@ -49,8 +47,7 @@ def _state() -> dict[str, Any]:
     stored = records.read(STATE_FILE, None)
     stored = stored if isinstance(stored, dict) else {}
     state = {part: stored[part] if isinstance(stored.get(part), dict) else {} for part in ("owned", "pending", "kept", "switched")}
-    state["pending"] = {app_id: sorted({RENAMED.get(layer, layer) for layer in found})
-                        for app_id, found in state["pending"].items() if isinstance(found, list)}
+    state["pending"] = {app_id: found for app_id, found in state["pending"].items() if isinstance(found, list)}
     return state
 
 

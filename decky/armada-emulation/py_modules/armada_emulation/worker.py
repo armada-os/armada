@@ -52,7 +52,7 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
         return layout.rom_folders(emulator for emulator in defs.emulators() if emulator["id"] in kwargs["emulators"])
     if op == "es_de":
         from . import esde_files
-        return esde_files.apply(kwargs["appimage"], kwargs["record"], bool(kwargs.get("touched")), bool(kwargs.get("reset")),
+        return esde_files.apply(kwargs["appimage"], kwargs["record"], bool(kwargs.get("reset")),
                                 bool(kwargs.get("force", True)), bool(kwargs.get("settings")), kwargs.get("installed"),
                                 bool(kwargs.get("home")))
     if op == "create_backup_folder":

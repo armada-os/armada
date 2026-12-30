@@ -1,8 +1,6 @@
 """Backups of the emulators' saves: an archive per emulator,
-saves_<name>_<stamp>.tar.gz, with its manifest as the first member. Older
-backups are a folder, saves_<stamp>, with an archive per emulator and a
-manifest beside them; they stay listed and restorable. What counts as a save
-is a saves entry, or what a data entry's saves globs name; save states only
+saves_<name>_<stamp>.tar.gz, with its manifest as the first member.
+What counts as a save is a saves entry, or what a data entry's saves globs name; save states only
 when asked. Archive paths are relative to the layout entry they came from, so
 a backup restores wherever the data is now: the Emulation home, the
 emulator's own folders, or another device. Runs in the user worker."""
@@ -194,15 +192,6 @@ def _checked(manifest: Any) -> dict[str, Any] | None:
     return manifest if isinstance(manifest, dict) and isinstance(manifest.get("emulators"), list) else None
 
 
-def _folder_manifest(folder: Path) -> dict[str, Any] | None:
-    if not fileops.regular(folder / MANIFEST):
-        return None
-    try:
-        return _checked(json.loads((folder / MANIFEST).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return None
-
-
 def _archive_manifest(archive: Path) -> dict[str, Any] | None:
     try:
         with tarfile.open(archive, "r:gz") as tar:
@@ -219,12 +208,7 @@ def _archive_manifest(archive: Path) -> dict[str, Any] | None:
 
 
 def _manifest(path: Path) -> dict[str, Any] | None:
-    """A backup's manifest: path is a folder backup or an archive one."""
-    if path.is_symlink() or not path.name.startswith(PREFIX):
-        return None
-    if path.is_dir():
-        return _folder_manifest(path)
-    if path.is_file() and path.name.endswith(SUFFIX):
+    if path.name.startswith(PREFIX) and path.name.endswith(SUFFIX) and fileops.regular(path):
         return _archive_manifest(path)
     return None
 
@@ -256,10 +240,7 @@ def _backup(path: str, backup_dir: str | None) -> tuple[Path, dict[str, Any]]:
 
 def delete(*, backup_path: str, backup_dir: str | None = None) -> dict[str, Any]:
     path, _ = _backup(backup_path, backup_dir)
-    if path.is_dir():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
+    path.unlink()
     return {"status": "ok", "summary": f"Deleted {path.name}"}
 
 
@@ -291,23 +272,20 @@ def restore(*, backup_path: str, emulators: list[str], own: list[str], replace: 
         raise ValueError("Nothing to restore: the backup has none of these emulators")
     plans = []
     for emulator in chosen:
-        archive = path / f"{emulator['id']}{SUFFIX}" if path.is_dir() else path
-        if not fileops.regular(archive):
-            raise FileNotFoundError(f"Save backup is missing {archive.name}")
         items = {_key(item): (item, entry) for item, entry in _items(emulator)}
-        with tarfile.open(archive, "r:gz") as tar:
-            plans.append((emulator, archive, items, _members(tar, items)))
+        with tarfile.open(path, "r:gz") as tar:
+            plans.append((emulator, items, _members(tar, items)))
     if progress:
         progress(5, "Backing up the current saves")
     safety = backup(emulators=[emulator["id"] for emulator in chosen], own=own, states=states, backup_dir=backup_dir)
     restored = 0
-    for index, (emulator, archive, items, members) in enumerate(plans):
+    for index, (emulator, items, members) in enumerate(plans):
         on_own = emulator["id"] in own
         # Worked out before anything changes: _location follows where the data is.
         bases = {key: _location(entry, on_own) for key, (_, entry) in items.items()}
         current = [found for _, found in collect(emulator, on_own, states)] if replace else []
         written = []
-        with tarfile.open(archive, "r:gz") as tar:
+        with tarfile.open(path, "r:gz") as tar:
             for member, key, relative in members:
                 base = bases[key]
                 target = base / relative if relative else base

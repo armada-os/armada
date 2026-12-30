@@ -356,7 +356,6 @@ def earlier(name, tag):
             blocks[esde_files._name(tag, ET.fromstring(match.group(0)))] = match.group(0)
     return blocks, comments[-1]
 (state / esde.STATE_FILE).unlink()
-(state / esde.EARLIER_STATE).write_text(json.dumps(sorted(HACKS)) + "\n")
 blocks, comment = earlier("es_systems.xml", "system")
 blocks["wiiu"] = blocks["wiiu"].replace("-f -g", "-g -f")
 systems.write_text('<?xml version="1.0"?>\n' + comment + "\n<systemList>\n"
@@ -370,7 +369,6 @@ assert "REPLACES" not in text and "REPLACES" not in rules.read_text(), text
 assert set(names(systems, "system")) == {"gamegear", "mastersystem", "n64", "ps2", "psp", "scummvm", "wiiu", "xbox", "xbox360", "mine", *DEFAULTS, *HACKS - {"gbh"}}, names(systems, "system")
 assert "-g -f" in text and labels("ps2")[:2] == ["ARMSX2 (Standalone)", "PCEE2"], text
 assert names(rules, "emulator") == ["XENIAEDGE", "AZAHAR-RF", "OSPREY"], names(rules, "emulator")
-assert not (state / esde.EARLIER_STATE).exists()
 
 # A file that is not valid XML is left as it is.
 rules.write_text("<ruleList>")
@@ -1828,20 +1826,8 @@ try:
     raise AssertionError("restored another emulator's archive")
 except ValueError:
     pass
-# A folder backup from before, in the home, is listed, restored and deleted like the rest.
-legacy = home / "saves_20000101_000000"
-legacy.mkdir()
-(legacy / "manifest.json").write_text(json.dumps({"version": 1, "created": "2000-01-01T00:00:00", "emulators": [{"id": "duckstation", "name": "DuckStation", "files": 1, "bytes": 4}]}))
-with tarfile.open(legacy / "duckstation.tar.gz", "w:gz") as tar:
-    member = tarfile.TarInfo("memcards/shared_card_1.mcd")
-    member.size = 6
-    tar.addfile(member, io.BytesIO(b"legacy"))
-assert saves.backups()[-1]["path"] == str(legacy)
-saves.restore(backup_path=str(legacy), emulators=["duckstation"], own=own)
-assert card.read_text() == "legacy"
-for path in (legacy, archives["dolphin"]):
-    saves.delete(backup_path=str(path))
-    assert not path.exists()
+saves.delete(backup_path=str(archives["dolphin"]))
+assert not archives["dolphin"].exists()
 for path in (str(card), str(home / "Emulation/backup")):
     try:
         saves.delete(backup_path=path)
@@ -1849,17 +1835,18 @@ for path in (str(card), str(home / "Emulation/backup")):
     except (ValueError, FileNotFoundError):
         pass
 assert card.exists()
-# A manifest that is not a file is never opened: a FIFO would block.
-fifo = home / "saves_19990102_000000"
-fifo.mkdir()
-os.mkfifo(fifo / "manifest.json")
+# What is not a file is never opened: a FIFO would block.
+fifo = home / "saves_fifo_19990102_000000.tar.gz"
+os.mkfifo(fifo)
 assert str(fifo) not in [entry["path"] for entry in saves.backups()]
-shutil.rmtree(fifo)
+fifo.unlink()
 # Nothing outside the entries is ever written.
-bad = home / "saves_19990101_000000"
-bad.mkdir()
-(bad / "manifest.json").write_text(json.dumps({"version": 1, "emulators": [{"id": "duckstation"}]}))
-with tarfile.open(bad / "duckstation.tar.gz", "w:gz") as tar:
+bad = home / "saves_duckstation_19990101_000000.tar.gz"
+manifest = json.dumps({"version": saves.VERSION, "emulators": [{"id": "duckstation"}]}).encode()
+with tarfile.open(bad, "w:gz") as tar:
+    member = tarfile.TarInfo("manifest.json")
+    member.size = len(manifest)
+    tar.addfile(member, io.BytesIO(manifest))
     member = tarfile.TarInfo("memcards/../../../escape")
     member.size = 1
     tar.addfile(member, io.BytesIO(b"x"))
@@ -1875,7 +1862,7 @@ for path in ("/tmp", str(home / "Emulation")):
         raise AssertionError(path)
     except (ValueError, FileNotFoundError):
         pass
-print("save backups: an archive per emulator, restore, replace, own folders, older folder backups, delete and unsafe archives OK")
+print("save backups: an archive per emulator, restore, replace, own folders, delete and unsafe archives OK")
 PY
 
 # An Emulation home linked to a card: the earlier layout's data waits for the
@@ -1952,26 +1939,12 @@ save(card / "saves/pcsx2/saves/Mcd002.ps2/_pcsx2_superblock", "")
 (card / "storage/rpcs3").mkdir(parents=True)
 (card / "storage/rpcs3/dev_hdd0").symlink_to(work)
 assert earlier() == [] and not (card / "saves").exists() and (card / "storage/rpcs3/dev_hdd0").is_symlink()
-# Cards an earlier version kept by region without Card A, or all in one
-# folder, go back to Dolphin's own layout, and the setting that did it goes.
-save(card / "data/dolphin/GC/JPN/01-GALJ-a.gci", "dolphin card")
-save(card / "data/primehack/GC/01-GM8E-b.gci", "prime card")
-dolphin_ini = home / ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"
-save(dolphin_ini, f"[Core]\nGCIFolderAPath = {home}/Emulation/data/dolphin/GC\n")
-assert earlier() == ["dolphin", "primehack"], earlier()
 own_gc = home / ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC"
+save(card / "data/dolphin/GC/JAP/Card A/01-GALJ-a.gci", "dolphin card")
+save(card / "data/primehack/GC/USA/Card A/01-GM8E-b.gci", "prime card")
 save(own_gc / "USA/IPL.bin", "bios")
 (own_gc / "JAP/Card A").mkdir(parents=True)
-move_in(["dolphin", "primehack"])
-assert (card / "data/dolphin/GC/JAP/Card A/01-GALJ-a.gci").read_text() == "dolphin card" and not (card / "data/dolphin/GC/JPN").exists()
-assert (card / "data/primehack/GC/USA/Card A/01-GM8E-b.gci").read_text() == "prime card"
-assert "GCIFolderAPath" not in dolphin_ini.read_text()
-# The setting alone, with no cards to move, is reason enough.
-prime_ini = home / ".var/app/io.github.shiiion.primehack/config/dolphin-emu/Dolphin.ini"
-save(prime_ini, "[Core]\nGCIFolderAPathOverride = " + str(home / "Emulation/data/primehack/GC") + "\n")
-assert earlier() == ["primehack"], earlier()
-move_in(["primehack"])
-assert "GCIFolderAPathOverride" not in prime_ini.read_text() and earlier() == []
+move_in(["dolphin"])
 # Dolphin's own GC merges into the one in the Emulation home, nested folders and all.
 assert os.readlink(own_gc) == str(home / "Emulation/data/dolphin/GC") and (card / "data/dolphin/GC/USA/IPL.bin").read_text() == "bios"
 # Sync patterns: one file per data folder or one for all, matching what is
@@ -2005,18 +1978,7 @@ shutil.rmtree(card / "data/retroarch")
 (card / "data/primehack" / sync.NAME).write_text("// mine\n!saves\n*\n")
 assert sync.write("emulator") == 2 and (card / "data/pcsx2" / sync.NAME).read_text() == "!/memcards\n!/sstates\n*\n"
 assert (card / "data/dolphin" / sync.NAME).read_text().startswith("!/") and (card / "data/primehack" / sync.NAME).read_text() == "// mine\n!saves\n*\n"
-# An earlier version's .stignore-armada: kept up to date while a .stignore includes it, else gone.
-(card / "data/primehack" / sync.NAME).write_text("#include .stignore-armada\n")
-earlier = sync.EARLIER_HEADER + "\n// #include .stignore-armada in the share's .stignore.\n!/saves\n*\n"
-for folder in ("primehack", "pcsx2"):
-    (card / "data" / folder / sync.EARLIER).write_text(earlier)
-sync.write("emulator")
-included = (card / "data/primehack" / sync.EARLIER).read_text()
-primehack = next(e for e in sync.emulators() if e["id"] == "primehack")
-assert included.startswith(sync.EARLIER_HEADER) and included.endswith("\n" + sync.emulator_text(primehack)), included
-assert not (card / "data/pcsx2" / sync.EARLIER).exists()
 (card / "data/primehack" / sync.NAME).unlink()
-(card / "data/primehack" / sync.EARLIER).unlink()
 assert sync.write("emulator") == 1
 windows = {"azahar": ["cheats", "load", "sdmc"], "dolphin": ["GameSettings", "GC/MemoryCard*.raw", "GC/*/Card A", "Wii/title/00010000", "Wii/title/00010001/*/data"],
            "armsx2": ["memcards", "sstates"], "rpcs3": ["dev_hdd0/home"], "retroarch": ["saves", "states"],
@@ -2664,9 +2626,8 @@ assert not azahar.exists()
 (proc / "14/environ").write_bytes(b"")
 setup.apply_pending()
 assert azahar.is_file() and layers._state()["pending"] == {}
-# Uninstalled while it waited; pending from before setup and tuning became base.
-layers._save({**layers._state(), "pending": {"azahar": ["setup", "tuning"]}})
-assert layers._state()["pending"] == {"azahar": ["base"]}
+# Uninstalled while it waited.
+layers._save({**layers._state(), "pending": {"azahar": ["base"]}})
 catalog.installed_map = lambda current=None: {"azahar": {"installed": False}}
 azahar.unlink()
 setup.apply_pending()
