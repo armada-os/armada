@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 29 Dec 2026 22:16:40 -0500
+Subject: [PATCH] arm64: dts: qcom: sm8750: Fix xo clock supply of SD host
+ controller
+
+The SD host controller expects a 19.2 MHz xo clock, but RPMH_CXO_CLK
+runs at 38.4 MHz on SM8750. Most SD cards work with it.
+It is the likely cause of the I/O errors some UHS-I cards give in
+SDR104 mode, which stop a system on such a card from starting.
+
+Use the divided clock, as commit 390903efaa05 ("arm64: dts: qcom:
+sm8650: Fix xo clock supply of SD host controller") did for SM8650.
+---
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index 0d49335..8f0a739 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -3024,7 +3024,7 @@
+ 
+ 			clocks = <&gcc GCC_SDCC2_AHB_CLK>,
+ 				 <&gcc GCC_SDCC2_APPS_CLK>,
+-				 <&rpmhcc RPMH_CXO_CLK>;
++				 <&bi_tcxo_div2>;
+ 			clock-names = "iface",
+ 				      "core",
+ 				      "xo";
+-- 
+2.56.1
+

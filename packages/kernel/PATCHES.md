@@ -696,6 +696,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0038c-arm64-dts-qcom-sm8750-poll-the-GPU-thermal-zones-while-throttling.patch`
   source: armada
   upstream: local
+- `patches/0038d-arm64-dts-qcom-sm8750-Fix-xo-clock-supply-of-SD-host.patch`
+  source: armada
+  upstream: local
 - `patches/0035-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch`
   source: https://github.com/ROCKNIX/distribution/blob/f3e2b6187cd2ae2dc5122edfebe84228a314f2c5/projects/ROCKNIX/devices/SM8750/patches/linux/0076-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch
   upstream: unknown
