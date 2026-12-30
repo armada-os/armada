@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from contextlib import suppress
 from typing import Any
 
 from armada_apps import proc
@@ -76,7 +77,13 @@ def call(op: str, kwargs: dict[str, Any] | None = None, progress: ProgressCallba
     assert child.stdin and child.stdout
     with _children_lock:
         _children.add(child)
-    timer = threading.Timer(timeout, child.kill) if timeout else None
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        child.kill()
+
+    timer = threading.Timer(timeout, expire) if timeout else None
 
     def watch() -> None:
         while child.poll() is None:
@@ -89,8 +96,11 @@ def call(op: str, kwargs: dict[str, Any] | None = None, progress: ProgressCallba
             timer.start()
         if cancel is not None:
             threading.Thread(target=watch, name="armada-emulation-cancel", daemon=True).start()
-        child.stdin.write(json.dumps({"op": op, "kwargs": kwargs}))
-        child.stdin.close()
+        # One that dies before reading it all says why on stderr.
+        with suppress(BrokenPipeError):
+            child.stdin.write(json.dumps({"op": op, "kwargs": kwargs}))
+        with suppress(BrokenPipeError):
+            child.stdin.close()
 
         outcome: dict[str, Any] | None = None
         for line in child.stdout:
@@ -108,6 +118,8 @@ def call(op: str, kwargs: dict[str, Any] | None = None, progress: ProgressCallba
     finally:
         if timer:
             timer.cancel()
+        if child.poll() is None:
+            child.kill()
         with _children_lock:
             _children.discard(child)
     errors.seek(0)
@@ -118,7 +130,7 @@ def call(op: str, kwargs: dict[str, Any] | None = None, progress: ProgressCallba
         from armada_apps.installers import Cancelled
         raise Cancelled()
     if outcome is None:
-        if timer and timer.finished.is_set() and code < 0:
+        if expired.is_set():
             raise RuntimeError("This took too long and was stopped. Some changes may be missing. Try again.")
         detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit code {code}"
         raise RuntimeError(f"Setup worker failed: {detail}")

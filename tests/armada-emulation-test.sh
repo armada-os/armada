@@ -800,6 +800,18 @@ home_state = asyncio.run(plugin.get_emulation_home_state())
 assert home_state["currentPath"] == "~/Emulation" and home_state["activeTarget"] == str(home / "Emulation"), home_state
 assert home_state["location"] == "internal" and home_state["setUp"], home_state
 run("createFolder")  # idempotent
+# A link whose folder is gone, or a file in a folder's place, is the user's: nothing is changed.
+parked_bios = (home / "Emulation/bios").rename(home / "Emulation/bios-parked")
+for put in (lambda path: path.symlink_to(work / "gone"), lambda path: path.write_text("mine")):
+    put(home / "Emulation/bios")
+    try:
+        emu_home.create_emulation_folder()
+        raise AssertionError("replaced what the user had there")
+    except RuntimeError as error:
+        assert "~/Emulation/bios" in str(error), error
+    assert not (home / "Emulation/bios").is_dir() and ((home / "Emulation/bios").is_symlink() or (home / "Emulation/bios").read_text() == "mine")
+    (home / "Emulation/bios").unlink()
+parked_bios.rename(home / "Emulation/bios")
 # Moving to a card keeps the folder and says where it went.
 card = work / "card"
 card.mkdir()
@@ -1209,9 +1221,27 @@ for _ in range(500):
 assert snapshot["status"] == "ok", snapshot
 assert list(chosen.glob("emu-configs_*.tar.gz")), "backup ignored the chosen folder"
 assert set(work.glob("emu-configs_*.tar.gz")) == elsewhere, "the panel chose the backup folder"
+# Listed in the user worker, never by the plugin as root.
+asked, real_useros_call = [], setup.useros.call
+setup.useros.call = lambda op, *args, **kwargs: (asked.append(op), real_useros_call(op, *args, **kwargs))[1]
 names = [entry["name"] for entry in asyncio.run(plugin.get_emulator_config_backups())]
+asyncio.run(plugin.get_save_backups())
+setup.useros.call = real_useros_call
+assert asked == ["config_backups", "save_backups"], asked
 assert any((chosen / name).exists() for name in names) and any((default / name).exists() for name in names), names
 melon.write_text("changed again\n")
+assert not list(chosen.glob(".*")), "left part of an archive"
+real_add = tarfile.TarFile.add
+def full(*args, **kwargs):
+    raise OSError(28, "No space left on device")
+tarfile.TarFile.add = full
+try:
+    configs.backup_emulator_configs(backup_dir=str(chosen))
+    raise AssertionError("backed up onto a full drive")
+except OSError:
+    pass
+tarfile.TarFile.add = real_add
+assert not list(chosen.glob(".*")), "left part of an archive on a full drive"
 from_chosen = next(entry["path"] for entry in asyncio.run(plugin.get_emulator_config_backups()) if entry["path"].startswith(str(chosen)))
 configs.restore_emulator_configs(archive_path=from_chosen, backup_dir=str(chosen))
 assert melon.read_bytes() == original
@@ -1819,6 +1849,12 @@ for path in (str(card), str(home / "Emulation/backup")):
     except (ValueError, FileNotFoundError):
         pass
 assert card.exists()
+# A manifest that is not a file is never opened: a FIFO would block.
+fifo = home / "saves_19990102_000000"
+fifo.mkdir()
+os.mkfifo(fifo / "manifest.json")
+assert str(fifo) not in [entry["path"] for entry in saves.backups()]
+shutil.rmtree(fifo)
 # Nothing outside the entries is ever written.
 bad = home / "saves_19990101_000000"
 bad.mkdir()

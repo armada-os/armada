@@ -195,6 +195,8 @@ def _checked(manifest: Any) -> dict[str, Any] | None:
 
 
 def _folder_manifest(folder: Path) -> dict[str, Any] | None:
+    if not fileops.regular(folder / MANIFEST):
+        return None
     try:
         return _checked(json.loads((folder / MANIFEST).read_text(encoding="utf-8")))
     except (OSError, ValueError):

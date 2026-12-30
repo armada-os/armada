@@ -248,6 +248,11 @@ def data_overview():
     return {"home": state, "space": space, "emulators": emulators, "own": own}
 
 
+def backups(op):
+    """Archives in the user's folders: listed by the worker, never read as root."""
+    return useros.call(op, {"backupDir": str(prefs.backup_dir())})
+
+
 def data_sizes(emulators, own=None):
     """own: data_overview's, so the configs are not read again."""
     return useros.call("save_sizes", {"emulators": emulators, "own": on_own_folders() if own is None else own}, timeout=None)

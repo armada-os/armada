@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import glob
-import shutil
 import tarfile
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -79,70 +77,38 @@ def backup_folder(backup_dir: str | None) -> Path:
 def backup_emulator_configs(*, backup_dir: str | None = None,
                             progress: ProgressCallback | None = None) -> dict[str, Any]:
     home = user_home()
-    stamp = timestamp()
-    archive = backup_folder(backup_dir) / f"emu-configs_{stamp}.tar.gz"
+    archive = backup_folder(backup_dir) / f"emu-configs_{timestamp()}.tar.gz"
     # Everything a reset would overwrite, so a reset can always be undone.
     files = set().union(*(layers.files(emulator) for emulator in defs.emulators()))
     patterns = sorted(map(glob.escape, files)) + backup_globs()
 
-    captured: list[str] = []
-    missing: list[str] = []
+    captured: dict[str, None] = {}
     for index, pattern in enumerate(patterns, start=1):
         if progress is not None:
             progress(int(index * 30 / len(patterns)), f"Scanning pattern: {pattern}")
-        found = False
-        for match in home.glob(pattern):
-            for path in _iter_files(match):
-                found = True
-                rel = path.relative_to(home).as_posix()
-                if rel not in captured:
-                    captured.append(rel)
-        if not found:
-            missing.append(pattern)
-
-    result = {
-        "action": "backup_emulator_configs",
-        "archive": display_path(archive),
-        "captured": len(captured),
-        "missing": len(missing),
-        "captured_files": captured,
-        "missing_patterns": missing,
-    }
+        captured.update((path.relative_to(home).as_posix(), None) for match in home.glob(pattern) for path in _iter_files(match))
     if not captured:
         if progress is not None:
             progress(100, "No config files found")
-        return {**result, "status": "empty", "summary": "No config files found"}
+        return {"status": "empty", "summary": "No config files found"}
 
-    with tempfile.TemporaryDirectory() as tmp:
-        staging = Path(tmp)
-        for index, rel in enumerate(captured, start=1):
-            destination = staging / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(home / rel, destination)
-            if progress is not None:
-                progress(30 + int(index * 60 / len(captured)), f"Captured file: {rel}")
-
-        (staging / "status.txt").write_text(
-            "Captured emulator config status\n"
-            "==============================\n"
-            f"Timestamp: {stamp}\n"
-            f"Archive: {archive}\n"
-            f"Captured: {len(captured)}\n"
-            f"Missing: {len(missing)}\n\n"
-            "Captured files:\n" + ("\n".join(captured) + "\n") +
-            "\nMissing files:\n" + (("\n".join(missing) + "\n") if missing else "(none)\n"),
-            encoding="utf-8",
-        )
-        # Written beside the final name and renamed, so a list never shows a
-        # half-written backup.
-        partial = archive.with_name("." + archive.name + ".partial")
-        with tarfile.open(partial, "w:gz") as tar:
-            tar.add(staging, arcname=".")
+    # Written beside the final name and renamed, so a list never shows a
+    # half-written backup.
+    partial = archive.with_name("." + archive.name + ".partial")
+    try:
+        # A linked config is stored as the file it leads to: a restore takes no links.
+        with tarfile.open(partial, "w:gz", dereference=True) as tar:
+            for index, relative in enumerate(captured, start=1):
+                tar.add(home / relative, arcname=relative)
+                if progress is not None:
+                    progress(30 + int(index * 70 / len(captured)), f"Captured file: {relative}")
         partial.rename(archive)
+    finally:
+        partial.unlink(missing_ok=True)
 
     if progress is not None:
         progress(100, f"Archive created: {display_path(archive)}")
-    return {**result, "status": "ok", "summary": f"{len(captured)} file(s) captured, {len(missing)} missing"}
+    return {"status": "ok", "archive": display_path(archive), "summary": f"{len(captured)} file(s) captured"}
 
 
 def get_emulator_config_backups(backup_dir: str | None = None) -> list[dict[str, Any]]:

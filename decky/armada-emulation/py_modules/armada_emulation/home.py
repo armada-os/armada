@@ -72,12 +72,6 @@ def missing_target() -> str | None:
     return str(default_home().resolve(strict=False))
 
 
-def _ensure_dir(path: Path) -> None:
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink(missing_ok=True)
-    path.mkdir(parents=True, exist_ok=True)
-
-
 # Armada mounts cards under /run/media, which /media links to; "armada" is the
 # per-user folder udisks keeps beside the card links.
 def _media_mounts() -> list[Path]:
@@ -209,25 +203,35 @@ def create_emulation_folder(*, emulation_root: str | None = None,
         raise ValueError("This location is no longer available. Insert its storage and try again.")
 
     report = SetupReport("create_emulation_folder", progress=progress)
-    report.add(f"Preparing Emulation root: {emu_home}", percent=10)
-    _ensure_dir(emu_home)
-    if emu_home != default:
-        if default.is_symlink() or default.is_file():
-            default.unlink(missing_ok=True)
-        elif default.exists():
-            # Never delete what the user had: park it beside the new link.
-            backup = home / f"Emulation_Backup_{timestamp()}"
-            if backup.exists() or backup.is_symlink():
-                backup = home / f"Emulation_Backup_{timestamp()}_2"
-            shutil.move(str(default), str(backup))
-            report.add(f"Moved existing Emulation folder to backup: {display_path(backup)}", percent=15)
-            report.update(movedTo=display_path(backup))
-        os.symlink(str(emu_home), str(default))
+    if emu_home != default or not default.is_symlink():
+        for name in TOP_LEVEL:
+            path = emu_home / name
+            if path.is_symlink() and not path.is_dir():
+                raise RuntimeError(f"{display_path(path)} links to a folder that is not there. Insert its storage or remove the link, then try again.")
+            if path.exists() and not path.is_dir():
+                raise RuntimeError(f"{display_path(path)} is not a folder. Move it away, then try again.")
 
-    for child in TOP_LEVEL:
+    def make() -> None:
         # roms may link to a folder the user picked.
-        if not (emu_home / child).is_dir():
-            _ensure_dir(emu_home / child)
+        for name in TOP_LEVEL:
+            (emu_home / name).mkdir(parents=True, exist_ok=True)
+
+    report.add(f"Preparing Emulation root: {emu_home}", percent=10)
+    if emu_home != default:
+        # First: a card that cannot be written leaves ~/Emulation as it is.
+        make()
+    if default.is_symlink():
+        default.unlink()
+    elif default.exists() and (emu_home != default or not default.is_dir()):
+        # Never delete what the user had: park it beside the new one.
+        backup = fileops.free_name(home / f"Emulation_Backup_{timestamp()}")
+        shutil.move(str(default), str(backup))
+        report.add(f"Moved existing Emulation folder to backup: {display_path(backup)}", percent=15)
+        report.update(movedTo=display_path(backup))
+    if emu_home == default:
+        make()
+    else:
+        os.symlink(str(emu_home), str(default))
     report.add("Created top-level directories", percent=40)
 
     made = layout.rom_folders(emulator for emulator in defs.emulators() if emulator["id"] in installed)

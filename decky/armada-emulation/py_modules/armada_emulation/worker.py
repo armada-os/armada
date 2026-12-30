@@ -33,6 +33,11 @@ def run(op: str, kwargs: dict[str, Any], progress: ProgressCallback | None = Non
     if op == "sync_patterns":
         from . import sync
         return sync.write(kwargs.get("mode") or sync.DEFAULT)
+    if op == "config_backups":
+        return configs.get_emulator_config_backups(kwargs["backupDir"])
+    if op == "save_backups":
+        from . import saves
+        return saves.backups(kwargs["backupDir"])
     if op == "save_sizes":
         from . import saves
         return saves.sizes(kwargs["emulators"], kwargs["own"])
