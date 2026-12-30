@@ -31,10 +31,16 @@
   },
   "latency": {
     "ppsspp.ini": {
+      "[General]": {
+        "ForceLagSync2": "False"
+      },
       "[Graphics]": {
         "VerticalSync": "False",
         "LowLatencyPresent": "True",
-        "InflightFrames": "1"
+        "InflightFrames": {
+          "SM8250": "2",
+          "SM8550": "1"
+        }
       }
     }
   }

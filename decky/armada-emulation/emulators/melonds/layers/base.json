@@ -1,10 +1,13 @@
 {
   "melonDS.toml": {
     "": {
-      "AudioSync": "true"
+      "AudioSync": "false"
     },
     "[3D]": {
       "Renderer": "0"
+    },
+    "[3D.GL]": {
+      "BetterPolygons": "false"
     },
     "[Instance0.Window0]": {
       "ScreenLayout": "3"

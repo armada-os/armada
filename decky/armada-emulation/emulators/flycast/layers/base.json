@@ -7,7 +7,7 @@
       "pvr.rend": "4",
       "rend.EmulateFramebuffer": "no",
       "rend.NativeDepthInterpolation": "no",
-      "rend.DupeFrames": "no",
+      "rend.DupeFrames": "yes",
       "rend.CustomTextures": "yes",
       "rend.PreloadCustomTextures": "no"
     }

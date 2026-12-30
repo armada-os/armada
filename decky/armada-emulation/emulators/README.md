@@ -15,17 +15,17 @@ Counts are config keys, plus whole files:
 | [Dolphin](dolphin/README.md) | 16 | 4 | 8 | 99 |
 | [DuckStation](duckstation/README.md) | 21 | 4 | 16 | 34 |
 | [Flycast](flycast/README.md) | 9 | 5 | 5 | 1 file |
-| [MAME](mame/README.md) | 1 | 38 | 5 | - |
-| [melonDS](melonds/README.md) | 5 | 11 | 4 | 14 |
+| [MAME](mame/README.md) | 2 | 38 | 5 | - |
+| [melonDS](melonds/README.md) | 6 | 11 | 2 | 14 |
 | [mGBA](mgba/README.md) | 7 | 2 | 1 | 36 |
-| [PPSSPP](ppsspp/README.md) | 6 | 2 | 11 | 10 |
+| [PPSSPP](ppsspp/README.md) | 6 | 2 | 12 | 10 |
 | [PrimeHack](primehack/README.md) | 12 | 5 | 2 | 88 |
 | [RetroArch](retroarch/README.md) | 39 | 4 | 6 | 13 + 1 file |
 | [RPCS3](rpcs3/README.md) | 4 + 1 file | 1 file | 6 | 2 files |
 | [ScummVM](scummvm/README.md) | 2 | 2 | - | - |
 | [Vita3K](vita3k/README.md) | 6 | - | 3 | 2 |
 | [xemu](xemu/README.md) | 9 | 5 | 2 | 3 |
-| [Xenia Edge](xenia-edge/README.md) | 7 | 1 | 3 | 5 |
+| [Xenia Edge](xenia-edge/README.md) | 8 | 1 | 3 | 5 |
 | [Ymir](ymir/README.md) | 12 | 6 | 3 | 25 |
 <!-- /layers -->
 

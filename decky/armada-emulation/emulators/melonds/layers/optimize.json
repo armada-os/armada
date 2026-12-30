@@ -11,16 +11,6 @@
       }
     }
   },
-  "quality": {
-    "melonDS.toml": {
-      "[3D]": {
-        "Renderer": "1"
-      },
-      "[3D.GL]": {
-        "BetterPolygons": "true"
-      }
-    }
-  },
   "latency": {
     "melonDS.toml": {
       "[Screen]": {

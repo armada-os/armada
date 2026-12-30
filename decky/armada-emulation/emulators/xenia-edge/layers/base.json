@@ -16,6 +16,7 @@
       "discord": "false"
     },
     "[GPU]": {
+      "framerate_limit": "60",
       "shared_memory_zero_copy": "true"
     },
     "[Kernel]": {
