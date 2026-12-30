@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check Armada Store catalogs the way a Store built from this checkout reads
-them: every category and entry must pass, and every category icon must be a
+them: every category and entry must pass, and every bundled icon must be a
 usable SVG. Merging publishes, so a rejected entry would vanish from every
 Store. The Emulation catalog gets the same checks, and no app, package or
 folder may belong to two entries across them.
@@ -32,7 +32,7 @@ from armada_apps import catalog, icons, target  # noqa: E402
 FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
 # Stores skip what they don't know, so a misspelled key would pass unnoticed.
 CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
-APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
+APP_KEYS = {"id", "name", "summary", "category", "icon", "iconFile", "confirmation", "install", "conflicts",
             "desktopOnly", "desktopCategory", "controllerTemplate", "minStoreVersion", "devices"}
 TEXT_KEYS = ("name", "summary", "confirmation")
 # Desktop menus have no section for an entry with any other category.
@@ -169,24 +169,35 @@ def owned_problems(docs):
     return found
 
 
+def icon_file_problem(folder, name):
+    problem = icons.name_problem(name)
+    if problem:
+        return problem
+    try:
+        data = (folder / icons.FOLDER / name).read_bytes()
+    except OSError:
+        return "icon file missing: " + name
+    return icons.svg_problem(data)
+
+
 def problems(path, devices=None, vocabulary=()):
-    doc = catalog.parse_document(Path(path).read_bytes())
+    path = Path(path)
+    doc = catalog.parse_document(path.read_bytes())
     found, shown = format_problems(doc), set()
     for category in doc["categories"]:
         problem = catalog.category_problem(category)
         if not problem and category.get("icon"):
-            try:
-                data = (Path(path).parent / icons.FOLDER / category["icon"]).read_bytes()
-            except OSError:
-                problem = "icon file missing: " + category["icon"]
-            else:
-                problem = icons.svg_problem(data)
+            problem = icon_file_problem(path.parent, category["icon"])
         if problem:
             found.append("category {}: {}".format(category.get("id"), problem))
         else:
             shown.add(category["id"])
     for app in doc["apps"]:
         problem = catalog.entry_problem(app, shown)
+        if isinstance(app, dict) and "iconFile" in app:
+            icon_problem = icon_file_problem(path.parent, app["iconFile"])
+            if icon_problem:
+                found.append("app {}: {}".format(app.get("id"), icon_problem))
         # System entries point into the image, which this checkout is not.
         if problem and not ((app.get("install") or {}).get("type") == "system"
                             and problem.startswith("not in this image")):

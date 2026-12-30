@@ -1847,6 +1847,9 @@ assert check_name("Applications", icon="wrench.svg") == ["category applications:
 (work / checker.icons.FOLDER).mkdir(exist_ok=True)
 (work / checker.icons.FOLDER / "wrench.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>')
 assert check_name("Applications", icon="wrench.svg") == []
+assert check(dict(entry("ok"), iconFile="wrench.svg")) == []
+assert check(dict(entry("ok"), iconFile="missing.svg")) == ["app ok: icon file missing: missing.svg"]
+assert check(dict(entry("ok"), iconFile="../wrench.svg")) == ["app ok: bad icon"]
 assert check_name({"pt-BR": "P"}) == ["category applications: bad name"]
 # What Stores pass over silently is caught before publishing.
 def fmt(apps, categories=({"id": "applications", "name": "Applications"},)):
