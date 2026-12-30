@@ -642,6 +642,19 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
   upstream: unknown
+- `patches/0096-ASoC-qcom-q6asm-fix-24-bit-PCM-level-via-media-format.patch`
+  source: https://github.com/torvalds/linux/commit/f29b683543cca614be3c9d5d02a0034c7617f60a
+  upstream: https://github.com/torvalds/linux/commit/f29b683543cca614be3c9d5d02a0034c7617f60a
+- `patches/0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch`
+  source: https://github.com/torvalds/linux/commit/e03e85ff75004587a5cf516b155f5b9cb2275e90
+  upstream: https://github.com/torvalds/linux/commit/e03e85ff75004587a5cf516b155f5b9cb2275e90
+- `patches/0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch`
+  source: armada
+  upstream: local
+- `patches/0097-ASoC-qcom-sm8250-let-the-DisplayPort-port-prepare-without-a-display.patch`
+  source: armada
+  reference: https://github.com/pulpoff/linux-gts4lv/commit/939ada8d2e2ec8f263013ad2c737589f94fb2a5e
+  upstream: local
 - `patches/0100-revert-force-16bit-audio.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0100-revert-force-16bit-audio.patch
   upstream: unknown
@@ -792,6 +805,15 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch`
   source: armada
   upstream: local
+- `patches/0528a-ASoC-qcom-sm8250-suspend-the-card-and-its-streams.patch`
+  source: armada
+  upstream: local
+- `patches/0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch`
+  source: armada
+  upstream: local
+- `patches/0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch`
+  source: armada
+  upstream: local
 - `patches/0528d-ASoC-qcom-sc8280xp-lower-the-Pocket-FIT-and-S2-speaker-limit.patch`
   source: armada
   upstream: local
@@ -883,6 +905,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8650/linux/dts/qcom/sm8650-konkr-pf.dts
 - `dts/sm8250-retroidpocket-common.dtsi`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-common.dtsi
+  notes: Armada powers the internal microphones of the Retroid Pocket 5 from MIC BIAS4 and of the Flip 2 and Mini from MIC BIAS3; the Flip 2 wiring comes from https://github.com/ROCKNIX/distribution/commit/a6d5a6a8e6d5ef954d71270bafe4c3fda6c33c1f.
 - `dts/sm8250-ayaneo-pocket-micro2.dts`
   source: armada
   notes: Board file for the AYANEO Pocket MICRO 2; fan is left to armada-powerd (no thermal-zone include).
@@ -915,6 +938,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Support for Visionox display panel models
 - `dts/sm8250-retroidpocket-rp5.dts`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-retroidpocket-rp5.dts
+  notes: Armada exchanges the power-down lines of the two speaker amplifiers, also for the Flip 2.
 - `dts/sm8250-retroidpocket-rp5-visionox.dts`
   source: armada
   notes: Support for Visionox display panel models
@@ -1097,6 +1121,17 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
   upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
   notes: Gianfranco Mariotti's posting contains the same change and more.
+- `patches/0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch`
+  source: armada
+  upstream: local
+
+- `patches/0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch`
+  source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+  upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+
+- `patches/0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch`
+  source: https://github.com/shuuri-labs/pocknix-os/blob/756c208f6cacc35fe09ca490d09a8aa574ec76d6/kernel/sm8250/patches/30-sm8250/1120-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
+  upstream: unknown
 
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
