@@ -15,6 +15,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from armada_apps import proc
+
 from . import cores, defs
 
 SWITCHES = ("resolution", "quality", "latency")
@@ -44,7 +46,7 @@ def screen() -> str | None:
 def device() -> dict[str, str]:
     """The device profile, or nothing off Armada."""
     try:
-        output = subprocess.run([str(DEVICE_ENV)], capture_output=True, text=True, timeout=10, check=False).stdout
+        output = subprocess.run([str(DEVICE_ENV)], capture_output=True, text=True, timeout=10, check=False, env=proc.clean_env()).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     found = {}

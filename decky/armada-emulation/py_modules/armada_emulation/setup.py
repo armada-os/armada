@@ -145,7 +145,7 @@ def _switched_on(turned: dict[str, list[str]]) -> None:
     if ready:
         failed += layers.failures(layers.run(ready, layers=(layers.OPTIMIZE,), overwrite=True, switches=turned))
     if opened:
-        layers.run(sorted(opened), layers=(layers.OPTIMIZE,))
+        layers.defer_switches({app_id: turned[app_id] for app_id in opened})
     for failure in failed:
         print("armada-emulation: " + failure, flush=True)
 

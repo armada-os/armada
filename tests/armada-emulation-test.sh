@@ -2086,6 +2086,12 @@ env.chmod(0o755)
 real_env, optimize.DEVICE_ENV = optimize.DEVICE_ENV, env
 optimize.device.cache_clear()
 assert optimize.soc() == "SM8550" and not optimize.dual_screen()
+# Decky's own libraries break a script it starts, so they are taken out of the way.
+os.environ["LD_LIBRARY_PATH"] = "/bundled"
+env.write_text('#!/bin/sh\necho "ARMADA_SOC_CLASS=SM8550$LD_LIBRARY_PATH"\n')
+optimize.device.cache_clear()
+assert optimize.soc() == "SM8550", optimize.soc()
+del os.environ["LD_LIBRARY_PATH"]
 # A second screen, from device-env's shell-quoted output.
 env.write_text(r"""#!/bin/sh
 cat <<'EOF'
@@ -2134,7 +2140,7 @@ PY
 drop_ins "$WORK/switch-home"
 DECKY_USER_HOME="$WORK/switch-home" HOME="$WORK/switch-home" ARMADA_EMULATION_STATE_DIR="$WORK/switch-state" python3 - <<'PY'
 import json, os, pathlib
-from armada_emulation import defs, formats, layers, optimize, prefs, setup
+from armada_emulation import defs, formats, layers, optimize, prefs, running, setup
 home = pathlib.Path(os.environ["HOME"])
 home.mkdir(exist_ok=True)
 # Every optimize.json names known switches, screens and SoCs, and a key in only one place.
@@ -2205,6 +2211,25 @@ assert value("[EmuCore/GS]", "upscale_multiplier") == "1", "only the switch turn
 # Turning one off writes nothing.
 setup.save_prefs({"optimizeResolution": False})
 assert value("[EmuCore/GS]", "upscale_multiplier") == "1"
+# With the emulator open, a switch replaces the user's value once it closes,
+# unless it was turned off again by then.
+def anisotropy(number):
+    pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "MaxAnisotropy"}, number))
+real_among = running.among
+for back_off, expected in ((False, "16"), (True, "2")):
+    setup.save_prefs({"optimizeQuality": False})
+    anisotropy("2")
+    running.among = lambda emulators: {"armsx2"} & {emulator["id"] for emulator in emulators}
+    setup.save_prefs({"optimizeQuality": True})
+    setup.apply_pending()
+    assert value("[EmuCore/GS]", "MaxAnisotropy") == "2" and layers._state()["switched"] == {"armsx2": ["quality"]}
+    if back_off:
+        setup.save_prefs({"optimizeQuality": False})
+    running.among = real_among
+    setup.apply_pending()
+    assert value("[EmuCore/GS]", "MaxAnisotropy") == expected and not layers._state()["switched"]
+    assert value("[EmuCore/GS]", "upscale_multiplier") == "1"
+setup.save_prefs({"optimizeQuality": True})
 # An emulator's button runs one switch now, even one turned off, and only that switch.
 optimize.soc = lambda: "SM8650"
 pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "MaxAnisotropy"}, "2"))

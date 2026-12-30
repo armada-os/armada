@@ -44,10 +44,11 @@ _lock = threading.Lock()
 def _state() -> dict[str, Any]:
     """owned: what was written, per emulator. pending: the layers waiting for an
     emulator to close or for the Emulation home. kept: emulators whose saves the
-    user chose not to migrate, so their save paths stay."""
+    user chose not to migrate, so their save paths stay. switched: Optimize
+    switches turned on while an emulator was open, which replace the user's values."""
     stored = records.read(STATE_FILE, None)
     stored = stored if isinstance(stored, dict) else {}
-    state = {part: stored[part] if isinstance(stored.get(part), dict) else {} for part in ("owned", "pending", "kept")}
+    state = {part: stored[part] if isinstance(stored.get(part), dict) else {} for part in ("owned", "pending", "kept", "switched")}
     state["pending"] = {app_id: sorted({RENAMED.get(layer, layer) for layer in found})
                         for app_id, found in state["pending"].items() if isinstance(found, list)}
     return state
@@ -119,8 +120,17 @@ def _defer(state: dict[str, Any], app_id: str, layers: Iterable[str]) -> None:
         state["pending"][app_id] = found
 
 
+def defer_switches(turned: dict[str, list[str]]) -> None:
+    with _lock:
+        state = _state()
+        for app_id, switches in turned.items():
+            state["switched"][app_id] = sorted({*state["switched"].get(app_id, []), *switches})
+        _save(state)
+
+
 def has_pending() -> bool:
-    return bool(_state()["pending"])
+    state = _state()
+    return bool(state["pending"] or state["switched"])
 
 
 def run_pending(installed: Container[str]) -> dict[str, Any]:
@@ -128,8 +138,9 @@ def run_pending(installed: Container[str]) -> dict[str, Any]:
     with _lock, datalock.hold(wait=False) as free:
         state = _state()
         pending, state["pending"] = state["pending"], {}
+        switched, state["switched"] = state["switched"], {}
         results: dict[str, Any] = {}
-        waiting = _running(list(pending))
+        waiting = _running([*pending, *switched])
         for app_id, layers in pending.items():
             if app_id not in installed:
                 continue
@@ -137,7 +148,14 @@ def run_pending(installed: Container[str]) -> dict[str, Any]:
             if usable:
                 results.update(_apply(state, [app_id], usable, False))
             _defer(state, app_id, [layer for layer in layers if layer not in usable])
-        if state["pending"] != pending:
+        still_on = optimize.switches_on()
+        for app_id, switches in switched.items():
+            if app_id in waiting:
+                state["switched"][app_id] = switches
+            elif app_id in installed and (chosen := [switch for switch in switches if switch in still_on]):
+                found = _apply(state, [app_id], (OPTIMIZE,), True, switches={app_id: chosen})
+                results[app_id] = {**results.get(app_id, {}), **found.get(app_id, {})}
+        if (state["pending"], state["switched"]) != (pending, switched):
             _save(state)
         return results
 
