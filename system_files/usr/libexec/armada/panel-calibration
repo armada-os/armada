@@ -54,6 +54,9 @@ def panel_id(ctrl):
             compatible = f.read().split(b"\0")[0].decode()
     except OSError:
         compatible = "unknown"
+    # These panels originally shared this calibration key on existing installs.
+    if compatible in ("ayaneo,pocketevo-panel", "ayaneo,pocketds-panel-top"):
+        compatible = "chipone,icna3512"
     return "".join(c if c.isalnum() else "_" for c in compatible).upper()
 
 

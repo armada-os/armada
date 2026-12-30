@@ -1,0 +1,45 @@
+From 90380e74c56e35cd05913a98d37e3f8f6bef328d Mon Sep 17 00:00:00 2001
+From: pleiyl <351721830+pleiyl@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 02:30:54 +0000
+Subject: [PATCH] gamescope-session: offer 90, 144 and 165 Hz on AYANEO Pocket
+ EVO and DS
+
+The kernel now exposes 60, 90, 120, 144 and 165 Hz on the Pocket EVO
+OLED and the Pocket DS upper OLED. Offer all five rates to Steam.
+
+On the Pocket DS, stop overriding the refresh rates of every internal
+panel. The lower LCD only has a 60 Hz mode, so let Gamescope read each
+connector's own DRM modes instead.
+---
+ usr/share/gamescope-session-plus/device-quirks | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index c02c6b7..8b4c605 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -265,19 +265,20 @@ fi
+ 
+ if [[ ":AYANEO Pocket DS:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
++  # Let Gamescope read each panel's own DRM modes.
++  unset CUSTOM_REFRESH_RATES
+   # Prefer top screen
+   OUTPUT_CONNECTOR='*,DSI-1,DSI-2'
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  export STEAM_DISPLAY_REFRESH_LIMITS=60,90,120,144,165
+ fi
+ 
+ if [[ ":AYANEO Pocket EVO:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
++  CUSTOM_REFRESH_RATES=60,90,120,144,165
+   OUTPUT_CONNECTOR='*,DSI-1'
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  export STEAM_DISPLAY_REFRESH_LIMITS=60,90,120,144,165
+ fi
+ 
+ if [[ ":AYANEO Pocket S2:AYANEO Pocket S 2K:" =~ ":$SYS_ID:" ]]; then

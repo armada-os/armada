@@ -1,0 +1,267 @@
+From 6c26a5f1519bd94dcf6f0ec2e8ebd69b291817ca Mon Sep 17 00:00:00 2001
+From: pleiyl <351721830+pleiyl@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 02:30:35 +0000
+Subject: [PATCH] drm/panel: icna35xx: add AYANEO Pocket EVO and DS upper panel
+ rates
+
+The AYANEO Pocket EVO 7-inch AR07 OLED and the Pocket DS upper AR11
+OLED run at 60, 90, 120, 144 and 165 Hz on stock Android, but the
+generic ICNA3512 description only offers 60 and 120 Hz.
+
+Add a description for these two panels with the factory 90, 144 and
+165 Hz timings and rate-switch sequences from the stock DTBOs. Both
+panels use the same timings and switch commands at every rate. The
+factory sequences send even two-byte commands as low-power DCS long
+writes, so do the same instead of letting the core pick a short write.
+The 165 Hz selector is sent before sleep-out, as on stock.
+
+Keep the existing Linux cold-start, DSC configuration and preferred
+120 Hz mode. Frame-length calibration only exists for 60 and 120 Hz,
+so a pending calibration write waits for the next 60 or 120 Hz mode.
+Other ICNA3512 panels keep their two modes.
+---
+ .../gpu/drm/panel/panel-chipone-icna35xx.c    | 182 +++++++++++++++++-
+ 1 file changed, 177 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-chipone-icna35xx.c b/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
+index dbb2c69..a9c5427 100644
+--- a/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
++++ b/drivers/gpu/drm/panel/panel-chipone-icna35xx.c
+@@ -168,6 +168,72 @@ static void icna3512_set_frame_len(struct mipi_dsi_multi_context *dsi_ctx,
+ 					     sizeof(payload_60));
+ }
+ 
++/* Even two-byte AYANEO 7-inch mode commands use LP DCS long writes. */
++static void icna3512_dcs_long(struct mipi_dsi_multi_context *ctx,
++				  const u8 *command, size_t len)
++{
++	struct mipi_dsi_device *dsi = ctx->dsi;
++	struct mipi_dsi_msg msg = {
++		.channel = dsi->channel,
++		.type = MIPI_DSI_DCS_LONG_WRITE,
++		.flags = MIPI_DSI_MSG_USE_LPM,
++		.tx_buf = command,
++		.tx_len = len,
++	};
++	ssize_t ret;
++
++	if (ctx->accum_err)
++		return;
++
++	if (!dsi->host->ops || !dsi->host->ops->transfer) {
++		ctx->accum_err = -ENOSYS;
++		return;
++	}
++
++	ret = dsi->host->ops->transfer(dsi->host, &msg);
++	if (ret < 0)
++		ctx->accum_err = ret;
++	else if ((size_t)ret < msg.tx_len)
++		ctx->accum_err = -EIO;
++}
++
++#define icna3512_write_seq(ctx, ...) \
++	do { \
++		static const u8 command[] = { __VA_ARGS__ }; \
++		icna3512_dcs_long(ctx, command, ARRAY_SIZE(command)); \
++	} while (0)
++
++static void icna3512_set_144(struct mipi_dsi_multi_context *ctx)
++{
++	icna3512_write_seq(ctx, 0x9F, 0x01);
++	icna3512_write_seq(ctx, 0xB3,
++		0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x00, 0x02, 0x83,
++		0x00, 0x10, 0x14, 0x00, 0x00, 0xC3, 0x00, 0x10,
++		0x14, 0x00, 0x00, 0xE0, 0x00, 0x10, 0x14, 0x00,
++		0x00, 0xE0, 0xA0, 0x10, 0xC8, 0x22, 0x18, 0x18,
++		0x18, 0x18, 0x18);
++	icna3512_write_seq(ctx, 0x9F, 0x07);
++	icna3512_write_seq(ctx, 0xB5, 0x04, 0x0A, 0x08, 0x0A, 0x04, 0x00, 0xC4);
++	icna3512_write_seq(ctx, 0xD9,
++		0x66, 0xE4, 0xE4, 0x66, 0xE4, 0xE4, 0x00, 0xC4,
++		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++	icna3512_write_seq(ctx, 0xCE, 0x01, 0x01, 0x01, 0x01, 0x04, 0x07, 0xA4);
++	icna3512_write_seq(ctx, 0x48, 0x30);
++}
++
++static void icna3512_set_90(struct mipi_dsi_multi_context *ctx)
++{
++	icna3512_write_seq(ctx, 0x9F, 0x01);
++	icna3512_write_seq(ctx, 0xB3, 0x00, 0xE0, 0x40, 0x10, 0xA8, 0x00);
++	icna3512_write_seq(ctx, 0x9F, 0x07);
++	icna3512_write_seq(ctx, 0xB2, 0x04, 0x10, 0x08, 0x0C, 0x04, 0x00, 0xC4);
++	icna3512_write_seq(ctx, 0xD3,
++		0x55, 0x80, 0x80, 0x55, 0x80, 0xB0, 0x00, 0x9C,
++		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++	icna3512_write_seq(ctx, 0xCB, 0x01, 0x01, 0x01, 0x01, 0x04, 0x06, 0x1C);
++	icna3512_write_seq(ctx, 0x48, 0x00);
++}
++
+ static int icna3512_init_sequence(struct panel_info *pinfo)
+ {
+ 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
+@@ -184,6 +250,9 @@ static int icna3512_init_sequence(struct panel_info *pinfo)
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9C, 0xA5, 0xA5);
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xFD, 0x5A, 0x5A);
+ 
++	if (cur_vrefresh == 165)
++		icna3512_write_seq(&dsi_ctx, 0x48, 0x20);
++
+ 	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x53, 0xE0);
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x35, 0x00);
+ 
+@@ -195,9 +264,16 @@ static int icna3512_init_sequence(struct panel_info *pinfo)
+     mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xCE, 0x22);
+ 
+ 	pinfo->vrefresh = cur_vrefresh;
+-	scoped_guard(mutex, &pinfo->lock)
+-		icna3512_set_frame_len(&dsi_ctx, pinfo);
+-	if (cur_vrefresh == 120) {
++	/* Only the 60 and 120 Hz frame lengths can be calibrated. */
++	if (cur_vrefresh == 60 || cur_vrefresh == 120) {
++		scoped_guard(mutex, &pinfo->lock)
++			icna3512_set_frame_len(&dsi_ctx, pinfo);
++	}
++	if (cur_vrefresh == 144) {
++		icna3512_set_144(&dsi_ctx);
++	} else if (cur_vrefresh == 90) {
++		icna3512_set_90(&dsi_ctx);
++	} else if (cur_vrefresh == 120) {
+         mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
+ 		mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB5,
+                 0x04, 0x0C, 0x08, 0x0C, 0x04, 0x00, 0xC4);
+@@ -208,7 +284,7 @@ static int icna3512_init_sequence(struct panel_info *pinfo)
+                 0x01, 0x01, 0x01, 0x01, 0x04, 0x09, 0x2C);
+         mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x48, 0x30);
+ 	}
+-	else {
++	else if (cur_vrefresh == 60) {
+         mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x9F, 0x07);
+         mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xB2,
+                 0x04, 0x18, 0x08, 0x0C, 0x02, 0x00, 0xC4);
+@@ -462,6 +538,69 @@ static const struct drm_display_mode icna3512_modes[] = {
+ 	}
+ };
+ 
++static const struct drm_display_mode ayaneo_pocket_7in_modes[] = {
++	{
++		/* 120Hz */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 412 + 1 + 15) * 120 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 412,
++		.vsync_end = 1920 + 412 + 1,
++		.vtotal = 1920 + 412 + 1 + 15,
++	},
++	{
++		/* 60Hz */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 2760 + 1 + 15) * 60 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 2760,
++		.vsync_end = 1920 + 2760 + 1,
++		.vtotal = 1920 + 2760 + 1 + 15,
++	},
++	{
++		/* AYANEO 7-inch AR07/AR11 timing@4 (165 Hz). */
++		.clock = (1080 + 98 + 1 + 23) * (1920 + 20 + 1 + 15) * 165 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 98,
++		.hsync_end = 1080 + 98 + 1,
++		.htotal = 1080 + 98 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 20,
++		.vsync_end = 1920 + 20 + 1,
++		.vtotal = 1920 + 20 + 1 + 15,
++	},
++	{
++		/* AYANEO 7-inch AR07/AR11 timing@3 (144 Hz). */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 20 + 1 + 15) * 144 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 20,
++		.vsync_end = 1920 + 20 + 1,
++		.vtotal = 1920 + 20 + 1 + 15,
++	},
++	{
++		/* AYANEO 7-inch AR07/AR11 timing@1 (90 Hz). */
++		.clock = (1080 + 156 + 1 + 23) * (1920 + 1192 + 1 + 15) * 90 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 156,
++		.hsync_end = 1080 + 156 + 1,
++		.htotal = 1080 + 156 + 1 + 23,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 1192,
++		.vsync_end = 1920 + 1192 + 1,
++		.vtotal = 1920 + 1192 + 1 + 15,
++	},
++};
++
+ static const struct drm_display_mode icna3520_modes[] = {
+ 	{
+ 		/* 120Hz */
+@@ -570,6 +709,36 @@ static struct panel_desc icna3512_desc = {
+ 	},
+ };
+ 
++static struct panel_desc ayaneo_pocket_7in_desc = {
++	.modes = ayaneo_pocket_7in_modes,
++	.num_modes = ARRAY_SIZE(ayaneo_pocket_7in_modes),
++	.width_mm = 160,
++	.height_mm = 89,
++	.bpc = 8,
++	.lanes = 4,
++	.format = MIPI_DSI_FMT_RGB888,
++	.mode_flags = MIPI_DSI_MODE_NO_EOT_PACKET | MIPI_DSI_CLOCK_NON_CONTINUOUS | MIPI_DSI_MODE_LPM,
++	.init_sequence = icna3512_init_sequence,
++	.frame_len = &icna3512_frame_len,
++	.frame_len_120 = 0x9C,
++	.frame_len_60 = 0xC8,
++	.bl_levels = icna35xx_bl_levels,
++	.num_bl_levels = ARRAY_SIZE(icna35xx_bl_levels),
++	.bl_num_interp = 32,
++	.display_off_ms = 50,
++	.enter_sleep_ms = 120,
++	.dsc = {
++		.dsc_version_major = 0x1,
++		.dsc_version_minor = 0x1,
++		.slice_height = 20,
++		.slice_width = 540,
++		.slice_count = 2,
++		.bits_per_component = 8,
++		.bits_per_pixel = 8 << 4,
++		.block_pred_enable = true,
++	},
++};
++
+ static struct panel_desc icna3520_desc = {
+ 	.modes = icna3520_modes,
+ 	.num_modes = ARRAY_SIZE(icna3520_modes),
+@@ -769,7 +938,8 @@ static int icna35xx_enable(struct drm_panel *panel)
+ 
+ 	mutex_lock(&pinfo->lock);
+ 	pinfo->enabled = true;
+-	if (pinfo->frame_len_pending && pinfo->desc->frame_len) {
++	if (pinfo->frame_len_pending && pinfo->desc->frame_len &&
++	    (pinfo->vrefresh == 60 || pinfo->vrefresh == 120)) {
+ 		/* On failure the next prepare writes the cached value anyway. */
+ 		ret = icna35xx_write_frame_len(pinfo);
+ 		if (ret)
+@@ -1016,6 +1186,8 @@ static int icna35xx_probe(struct mipi_dsi_device *dsi)
+ }
+ 
+ static const struct of_device_id icna35xx_of_match[] = {
++	{ .compatible = "ayaneo,pocketds-panel-top", .data = &ayaneo_pocket_7in_desc },
++	{ .compatible = "ayaneo,pocketevo-panel", .data = &ayaneo_pocket_7in_desc },
+ 	{ .compatible = "chipone,icna3512", .data = &icna3512_desc },
+ 	{ .compatible = "chipone,icna3520", .data = &icna3520_desc },
+ 	{ .compatible = "mangmi,pocket-max-panel",
