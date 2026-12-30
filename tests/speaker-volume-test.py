@@ -5,8 +5,10 @@ every board with the same amplifier. The kernel limits equal it, the volume is
 software and one filter makes every WSA speaker louder.
 """
 
+import hashlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DTS = ROOT / "packages/kernel/dts"
 PATCHES = ROOT / "packages/kernel/patches"
 UCM = ROOT / "system_files/usr/share/alsa/ucm2"
+FIRMWARE = ROOT / "system_files/usr/lib/firmware"
 LOUDNESS = ROOT / "system_files/usr/share/wireplumber/wireplumber.conf.d/60-armada-speaker-loudness.conf"
 
 DIGITAL = ("WSA_RX0 Digital Volume", "WSA_RX1 Digital Volume")
@@ -45,6 +48,63 @@ EXCEPTIONS = {
     "sm8250-ayn-thorlite": 50,
 }
 
+# The amplifier file of each Awinic device, where it comes from and the boards
+# that load it. It is the maker's own file, which holds the tuning and the
+# speaker protection.
+MUPPETS = "https://github.com/TheMuppets/proprietary_vendor_"
+AMPLIFIER_FILES = {
+    "qcom/sm7750/retroidpocket/duo/aw883xx_acf.bin": (
+        "18e13fc71a307921",
+        MUPPETS + "retroidpocket_RPDuo",
+        {"sm7750-retroidpocket-duo", "sm7750-retroidpocket-duo-lite-plus"},
+    ),
+    "qcom/sm8250/ayn/thor/aw883xx_acf.bin": (
+        "ecb5419011078e91",
+        "ROCKNIX. The maker's file is not known.",
+        {"sm8250-ayn-thorlite"},
+    ),
+    "qcom/sm8550/ayn/odin2/aw883xx_acf.bin": (
+        "a73ecfe2239a56eb",
+        MUPPETS + "ayn_odin2",
+        {"qcs8550-ayn-odin2"},
+    ),
+    "qcom/sm8550/ayn/odin2mini/aw883xx_acf.bin": (
+        "310e37f985032cd8",
+        MUPPETS + "ayn_odin2mini",
+        {"qcs8550-ayn-odin2mini"},
+    ),
+    "qcom/sm8550/ayn/odin2portal/aw883xx_acf.bin": (
+        "a73ecfe2239a56eb",
+        MUPPETS + "ayn_odin2portal",
+        {"qcs8550-ayn-odin2portal", "qcs8550-ayn-odin2portal-vtdr6130"},
+    ),
+    "qcom/sm8550/ayn/thor/aw883xx_acf.bin": (
+        "c03d7614d8f0c9c5",
+        MUPPETS + "ayn_odin2thor",
+        {"qcs8550-ayn-thor"},
+    ),
+    "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin": (
+        "91b574ddb1213920",
+        MUPPETS + "retroidpocket_RP6, the same file as in retroidpocket_RPN",
+        {"qcs8550-retroidpocket-rp6", "qcs8550-retroidpocket-rp6-top-dpad", "qcs8550-retroidpocket-rpnova"},
+    ),
+    "qcom/sm8750/ayn/odin3/aw883xx_acf.bin": (
+        "252428872f6faf5e",
+        MUPPETS + "ayn_odin3, with I2SCTRL1 set for the 16-bit stream",
+        {"cq8725s-ayn-odin3"},
+    ),
+    "qcom/sm8750/ayn/odin3portal/aw883xx_acf.bin": (
+        "252428872f6faf5e",
+        MUPPETS + "ayn_odin3portal, with I2SCTRL1 set for the 16-bit stream",
+        {"cq8725s-ayn-odin3portal"},
+    ),
+    "qcom/sm8750/konkr/pfe/aw88261_acf.bin": (
+        "df4a2efd7c92f881",
+        "Pocket FIT Elite vendor image",
+        {"sm8750-konkr-pf-elite"},
+    ),
+}
+
 # Limits of the upstream machine drivers; our patches add to these.
 LIMITS = {
     "sc8280xp.c": {
@@ -66,6 +126,9 @@ ROUTING = {
     "/codecs/wsa881x/DefaultEnableSeq.conf",
     "/codecs/wsa881x/SpeakerDisableSeq.conf",
 }
+
+# Register that selects the slot, in bits 10 and 11.
+I2SCTRL1 = 0x06
 
 INCLUDE = re.compile(r'^[ \t]*Include\.[\w-]+\.File[ \t]+"([^"]+)"[ \t]*$', re.M)
 CSET = re.compile(r"cset\s+\"name='([^']+)'\s+([^\"]+)\"")
@@ -166,6 +229,26 @@ def limits():
     return found
 
 
+def slots(path):
+    """The I2S slot that each channel of an AW88166 file plays."""
+    data = path.read_bytes()
+    size, count, offset = struct.unpack_from("<3I", data, 52)
+    found = {}
+    for entry in range(offset, offset + size, size // count):
+        channel, _, _, scene = struct.unpack_from("<4H", data, entry + 20)
+        kind, _, start = struct.unpack_from("<3I", data, entry + 28)
+        if kind != 7 or scene:
+            continue
+        (sections,) = struct.unpack_from("<I", data, start + 60)
+        for index in range(sections):
+            header = start + 60 + struct.unpack_from("<I", data, start + 64 + 8 * index)[0]
+            kind, _, length = struct.unpack_from("<3I", data, header + 8)
+            if kind == 0:
+                words = struct.unpack_from(f"<{(length - 4) // 2}H", data, header + 64)
+                found[channel] = dict(zip(words[::2], words[1::2]))[I2SCTRL1] >> 10 & 3
+    return found
+
+
 def patched_dts(root):
     """The device trees as the kernel build leaves them."""
     target = Path(root) / "arch/arm64/boot/dts/qcom"
@@ -239,6 +322,39 @@ class SpeakerVolumeTest(unittest.TestCase):
                 self.assertEqual(names, {'SectionDevice."Speaker" {'})
                 wsa = FAMILIES[amplifiers(source)[0][0]].file is not None
                 self.assertEqual(bool(cards.search(sound_card(source).stem)), wsa)
+
+    def test_every_amplifier_file_has_a_source(self):
+        found = {str(path.relative_to(FIRMWARE)): path for path in FIRMWARE.rglob("aw88*_acf.bin")}
+        self.assertEqual(set(found), set(AMPLIFIER_FILES))
+        loaded = {name: set() for name in found}
+        for board in self.dts.glob("*.dts"):
+            for name in re.findall(r'firmware-name = "([^"]+_acf\.bin)"', dts_source(board)):
+                loaded[name].add(board.stem)
+        for name, (digest, source, boards) in AMPLIFIER_FILES.items():
+            with self.subTest(file=name):
+                self.assertTrue(hashlib.sha256(found[name].read_bytes()).hexdigest().startswith(digest))
+                self.assertEqual(loaded[name], boards)
+
+    def test_left_and_right_match_the_amplifier_file(self):
+        # Every board wires the amplifier at 0x34 to the same slot. The channel
+        # numbers in the makers' files differ, so the device tree follows them.
+        for board in sorted(self.dts.glob("*.dts")):
+            source = dts_source(board)
+            if 'compatible = "awinic,aw88166"' not in source:
+                continue
+            with self.subTest(board=board.stem):
+                amps = {}
+                for match in re.finditer(r"(\w+): [\w-]+@3[45] \{", source):
+                    node = block(source, match.end() - 1)
+                    if "awinic,aw88166" in node:
+                        # The last value wins, as in the compiled device tree.
+                        amps[match[1]] = node + "".join(blocks(source, rf"&{match[1]} \{{"))
+                self.assertEqual(len(amps), 2)
+                for node in amps.values():
+                    address = int(re.search(r"reg = <(\w+)>", node)[1], 16)
+                    channel = int(re.findall(r"awinic,audio-channel = <(\d)>", node)[-1])
+                    name = re.findall(r'firmware-name = "([^"]+)"', node)[-1]
+                    self.assertEqual(slots(FIRMWARE / name)[channel], {0x34: 2, 0x35: 1}[address])
 
     def test_the_amplifier_drivers_are_upstream(self):
         for patch in series():

@@ -68,7 +68,7 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &{/gpio-keys} {
  	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
  
-@@ -377,15 +435,19 @@
+@@ -377,15 +435,21 @@
  };
  
  &remoteproc_adsp {
@@ -82,11 +82,13 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &spk_amp_l {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
++	awinic,audio-channel = <1>;
  };
  
  &spk_amp_r {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
++	awinic,audio-channel = <0>;
 +};
 +
 +&wcd938x {
