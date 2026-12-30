@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from . import icons, records, target
+from . import icons, installers, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
@@ -375,6 +375,16 @@ def all_apps(current=None, state=None):
     return offered + retired_apps(offered, state) + profile.extra_apps()
 
 
+def switchable(app):
+    """Whether another release of the app can be installed: it downloads from a
+    release feed that offers more than one release. A plugin with a fixed
+    folder only ever moves to a newer version."""
+    install = app.get("install") or {}
+    return (install.get("type") in ("appimage", "deckyplugin", *COMPONENT_TYPES)
+            and bool(install.get("releases")) and not install.get("url") and not install.get("dir")
+            and installers.release_list_url(install["releases"]) is not None)
+
+
 def find_app(app_id):
     for app in all_apps():
         if app.get("id") == app_id:
@@ -447,6 +457,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "system":
         return {"installed": bool(install.get("exec")) and os.path.exists(install["exec"])}
@@ -458,6 +470,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "deckyplugin":
         if install.get("dir"):
@@ -480,6 +494,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind in profile.kinds:
         return profile.kinds[kind].installed_info(app)
@@ -639,6 +655,7 @@ def catalog_payload():
             "removable": removable(app),
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
+            "switchVersion": switchable(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

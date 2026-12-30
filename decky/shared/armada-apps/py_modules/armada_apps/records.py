@@ -55,27 +55,33 @@ def _mutate_state(mutate):
         return state
 
 
-def record_appimage(app_id, filename, tag, stamp=""):
+# pinned: the user switched to this release, so Update All leaves it alone.
+# Every install writes the record anew, so an update drops the pin.
+def _release(tag, stamp, pinned, **where):
+    return {**where, "tag": tag, "stamp": stamp, **({"pinned": True} if pinned else {})}
+
+
+def record_appimage(app_id, filename, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("appimages", {}).__setitem__(
-        app_id, {"filename": filename, "tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned, filename=filename)))
 
 
 def clear_appimage(app_id):
     _mutate_state(lambda s: s.setdefault("appimages", {}).pop(app_id, None))
 
 
-def record_plugin(app_id, dirname, tag, stamp=""):
+def record_plugin(app_id, dirname, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("plugins", {}).__setitem__(
-        app_id, {"dir": dirname, "tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned, dir=dirname)))
 
 
 def clear_plugin(app_id):
     _mutate_state(lambda s: s.setdefault("plugins", {}).pop(app_id, None))
 
 
-def record_component(app_id, tag, stamp=""):
+def record_component(app_id, tag, stamp="", pinned=False):
     _mutate_state(lambda s: s.setdefault("components", {}).__setitem__(
-        app_id, {"tag": tag, "stamp": stamp}))
+        app_id, _release(tag, stamp, pinned)))
 
 
 def clear_component(app_id):

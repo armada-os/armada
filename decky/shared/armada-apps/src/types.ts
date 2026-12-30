@@ -25,6 +25,8 @@ export interface CatalogApp {
   retired?: boolean;
   desktopOnly: boolean;
   removable: boolean;
+  // Another release can be installed over the current one.
+  switchVersion?: boolean;
   // The app has config templates it can restore.
   hasConfig?: boolean;
   launch: LaunchSpec | null;
@@ -71,7 +73,16 @@ export interface InstalledInfo {
   version?: string;
   // When the installed release asset was uploaded.
   date?: string;
+  // The user switched to this release; Update All leaves it alone.
+  pinned?: boolean;
   conflicts?: Conflict[];
+}
+
+export interface Release {
+  tag: string;
+  // The tag as the Store shows versions.
+  version: string;
+  stamp?: string;
 }
 
 export interface Update {
@@ -88,6 +99,8 @@ export interface Status {
   shortcuts: Record<string, number>;
   pending: string[];
   updates?: Updates;
+  // The newer release each pinned app is held back from.
+  pinned?: Updates;
   // Empty until the first check.
   updateCheck?: "" | "checking" | "done" | "incomplete";
   // Updated plugins, by Decky name, still running their old code.

@@ -25,7 +25,16 @@ def _release_key(install):
     return "\n".join(install.get(key) or "" for key in ("releases", "asset", "checksum"))
 
 
-def _lookup(install):
+def differs(have_tag, have_stamp, tag, stamp):
+    """Whether an installed release is another one than the feed's. A mutable
+    tag like "nightly" never changes, so the release date decides when both
+    are known."""
+    if have_stamp and stamp:
+        return have_stamp != stamp
+    return bool(tag and have_tag) and tag != have_tag
+
+
+def latest_release(install):
     """(tag, stamp), ("", "") when the feed has no matching release, or None
     when it could not be asked."""
     try:
@@ -41,6 +50,20 @@ def _lookup(install):
     except Exception:
         return None
     return tag, stamp
+
+
+def checked_release(install):
+    """latest_release, kept for the next scan so the Updates list agrees with
+    what the caller just saw; the last answer when the feed cannot be asked."""
+    key = _release_key(install)
+    found = latest_release(install)
+    if found is None:
+        tag = _cache["tags"].get(key)
+        return None if tag is None else (tag, _cache["stamps"].get(key, ""))
+    _cache["tags"] = {**_cache["tags"], key: found[0]}
+    if found[1]:
+        _cache["stamps"] = {**_cache["stamps"], key: found[1]}
+    return found
 
 
 def _installed_release_apps(apps, state, refs):
@@ -62,7 +85,7 @@ def _refresh(apps, state, refs, force):
         if missing:
             tags, stamps = dict(_cache["tags"]), dict(_cache["stamps"])
             for app in missing:
-                found = _lookup(app["install"])
+                found = latest_release(app["install"])
                 if found is None:
                     continue
                 tag, stamp = found
@@ -105,7 +128,7 @@ def _fetch(release_apps):
     stamps = dict(_cache["stamps"])
     for app in release_apps:
         install = app["install"]
-        found = _lookup(install)
+        found = latest_release(install)
         if found is None:
             complete = False
             continue
@@ -137,12 +160,18 @@ def available(force=False):
 
 def known(current=None):
     """Updates from the last check; never waits on the network."""
+    return scan(current)[0]
+
+
+def scan(current=None):
+    """(updates, pinned) from the last check. A pinned app is left out of the
+    updates; pinned has the newer release it is held back from, if any."""
     state = records.load_state()
     refs = catalog.flatpak_refs()
     # Retired entries are only kept for removal, never updated.
     apps = [app for app in catalog.all_apps(current, state) if not app.get("retired")]
     flatpak_updates, tags, stamps = _cache["flatpak"], _cache["tags"], _cache["stamps"]
-    updates = {}
+    updates, pinned = {}, {}
     for app in apps:
         app_id = app.get("id")
         install = app.get("install") or {}
@@ -171,11 +200,11 @@ def known(current=None):
                 continue
             record = (state.get(RELEASE_BUCKETS[kind]) or {}).get(app_id) or {}
             have, latest = record.get("stamp") or "", stamps.get(key) or ""
-            if not (have and latest):
-                # A mutable tag like "nightly" never changes, so the release
-                # date is the only signal; fall back for pre-stamp records.
-                have, latest = info.get("version") or "", tag
-            if latest and have and latest != have:
-                updates[app_id] = {"latest": catalog.version_label(app, tag),
-                                   "date": stamps.get(key) or ""}
-    return updates
+            if differs(info.get("version") or "", have, tag, latest):
+                update = {"latest": catalog.version_label(app, tag), "date": latest}
+                if not record.get("pinned"):
+                    updates[app_id] = update
+                # Pinned to a release newer than the feed's pick, nothing is held back.
+                elif not (have and latest and latest < have):
+                    pinned[app_id] = update
+    return updates, pinned
