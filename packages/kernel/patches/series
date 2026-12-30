@@ -250,6 +250,7 @@
 0027-soc-qcom-socinfo-Add-CQ8725S-SoC-ID.patch
 0038b-arm64-dts-qcom-sm8750-keep-the-A830-chip-id-0x44050000.patch
 0038c-arm64-dts-qcom-sm8750-poll-the-GPU-thermal-zones-while-throttling.patch
+0038d-arm64-dts-qcom-sm8750-Fix-xo-clock-supply-of-SD-host.patch
 0035-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch
 0037-arm64-dts-qcom-sm8750-add-CPU-thermal-cooling.patch
 0556a-arm64-dts-qcom-sm8750-add-the-soccp.patch
