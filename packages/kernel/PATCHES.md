@@ -1105,6 +1105,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
   upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
 
+- `patches/0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch`
+  source: https://github.com/shuuri-labs/pocknix-os/blob/756c208f6cacc35fe09ca490d09a8aa574ec76d6/kernel/sm8250/patches/30-sm8250/1120-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
+  upstream: unknown
+
 - `dts/sm7750-retroidpocket-duo.dts`
   source: armada
   upstream: local
