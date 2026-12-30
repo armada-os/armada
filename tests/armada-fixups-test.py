@@ -36,6 +36,23 @@ class DefaultLocaleTest(unittest.TestCase):
                 self.assertEqual(self.migrate(text), text)
 
 
+class RtkitUidTest(unittest.TestCase):
+    def separate(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            passwd, base = Path(tmp) / "passwd", Path(tmp) / "base"
+            passwd.write_text(text)
+            base.write_text("systemd-oom:x:979:979:OOM Killer:/:/usr/sbin/nologin\n")
+            with patch.multiple(fixups, PASSWD=passwd, BASE_PASSWD=base):
+                fixups.separate_rtkit_uid()
+            return passwd.read_text()
+
+    def test_only_a_shared_uid_is_moved(self):
+        text = "root:x:0:0:root:/root:/bin/bash\nrtkit:x:{}:979:RealtimeKit:/:/usr/sbin/nologin\n"
+        for uid, expected in ((979, 172), (978, 978), (172, 172)):
+            with self.subTest(uid=uid):
+                self.assertEqual(self.separate(text.format(uid)), text.format(expected))
+
+
 class OutputVolumeTest(unittest.TestCase):
     SPEAKER = 'alsa_card.platform-sound:output:\\oOut\\c\\sSpeaker={"channelVolumes":[1.0, 1.0]}\n'
     OTHER = (
@@ -86,6 +103,7 @@ class OutputVolumeTest(unittest.TestCase):
             strip_compat_wildcard=DEFAULT,
             migrate_sddm_autologin=DEFAULT,
             migrate_default_locale=DEFAULT,
+            separate_rtkit_uid=DEFAULT,
         ) as mocks:
             mocks["reset_sm8250_output_volume"].side_effect = OSError
             fixups.main()
