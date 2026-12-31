@@ -349,7 +349,7 @@
       "install": {
         "type": "compattool",
         "from": "windows",
-        "releases": "https://api.github.com/repos/Droid-Deck/DroidDeck-Proton/releases?per_page=50",
+        "releases": "https://gitlab.com/api/v4/projects/droiddeck%2FDroidDeck-Proton/releases?per_page=50",
         "asset": "^DroidDeck-Proton-11-[0-9.]+-aarch64\\.tar\\.gz$",
         "checksum": "^DroidDeck-Proton-11-[0-9.]+-aarch64\\.sha512sum$",
         "version": "^DroidDeck-Proton-(.+)$"
@@ -425,7 +425,7 @@
       "icon": "https://avatars.githubusercontent.com/u/333418672?v=4",
       "install": {
         "type": "turnip",
-        "releases": "https://api.github.com/repos/Droid-Deck/Drivers/releases?per_page=10",
+        "releases": "https://gitlab.com/api/v4/projects/droiddeck%2FDrivers/releases?per_page=10",
         "asset": "^DD-Turnip-v[0-9.]+\\.zip$",
         "checksum": "^DD-Turnip-v[0-9.]+\\.zip\\.sha256$",
         "path": "linux",
