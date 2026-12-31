@@ -728,7 +728,6 @@ fn charging_led_restores_off_without_changing_cosmetic_settings() {
     fs::write(&trigger, format!("[none] {automatic}")).unwrap();
     run(&["charging-led", "--enabled", "true"]);
     assert_eq!(fixture.value("rgb:charging", "trigger"), automatic);
-    assert!(!fixture.config.with_file_name("charging-led-off").exists());
 }
 
 #[test]

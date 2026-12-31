@@ -4,7 +4,9 @@ Date: Tue, 29 Dec 2026 15:18:36 -0300
 Subject: [PATCH] power: supply: allow dimming the orange/green charging
  trigger
 
-Keep the selected brightness on the battery trigger so charging and full events retain the user's level. Re-evaluate the current supply state after a write so an already lit indicator changes immediately.
+Keep the selected brightness on the battery trigger so charging and full
+events retain the user's level. Re-evaluate the current supply state
+after a write so an already lit indicator changes immediately.
 ---
  drivers/power/supply/power_supply_leds.c | 66 +++++++++++++++++++++---
  1 file changed, 58 insertions(+), 8 deletions(-)

@@ -27,7 +27,7 @@ impl Settings {
                 Ok(settings)
             }
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self {
-                enabled: !path.with_file_name("charging-led-off").try_exists()?,
+                enabled: true,
                 brightness: 100,
             }),
             Err(err) => Err(err.into()),
@@ -137,7 +137,7 @@ pub fn configure(enabled: Option<bool>, brightness: Option<u8>) -> Result<State>
 
 pub fn restore() -> Result<()> {
     let path = config_path().with_file_name("charging-led.json");
-    if !path.try_exists()? && !path.with_file_name("charging-led-off").try_exists()? {
+    if !path.try_exists()? {
         return Ok(());
     }
     let dir = path.parent().context("missing charging LED config directory")?;
