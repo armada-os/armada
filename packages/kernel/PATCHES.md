@@ -794,10 +794,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
   notes: Resets an untrimmed WCD9395 (BIAS_VBG_FINE_ADJ not 0xa5) once the TX device is on the bus, holding reset until the core sees it leave, so the codec gets its power-on trims; fixes the per-boot HPH cut-out on the KONKR Pocket FIT and Odin 3 Portal.
-- `patches/0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch`
-  source: armada
-  upstream: local
-  notes: Applies only to the `ayaneo,pocket-s2` and `konkr,pocket-fit` machines, whose UCM must enable both macro companders, set both PA controls to 17 and use digital volume.
 - `patches/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
   upstream: unknown
@@ -815,9 +811,6 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   upstream: local
 - `patches/0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch`
-  source: armada
-  upstream: local
-- `patches/0528d-ASoC-qcom-sc8280xp-lower-the-Pocket-FIT-and-S2-speaker-limit.patch`
   source: armada
   upstream: local
 - `patches/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch`
