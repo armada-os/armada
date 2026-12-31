@@ -48,20 +48,24 @@ def settings(modes=None):
         lines = []
     values = dict(line.split("=", 1) for line in lines if "=" in line)
     mode = values.get("controller_type")
-    if mode not in modes:
+    if mode != "custom" and mode not in modes:
         mode = default
-    return mode
+    base = values.get("custom_base")
+    if base not in modes:
+        base = default if mode == "custom" else None
+    return mode, base
 
 
 def configuration():
     modes = emulation_modes()
-    return {"controllerType": settings(modes) if modes else "", "controllerTypes": [
+    return {"controllerType": settings(modes)[0] if modes else "", "controllerTypes": [
         {"data": key, "label": DISPLAY_NAMES.get(key, key)} for key in modes
     ]}
 
 
-def save_mode(mode):
-    atomic_write(CONFIG, f"controller_type={mode}\n")
+def save_mode(mode, base=None):
+    extra = f"custom_base={base}\n" if base else ""
+    atomic_write(CONFIG, f"controller_type={mode}\n{extra}")
 
 
 def call(path, interface, method, argument=None):
@@ -87,7 +91,7 @@ def objects():
 
 
 def target_types(devices, props):
-    return {devices.get(path, {}).get(TARGET, {}).get("DeviceType") for path in props["TargetDevices"]}
+    return [devices.get(path, {}).get(TARGET, {}).get("DeviceType") for path in props["TargetDevices"]]
 
 
 def composites(devices, names=None):
@@ -148,12 +152,21 @@ def switch_targets(desired, startup, names=None):
 
 def apply_mode(mode=None, *, startup=False):
     modes = emulation_modes()
-    previous = settings(modes)
+    previous, base = settings(modes)
     if startup:
         mode = previous
+    if mode == "custom":
+        from armada_controller_remap import apply_custom
+
+        apply_custom(modes, previous, base, startup=startup)
+        return
     if not isinstance(mode, str) or mode not in modes:
         raise ValueError("remapping.invalid")
 
-    with switch_targets(modes[mode], startup):
+    with switch_targets(modes[mode], startup) as (devices, rollback, _):
+        if previous == "custom":
+            from armada_controller_remap import load_profile
+
+            load_profile(composites(devices), None, rollback)
         if mode != previous:
-            save_mode(mode)
+            save_mode(mode, base)

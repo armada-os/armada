@@ -137,6 +137,24 @@ def profile(name, bindings):
     return {**default, "name": profile_name(name), "mapping": rows}
 
 
+def mappings_path(base):
+    return controller.CONFIG.with_name(f"controller-{base}.json")
+
+
+def read_mappings(base):
+    try:
+        saved = json.loads(mappings_path(base).read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            return None
+        for bindings in saved.values():
+            validate(bindings)
+        return saved
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+
+
 def target_outputs(base):
     caps = integrated()["targets"].get(base)
     if not caps:
@@ -220,3 +238,95 @@ def resolve(device, bindings, *, saving):
             for src in sources:
                 del active[src]
     return active
+
+
+def managed(props):
+    return props["ProfilePath"] == DEFAULT or (
+        not props["ProfilePath"] and props["ProfileName"] == profile_name(props["Name"])
+    )
+
+
+def activate(device, group, active, rollback):
+    import yaml
+
+    name = device["name"]
+    data = yaml.safe_dump(profile(name, active), sort_keys=False) if active else None
+    load_profile(group, data, rollback)
+
+
+def load_profile(group, data, rollback):
+    for path, props in group.items():
+        if not managed(props):
+            continue
+        if props["ProfilePath"] == DEFAULT:
+            if not data:
+                continue
+            rollback.callback(controller.call, path, controller.COMPOSITE, "LoadProfilePath", DEFAULT)
+        else:
+            previous, = controller.call(path, controller.COMPOSITE, "GetProfileYaml")
+            rollback.callback(controller.call, path, controller.COMPOSITE, "LoadProfileFromYaml", previous)
+        if data:
+            controller.call(path, controller.COMPOSITE, "LoadProfileFromYaml", data)
+        else:
+            controller.call(path, controller.COMPOSITE, "LoadProfilePath", DEFAULT)
+
+
+def ready_layouts(target, devices, groups, pending, deadline=None):
+    # Extra buttons can register on a separate event device during startup.
+    if deadline is None:
+        deadline = time.monotonic() + controller.ATTACH_TIMEOUT
+    ready = groups
+    while True:
+        layouts = describe(devices, ready, target)
+        attached = all(name in layouts and group.keys() <= ready[name].keys() for name, group in groups.items())
+        expired = time.monotonic() >= deadline
+        if attached and (expired or all(pending.get(name, {}).keys() <= set(layouts[name]["inputs"]) for name in groups)):
+            return layouts, ready
+        if expired:
+            raise RuntimeError("remapping.unavailableControls")
+        time.sleep(controller.POLL_INTERVAL)
+        devices = controller.objects()
+        ready = connected(devices, target)
+
+
+def write_mappings(base, saved):
+    atomic_write(mappings_path(base), json.dumps(saved, indent=2, sort_keys=True) + "\n")
+
+
+def apply_custom(modes, mode, base, *, startup=False, change=None):
+    target = change["base"] if change is not None else (base or mode)
+    index = integrated()
+    if target not in index["targets"]:
+        raise ValueError("remapping.unavailableControls")
+    with controller.switch_targets(modes[target], startup, index["devices"]) as (devices, rollback, deadline):
+        saved = read_mappings(target)
+        updated = dict(saved or {})
+        groups = connected(devices, target)
+        live, ready = ready_layouts(target, devices, groups, updated if startup else {}, deadline)
+        layouts = {name: layout(name, base=target, **pad) for name, pad in live.items()}
+        if change is not None:
+            name, bindings = change.get("name"), change.get("bindings")
+            if not isinstance(name, str) or name not in layouts:
+                raise ValueError("remapping.disconnected")
+            validate(bindings, layouts[name], updated.get(name, {}))
+            if not all(map(managed, ready[name].values())):
+                raise ValueError("remapping.otherProfile")
+            if bindings:
+                updated[name] = bindings
+            else:
+                updated.pop(name, None)
+        for name, device in layouts.items():
+            active = resolve(device, updated.get(name, {}), saving=change is not None)
+            activate(device, ready[name], active, rollback)
+        if change is not None and updated != saved:
+            if saved is None:
+                path = mappings_path(target)
+                backup = path.with_suffix(f".{time.time_ns()}.bak")
+                backup.hardlink_to(path)
+            write_mappings(target, updated)
+            if saved is None:
+                rollback.callback(backup.replace, path)
+            else:
+                rollback.callback(write_mappings, target, saved)
+        if mode != "custom" or target != base:
+            controller.save_mode("custom", target)

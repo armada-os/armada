@@ -9,7 +9,7 @@ import armada_controller as controller
 def main(argv):
     command = argv[1] if len(argv) > 1 else "get"
     if command == "get" and argv[2:] in ([], ["--json"]):
-        print(json.dumps(controller.configuration()) if argv[2:] == ["--json"] else controller.settings())
+        print(json.dumps(controller.configuration()) if argv[2:] == ["--json"] else controller.settings()[0])
         return 0
     if command == "set" and len(argv) == 3:
         controller.apply_mode(argv[2])
