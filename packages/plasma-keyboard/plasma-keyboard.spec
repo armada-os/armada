@@ -16,7 +16,7 @@ Patch3:         0003-Use-taller-keys-on-a-dedicated-keyboard-screen.patch
 Patch4:         0004-Use-the-same-gap-between-rows-as-between-keys.patch
 Patch5:         0005-Offer-accented-letters-in-the-full-desktop-layouts.patch
 Patch6:         0006-Give-the-emoji-and-hide-keys-a-full-key-width.patch
-Patch7:         0007-Hide-the-strip-on-desktops-when-it-is-unused.patch
+Patch7:         0007-Hide-the-strip-when-it-is-unused.patch
 Patch8:         0008-Add-desktop-keys-above-the-phone-layouts.patch
 Patch9:         0009-Support-shortcuts-in-layouts-without-key-codes.patch
 Patch10:        0010-Stay-hidden-when-the-application-resizes.patch

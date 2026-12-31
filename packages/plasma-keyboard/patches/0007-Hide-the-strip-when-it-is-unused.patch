@@ -1,0 +1,30 @@
+From 4d9967f45ffcce1c6e1209fdca934f6c8c7cf1e2 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 11:56:28 -0500
+Subject: [PATCH 07/13] Hide the strip when it is unused
+
+The strip shows word candidates and a paste button. Most layouts have no
+candidates, so there it only takes space from the application.
+---
+ virtualkeyboard/components/Keyboard.qml | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
+index 97cbd6a..f92d058 100644
+--- a/virtualkeyboard/components/Keyboard.qml
++++ b/virtualkeyboard/components/Keyboard.qml
+@@ -143,7 +143,10 @@ Item {
+             id: candidateStrip
+             Layout.fillWidth: true
+             inputEngine: root.inputEngine
+-            suppressed: root.emojiController && root.emojiController.active && !root.emojiController.searchActive
++            // Only input methods have candidates
++            suppressed: (root.emojiController && root.emojiController.active && !root.emojiController.searchActive)
++                || (root.textComposer instanceof DirectTextComposer
++                    && !(root.textComposer instanceof AmharicTextComposer))
+ 
+             // Align margins to keyboard layout
+             horizontalInset: Math.max(0, Math.round((width - layoutLoader.width) / 2))
+-- 
+2.56.1
+
