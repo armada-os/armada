@@ -1,0 +1,95 @@
+From 1fb71af3f17874436270483c16f4ff64bdaddb16 Mon Sep 17 00:00:00 2001
+From: kingbri1 <kingbri1@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 11:52:58 -0500
+Subject: [PATCH] drm/msm/dp: abort link training early when AUX writes fail
+
+When a USB-C DisplayPort sink is unplugged during s2idle,
+drm_mode_config_helper_resume() runs before pmic_glink_altmode_worker()
+unfreezes to report the disconnect. msm_dp_display_atomic_enable() then
+tries to train the disconnected link.
+
+msm_dp_ctrl_link_train() ignores errors from msm_dp_aux_link_configure()
+and the following DPCD writes, so each write burns ~1.8 s of AUX retries
+before link training 1 finally notices the timeout, and
+msm_dp_ctrl_on_link() burns another ~1.8 s calling
+msm_dp_ctrl_clear_training_pattern() even when no training pattern was
+sent. On SM8750 (AYN Odin 3) that stalls kernel resume for ~12 s before
+PM: suspend exit completes.
+
+Check the DPCD write return values in msm_dp_ctrl_link_train(), break
+out of the retry loop in msm_dp_ctrl_on_link() if setup fails before
+DP_TRAINING_1, and skip msm_dp_ctrl_clear_training_pattern() when no
+training pattern was started.
+
+Signed-off-by: kingbri1 <kingbri1@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c | 21 ++++++++++++++++-----
+ 1 file changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+index 7f02bb3..4877e8c 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -1753,20 +1753,28 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+ 	link_info.rate = ctrl->link->link_params.rate;
+ 	link_info.capabilities = DP_LINK_CAP_ENHANCED_FRAMING;
+ 
+-	msm_dp_aux_link_configure(ctrl->aux, &link_info);
++	ret = msm_dp_aux_link_configure(ctrl->aux, &link_info);
++	if (ret < 0)
++		goto end;
+ 
+ 	if (drm_dp_max_downspread(dpcd))
+ 		encoding[0] |= DP_SPREAD_AMP_0_5;
+ 
+ 	/* config DOWNSPREAD_CTRL and MAIN_LINK_CHANNEL_CODING_SET */
+-	drm_dp_dpcd_write(ctrl->aux, DP_DOWNSPREAD_CTRL, encoding, 2);
++	ret = drm_dp_dpcd_write(ctrl->aux, DP_DOWNSPREAD_CTRL, encoding, 2);
++	if (ret < 0)
++		goto end;
+ 
+ 	if (drm_dp_alternate_scrambler_reset_cap(dpcd)) {
+ 		assr = DP_ALTERNATE_SCRAMBLER_RESET_ENABLE;
+-		drm_dp_dpcd_write(ctrl->aux, DP_EDP_CONFIGURATION_SET,
++		ret = drm_dp_dpcd_write(ctrl->aux, DP_EDP_CONFIGURATION_SET,
+ 				&assr, 1);
++		if (ret < 0)
++			goto end;
+ 	}
+ 
++	ret = 0;
++
+ 	for (i = ctrl->link->lttpr_count - 1; i >= 0; i--) {
+ 		enum drm_dp_phy dp_phy = DP_PHY_LTTPR(i);
+ 
+@@ -2426,7 +2434,7 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 	int link_train_max_retries = 5;
+ 	u32 const phy_cts_pixel_clk_khz = 148500;
+ 	u8 link_status[DP_LINK_STATUS_SIZE];
+-	unsigned int training_step;
++	unsigned int training_step = DP_TRAINING_NONE;
+ 	unsigned long pixel_rate;
+ 
+ 	if (!msm_dp_ctrl)
+@@ -2466,6 +2474,8 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 		if (rc == 0) {
+ 			/* training completed successfully */
+ 			break;
++		} else if (training_step == DP_TRAINING_NONE) {
++			break;
+ 		} else if (training_step == DP_TRAINING_1) {
+ 			/* link train_1 failed */
+ 			if (!msm_dp_aux_is_link_connected(ctrl->aux))
+@@ -2537,7 +2547,8 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 		 * link training failed
+ 		 * end txing train pattern here
+ 		 */
+-		msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
++		if (training_step != DP_TRAINING_NONE)
++			msm_dp_ctrl_clear_training_pattern(ctrl, panel, DP_PHY_DPRX);
+ 
+ 		msm_dp_ctrl_deinitialize_mainlink(ctrl, panel);
+ 		rc = -ECONNRESET;
+-- 
+2.54.0 (Apple Git-157)
+

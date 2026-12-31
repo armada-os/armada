@@ -1144,6 +1144,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch`
   source: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
   upstream: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
+- `patches/0645-usb-dwc3-notify-the-glue-of-role-changes-from-the-mode-switch-work.patch`
+  source: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
 - `patches/0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch`
   source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
   upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
@@ -1155,6 +1158,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch`
   source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
   upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+
+- `patches/0646-drm-msm-dp-abort-link-training-early-when-AUX-writes-fail.patch`
+  source: armada
+  upstream: local
 
 - `patches/0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/756c208f6cacc35fe09ca490d09a8aa574ec76d6/kernel/sm8250/patches/30-sm8250/1120-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch

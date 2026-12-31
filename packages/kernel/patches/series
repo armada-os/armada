@@ -99,6 +99,7 @@
 0630-usb-dwc3-qcom-restore-UTMI-PIPE-clock-on-resume.patch
 0631-usb-dwc3-qcom-use-the-UTMI-clock-as-PIPE-clock-in-DisplayPort-only-modes.patch
 0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch
+0645-usb-dwc3-notify-the-glue-of-role-changes-from-the-mode-switch-work.patch
 
 # ============== Haptics ==============
 1000-input-misc-qcom-hv-haptics-sm8750.patch
@@ -126,6 +127,7 @@
 0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
 0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch
 0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch
+0646-drm-msm-dp-abort-link-training-early-when-AUX-writes-fail.patch
 0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
