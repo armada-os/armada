@@ -12,7 +12,8 @@ DIR="${ARMADA_SPLASH_DIR:-/usr/share/armada/splash}"
 W="${ARMADA_SPLASH_W:-}"
 H="${ARMADA_SPLASH_H:-}"
 CEF_PORT="${ARMADA_SPLASH_CEF_PORT:-8080}"
-SLOW_AFTER="${ARMADA_SPLASH_SLOW_AFTER:-25}"   # secs -> "still starting" message
+STUCK_EVERY="${ARMADA_SPLASH_STUCK_EVERY:-60}" # secs without progress between checks
+STUCK_AFTER="${ARMADA_SPLASH_STUCK_AFTER:-600}" # secs without progress before Steam counts as stuck
 ERROR_HOLD="${ARMADA_SPLASH_ERROR_HOLD:-45}"   # secs to show a launch failure
 SPLASH_BIN="${ARMADA_SPLASH_BIN:-/usr/libexec/armada/armada-splash}"
 ASSET="${ARMADA_SPLASH_ASSET:-${DIR}/splash.asp}"
@@ -21,6 +22,7 @@ FONT="${ARMADA_SPLASH_FONT:-${DIR}/font.ttf}"
 # One status file across all boot phases; writes go through armada-splash-progress.
 STATUS="${ARMADA_SPLASH_STATUS:-/run/armada/splash/status}"
 PROGRESS="${ARMADA_SPLASH_PROGRESS:-/usr/libexec/armada/armada-splash-progress}"
+DIAGNOSE="${ARMADA_SPLASH_DIAGNOSE:-/usr/libexec/armada/armada-splash-diagnose}"
 logdir="${HOME}/.local/share/armada/logs"
 mkdir -p "$logdir"
 stamp="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo boot)"
@@ -61,8 +63,11 @@ steam_pid=$!
 
 waited=0
 # Steam prints "[ 45%] Downloading..." or "[<time>] Set status message: Downloading...".
-# The splash font has Latin glyphs only, so translated lines are skipped.
+# The splash font draws plain Latin letters only; other lines just count as progress.
 fwd_last=""
+fwd_text="Starting Steam"
+fwd_at=0
+stuck=0
 saw_update=0
 forward_updater() {
     local raw
@@ -70,6 +75,9 @@ forward_updater() {
         | sed -nE 's/^\[[^]]*\] Set status message: //p; /^(\[[0-9 -]{1,4}%?\]|Installing bootstrap)/p' | tail -1)"
     [[ -z "$raw" || "$raw" == "$fwd_last" ]] && return
     fwd_last="$raw"
+    fwd_at=$waited
+    # Steam is moving again: take the failure down, even if this line is not shown.
+    (( stuck )) && { stuck=0; say "$fwd_text"; }
     # The sub-second "Checking..." and every-boot "Verifying..." are noise
     # unless a real update was seen. In any language, a download counts its size.
     case "$raw" in
@@ -79,10 +87,24 @@ forward_updater() {
     esac
     LC_ALL=C grep -q '[^ -~]' <<<"$raw" && return
     case "$raw" in
-        "Installing bootstrap"*) say "Installing Steam" ;;
+        "Installing bootstrap"*) fwd_text="Installing Steam" ;;
         # Valve's wording; drop its trailing ellipsis to match the rest.
-        *) say "$(sed -E 's/^\[-+\] *//; s/ *\.\.\.$//' <<<"$raw")" ;;
+        *) fwd_text="$(sed -E 's/^\[-+\] *//; s/ *\.\.\.$//' <<<"$raw")" ;;
     esac
+    say "$fwd_text"
+}
+
+# Slow storage may still be at work, so without a known cause wait for STUCK_AFTER.
+report_stuck() {
+    local quiet=$(( waited - fwd_at )) problem="" text
+    (( quiet > 0 && quiet % STUCK_EVERY == 0 )) || return
+    # The splash exits once Steam's window replaces it.
+    [[ -z "$splash_pid" ]] || kill -0 "$splash_pid" 2>/dev/null || return
+    (( quiet >= STUCK_AFTER )) && problem="Steam is taking too long to start."
+    text="$("$DIAGNOSE" "$problem" "Last step: ${fwd_text}" 2>/dev/null)"
+    [[ -n "$text" ]] || return
+    stuck=1
+    say "$text"
 }
 
 steam_up=0
@@ -90,12 +112,12 @@ while kill -0 "$steam_pid" 2>/dev/null; do
     if (( cef_stale )); then
         cef_up || cef_stale=0
     elif cef_up && { sleep 0.3; cef_up; }; then
-        steam_up=1; break
+        steam_up=1
+        (( stuck )) && say "$fwd_text"
+        break
     fi
     forward_updater
-    if (( waited == SLOW_AFTER )) && [[ -z "$fwd_last" ]]; then
-        say "Still starting. First boot installs Steam and can take a few minutes."
-    fi
+    report_stuck
     sleep 1; (( waited++ ))
 done
 
@@ -112,8 +134,12 @@ fi
 # launch failure. The red screen is for nonzero pre-UI exits only.
 if (( steam_up )) || (( code == 0 )); then exit "$code"; fi
 
-tail_line="$(grep -aiE 'error|fatal|segfault|assert|abort|not found|failed' "$steamlog" | tail -1)"
-[[ -z "$tail_line" ]] && tail_line="$(tail -1 "$steamlog" 2>/dev/null)"
+# After a crash, Steam's upload of the dump can fail too; that is not the cause.
+steam_out="$(grep -av '^crash_.*\.dmp\[' "$steamlog" 2>/dev/null)"
+tail_line="$(grep -aiE 'error|fatal|segfault|assert|abort|not found|failed' <<<"$steam_out" | tail -1)"
+[[ -z "$tail_line" ]] && tail_line="${steam_out##*$'\n'}"
+# Without its time, and only what the splash font can draw.
+tail_line="$(LC_ALL=C sed 's/^\[[^]]*\] //; s/[^ -~]//g' <<<"$tail_line")"
 {
     echo "armada steam launch failure @ $stamp"
     echo "exit code: $code"
@@ -122,10 +148,7 @@ tail_line="$(grep -aiE 'error|fatal|segfault|assert|abort|not found|failed' "$st
     tail -40 "$steamlog" 2>/dev/null
 } > "$faillog"
 
-# A '!' line renders red; raw and verbatim, full text in $faillog.
-msg="!Steam launch failed (exit ${code})"
-[[ -n "$tail_line" ]] && msg="${msg}"$'\n'"!${tail_line}"
-say "$msg"
+say "$("$DIAGNOSE" "Steam failed to start." "Exit code ${code}" "$tail_line" 2>/dev/null)"
 
 # A fresh renderer for the error: the startup one may have been displaced
 # already (or be about to process a displacement), ending the hold early.

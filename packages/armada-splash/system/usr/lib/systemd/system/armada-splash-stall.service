@@ -1,6 +1,10 @@
 [Unit]
-Description=Armada splash stall detector (report the stuck systemd job)
-After=basic.target
+Description=Armada splash stall detector (show the failure screen)
+# As early as the splash: a start can also get stuck before basic.target.
+DefaultDependencies=no
+After=armada-splash-early.service
+Conflicts=shutdown.target
+Before=shutdown.target
 ConditionPathExists=/usr/libexec/armada/armada-splash-stall
 ConditionPathExists=!/etc/armada/splash-disabled
 
@@ -10,4 +14,4 @@ ExecStart=/usr/libexec/armada/armada-splash-stall
 TimeoutStopSec=5
 
 [Install]
-WantedBy=graphical.target
+WantedBy=sysinit.target
