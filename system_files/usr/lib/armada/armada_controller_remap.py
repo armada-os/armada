@@ -330,3 +330,36 @@ def apply_custom(modes, mode, base, *, startup=False, change=None):
                 rollback.callback(write_mappings, target, saved)
         if mode != "custom" or target != base:
             controller.save_mode("custom", target)
+
+
+def controller_remapping(request):
+    modes = controller.emulation_modes()
+    mode, current = controller.settings(modes)
+    if mode != "custom":
+        raise ValueError("remapping.changed")
+    change = request.get("change")
+    if change is not None:
+        base = change.get("base") if isinstance(change, dict) else None
+        if not isinstance(base, str) or base not in modes:
+            raise ValueError("remapping.invalid")
+        if change.get("previous", base) != current:
+            raise ValueError("remapping.changed")
+        apply_custom(modes, mode, current, change=change)
+        return {}
+
+    snapshot = controller.objects()
+    groups = connected(snapshot, current)
+    if not groups:
+        pads = controller.composites(snapshot, integrated()["devices"])
+        raise ValueError("remapping.attachFailed" if pads else "remapping.noControllers")
+    live, _ = ready_layouts(current, snapshot, groups, {})
+    profiles = {}
+    for base in modes:
+        saved = read_mappings(base)
+        profiles[base] = []
+        for name, pad in live.items():
+            outputs = pad["outputs"] if base == current else target_outputs(base)
+            device = layout(name, pad["inputs"], outputs, pad["labels"], base)
+            profiles[base].append({**device, "bindings": (saved or {}).get(name, {}), "damaged": saved is None})
+    return {"base": current, "defaultBase": next(iter(modes)),
+            "defaults": default_outputs(DEFAULT), "profiles": profiles}

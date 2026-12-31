@@ -416,6 +416,12 @@ def action_set_controller_type(request):
     return {"value": mode}
 
 
+def action_controller_remapping(request):
+    from armada_controller_remap import controller_remapping
+
+    return controller_remapping(request)
+
+
 def action_get_controller_type(request):
     return armada_controller.configuration()
 
@@ -1039,6 +1045,7 @@ ACTIONS = {
     "set_gyro_orientation": action_set_gyro_orientation,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
+    "controller_remapping": action_controller_remapping,
     "get_device_env": action_get_device_env,
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,

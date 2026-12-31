@@ -137,6 +137,27 @@ export interface CalibrationState {
   progress?: CalibrationProgress;
 }
 
+export type ControllerBindings = Record<string, string>;
+
+export type ControllerChange = { previous: string; base: string; name: string; bindings: ControllerBindings };
+
+export interface ControllerProfile {
+  name: string;
+  inputs: string[];
+  outputs: string[];
+  bindings: ControllerBindings;
+  labels: Record<string, string>;
+  requiredOutput: string | null;
+  damaged: boolean;
+}
+
+export interface ControllerRemappingState {
+  defaults: Record<string, string[]>;
+  profiles: Record<string, ControllerProfile[]>;
+  defaultBase: string;
+  base: string;
+}
+
 export type GyroOrientation = "default" | "pitch-roll" | "pitch-yaw" | "roll-yaw" | "custom";
 
 export type StickSide = "left" | "right" | "up" | "down";
