@@ -1076,6 +1076,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
   upstream: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
   notes: Adapted to 7.4, which has neither the second exhaustion check nor the rollback next to it.
+- `patches/0115-soundwire-qcom-clear-the-attach-interrupt-before-handling-it.patch`
+  source: armada
+  upstream: local
 - `patches/0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch`
   source: https://github.com/portare-ch/portareos/blob/0eebe13357cf608c28f406d502c5a4f4af725b36/projects/PortareOS/devices/SM8550/patches/linux/1136-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
   upstream: unknown
