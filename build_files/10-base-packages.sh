@@ -48,7 +48,9 @@ pkgs=(
     lsof
     parted
     python-unversioned-command
+    python3-evdev
     python3-gobject
+    python3-pyyaml
     python3-websocket-client
     rsync
     tailscale
