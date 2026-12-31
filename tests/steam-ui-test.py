@@ -26,11 +26,12 @@ class SteamUiTest(unittest.TestCase):
 
     def test_steam_is_asked_without_a_known_state_first(self):
         steam = Mock()
-        steam.recv.side_effect = [json.dumps({"id": n, "result": {"result": {"value": "starting"}}}) for n in (1, 2)]
+        steam.recv.side_effect = [json.dumps({"method": "Other.event"})] + [
+            json.dumps({"id": n, "result": {"result": {"value": "starting"}}}) for n in (1, 2)]
         pages = [
             {"title": "SharedJSContext", "url": url, "webSocketDebuggerUrl": url}
             for url in ("https://example.com/", "https://steamloopback.host/index.html")
-        ]
+        ] + [{"title": "Steam", "url": "https://steamloopback.host/index.html", "webSocketDebuggerUrl": "window"}]
         with patch.object(steam_ui.websocket, "create_connection", return_value=steam, create=True) as create:
             states = steam_ui.states(pages, "armadaTest", "watched")
             next(states)
