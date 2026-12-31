@@ -1,0 +1,251 @@
+From 197e51579de0cdd059265e70da08bf511b13659a Mon Sep 17 00:00:00 2001
+From: CrimsonPaw <crimsonpaw@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 21:33:48 +0800
+Subject: [PATCH] wlserver: make touch edge gestures start at the bezel and
+ reset per touch
+
+The touch gesture state (pending_gesture_x/y, previous_tx/ty) is file-scope
+and shared by every touch, previous_tx/ty are subtracted as uint32_t and are
+never reset on touch down/up, and pending is only cleared when a gesture
+fires.  A touch that starts inside the 5 % edge band therefore arms the
+gesture through unsigned wrap and the armed state survives into unrelated
+touches: a later vertical swipe at x = 150 can open the Steam menu although
+it never entered the edge band.  A vertical scroll that starts inside the
+band is re-interpreted as a gesture, and edge_range_y is derived from the
+output width while the bottom branch also uses it against the width.
+
+Replace this with per-touch state kept from touch down to touch up:
+touch down records the start position and which edge (if any) the touch
+started on; motion fires only when that same touch travels inward at least
+one band width; touch up drops the state.  Shrink the edge band from 5 %
+to 2.5 % of the axis (48 px at 1920 wide, about 5 mm on a 206 mm output)
+and derive the vertical band from the output height.
+---
+ src/wlserver.cpp | 179 ++++++++++++++++++++++++++++++++---------------
+ 1 file changed, 121 insertions(+), 58 deletions(-)
+
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index fa4f319..6f2016f 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -88,8 +88,6 @@ using namespace std::literals;
+ 
+ extern gamescope::ConVar<bool> cv_drm_debug_disable_explicit_sync;
+ 
+-bool pending_gesture_x = false;
+-bool pending_gesture_y = false;
+ bool pending_osk = false;
+ //#define GAMESCOPE_SWAPCHAIN_DEBUG
+ gamescope::ConVar<bool> cv_touch_gestures( "enable_touch_gestures", false, "Enable/Disable the usage of touch gestures" );
+@@ -3549,15 +3547,125 @@ static void apply_touchscreen_orientation(GamescopePanelOrientation orientation,
+     *y = ty;
+ }
+ 
++namespace
++{
++enum class TouchGestureEdge
++{
++	EdgeNone,
++	EdgeLeft,
++	EdgeRight,
++	EdgeTop,
++	EdgeBottom,
++};
++
++struct TouchGestureState
++{
++	TouchGestureEdge eEdge = TouchGestureEdge::EdgeNone;
++	uint32_t start_x = 0;
++	uint32_t start_y = 0;
++	bool bFired = false;
++};
++
++// Gesture state is per touch: it lives from touch down to touch up and is
++// never shared between touches.
++std::unordered_map<int, TouchGestureState> s_TouchGestureStates;
++
++// A gesture has to start at the bezel. The edge band is 2.5 % of the axis
++// (48 px, about 5 mm on a 206 mm wide output) and the finger has to travel
++// at least one band width inward before the gesture fires, so a tap or a
++// scroll that starts a few millimetres inside the panel goes to the client.
++uint32_t touch_gesture_edge( uint32_t nLength )
++{
++	return std::max<uint32_t>( 1, static_cast<uint32_t>( nLength * 0.025 ) );
++}
++
++uint32_t touch_gesture_coord( double flCoord, uint32_t nLength )
++{
++	if ( !( flCoord > 0.0 ) )
++		return 0;
++	if ( flCoord >= static_cast<double>( nLength ) )
++		return nLength > 0 ? nLength - 1 : 0;
++	return static_cast<uint32_t>( std::round( flCoord ) );
++}
++}
++
+ void wlserver_gesture_flush()
+ {
+-	pending_gesture_x = false;
+-	pending_gesture_y = false;
++	s_TouchGestureStates.clear();
+ }
+ 
+-// Variables to track the direction of the touch motion
+-uint32_t previous_tx = 0;
+-uint32_t previous_ty = 0;
++static void wlserver_touch_gesture_down( int touch_id, uint32_t nWidth, uint32_t nHeight, double tx, double ty )
++{
++	const uint32_t edge_x = touch_gesture_edge( nWidth );
++	const uint32_t edge_y = touch_gesture_edge( nHeight );
++	const uint32_t rounded_tx = touch_gesture_coord( tx, nWidth );
++	const uint32_t rounded_ty = touch_gesture_coord( ty, nHeight );
++
++	TouchGestureState state;
++	state.start_x = rounded_tx;
++	state.start_y = rounded_ty;
++
++	if ( rounded_tx < edge_x )
++		state.eEdge = TouchGestureEdge::EdgeLeft;
++	else if ( rounded_tx >= nWidth - edge_x )
++		state.eEdge = TouchGestureEdge::EdgeRight;
++	else if ( rounded_ty < edge_y )
++		state.eEdge = TouchGestureEdge::EdgeTop;
++	else if ( rounded_ty >= nHeight - edge_y )
++		state.eEdge = TouchGestureEdge::EdgeBottom;
++
++	s_TouchGestureStates[touch_id] = state;
++}
++
++static void wlserver_touch_gesture_motion( int touch_id, uint32_t nWidth, uint32_t nHeight, double tx, double ty )
++{
++	auto it = s_TouchGestureStates.find( touch_id );
++	if ( it == s_TouchGestureStates.end() || it->second.bFired )
++		return;
++
++	TouchGestureState &state = it->second;
++	const uint32_t edge_x = touch_gesture_edge( nWidth );
++	const uint32_t edge_y = touch_gesture_edge( nHeight );
++	const uint32_t rounded_tx = touch_gesture_coord( tx, nWidth );
++	const uint32_t rounded_ty = touch_gesture_coord( ty, nHeight );
++
++	switch ( state.eEdge )
++	{
++		case TouchGestureEdge::EdgeLeft:
++			if ( rounded_tx >= edge_x * 2 && rounded_tx >= state.start_x + edge_x )
++			{
++				state.bFired = true;
++				wlserver_open_steam_menu( 0 );
++			}
++			break;
++		case TouchGestureEdge::EdgeRight:
++			if ( rounded_tx + edge_x * 2 <= nWidth && state.start_x >= rounded_tx + edge_x )
++			{
++				state.bFired = true;
++				wlserver_open_steam_menu( 1 );
++			}
++			break;
++		case TouchGestureEdge::EdgeTop:
++			if ( rounded_ty >= edge_y * 2 && rounded_ty >= state.start_y + edge_y )
++				state.bFired = true;
++			break;
++		case TouchGestureEdge::EdgeBottom:
++			if ( rounded_ty + edge_y * 2 <= nHeight && state.start_y >= rounded_ty + edge_y )
++			{
++				state.bFired = true;
++				if ( !pending_osk )
++					pending_osk = true;
++			}
++			break;
++		case TouchGestureEdge::EdgeNone:
++			break;
++	}
++}
++
++static void wlserver_touch_gesture_up( int touch_id )
++{
++	s_TouchGestureStates.erase( touch_id );
++}
+ 
+ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool bAlwaysWarpCursor, gamescope::IBackendConnector* connector )
+ {
+@@ -3601,57 +3709,7 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
+ 				wlserver_mousewarp( tx, ty, time, false );
+ 
+ 			if ( cv_touch_gestures )
+-			{
+-				uint32_t rounded_tx = static_cast<int>(std::round(tx));
+-				uint32_t rounded_ty = static_cast<int>(std::round(ty));
+-				uint32_t edge_range_x = static_cast<uint32_t>(g_nOutputWidth * 0.05);
+-				uint32_t edge_range_y = static_cast<uint32_t>(g_nOutputWidth * 0.05);
+-				uint32_t gesture_limits_x = edge_range_x * 2;
+-				uint32_t gesture_limits_y = edge_range_y * 2;
+-				uint32_t threshold_distance_x = gesture_limits_x;
+-				uint32_t threshold_distance_y = gesture_limits_y;
+-
+-				// Left to Right and Right to Left
+-				if (!pending_gesture_x && ((rounded_tx >= 1 && rounded_tx < edge_range_x) || (rounded_tx >= g_nOutputWidth - edge_range_x))) {
+-					// Check if the distance moved is greater than the threshold
+-					if (rounded_tx - previous_tx > threshold_distance_x) {
+-						pending_gesture_x = true;
+-					}
+-				}
+-
+-				// Top to Bottom and Bottom to Top
+-				if (!pending_gesture_y && ((rounded_ty >= 1 && rounded_ty < edge_range_y) || (rounded_ty >= g_nOutputHeight - edge_range_y))) {
+-					// Check if the distance moved is greater than the threshold
+-					if (rounded_ty - previous_ty > threshold_distance_y) {
+-						pending_gesture_y = true;
+-					}
+-				}
+-
+-				//left
+-				if (pending_gesture_x && previous_tx < rounded_tx && rounded_tx >= edge_range_x && rounded_tx < gesture_limits_x) {
+-					wlserver_open_steam_menu(0);
+-					wlserver_gesture_flush();
+-				}
+-				//right
+-				if (pending_gesture_x && previous_tx > rounded_tx && rounded_tx <= g_nOutputWidth - edge_range_x && rounded_tx > g_nOutputWidth - gesture_limits_x) {
+-					wlserver_open_steam_menu(1);
+-					wlserver_gesture_flush();
+-				}
+-
+-				// Top
+-				if (pending_gesture_y && previous_ty < rounded_ty && rounded_ty >= edge_range_y && rounded_ty < gesture_limits_y) {
+-					wlserver_gesture_flush();
+-					// Top to Bottom function to add
+-				}
+-				// Bottom
+-				if (pending_gesture_y && previous_ty > rounded_ty && !pending_osk && rounded_ty <= g_nOutputWidth - edge_range_y && rounded_ty > g_nOutputHeight - gesture_limits_y) {
+-					wlserver_gesture_flush();
+-					pending_osk = true;
+-					//wlserver_open_steam_osk(1);
+-				}
+-				previous_tx = rounded_tx;
+-				previous_ty = rounded_ty;
+-			}
++				wlserver_touch_gesture_motion( touch_id, g_nOutputWidth, g_nOutputHeight, tx, ty );
+ 		}
+ 		else if ( eMode == gamescope::TouchClickModes::Disabled )
+ 		{
+@@ -3702,6 +3760,9 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+ 			wlr_seat_touch_notify_down( wlserver.wlr.seat, wlserver.mouse_focus_surface, time, touch_id, sx, sy );
+ 
+ 			wlserver.touch_down_ids.insert( touch_id );
++
++			if ( cv_touch_gestures )
++				wlserver_touch_gesture_down( touch_id, g_nOutputWidth, g_nOutputHeight, tx, ty );
+ 		}
+ 		else if ( eMode == gamescope::TouchClickModes::Disabled )
+ 		{
+@@ -3764,6 +3825,8 @@ void wlserver_touchup( int touch_id, uint32_t time )
+ 		wlserver.touch_down_ids.erase( touch_id );
+ 	}
+ 
++	wlserver_touch_gesture_up( touch_id );
++
+ 	wlserver_drag_anchor_release();
+ 	bump_input_counter();
+ }
+-- 
+2.54.0 (Apple Git-157)
+
