@@ -1,3 +1,17 @@
+import json
+import time
+from collections import defaultdict
+from fnmatch import fnmatchcase
+from functools import cache
+from pathlib import Path
+
+import armada_controller as controller
+from armada_files import atomic_write
+
+
+INTEGRATED = Path("/usr/share/armada/integrated-controllers.json")
+SOURCE = "org.shadowblip.Input.Source.EventDevice"
+DEFAULT = "/usr/share/inputplumber/profiles/default.yaml"
 LEFT_STICK = "Gamepad:Axis:LeftStick"
 RIGHT_STICK = "Gamepad:Axis:RightStick"
 STICK_SWAP = {LEFT_STICK: RIGHT_STICK, RIGHT_STICK: LEFT_STICK}
@@ -6,6 +20,23 @@ STICK_DIRECTIONS = {f"{stick}:{direction}": stick for stick in STICK_SWAP
 
 # Leave the remaining navigation, shortcut and touch inputs alone.
 RESERVED_BUTTONS = {"Start", "Select", "Keyboard", "Mute", "Screenshot"}
+
+
+@cache
+def integrated():
+    try:
+        return json.loads(INTEGRATED.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError("remapping.unavailableControls") from error
+
+
+def connected(devices, base):
+    index = integrated()
+    groups = defaultdict(dict)
+    for path, props in controller.composites(devices, index["devices"]).items():
+        if set(controller.target_types(devices, props)).intersection(index["targets"]) == {base}:
+            groups[props["Name"]][path] = props
+    return groups
 
 
 def remappable(capability, *, output=False):
@@ -19,6 +50,40 @@ def remappable(capability, *, output=False):
     return prefix == "Gamepad:Trigger" and name.endswith("Trigger")
 
 
+def controls(capabilities):
+    return set(filter(remappable, capabilities))
+
+
+def mapped_inputs(props, sources, integrated, labels=None):
+    inputs = set(props["Capabilities"])
+    mapped = set()
+    for path in props["SourceDevicePaths"]:
+        source = sources.get(path)
+        if not source:
+            continue
+        for match, key in integrated["devices"][props["Name"]]:
+            if not all(fnmatchcase(source.get(field, ""), pattern) for field, pattern in match.items()):
+                continue
+            for field, codes, raw, target, label in integrated["maps"].get(key, ()):
+                supported = source.get(field, ())
+                if all(code in supported for code in codes):
+                    inputs.difference_update(raw)
+                    if target:
+                        mapped.add(target)
+                        if labels is not None and label:
+                            labels[target] = label
+            break
+    return inputs | mapped
+
+
+def event(control):
+    _, kind, name, *direction = control.split(":")
+    value = name if kind == "Button" else {"name": name}
+    if direction:
+        value["direction"] = direction[0]
+    return {"gamepad": {kind.lower(): value}}
+
+
 def control(event):
     match event:
         case {"gamepad": {"button": str(name)}}:
@@ -29,3 +94,129 @@ def control(event):
             return f"Gamepad:Axis:{name}:{direction}"
         case {"gamepad": {"axis": {"name": str(name)}}}:
             return f"Gamepad:Axis:{name}"
+
+
+def profile_name(name):
+    return f"Armada - {name}"
+
+
+@cache
+def stock_profile(path):
+    import yaml
+
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+@cache
+def default_outputs(path):
+    outputs = {}
+    for row in stock_profile(path)["mapping"]:
+        source = control(row["source_event"])
+        if remappable(source):
+            outputs.setdefault(source, []).extend(control(t) or "" for t in row["target_events"])
+    return outputs
+
+
+def profile(name, bindings):
+    default = stock_profile(DEFAULT)
+    claimed = set(bindings.values()) - {"None"}
+    rows = [{"name": source, "source_event": event(source),
+             "target_events": [] if target == "None" else [event(target)]}
+            for source, target in sorted(bindings.items())]
+
+    # Preserve the other outputs of stock shortcuts.
+    defaults = set()
+    for row in default["mapping"]:
+        source = control(row["source_event"])
+        if source not in bindings:
+            defaults.add(source)
+            rows.append({**row, "target_events": [t for t in row["target_events"] if control(t) not in claimed]})
+    # A direction shares its axis with the physical stick.
+    for target in sorted(claimed - defaults - bindings.keys() - STICK_DIRECTIONS.keys()):
+        rows.append({"name": "Disable " + target, "source_event": event(target), "target_events": []})
+    return {**default, "name": profile_name(name), "mapping": rows}
+
+
+def target_outputs(base):
+    caps = integrated()["targets"].get(base)
+    if not caps:
+        raise ValueError("remapping.unavailableControls")
+    # A stock shortcut can send a dedicated action such as Screenshot.
+    shortcuts = {dst for outputs in default_outputs(DEFAULT).values() for dst in outputs}
+    return controls(caps) | shortcuts.intersection(caps)
+
+
+def layout(name, inputs, outputs, labels, base):
+    targets = outputs.union(key for key, stick in STICK_DIRECTIONS.items() if stick in outputs)
+    if not STICK_SWAP.keys() <= inputs & outputs:
+        inputs = inputs.difference(STICK_SWAP)
+        targets.difference_update(STICK_SWAP)
+    return {"name": name, "inputs": sorted(inputs), "outputs": sorted(targets), "labels": labels,
+            "requiredOutput": "Gamepad:Button:QuickAccess" if base == "deck-uhid" else None}
+
+
+def describe(devices, groups, base):
+    sources = {}
+    for interfaces in devices.values():
+        source = interfaces.get(SOURCE)
+        if source and source.get("DevicePath"):
+            path = source["DevicePath"]
+            sources[path] = {**source, "Handler": Path(path).name}
+
+    layouts = {}
+    index = integrated()
+    supported = target_outputs(base)
+    for name, group in sorted(groups.items()):
+        labels = {}
+        inputs = set.intersection(*(controls(mapped_inputs(p, sources, index, labels)) for p in group.values()))
+        outputs = supported.intersection(*(p["TargetCapabilities"] for p in group.values()))
+        if inputs and outputs:
+            layouts[name] = dict(inputs=inputs, outputs=outputs, labels=labels)
+    return layouts
+
+
+def validate(bindings, device=None, previous=None):
+    if not isinstance(bindings, dict):
+        raise ValueError("remapping.invalid")
+    previous = previous or {}
+    claimed = set()
+    for source, target in bindings.items():
+        if not remappable(source) or not isinstance(target, str):
+            raise ValueError("remapping.invalid")
+        if device and source not in device["inputs"] and source not in previous:
+            raise ValueError("remapping.invalid")
+        if target in STICK_DIRECTIONS and not source.startswith("Gamepad:Button:DPad"):
+            raise ValueError("remapping.invalid")
+        if source in STICK_SWAP or target in STICK_SWAP:
+            if STICK_SWAP.get(source) != target or bindings.get(target) != source:
+                raise ValueError("remapping.invalid")
+        if target == "None":
+            continue
+        if target in claimed or source == target or not remappable(target, output=True):
+            raise ValueError("remapping.invalid")
+        claimed.add(target)
+        if device and target != previous.get(source) and (
+            source not in device["inputs"] or target not in device["outputs"]
+        ):
+            raise ValueError("remapping.changed")
+
+
+def resolve(device, bindings, *, saving):
+    inputs, outputs = set(device["inputs"]), set(device["outputs"])
+    active = {src: dst for src, dst in bindings.items() if src in inputs and (dst == "None" or dst in outputs)}
+    # Drop both sides of an incomplete swap without changing the saved bindings.
+    for src in bindings.keys() - active.keys():
+        dst = bindings[src]
+        if active.get(dst) == src:
+            del active[dst]
+
+    required = device["requiredOutput"]
+    if required and required not in active.values():
+        defaults = default_outputs(DEFAULT)
+        sources = {src for src in inputs if required in defaults.get(src, [src])}
+        if required not in outputs or not sources or (saving and sources <= active.keys()):
+            raise ValueError("remapping.qamRequired")
+        if sources <= active.keys():
+            for src in sources:
+                del active[src]
+    return active
