@@ -1,0 +1,43 @@
+{
+  "id": "bigpemu",
+  "name": "BigPEmu",
+  "system": "Atari Jaguar",
+  "shortSystem": "Atari Jaguar",
+  "summary": "Atari Jaguar",
+  "icon": "https://dl.flathub.org/media/com/richwhitehouse/BigPEmu/451d43de33ac9e5fdc84e96beea46c14/icons/128x128/com.richwhitehouse.BigPEmu.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "flatpak",
+        "ref": "com.richwhitehouse.BigPEmu"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/bigpemu/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/bigpemu/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/bigpemu/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/bigpemu/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/bigpemu/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "BIGPEMU"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "1.221"
+  },
+  "configType": "json",
+  "home": {
+    "roms": ["atarijaguar"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".bigpemu_userdata",
+      "primary": true,
+      "config": ".bigpemu_userdata/BigPEmuConfig.bigpcfg"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "emu.cfg": {
+    "[config]": {
+      "Dreamcast.BiosPath": "{emulation}/bios",
+      "Dreamcast.ContentPath": "{emulation}/roms/dreamcast;{emulation}/roms/atomiswave;{emulation}/roms/naomi",
+      "Dreamcast.SavePath": "{emulation}/data/flycast",
+      "Dreamcast.SavestatePath": "{emulation}/data/flycast",
+      "Dreamcast.VMUPath": "{emulation}/data/flycast"
+    }
+  }
+}

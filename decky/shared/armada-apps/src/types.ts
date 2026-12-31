@@ -10,6 +10,9 @@ export interface LaunchSpec {
 // Catalog text: a plain string, or one per UI language with "en" present.
 export type CatalogText = string | Record<string, string>;
 
+// Steam takes art as base64, but a shortcut's icon only as a file path.
+export type ArtImage = { data: string; ext: "png" | "jpg" } | { path: string } | null;
+
 export interface CatalogApp {
   id: string;
   name: string;
@@ -19,7 +22,7 @@ export interface CatalogApp {
   note: string;
   // Empty when installing asks nothing.
   confirmation: string;
-  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
+  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "detected" | "";
   imported: boolean;
   canInstall?: boolean;
   retired?: boolean;
@@ -29,7 +32,11 @@ export interface CatalogApp {
   switchVersion?: boolean;
   // The app has config templates it can restore.
   hasConfig?: boolean;
+  // Picked by Guided Setup's Recommended button.
+  recommended?: boolean;
   launch: LaunchSpec | null;
+  // The slots there is art for.
+  art?: string[];
 }
 
 type AppText = "name" | "summary" | "confirmation";
@@ -56,7 +63,8 @@ export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
 
 export interface Job {
   appId: string;
-  action: "install" | "uninstall" | "replace";
+  // Or one of the plugin's own tasks.
+  action: "install" | "uninstall" | "replace" | (string & {});
   phase: string;
   percent: number | null;
   error: string;
@@ -76,6 +84,10 @@ export interface InstalledInfo {
   // The user switched to this release; Update All leaves it alone.
   pinned?: boolean;
   conflicts?: Conflict[];
+  // RetroArch without a single core, so not usable yet.
+  coresMissing?: boolean;
+  // RetroArch's first download of cores and assets did not finish.
+  downloadIncomplete?: boolean;
 }
 
 export interface Release {
@@ -105,6 +117,9 @@ export interface Status {
   updateCheck?: "" | "checking" | "done" | "incomplete";
   // Updated plugins, by Decky name, still running their old code.
   reload?: string[];
+  // Where the Emulation folder should be, while its card is not inserted.
+  homeMissing?: string | null;
+  homeChecking?: boolean;
 }
 
 export interface AndroidPage {

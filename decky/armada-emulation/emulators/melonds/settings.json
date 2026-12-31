@@ -1,0 +1,131 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[3D]",
+    "property": "Renderer",
+    "options": [
+      { "label": "Software", "value": "0" },
+      { "label": "OpenGL", "value": "1" },
+      { "label": "OpenGL Compute", "value": "2" }
+    ]
+  },
+  {
+    "label": "OpenGL Display",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[Screen]",
+    "property": "UseGL",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "melonDS.toml",
+    "section": "[3D.GL]",
+    "property": "ScaleFactor",
+    "defaultValue": "1",
+    "options": [
+      { "label": "1x native (256x192)", "value": "1", "common": "1" },
+      { "label": "2x native (512x384)", "value": "2", "common": "2" },
+      { "label": "3x native (768x576)", "value": "3", "common": "3" },
+      { "label": "4x native (1024x768)", "value": "4", "common": "4" },
+      { "label": "5x native (1280x960)", "value": "5", "common": "5" },
+      { "label": "6x native (1536x1152)", "value": "6", "common": "6" },
+      { "label": "7x native (1792x1344)", "value": "7", "common": "7" },
+      { "label": "8x native (2048x1536)", "value": "8", "common": "8" },
+      { "label": "9x native (2304x1728)", "value": "9", "common": "9" },
+      { "label": "10x native (2560x1920)", "value": "10", "common": "10" },
+      { "label": "11x native (2816x2112)", "value": "11", "common": "11" }
+    ]
+  },
+  {
+    "label": "Aspect Ratio",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[Instance0.Window0]",
+    "property": "ScreenAspectTop",
+    "options": [
+      { "label": "4:3", "value": "0" },
+      { "label": "5:3", "value": "4" },
+      { "label": "16:9", "value": "1" },
+      { "label": "21:9", "value": "2" },
+      { "label": "Window", "value": "3" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "melonDS.toml",
+    "section": "[Instance0.Window0]",
+    "property": "IntegerScaling",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Improved Polygon Splitting",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[3D.GL]",
+    "property": "BetterPolygons",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "melonDS.toml",
+    "section": "[Screen]",
+    "property": "VSync",
+    "defaultValue": "false",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "VSync Interval",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[Screen]",
+    "property": "VSyncInterval",
+    "defaultValue": "1",
+    "options": [
+      { "label": "1", "value": "1" },
+      { "label": "2", "value": "2" },
+      { "label": "3", "value": "3" },
+      { "label": "4", "value": "4" }
+    ]
+  },
+  {
+    "label": "Threaded Rendering",
+    "category": "Graphics",
+    "file": "melonDS.toml",
+    "section": "[3D.Soft]",
+    "property": "Threaded",
+    "defaultValue": "true",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Audio Sync",
+    "category": "Audio",
+    "file": "melonDS.toml",
+    "property": "AudioSync",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

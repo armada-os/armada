@@ -1,9 +1,11 @@
 import { ButtonItem, DialogButton, Focusable, PanelSection, PanelSectionRow, Router } from "@decky/ui";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { AppRow } from "./components/AppRow";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import * as backend from "./backend";
+import { AppPickRow, AppRow } from "./components/AppRow";
 import { catalogText, t } from "./i18n";
 import { backIcon, cancelIcon, updatesIcon } from "./icons";
 import { appFocusId, focusPage, restoreMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
+import { installableApps } from "./lib/installs";
 import { isActive, isCompatTool } from "./lib/updates";
 import type { CatalogApp, CatalogCategory } from "./types";
 import { UPDATES_VIEW, type useAppManager } from "./useAppManager";
@@ -49,10 +51,12 @@ export function AppRows({ manager, apps, detailed }: { manager: Manager; apps: C
 
 // B on a subpage goes back a level instead of closing the panel. On mount and
 // each new focusKey, a pending page change from takeFocus places focus.
-export function BackScope({ onBack, takeFocus, focusKey, children }: {
+export function BackScope({ onBack, takeFocus, focusKey, onButtonDown, actionDescriptionMap, children }: {
   onBack: () => void;
   takeFocus: () => PageFocus | null;
   focusKey?: string;
+  onButtonDown?: (event: any) => void;
+  actionDescriptionMap?: Record<number, string>;
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -62,6 +66,7 @@ export function BackScope({ onBack, takeFocus, focusKey, children }: {
   }, [focusKey]);
   return (
     <Focusable flow-children="column" onCancelActionDescription={t("common.back")}
+      onButtonDown={onButtonDown} actionDescriptionMap={actionDescriptionMap}
       onCancelButton={(event) => {
         if (event.defaultPrevented) return;
         event.preventDefault();
@@ -73,15 +78,80 @@ export function BackScope({ onBack, takeFocus, focusKey, children }: {
   );
 }
 
-// One catalog section: a back button and its apps.
-export function SectionScreen({ manager, category }: { manager: Manager; category: CatalogCategory }) {
+// Module scope, like the view: the QAM remounts the panel whenever it closes.
+let picking: { category: string; ids: string[] } | null = null;
+// Picking replaces the list in the same view: entering focuses its first
+// control, and leaving focuses Select to Install.
+let pickFocus: PageFocus | null = null;
+const SELECT_FOCUS = "bulk:select";
+
+// One catalog section: a back button and its apps. With bulk, its apps that
+// are not installed can be picked and installed together.
+export function SectionScreen({ manager, category, bulk }: { manager: Manager; category: CatalogCategory; bulk?: boolean }) {
+  const [picked, setPickedState] = useState(picking?.category === category.id ? picking.ids : null);
+  const setPicked = (ids: string[] | null) => {
+    if ((ids === null) !== (picked === null)) pickFocus = { target: ids ? null : SELECT_FOCUS };
+    picking = ids ? { category: category.id, ids } : null;
+    setPickedState(ids);
+  };
+  const takeFocus = () => {
+    const pending = pickFocus ?? manager.takePageFocus();
+    pickFocus = null;
+    return pending;
+  };
+  const title = categoryTitle(category, manager.locale);
+  const apps = manager.categoryApps(category.id);
+  const installable = bulk ? installableApps(apps, manager.status, manager.jobs) : [];
+  if (picked) {
+    const chosen = installable.filter((app) => picked.includes(app.id)).map((app) => app.id);
+    const all = chosen.length === installable.length;
+    const install = () => {
+      setPicked(null);
+      manager.run(backend.installApps(chosen).then((queued) => manager.toast(title, t("bulk.queued", { count: queued.length }))));
+    };
+    return (
+      <BackScope focusKey="pick" onBack={() => setPicked(null)} takeFocus={takeFocus}>
+        <PanelSection title={title}>
+          <PanelSectionRow>
+            <Focusable className="armada-store-toolbar">
+              <DialogButton className="armada-store-tool" aria-label={t("common.back")}
+                onOKActionDescription={t("common.back")} onClick={() => setPicked(null)}>{backIcon}</DialogButton>
+              <DialogButton className="armada-store-primary" disabled={!chosen.length} onClick={install}>
+                {chosen.length ? `${t("bulk.install")} (${chosen.length})` : t("bulk.install")}
+              </DialogButton>
+            </Focusable>
+          </PanelSectionRow>
+          {installable.length ? (
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => setPicked(all ? [] : installable.map((app) => app.id))}>
+                {t(all ? "bulk.clear" : "bulk.selectAll")}
+              </ButtonItem>
+            </PanelSectionRow>
+          ) : <PanelSectionRow><div className="armada-store-message">{t("bulk.allInstalled")}</div></PanelSectionRow>}
+          {installable.map((app) => (
+            <AppPickRow
+              key={app.id}
+              app={app}
+              checked={chosen.includes(app.id)}
+              onChange={(on) => setPicked(on ? [...chosen, app.id] : chosen.filter((id) => id !== app.id))}
+            />
+          ))}
+        </PanelSection>
+      </BackScope>
+    );
+  }
   return (
-    <BackScope onBack={() => manager.setView(null)} takeFocus={manager.takePageFocus}>
-      <PanelSection title={categoryTitle(category, manager.locale)}>
+    <BackScope focusKey="list" onBack={() => manager.setView(null)} takeFocus={takeFocus}>
+      <PanelSection title={title}>
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => manager.setView(null)}>{t("common.back")}</ButtonItem>
         </PanelSectionRow>
-        <AppRows manager={manager} apps={manager.categoryApps(category.id)} />
+        {installable.length ? (
+          <PanelSectionRow>
+            <div data-focus-id={SELECT_FOCUS}><ButtonItem layout="below" onClick={() => setPicked([])}>{t("bulk.select")}</ButtonItem></div>
+          </PanelSectionRow>
+        ) : null}
+        <AppRows manager={manager} apps={apps} />
       </PanelSection>
     </BackScope>
   );

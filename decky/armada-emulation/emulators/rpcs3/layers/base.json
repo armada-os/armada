@@ -1,0 +1,14 @@
+{
+  "config.yml": {
+    "Audio": {
+      "Enable Time Stretching": "true"
+    },
+    "Video": {
+      "Vblank NTSC Fixup": "false",
+      "Multithreaded RSX": "true"
+    },
+    "Vulkan": {
+      "Use Re-BAR for GPU uploads": "true"
+    }
+  }
+}

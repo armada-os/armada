@@ -1,0 +1,50 @@
+{
+  "id": "primehack",
+  "name": "PrimeHack",
+  "systems": ["Nintendo GameCube", "Nintendo Wii"],
+  "shortSystem": "Metroid Trilogy",
+  "summary": "Metroid Prime Trilogy (GC/Wii)",
+  "icon": "https://dl.flathub.org/media/io/github/shiiion.primehack/228ebb798795e052dab61f4e1db8c469/icons/128x128/io.github.shiiion.primehack.png",
+  "apps": [
+    {
+      "install": {
+        "type": "flatpak",
+        "ref": "io.github.shiiion.primehack"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/primehack/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/primehack/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/primehack/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/primehack/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/primehack/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "PRIMEHACK"
+  },
+  "backup": [
+    ".var/app/io.github.shiiion.primehack/config/dolphin-emu/*.ini"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "1.0.9"
+  },
+  "configType": "ini",
+  "home": {
+    "roms": ["gc", "primehack", "wii"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".var/app/io.github.shiiion.primehack/data/dolphin-emu",
+      "primary": true,
+      "config": ".var/app/io.github.shiiion.primehack/config/dolphin-emu/Dolphin.ini",
+      "controls": [
+        ".var/app/io.github.shiiion.primehack/config/dolphin-emu/GCPadNew.ini",
+        ".var/app/io.github.shiiion.primehack/config/dolphin-emu/WiimoteNew.ini"
+      ],
+      "graphics": ".var/app/io.github.shiiion.primehack/config/dolphin-emu/GFX.ini"
+    }
+  }
+}

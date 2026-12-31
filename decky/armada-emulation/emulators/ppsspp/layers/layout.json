@@ -1,0 +1,6 @@
+[
+  { "path": "PSP/SAVEDATA", "by": "link", "holds": "saves" },
+  { "path": "PSP/PPSSPP_STATE", "by": "link", "holds": "states" },
+  { "path": "PSP/Cheats", "by": "link", "holds": "data", "sync": true },
+  { "path": "PSP/TEXTURES", "by": "link", "holds": "data", "sync": true }
+]

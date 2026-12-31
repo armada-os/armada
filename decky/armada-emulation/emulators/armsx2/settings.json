@@ -1,0 +1,229 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "Renderer",
+    "options": [
+      { "label": "Auto", "value": "-1" },
+      { "label": "OpenGL", "value": "12" },
+      { "label": "Vulkan", "value": "14" },
+      { "label": "Software", "value": "13" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "upscale_multiplier",
+    "options": [
+      { "label": "0.25x Native", "value": "0.25", "common": "0.25" },
+      { "label": "0.5x Native", "value": "0.5", "common": "0.5" },
+      { "label": "0.75x Native", "value": "0.75", "common": "0.75" },
+      { "label": "Native (PS2)", "value": "1", "common": "1" },
+      { "label": "1.25x Native", "value": "1.25", "common": "1.25" },
+      { "label": "1.5x Native", "value": "1.5", "common": "1.5" },
+      { "label": "1.75x Native", "value": "1.75", "common": "1.75" },
+      { "label": "2x Native (~720px/HD)", "value": "2", "common": "2" },
+      { "label": "2.25x Native", "value": "2.25", "common": "2.25" },
+      { "label": "2.5x Native", "value": "2.5", "common": "2.5" },
+      { "label": "2.75x Native", "value": "2.75", "common": "2.75" },
+      { "label": "3x Native (~1080px/FHD)", "value": "3", "common": "3" },
+      { "label": "3.5x Native", "value": "3.5", "common": "3.5" },
+      { "label": "4x Native (~1440px/QHD)", "value": "4", "common": "4" },
+      { "label": "5x Native (~1800px/QHD+)", "value": "5", "common": "5" },
+      { "label": "6x Native (~2160px/4K UHD)", "value": "6", "common": "6" },
+      { "label": "7x Native (~2520px)", "value": "7", "common": "7" },
+      { "label": "8x Native (~2880px/5K UHD)", "value": "8", "common": "8" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "AspectRatio",
+    "options": [
+      { "value": "Stretch", "common": "stretch" },
+      { "value": "Auto 4:3/3:2", "common": "auto" },
+      { "value": "4:3", "common": "4:3" },
+      { "value": "16:9", "common": "16:9" },
+      { "label": "10:7", "value": "10:7" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "IntegerScaling",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Anisotropic Filtering",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "MaxAnisotropy",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "2x", "value": "2" },
+      { "label": "4x", "value": "4" },
+      { "label": "8x", "value": "8" },
+      { "label": "16x", "value": "16" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "VsyncEnable",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Max Queued Frames",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "VsyncQueueSize",
+    "options": [
+      { "label": "0 Frames", "value": "0" },
+      { "label": "1 Frame", "value": "1" },
+      { "label": "2 Frames", "value": "2" },
+      { "label": "3 Frames", "value": "3" },
+      { "label": "4 Frames", "value": "4" },
+      { "label": "5 Frames", "value": "5" }
+    ]
+  },
+  {
+    "label": "Sync to Refresh Rate",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "SyncToHostRefreshRate",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Host VSync Timing",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "UseVSyncForTiming",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "skip_duplicate_frames",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "SkipDuplicateFrames",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Advanced Frame Display",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "AdvancedFrameDisplay",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Mailbox Presentation",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore/GS]",
+    "property": "DisableMailboxPresentation",
+    "options": [
+      { "label": "Off", "value": "true" },
+      { "label": "On", "value": "false" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "widescreen",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "EnableWideScreenPatches",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "No-Interlacing Patches",
+    "category": "Graphics",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "EnableNoInterlacingPatches",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Cheats",
+    "category": "System",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "EnableCheats",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Game Fixes",
+    "category": "System",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "EnableGameFixes",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Compatibility Patches",
+    "category": "System",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "EnablePatches",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Save State on Shutdown",
+    "category": "System",
+    "file": "PCSX2.ini",
+    "section": "[EmuCore]",
+    "property": "SaveStateOnShutdown",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

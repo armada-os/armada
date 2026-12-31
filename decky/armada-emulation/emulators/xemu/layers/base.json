@@ -1,0 +1,23 @@
+{
+  "xemu.toml": {
+    "[audio]": {
+      "use_dsp": "true",
+      "use_dsp_jit": "true"
+    },
+    "[display.ui]": {
+      "scale": "2",
+      "auto_scale": "false"
+    },
+    "[display.window]": {
+      "fullscreen_on_startup": "true",
+      "fullscreen_exclusive": "true"
+    },
+    "[display]": {
+      "renderer": "VULKAN"
+    },
+    "[general]": {
+      "show_welcome": "false",
+      "skip_boot_anim": "true"
+    }
+  }
+}

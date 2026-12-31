@@ -1,0 +1,12 @@
+{
+  "Ymir.toml": {
+    "[General.PathOverrides]": {
+      "BackupMemory": "{emulation}/data/ymir/backup",
+      "CDBlockROMImages": "{emulation}/bios",
+      "IPLROMImages": "{emulation}/bios",
+      "PersistentState": "{emulation}/data/ymir/state",
+      "ROMCartImages": "{emulation}/bios",
+      "SaveStates": "{emulation}/data/ymir/savestates"
+    }
+  }
+}

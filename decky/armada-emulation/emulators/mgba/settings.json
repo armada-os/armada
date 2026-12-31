@@ -1,0 +1,128 @@
+[
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "videoScale",
+    "defaultValue": "1",
+    "options": [
+      { "value": "1", "common": "1" },
+      { "value": "2", "common": "2" },
+      { "value": "3", "common": "3" },
+      { "value": "4", "common": "4" },
+      { "value": "5", "common": "5" },
+      { "value": "6", "common": "6" },
+      { "value": "7", "common": "7" },
+      { "value": "8", "common": "8" },
+      { "value": "9", "common": "9" },
+      { "value": "10", "common": "10" },
+      { "value": "11", "common": "11" },
+      { "value": "12", "common": "12" },
+      { "value": "13", "common": "13" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "lockIntegerScaling",
+    "defaultValue": "0",
+    "options": [
+      { "value": "0", "common": "off" },
+      { "value": "1", "common": "on" }
+    ]
+  },
+  {
+    "label": "Screen Filter",
+    "category": "Graphics",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "resampleVideo",
+    "defaultValue": "0",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Interframe Blending",
+    "category": "Graphics",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "interframeBlending",
+    "defaultValue": "0",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "videoSync",
+    "defaultValue": "0",
+    "options": [
+      { "value": "0", "common": "off" },
+      { "value": "1", "common": "on" }
+    ]
+  },
+  {
+    "label": "Frame Skip",
+    "category": "Graphics",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "frameskip",
+    "defaultValue": "0",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "1 Frame", "value": "1" },
+      { "label": "2 Frames", "value": "2" },
+      { "label": "3 Frames", "value": "3" }
+    ]
+  },
+  {
+    "label": "Audio Sync",
+    "category": "Audio",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "audioSync",
+    "defaultValue": "1",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Audio Buffer",
+    "category": "Audio",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "audioBuffers",
+    "defaultValue": "1536",
+    "options": [
+      { "label": "512 Samples", "value": "512" },
+      { "label": "768 Samples", "value": "768" },
+      { "label": "1024 Samples", "value": "1024" },
+      { "label": "1536 Samples", "value": "1536" },
+      { "label": "2048 Samples", "value": "2048" }
+    ]
+  },
+  {
+    "label": "Sample Rate",
+    "category": "Audio",
+    "file": "config.ini",
+    "section": "[ports.qt]",
+    "property": "sampleRate",
+    "defaultValue": "44100",
+    "options": [
+      { "label": "22050 Hz", "value": "22050" },
+      { "label": "32000 Hz", "value": "32000" },
+      { "label": "44100 Hz", "value": "44100" },
+      { "label": "48000 Hz", "value": "48000" }
+    ]
+  }
+]

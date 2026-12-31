@@ -40,9 +40,9 @@ export function runningUpdates(apps: CatalogApp[], jobs: Jobs): CatalogApp[] {
 }
 
 // A tag with no digits, like "nightly", is reused for every build, so the
-// upload date tells builds apart.
+// upload date tells builds apart. A full commit hash is cut to 8 characters.
 export function displayVersion(locale: string, value?: string, date?: string) {
-  let version = (value || "").trim().replace(/^v(?=\d)/, "");
+  let version = (value || "").trim().replace(/^v(?=\d)/, "").replace(/\b([0-9a-f]{8})[0-9a-f]{32}\b/, "$1");
   const when = date ? new Date(date) : null;
   if (version && !/\d/.test(version) && when && !isNaN(when.getTime())) {
     const sameYear = when.getFullYear() === new Date().getFullYear();
