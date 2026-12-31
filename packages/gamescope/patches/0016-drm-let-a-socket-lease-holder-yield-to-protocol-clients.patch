@@ -12,7 +12,7 @@ semantics. The flip handler also ignores events whose user data is not
 one of its own, since every holder reads from a dup of the same lease.
 ---
 diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
-index 813f17ae..4ca2d71d 100644
+index 813f17ae..4b9d3ba2 100644
 --- a/src/Backends/DRMBackend.cpp
 +++ b/src/Backends/DRMBackend.cpp
 @@ -26,6 +26,8 @@
@@ -210,34 +210,24 @@ index 813f17ae..4ca2d71d 100644
  		}
  		g_nActiveLeaseClients.fetch_add( 1 );
  		grantLock.unlock();
-@@ -4502,6 +4609,26 @@ uint32_t drm_lease_connector_id()
+@@ -4502,6 +4609,16 @@ uint32_t drm_lease_connector_id()
  	return g_DRM.uLeasedConnectorId;
  }
  
-+bool drm_lease_client_quiesce()
++bool drm_lease_client_idle()
 +{
-+	// Runs on the wlserver thread, which a present's modeset may need, so
-+	// never block; bounded below the broker's wait so a late ack still counts.
-+	for ( int i = 0; i < 70; i++ )
-+	{
-+		if ( g_leasePresentMutex.try_lock() )
-+		{
-+			const bool bIdle = g_DRM.uPendingFlipCount.load() == 0 &&
-+				g_page_flip_handler_thread_parked.load( std::memory_order_acquire );
-+			g_leasePresentMutex.unlock();
-+			if ( bIdle )
-+				return true;
-+		}
-+		std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
-+	}
-+	drm_log.errorf( "lease client: could not stop presenting while suspending" );
-+	return false;
++	if ( !g_leasePresentMutex.try_lock() )
++		return false;
++	const bool bIdle = g_DRM.uPendingFlipCount.load() == 0 &&
++		g_page_flip_handler_thread_parked.load( std::memory_order_acquire );
++	g_leasePresentMutex.unlock();
++	return bIdle;
 +}
 +
  std::pair<uint32_t, uint32_t> drm_get_connector_identifier(struct drm_t *drm)
  {
  	if ( !drm->pConnector )
-@@ -4538,6 +4665,8 @@ namespace gamescope
+@@ -4538,6 +4655,8 @@ namespace gamescope
  	public:
  		CDRMBackend()
  		{
@@ -246,7 +236,7 @@ index 813f17ae..4ca2d71d 100644
  		}
  
  		virtual ~CDRMBackend()
-@@ -4600,6 +4729,10 @@ namespace gamescope
+@@ -4600,6 +4719,10 @@ namespace gamescope
  
  		virtual int Present( const FrameInfo_t *pFrameInfo, bool bAsync )
  		{
@@ -295,7 +285,7 @@ index ddf3a0ea..eee5a02e 100644
  					g_sIgnoreTouchDevice = optarg;
  				} else if (strcmp(opt_name, "virtual-connector-strategy") == 0) {
 diff --git a/src/main.hpp b/src/main.hpp
-index 41992593..3aa89b9c 100644
+index 41992593..6a806a00 100644
 --- a/src/main.hpp
 +++ b/src/main.hpp
 @@ -40,6 +40,7 @@ extern float g_mouseSensitivity;
@@ -327,16 +317,16 @@ index 41992593..3aa89b9c 100644
 +// True while a connected companion may still commit to the lease.
 +bool drm_lease_companion_active();
 +
-+// Companion side (--drm-lease-client). quiesce returns false when a
-+// present or the flip reader could not be stopped in time.
++// Companion side (--drm-lease-client). idle: no present or flip reader still
++// uses the lease. Never blocks.
 +bool drm_lease_client_suspended();
-+bool drm_lease_client_quiesce();
++bool drm_lease_client_idle();
 +
  enum class GamescopeUpscaleFilter : uint32_t
  {
      LINEAR = 0,
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
-index 84a3f334..13fc54d9 100644
+index 84a3f334..8722ed9d 100644
 --- a/src/wlserver.cpp
 +++ b/src/wlserver.cpp
 @@ -1747,8 +1747,11 @@ static void drm_lease_resource_destroyed( struct wl_resource *resource )
@@ -375,7 +365,7 @@ index 84a3f334..13fc54d9 100644
  		{
  			int nFd = drm_lease_dup_fd();
  			if ( nFd >= 0 )
-@@ -2128,6 +2141,12 @@ static int g_nDrmLeaseSocketFd = -1;
+@@ -2128,6 +2141,57 @@ static int g_nDrmLeaseSocketFd = -1;
  static struct wl_event_source *g_pDrmLeaseEventSource = nullptr;
  static DrmLeaseEvent g_drmLeaseEvent = {};
  static size_t g_nDrmLeaseEventBytes = 0;
@@ -385,10 +375,55 @@ index 84a3f334..13fc54d9 100644
 +{
 +	return g_bDrmLeaseSuspended.load( std::memory_order_acquire );
 +}
++
++// Presents and the flip reader need the wlserver lock to finish, so never block on them here.
++static struct wl_event_source *g_pDrmLeaseIdleTimer = nullptr;
++static int g_nDrmLeaseIdleTries = 0;
++
++static void drm_lease_client_stop_waiting()
++{
++	if ( g_pDrmLeaseIdleTimer )
++		wl_event_source_remove( g_pDrmLeaseIdleTimer );
++	g_pDrmLeaseIdleTimer = nullptr;
++}
++
++static int drm_lease_client_check_idle( void * )
++{
++	static constexpr int k_nIntervalMs = 5;
++
++	if ( drm_lease_client_idle() )
++	{
++		drm_lease_client_stop_waiting();
++		send( g_nDrmLeaseSocketFd, "A", 1, MSG_NOSIGNAL );
++		wl_log.infof( "DRM lease suspended by the broker" );
++	}
++	else if ( --g_nDrmLeaseIdleTries <= 0 )
++	{
++		// No ack: the broker rejects its client and this companion keeps the lease.
++		drm_lease_client_stop_waiting();
++		wl_log.errorf( "lease client: could not stop presenting while suspending" );
++		g_bDrmLeaseSuspended.store( false, std::memory_order_release );
++		GetBackend()->DirtyState( true, true );
++	}
++	else
++	{
++		wl_event_source_timer_update( g_pDrmLeaseIdleTimer, k_nIntervalMs );
++	}
++	return 0;
++}
++
++static void drm_lease_client_await_idle()
++{
++	drm_lease_client_stop_waiting();
++	// Gives up before the broker does (500 ms), so a late ack still counts.
++	g_nDrmLeaseIdleTries = 70;
++	g_pDrmLeaseIdleTimer = wl_event_loop_add_timer( wlserver.event_loop, drm_lease_client_check_idle, nullptr );
++	wl_event_source_timer_update( g_pDrmLeaseIdleTimer, 1 );
++}
  
  static void drm_lease_client_dispatch_event()
  {
-@@ -2145,6 +2164,27 @@ static void drm_lease_client_dispatch_event()
+@@ -2145,6 +2209,18 @@ static void drm_lease_client_dispatch_event()
  		case DrmLeaseEventType::Up:
  			wlserver_touchup( g_drmLeaseEvent.touchId, g_drmLeaseEvent.time );
  			break;
@@ -396,19 +431,10 @@ index 84a3f334..13fc54d9 100644
 +			// Same path as losing the VT: stop presenting, re-modeset on resume.
 +			g_bDrmLeaseSuspended.store( true, std::memory_order_release );
 +			GetBackend()->DirtyState( false, false );
-+			if ( drm_lease_client_quiesce() )
-+			{
-+				send( g_nDrmLeaseSocketFd, "A", 1, MSG_NOSIGNAL );
-+				wl_log.infof( "DRM lease suspended by the broker" );
-+			}
-+			else
-+			{
-+				// No ack: the broker rejects its client and this companion keeps the lease.
-+				g_bDrmLeaseSuspended.store( false, std::memory_order_release );
-+				GetBackend()->DirtyState( true, true );
-+			}
++			drm_lease_client_await_idle();
 +			break;
 +		case DrmLeaseEventType::Resume:
++			drm_lease_client_stop_waiting();
 +			g_bDrmLeaseSuspended.store( false, std::memory_order_release );
 +			GetBackend()->DirtyState( true, true );
 +			wl_log.infof( "DRM lease resumed by the broker" );
@@ -416,7 +442,7 @@ index 84a3f334..13fc54d9 100644
  	}
  }
  
-@@ -2230,6 +2270,8 @@ static int drm_lease_client_open()
+@@ -2230,6 +2306,8 @@ static int drm_lease_client_open()
  	memcpy( &nLeaseFd, CMSG_DATA( cmsg ), sizeof( nLeaseFd ) );
  	if ( send( nSocketFd, "I", 1, MSG_NOSIGNAL ) != 1 )
  		return Fail( "Could not request DRM lease touch input" );
@@ -425,7 +451,7 @@ index 84a3f334..13fc54d9 100644
  
  	int nFlags = fcntl( nSocketFd, F_GETFL );
  	if ( nFlags < 0 || fcntl( nSocketFd, F_SETFL, nFlags | O_NONBLOCK ) < 0 )
-@@ -2247,6 +2289,8 @@ static int drm_lease_client_open()
+@@ -2247,6 +2325,8 @@ static int drm_lease_client_open()
  
  bool wlsession_active()
  {
