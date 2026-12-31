@@ -1,5 +1,5 @@
 from .calibration import calibration_metadata
-from .controller import CONTROLLER_TYPES, controller_type, inputplumber_targets
+from .controller import controller_config
 from .fan_curves import charging_fan_supported
 from .power import factory_power_defaults, parse_power, resolve_limits
 from .rgb import rgb_supported
@@ -67,16 +67,8 @@ def build_profiles_config(power=None, env=None):
     }
 
 
-def build_controller_config(env=None):
-    env = device_env() if env is None else env
-    return {
-        "controllerType": controller_type(),
-        "gyro": gyro_state(),
-        **calibration_metadata(),
-        "controllerTypes": [
-            {"data": key, "label": CONTROLLER_TYPES[key]} for key in inputplumber_targets(env)
-        ],
-    }
+def build_controller_config():
+    return {**controller_config(), "gyro": gyro_state(), **calibration_metadata()}
 
 
 def build_device_config(power=None):
@@ -123,7 +115,7 @@ def build_config():
     return {
         **build_initial_config(env),
         **build_profiles_config(power, env),
-        **build_controller_config(env),
+        **build_controller_config(),
         **build_device_config(power),
         **build_experimental_config(env),
         **build_about_config(),
