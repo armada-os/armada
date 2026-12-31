@@ -3,12 +3,16 @@ import { fanChartLayout } from "./lib/fanChartLayout";
 const color = (name: string, fallback: string, native?: string) =>
   `var(--armada-theme-${name}, ${native ? `var(--${native}, ${fallback})` : fallback})`;
 
+const warning = color("warning", "#ffd166", "gpColor-Yellow");
+const surface = "var(--armada-theme-surface, var(--armada-native-surface, var(--gpBackground-DarkSofter, #0d141c)))";
+
 export const theme = {
   accent: color("accent", "#5cc8ff", "gpColor-Blue"),
-  warning: color("warning", "#ffd166", "gpColor-Yellow"),
+  warning,
+  warningSurface: color("warning-surface", `color-mix(in srgb, ${warning} 14%, ${surface})`),
   success: color("success", "#59bf40", "gpColor-Green"),
   error: color("error", "#ff6b6b", "gpColor-Red"),
-  surface: "var(--armada-theme-surface, var(--armada-native-surface, var(--gpBackground-DarkSofter, #0d141c)))",
+  surface,
   subtle: color("subtle", "rgba(255,255,255,.055)"),
   border: color("border", "rgba(255,255,255,.34)"),
   separator: color("separator", "rgba(255,255,255,.1)"),

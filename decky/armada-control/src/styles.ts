@@ -225,6 +225,23 @@ export const styles = `
         scrollbar-width: thin;
         scrollbar-color: ${theme.muted} transparent;
       }
+      .armada-remapping-alert {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: ${theme.spaceMedium};
+        padding: ${theme.spaceSmall} ${theme.spaceMedium};
+        margin-block-end: ${theme.spaceLarge};
+        border-radius: ${theme.radius};
+        background: ${theme.warningSurface};
+        color: ${theme.warning};
+        font-size: ${theme.textSubheading};
+      }
+      .armada-remapping-alert > svg {
+        flex: none;
+        width: ${theme.textDisplay};
+        height: ${theme.textDisplay};
+      }
       .armada-control-dialog-scroll {
         display: contents;
       }
