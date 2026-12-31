@@ -13,6 +13,7 @@ import {
   setMtpEnabled as applyMtpEnabled,
   setSshEnabled as applySshEnabled,
   setSwipeGesturesEnabled as applySwipeGesturesEnabled,
+  setTouchWakeEnabled as applyTouchWakeEnabled,
 } from "../backend";
 import { ConfigSection } from "../components/ConfigSection";
 import type { ConfigSectionState } from "../hooks/useConfigSection";
@@ -29,6 +30,7 @@ const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", appl
 const saveBottomScreenBrightnessSync = createConfigMutation("bottomScreenBrightnessSync", applyBottomScreenBrightnessSync, { read: getConfig });
 const saveDesktopMode = createConfigMutation("desktopMode", applyDesktopMode, { read: getConfig });
 const saveSshEnabled = createConfigMutation("sshEnabled", applySshEnabled, { read: getConfig });
+const saveTouchWakeEnabled = createConfigMutation("touchWakeEnabled", applyTouchWakeEnabled, { read: getConfig });
 const saveSwipeGesturesEnabled = createConfigMutation("swipeGesturesEnabled", applySwipeGesturesEnabled, { read: getConfig, optimistic: false });
 
 export function SshSetting({ config, setConfig }: {
@@ -94,6 +96,9 @@ export function Settings({ config, setConfig, state, ssh, update }: {
       setSwipeGesturesSaving(false);
     }
   };
+  const setTouchWakeEnabled = (enabled: boolean) => saveTouchWakeEnabled(config, setConfig, enabled, (error) => {
+    toaster.toast({ title: t("settings.touchWakeError"), body: String(error) });
+  });
   const setBottomScreenEnabled = (enabled: boolean) => saveBottomScreenEnabled(config, setConfig, enabled, (error) => {
     toaster.toast({ title: t("settings.bottomScreenError"), body: String(error) });
   });
@@ -123,8 +128,17 @@ export function Settings({ config, setConfig, state, ssh, update }: {
               value={current.swipeGesturesEnabled}
               disabled={swipeGesturesSaving}
               onChange={setSwipeGesturesEnabled}
-              bottomSeparator="none"
+              bottomSeparator={current.touchWakeSupported ? "standard" : "none"}
             />
+            {current.touchWakeSupported ? (
+              <ToggleRow
+                label={t("settings.touchWake")}
+                description={t("settings.touchWakeDescription")}
+                value={current.touchWakeEnabled}
+                onChange={setTouchWakeEnabled}
+                bottomSeparator="none"
+              />
+            ) : null}
           </>}
         </ConfigSection>
       </PanelSection>

@@ -398,3 +398,17 @@
 1316-input-himax-support-vdd-and-label.patch
 1317-input-rsinput-add-digital-triggers.patch
 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+
+# ============== SM8750 cache settings, deepest sleep state, WCN7860 Bluetooth sleep, double-tap to wake (AYN Linux 7.4) ==============
+1320-soc-qcom-llcc-qcom-Fix-SM8750-settings.patch
+1321-dt-bindings-PCI-qcom-pcie-sm8550-Add-state-manager-r.patch
+1322-PCI-qcom-Override-the-power-control-of-the-unused-st.patch
+1323-arm64-dts-qcom-sm8750-Add-the-PCIe-state-manager-reg.patch
+1324-drm-msm-dsi-phy-Release-the-interface-clock-in-syste.patch
+1325-dt-bindings-display-msm-qcom-sm8650-dpu-Add-SM8750-d.patch
+1326-clk-qcom-dispcc-sm8750-Don-t-let-the-hardware-contro.patch
+1327-drm-msm-dpu-Collapse-the-display-RSC-on-SM8750.patch
+1328-arm64-dts-qcom-sm8750-Add-the-display-RSC-registers.patch
+1329-usb-typec-mux-wcd939x-Enter-standby-in-system-suspen.patch
+1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch
+1331-Input-edt-ft5x06-wake-up-with-a-double-tap-while-the.patch

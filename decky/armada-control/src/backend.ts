@@ -36,6 +36,7 @@ export const getCompatApplied = () => call<[], CompatAppliedState>("get_compat_a
 export const saveCompatApplied = (appids: string[], protonDefault: string | null = null) =>
   call<[string[], string | null], CompatAppliedState>("save_compat_applied", [...appids], protonDefault);
 export const setSwipeGesturesEnabled = (enabled: boolean) => call<[boolean], boolean>("set_swipe_gestures_enabled", enabled);
+export const setTouchWakeEnabled = (enabled: boolean) => call<[boolean], boolean>("set_touch_wake_enabled", enabled);
 export const setSshEnabled = (enabled: boolean) => call<[boolean], boolean>("set_ssh_enabled", enabled);
 export const setGyroEnabled = (enabled: boolean) => call<[boolean], boolean>("set_gyro_enabled", enabled);
 export const setGyroOrientation = (orientation: GyroOrientation) =>

@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 18:22:39 +0700
+Subject: [PATCH] dt-bindings: PCI: qcom,pcie-sm8550: Add state manager
+ registers
+
+SM8750 has a state manager block that can control the power of the PCIe
+controller during low power states. Allow describing its registers as an
+optional last region.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ Documentation/devicetree/bindings/pci/qcom,pcie-common.yaml | 4 ++--
+ Documentation/devicetree/bindings/pci/qcom,pcie-sm8550.yaml | 3 ++-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/pci/qcom,pcie-common.yaml b/Documentation/devicetree/bindings/pci/qcom,pcie-common.yaml
+index 77f8faf54..8437284d3 100644
+--- a/Documentation/devicetree/bindings/pci/qcom,pcie-common.yaml
++++ b/Documentation/devicetree/bindings/pci/qcom,pcie-common.yaml
+@@ -13,11 +13,11 @@ maintainers:
+ properties:
+   reg:
+     minItems: 4
+-    maxItems: 6
++    maxItems: 7
+ 
+   reg-names:
+     minItems: 4
+-    maxItems: 6
++    maxItems: 7
+ 
+   interrupts:
+     minItems: 1
+diff --git a/Documentation/devicetree/bindings/pci/qcom,pcie-sm8550.yaml b/Documentation/devicetree/bindings/pci/qcom,pcie-sm8550.yaml
+index fb706b139..eaf9232b5 100644
+--- a/Documentation/devicetree/bindings/pci/qcom,pcie-sm8550.yaml
++++ b/Documentation/devicetree/bindings/pci/qcom,pcie-sm8550.yaml
+@@ -29,7 +29,7 @@ properties:
+ 
+   reg:
+     minItems: 5
+-    maxItems: 6
++    maxItems: 7
+ 
+   reg-names:
+     minItems: 5
+@@ -40,6 +40,7 @@ properties:
+       - const: atu # ATU address space
+       - const: config # PCIe configuration space
+       - const: mhi # MHI registers
++      - const: sm # State manager registers
+ 
+   clocks:
+     minItems: 7

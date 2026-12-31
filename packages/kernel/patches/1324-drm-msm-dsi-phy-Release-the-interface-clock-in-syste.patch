@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 15:29:50 +0700
+Subject: [PATCH] drm/msm/dsi/phy: Release the interface clock in system
+ suspend
+
+The interface clock is managed by pm_clk, which prepares it when it is
+added and only disables it in runtime suspend. It stays prepared for as
+long as the driver is bound, and so do its parents. On SM8750 this keeps
+the vote on the XO clock during system sleep.
+
+The clock can't be unprepared in runtime suspend, as the PLL clocks
+resume this device with the clock prepare lock held. Remove it in system
+suspend instead, and add it back in resume.
+
+Fixes: 0b3ccb76b95b ("drm/msm/dsi: Fix 14nm DSI PHY PLL Lock issue")
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ drivers/gpu/drm/msm/dsi/phy/dsi_phy.c | 30 +++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+index a14e71d8c..2c1849212 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+@@ -710,8 +710,38 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
++/* Runtime PM keeps the clock prepared, so remove it for system sleep */
++static int dsi_phy_suspend(struct device *dev)
++{
++	int ret;
++
++	ret = pm_runtime_force_suspend(dev);
++	if (ret)
++		return ret;
++
++	pm_clk_destroy(dev);
++
++	return 0;
++}
++
++static int dsi_phy_resume(struct device *dev)
++{
++	int ret;
++
++	ret = pm_clk_create(dev);
++	if (ret)
++		return ret;
++
++	ret = pm_clk_add(dev, "iface");
++	if (ret)
++		return ret;
++
++	return pm_runtime_force_resume(dev);
++}
++
+ static const struct dev_pm_ops dsi_phy_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
++	SYSTEM_SLEEP_PM_OPS(dsi_phy_suspend, dsi_phy_resume)
+ };
+ 
+ static struct platform_driver dsi_phy_platform_driver = {

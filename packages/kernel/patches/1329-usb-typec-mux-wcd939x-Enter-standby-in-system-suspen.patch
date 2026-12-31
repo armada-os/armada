@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 18:58:10 +0700
+Subject: [PATCH] usb: typec: mux: wcd939x: Enter standby in system suspend
+
+The driver takes the switch out of standby at probe and leaves it running
+from then on, so it keeps drawing power in system suspend even when
+nothing is connected to the port.
+
+Put the switch in standby in system suspend in that case, with the D+/D-
+switches off like the downstream driver does.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ drivers/usb/typec/mux/wcd939x-usbss.c | 48 +++++++++++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/drivers/usb/typec/mux/wcd939x-usbss.c b/drivers/usb/typec/mux/wcd939x-usbss.c
+index 1f9f37d33..4b9d3fd98 100644
+--- a/drivers/usb/typec/mux/wcd939x-usbss.c
++++ b/drivers/usb/typec/mux/wcd939x-usbss.c
+@@ -782,6 +782,53 @@ int wcd939x_usbss_audio_config(struct device *dev, bool enable)
+ }
+ EXPORT_SYMBOL_GPL(wcd939x_usbss_audio_config);
+ 
++static int wcd939x_usbss_suspend(struct device *dev)
++{
++	struct wcd939x_usbss *usbss = dev_get_drvdata(dev);
++	int ret;
++
++	guard(mutex)(&usbss->lock);
++
++	/* Only enter standby with nothing connected */
++	if (usbss->mode != TYPEC_STATE_SAFE)
++		return 0;
++
++	ret = regmap_clear_bits(usbss->regmap, WCD_USBSS_SWITCH_SETTINGS_ENABLE,
++				WCD_USBSS_SWITCH_SETTINGS_ENABLE_DPR_SWITCHES |
++				WCD_USBSS_SWITCH_SETTINGS_ENABLE_DNL_SWITCHES);
++	if (ret)
++		return ret;
++
++	return regmap_set_bits(usbss->regmap, WCD_USBSS_USB_SS_CNTL,
++			       WCD_USBSS_USB_SS_CNTL_STANDBY_STATE);
++}
++
++static int wcd939x_usbss_resume(struct device *dev)
++{
++	struct wcd939x_usbss *usbss = dev_get_drvdata(dev);
++	int ret;
++
++	guard(mutex)(&usbss->lock);
++
++	if (usbss->mode != TYPEC_STATE_SAFE)
++		return 0;
++
++	ret = regmap_clear_bits(usbss->regmap, WCD_USBSS_USB_SS_CNTL,
++				WCD_USBSS_USB_SS_CNTL_STANDBY_STATE);
++	if (ret)
++		return ret;
++
++	/* Time to get out of standby */
++	usleep_range(10000, 11000);
++
++	return regmap_set_bits(usbss->regmap, WCD_USBSS_SWITCH_SETTINGS_ENABLE,
++			       WCD_USBSS_SWITCH_SETTINGS_ENABLE_DPR_SWITCHES |
++			       WCD_USBSS_SWITCH_SETTINGS_ENABLE_DNL_SWITCHES);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(wcd939x_usbss_pm_ops, wcd939x_usbss_suspend,
++				wcd939x_usbss_resume);
++
+ static const struct i2c_device_id wcd939x_usbss_table[] = {
+ 	{ .name = "wcd9390-usbss" },
+ 	{ }
+@@ -798,6 +845,7 @@ static struct i2c_driver wcd939x_usbss_driver = {
+ 	.driver = {
+ 		.name = "wcd939x-usbss",
+ 		.of_match_table = wcd939x_usbss_of_table,
++		.pm = pm_sleep_ptr(&wcd939x_usbss_pm_ops),
+ 	},
+ 	.probe		= wcd939x_usbss_probe,
+ 	.remove		= wcd939x_usbss_remove,
