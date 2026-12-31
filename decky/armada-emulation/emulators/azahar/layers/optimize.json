@@ -17,7 +17,7 @@
   "latency": {
     "qt-config.ini": {
       "[Renderer]": {
-        "use_vsync": "false",
+        "use_vsync": "true",
         "use_skip_duplicate_frames": "true",
         "async_presentation": "false"
       }

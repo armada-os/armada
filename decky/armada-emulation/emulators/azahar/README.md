@@ -68,7 +68,7 @@ Replaces Base's values with these.
 
 | Key | Setting | Stock | Value |
 |---|---|---|---|
-| `[Renderer] use_vsync` | VSync | true (On) | false (Off) |
+| `[Renderer] use_vsync` | VSync | true (On) | true (On) |
 | `[Renderer] use_skip_duplicate_frames` | Skip Duplicate Frames | true (On) | true (On) |
 | `[Renderer] async_presentation` | Async Presentation | true (On) | false (Off) |
 

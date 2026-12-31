@@ -14,7 +14,7 @@
   "latency": {
     "melonDS.toml": {
       "[Screen]": {
-        "VSync": "false"
+        "VSync": "true"
       }
     }
   }
