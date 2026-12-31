@@ -16,7 +16,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0006-Give-the-emoji-and-hide-keys-a-full-key-width.patch`
   source: armada
-- `patches/0007-Hide-the-strip-on-desktops-when-it-is-unused.patch`
+- `patches/0007-Hide-the-strip-when-it-is-unused.patch`
   source: armada
 - `patches/0008-Add-desktop-keys-above-the-phone-layouts.patch`
   source: armada

@@ -1,23 +1,23 @@
-From 7fac17a815c8e49b13485b911167e98c5d777871 Mon Sep 17 00:00:00 2001
+From 31d9621ff0cd944a29832910b6e0ea888cbee7ab Mon Sep 17 00:00:00 2001
 From: virtudude <virtudude@protonmail.com>
 Date: Thu, 24 Dec 2026 11:56:29 -0500
-Subject: [PATCH 08/12] Add desktop keys above the phone layouts
+Subject: [PATCH 08/13] Add desktop keys above the phone layouts
 
 The phone layouts are the default and the only ones most languages have,
 but they lack arrow, Ctrl, Alt, Tab, Esc and Del keys. Rather than
 adding a desktop layout for each language, show a row with these keys
-above the phone layouts on desktops. Include a paste key, since the
-strip that has one is hidden there.
+above the phone layouts. Include a paste key, since the strip that has
+one is hidden then.
 
 Add a setting to turn the row off, which brings the strip back.
 ---
- kcm/ui/main.qml                               | 13 ++++++++
+ kcm/ui/main.qml                               | 13 +++++++
  src/plasmakeyboardsettings.kcfg               |  4 +++
- virtualkeyboard/components/Keyboard.qml       | 33 ++++++++++++++++++-
+ virtualkeyboard/components/Keyboard.qml       | 35 +++++++++++++++++--
  .../components/KeyboardNavigation.qml         |  2 ++
  virtualkeyboard/keyboardpackageresolver.cpp   |  7 ++++
  virtualkeyboard/keyboardpackageresolver.h     |  5 +++
- 6 files changed, 63 insertions(+), 1 deletion(-)
+ 6 files changed, 64 insertions(+), 2 deletions(-)
 
 diff --git a/kcm/ui/main.qml b/kcm/ui/main.qml
 index 741d468..3297ea6 100644
@@ -44,7 +44,7 @@ index 741d468..3297ea6 100644
  
              Kirigami.FormAction {
 diff --git a/src/plasmakeyboardsettings.kcfg b/src/plasmakeyboardsettings.kcfg
-index 08a203b..735d640 100644
+index 08a203b..439f984 100644
 --- a/src/plasmakeyboardsettings.kcfg
 +++ b/src/plasmakeyboardsettings.kcfg
 @@ -40,6 +40,10 @@
@@ -52,14 +52,14 @@ index 08a203b..735d640 100644
              <default>true</default>
          </entry>
 +        <entry key="extraKeyRowEnabled" type="Bool">
-+            <label>Whether desktops show an extra row of keys above phone layouts.</label>
++            <label>Whether an extra row of keys shows above phone layouts.</label>
 +            <default>true</default>
 +        </entry>
          <entry key="diacriticsPopupEnabled" type="Bool">
              <label>Whether holding a physical key shows diacritic options.</label>
              <default>true</default>
 diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
-index cb75772..8a13c1d 100644
+index f92d058..1277e46 100644
 --- a/virtualkeyboard/components/Keyboard.qml
 +++ b/virtualkeyboard/components/Keyboard.qml
 @@ -44,7 +44,10 @@ Item {
@@ -81,10 +81,14 @@ index cb75772..8a13c1d 100644
          languagePopup: root.languagePopup
      }
  
-@@ -146,7 +150,8 @@ Item {
-             // Only input methods have candidates, and desktops can paste without the strip
+@@ -143,10 +147,11 @@ Item {
+             id: candidateStrip
+             Layout.fillWidth: true
+             inputEngine: root.inputEngine
+-            // Only input methods have candidates
++            // Only input methods have candidates. The strip stays where nothing else can paste.
              suppressed: (root.emojiController && root.emojiController.active && !root.emojiController.searchActive)
-                 || (!!root.keyboardController?.desktop && root.textComposer instanceof DirectTextComposer
+                 || (root.textComposer instanceof DirectTextComposer
 -                    && !(root.textComposer instanceof AmharicTextComposer))
 +                    && !(root.textComposer instanceof AmharicTextComposer)
 +                    && (!root.__isPhoneLayout || PlasmaKeyboardSettings.extraKeyRowEnabled))
@@ -97,7 +101,7 @@ index cb75772..8a13c1d 100644
  
 +        KeyboardRow {
 +            id: desktopKeys
-+            visible: !!root.keyboardController?.desktop && root.__isPhoneLayout
++            visible: root.__isPhoneLayout
 +                && PlasmaKeyboardSettings.extraKeyRowEnabled && !root.emojiController?.active
 +            Layout.minimumHeight: root.__desktopKeysHeight
 +            Layout.maximumHeight: root.__desktopKeysHeight
@@ -178,3 +182,6 @@ index 737ce97..dbc7b1d 100644
      /**
       * Returns the default layout for @p locale, or an empty string if no
       * keyboard supports its language.
+-- 
+2.56.1
+
