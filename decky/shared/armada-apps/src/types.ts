@@ -117,7 +117,7 @@ export interface Status {
   updateCheck?: "" | "checking" | "done" | "incomplete";
   // Updated plugins, by Decky name, still running their old code.
   reload?: string[];
-  // Where the Emulation home should be, while its card is not inserted.
+  // Where the Emulation folder should be, while its card is not inserted.
   homeMissing?: string | null;
   homeChecking?: boolean;
 }

@@ -38,7 +38,7 @@ export const en = {
   "actions.resetConfiguration": "Reset Settings",
   "actions.reset": "Reset",
   "reset.title": "Reset {name} settings?",
-  "reset.description": "Replaces your {name} settings with Armada's. Sign-ins saved in them are lost.\n\nClose {name} first.",
+  "reset.description": "Replaces your {name} settings with Armada's. Your changes and saved sign-ins are lost.\n\nClose {name} first.",
   "actions.uninstall": "Uninstall",
   "actions.stopInstall": "Stop Install",
   "actions.stopUpdate": "Stop Update",

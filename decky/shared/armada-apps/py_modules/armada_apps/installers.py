@@ -166,7 +166,7 @@ def resolve_release(releases_url, asset_pattern, checksum_pattern=None, tag=None
             return release.get("tag_name") or "", found[0], found[1] or _release_date(release), found[2]
     if tag:
         raise RuntimeError("Release " + tag + " is no longer available")
-    raise RuntimeError("No release asset matched " + asset_pattern)
+    raise RuntimeError("No download for this device was found: " + asset_pattern)
 
 
 def list_releases(releases_url, asset_pattern, checksum_pattern=None):
@@ -226,7 +226,7 @@ def verify_download(path, url, checksum_url, cancel):
                 break
             digest.update(chunk)
     if digest.hexdigest() != expected:
-        raise RuntimeError("Download does not match its checksum")
+        raise RuntimeError("The download failed its integrity check. Try again.")
 
 
 def _https_only(url):

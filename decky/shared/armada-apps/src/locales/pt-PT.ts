@@ -40,7 +40,7 @@ export const ptPT = {
   "actions.resetConfiguration": "Repor definições",
   "actions.reset": "Repor",
   "reset.title": "Repor as definições de {name}?",
-  "reset.description": "Substitui as suas definições de {name} pelas do Armada. As sessões iniciadas guardadas nelas perdem-se.\n\nFeche {name} primeiro.",
+  "reset.description": "Substitui as suas definições de {name} pelas do Armada. As suas alterações e as sessões iniciadas guardadas perdem-se.\n\nFeche {name} primeiro.",
   "actions.uninstall": "Desinstalar",
   "actions.stopInstall": "Stop Install",
   "actions.stopUpdate": "Stop Update",

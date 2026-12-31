@@ -48,9 +48,9 @@ def start(app_id, action, tag=None, first=False):
     if action in ("install", "replace") and not app.get("canInstall", True):
         raise ValueError("This app cannot be downloaded")
     if action in ("install", "replace") and app.get("retired"):
-        raise ValueError("The Store no longer offers this app")
+        raise ValueError("This app is no longer offered")
     if action == "uninstall" and not catalog.removable(app):
-        raise ValueError("This app ships with Armada")
+        raise ValueError("This app is part of Armada and cannot be uninstalled")
     with _lock:
         if _active(app_id):
             raise ValueError("Already in progress")
@@ -254,7 +254,7 @@ def _execute(job):
     kind = install.get("type")
     try:
         if app is None:
-            raise RuntimeError("App is no longer in the catalog")
+            raise RuntimeError("This app is no longer offered")
         if job.action in profile.tasks:
             job.phase = "downloading"
 

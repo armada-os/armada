@@ -40,7 +40,7 @@ export const zhCN = {
   "actions.resetConfiguration": "重置设置",
   "actions.reset": "重置",
   "reset.title": "重置 {name} 的设置？",
-  "reset.description": "将您的 {name} 设置替换为 Armada 的设置。其中保存的登录信息会丢失。\n\n请先关闭 {name}。",
+  "reset.description": "将您的 {name} 设置替换为 Armada 的设置。您的更改和已保存的登录信息会丢失。\n\n请先关闭 {name}。",
   "actions.uninstall": "卸载",
   "actions.stopInstall": "Stop Install",
   "actions.stopUpdate": "Stop Update",

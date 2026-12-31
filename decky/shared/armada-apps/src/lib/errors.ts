@@ -1,4 +1,4 @@
-// The last line of a Python traceback without its exception class: "Close first: ES-DE".
+// The last line of a Python traceback without its exception class: "Close ES-DE, then try again."
 const pythonMessage = (traceback: string): string => {
   const last = traceback.trim().split("\n").pop() ?? "";
   return last.replace(/^[A-Za-z_][\w.]*(Error|Exception): /, "").trim();

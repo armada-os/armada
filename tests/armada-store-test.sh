@@ -183,7 +183,7 @@ try:
     resolve(sidecar, r"App\.AppImage")
     raise AssertionError("matched a sidecar file")
 except RuntimeError as error:
-    assert "No release asset matched" in str(error), error
+    assert "No download for this device" in str(error), error
 
 # Prereleases lose to any stable build, whatever the dates say.
 mixed = [

@@ -40,7 +40,7 @@ export const ptBR = {
   "actions.resetConfiguration": "Restaurar configurações",
   "actions.reset": "Restaurar",
   "reset.title": "Restaurar as configurações de {name}?",
-  "reset.description": "Substitui as suas configurações de {name} pelas do Armada. Os logins salvos nelas serão perdidos.\n\nFeche {name} primeiro.",
+  "reset.description": "Substitui as suas configurações de {name} pelas do Armada. As suas alterações e os logins salvos serão perdidos.\n\nFeche {name} primeiro.",
   "actions.uninstall": "Desinstalar",
   "actions.stopInstall": "Stop Install",
   "actions.stopUpdate": "Stop Update",
