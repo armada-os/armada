@@ -22,7 +22,7 @@ variant=$(read_profile 'AYN Odin 2 Portal V2 Display')
 (
     eval "$variant"
     [[ $ARMADA_GAMESCOPE_DISPLAY_ID == ayn-odin-2-portal-v2-display ]]
-    [[ $ARMADA_HDR_NITS == 0 ]]
+    [[ $ARMADA_HDR_NITS == 750 ]]
 )
 diff -u <(grep -Ev '^ARMADA_(GAMESCOPE_DISPLAY_ID|HDR_NITS)=' <<<"$original") \
         <(grep -Ev '^ARMADA_(GAMESCOPE_DISPLAY_ID|HDR_NITS)=' <<<"$variant")
