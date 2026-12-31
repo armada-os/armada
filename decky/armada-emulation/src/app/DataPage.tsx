@@ -385,15 +385,10 @@ export function DataPage() {
       <Dashboard
         health="ok"
         status={t(home.location === "external" ? "home.external" : "home.internal")}
-        lines={[home.currentPath ?? "~/Emulation", ...(home.isSymlink && home.physicalPath ? [t("data.linksTo", { path: home.activeTarget ?? home.physicalPath })] : [])]}
+        lines={[home.currentPath ?? "~/Emulation", ...(home.physicalPath ? [home.isSymlink ? t("data.linksTo", { path: home.activeTarget ?? home.physicalPath }) : t("data.realPath", { path: home.physicalPath })] : [])]}
         space={space}
         sizes={folderSizes}
       />
-      {otherTargets.map((target) => (
-        <Field key={target.path} label={t("data.changeTo", { label: targetLabel(target) })} description={<span className="armada-emulation-settings-app-lines">{where(target)}</span>} childrenContainerWidth="fixed">
-          <DialogButton disabled={busy} onClick={() => showModal(<MoveModal target={target} />)}>{t("data.change")}</DialogButton>
-        </Field>
-      ))}
       {prefs ? (
         <Field label={t("data.syncIgnore")} description={t("data.syncIgnoreDescription")} childrenContainerWidth="fixed">
           <Dropdown
@@ -405,6 +400,11 @@ export function DataPage() {
           />
         </Field>
       ) : null}
+      {otherTargets.map((target) => (
+        <Field key={target.path} label={t("data.changeTo", { label: targetLabel(target) })} description={<span className="armada-emulation-settings-app-lines">{where(target)}</span>} childrenContainerWidth="fixed">
+          <DialogButton disabled={busy} onClick={() => showModal(<MoveModal target={target} />)}>{t("data.change")}</DialogButton>
+        </Field>
+      ))}
       {stopRow}
     </>
   );
