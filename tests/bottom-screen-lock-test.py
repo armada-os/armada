@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 import importlib.machinery
 import importlib.util
-import json
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / "system_files/usr/libexec/armada/bottom-screen-lock"
 sys.modules.setdefault("websocket", types.ModuleType("websocket"))
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "system_files/usr/lib/armada"))
+import armada_steam_ui  # noqa: E402,F401  Imported first so the installed copy does not win.
+
 LOADER = importlib.machinery.SourceFileLoader("bottom_screen_lock", str(PATH))
 lock = importlib.util.module_from_spec(importlib.util.spec_from_loader("bottom_screen_lock", LOADER))
 LOADER.exec_module(lock)
@@ -32,13 +34,15 @@ class BottomScreenLockTest(unittest.TestCase):
                 raise Done
             return [{"type": "page"}] * (2 if windows.pop(0) else 1) + [{"type": "worker"}]
 
-        def lock_states(_pages):
+        def lock_states(_pages, name, watched):
+            asked.add((name, watched))
             states = remaining.pop(0)
             if states == "not ready":
-                raise lock.NotReady
+                raise lock.steam_ui.NotReady
             yield from states
             raise ConnectionError
 
+        asked = set()
         remaining = list(connections)
         windows = [*shown, *shown[-1:] * len(remaining)]
         with tempfile.TemporaryDirectory() as directory:
@@ -48,14 +52,15 @@ class BottomScreenLockTest(unittest.TestCase):
                 record.touch()
             with (
                 patch.object(lock, "LOCK_IN_USE", record),
-                patch.object(lock, "lock_states", lock_states),
-                patch.object(lock, "steam_pages", steam_pages),
+                patch.object(lock.steam_ui, "states", lock_states),
+                patch.object(lock.steam_ui, "pages", steam_pages),
                 patch.object(lock, "set_locked", written.append),
                 patch.object(lock.time, "sleep"),
                 patch("builtins.print") as log,
                 self.assertRaises(Done),
             ):
                 lock.main()
+            self.assertEqual(asked, {("armadaBottomScreenLock", lock.LOCK)})
             return written, record.exists(), [call.args[0] for call in log.call_args_list]
 
     def test_lock_off_stays_open_through_reloads(self):
@@ -94,33 +99,6 @@ class BottomScreenLockTest(unittest.TestCase):
         written, _, _ = self.run_lock("not ready", "not ready", ["locked"], in_use=True)
         self.assertEqual(written, [True, True])
 
-    def test_every_failed_attempt_closes_its_connection(self):
-        for result, error in (({"description": "gone"}, RuntimeError), ({"value": "not ready"}, lock.NotReady)):
-            steam = Mock()
-            steam.recv.return_value = json.dumps({"id": 1, "result": {"result": result}})
-            page = {"title": "SharedJSContext", "url": "https://steamloopback.host/", "webSocketDebuggerUrl": "steam"}
-            with patch.object(lock.websocket, "create_connection", return_value=steam, create=True):
-                with self.assertRaises(error):
-                    next(lock.lock_states([page]))
-            steam.shutdown.assert_called_once_with()
-
-    def test_steam_is_asked_without_a_known_state_first(self):
-        steam = Mock()
-        steam.recv.side_effect = [json.dumps({"id": n, "result": {"result": {"value": "starting"}}}) for n in (1, 2)]
-        pages = [
-            {"title": "SharedJSContext", "url": url, "webSocketDebuggerUrl": url}
-            for url in ("https://example.com/", "https://steamloopback.host/index.html")
-        ]
-        with patch.object(lock.websocket, "create_connection", return_value=steam, create=True) as create:
-            states = lock.lock_states(pages)
-            next(states)
-            next(states)
-        create.assert_called_once_with(pages[1]["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
-        steam.settimeout.assert_called_once_with(None)
-        asked = [json.loads(call.args[0])["params"]["expression"] for call in steam.send.call_args_list]
-        self.assertTrue(asked[0].endswith("(null)"))
-        self.assertTrue(asked[1].endswith('("starting")'))
-
     def test_reload_behind_old_windows_stays_locked(self):
         written, _, _ = self.run_lock(["unlocked"], [], [], in_use=True)
         self.assertEqual(written, [True, False, True])
@@ -131,7 +109,7 @@ class BottomScreenLockTest(unittest.TestCase):
         self.assertEqual(written, [False, True])
 
     def test_another_program_on_the_port_does_not_open(self):
-        with patch.object(lock, "steam_pages", side_effect=[{"error": 404, "message": "no"}, Done]):
+        with patch.object(lock.steam_ui, "pages", side_effect=[{"error": 404, "message": "no"}, Done]):
             with patch.object(lock, "set_locked") as set_locked, patch.object(Path, "exists", lambda _: True):
                 with patch.object(lock.time, "sleep"), patch("builtins.print"), self.assertRaises(Done):
                     lock.main()

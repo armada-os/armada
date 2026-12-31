@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 30 Dec 2026 12:43:25 -0500
+Subject: [PATCH] wlserver: skip edge swipes while a Steam side menu is open
+
+An edge swipe sends the shortcut that toggles a Steam side menu, so a
+drag that starts at the edge of an open menu closes it. Dragging the
+brightness slider down from 100% in the quick access menu does that.
+
+Steam draws the menus inside its own window, where Gamescope cannot
+see them. Add steam_side_menu_open for the session to set while one is
+open, and start no edge swipe meanwhile.
+---
+ src/wlserver.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 73e895a..ed0161e 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -97,6 +97,7 @@ extern gamescope::ConVar<bool> cv_drm_debug_disable_explicit_sync;
+ bool pending_osk = false;
+ //#define GAMESCOPE_SWAPCHAIN_DEBUG
+ gamescope::ConVar<bool> cv_touch_gestures( "enable_touch_gestures", false, "Enable/Disable the usage of touch gestures" );
++static gamescope::ConVar<bool> cv_steam_side_menu_open( "steam_side_menu_open", false, "Set by the session while a Steam side menu is open. Edge swipes would toggle it, so they wait." );
+ extern GamescopePanelOrientation g_DesiredInternalOrientation;
+ extern GamescopePanelOrientation g_DesiredExternalOrientation;
+ 
+@@ -4126,7 +4127,7 @@ static std::unordered_map<int, EdgeSwipe_t> g_EdgeSwipes;
+ // Positions are fractions of the output, so a scaled window does not move the edges.
+ static void wlserver_edge_swipe_down( int touch_id, double x, double y )
+ {
+-	if ( !cv_touch_gestures )
++	if ( !cv_touch_gestures || cv_steam_side_menu_open )
+ 		return;
+ 
+ 	if ( x < k_flEdgeSwipeZone || x >= 1.0 - k_flEdgeSwipeZone )
+-- 
+2.56.1
+
