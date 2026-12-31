@@ -1,0 +1,19 @@
+# SM7750 handhelds. Board compatibles from packages/kernel/dts, identity from
+# system_files/usr/lib/armada/devices/*.conf.
+
+# Must come first: the Duo Lite Plus also lists the Duo's compatible.
+[[device]]
+dt.compatible = "retroidpocket,duo-lite-plus"
+device        = "retroid_pocket_duo_lite_plus"
+variant       = "RPDuoLitePlus"
+friendly_name = "Retroid Pocket Duo Lite Plus"
+
+[[device]]
+dt.compatible = "retroidpocket,duo"
+device        = "retroid_pocket_duo"
+variant       = "RPDuo"
+friendly_name = "Retroid Pocket Duo"
+
+# armada-powerd owns the governor and serves CpuScaling1 over remotes.d.
+[cpu_scaling]
+driver = "none"

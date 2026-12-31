@@ -1,0 +1,93 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "gfx_mode",
+    "defaultValue": "",
+    "options": [
+      { "label": "Default", "value": "" },
+      { "label": "SDL Surface", "value": "surfacesdl" },
+      { "label": "OpenGL", "value": "opengl" }
+    ]
+  },
+  {
+    "label": "3D Renderer",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "renderer",
+    "defaultValue": "",
+    "options": [
+      { "label": "Default", "value": "" },
+      { "label": "OpenGL", "value": "opengl" },
+      { "label": "OpenGL Shaders", "value": "opengl_shaders" },
+      { "label": "Software", "value": "software" }
+    ]
+  },
+  {
+    "label": "Aspect Ratio Correction",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "aspect_ratio",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Stretch Mode",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "stretch_mode",
+    "defaultValue": "",
+    "options": [
+      { "label": "Default", "value": "" },
+      { "label": "Center", "value": "center" },
+      { "label": "Pixel Perfect", "value": "pixel-perfect" },
+      { "label": "Even Pixels", "value": "even-pixels" },
+      { "label": "Fit", "value": "fit" },
+      { "label": "Stretch", "value": "stretch" },
+      { "label": "Fit 4:3", "value": "fit_force_aspect" }
+    ]
+  },
+  {
+    "label": "Screen Filter",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "filtering",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "vsync",
+    "defaultValue": "true",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Fullscreen",
+    "category": "Graphics",
+    "file": "scummvm.ini",
+    "section": "[scummvm]",
+    "property": "fullscreen",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "Dolphin.ini": {
+    "[General]": {
+      "ISOPath0": "{emulation}/roms/gc",
+      "ISOPath1": "{emulation}/roms/primehack",
+      "ISOPath2": "{emulation}/roms/wii",
+      "ISOPaths": "3",
+      "NANDRootPath": "{emulation}/data/primehack/Wii"
+    }
+  }
+}

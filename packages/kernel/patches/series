@@ -125,6 +125,9 @@
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
 0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch
 0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
+0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch
+0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch
+0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
 0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch
@@ -238,6 +241,10 @@
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
 0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
+0096-ASoC-qcom-q6asm-fix-24-bit-PCM-level-via-media-format.patch
+0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch
+0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch
+0097-ASoC-qcom-sm8250-let-the-DisplayPort-port-prepare-without-a-display.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch
@@ -252,6 +259,7 @@
 0027-soc-qcom-socinfo-Add-CQ8725S-SoC-ID.patch
 0038b-arm64-dts-qcom-sm8750-keep-the-A830-chip-id-0x44050000.patch
 0038c-arm64-dts-qcom-sm8750-poll-the-GPU-thermal-zones-while-throttling.patch
+0038d-arm64-dts-qcom-sm8750-Fix-xo-clock-supply-of-SD-host.patch
 0035-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch
 0037-arm64-dts-qcom-sm8750-add-CPU-thermal-cooling.patch
 0556a-arm64-dts-qcom-sm8750-add-the-soccp.patch
@@ -279,10 +287,12 @@
 0087-ASoC-wcd939x-read-the-codec-version-once-it-is-on-the-bus.patch
 0088-ASoC-wcd939x-fix-the-first-impedance-ramp-on-HPH_L.patch
 0089-ASoC-wcd939x-reset-an-untrimmed-codec-once-the-SoundWire-bus-runs.patch
-0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch
 0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
 0613-ASoC-q6apm-scope-prepare-start-to-MI2S.patch
 0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch
+0528a-ASoC-qcom-sm8250-suspend-the-card-and-its-streams.patch
+0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch
+0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-qcom-sc8280xp-release-the-board-i2s-clock-across-system-suspend.patch
@@ -311,6 +321,10 @@
 0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
+0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 
 # ============== Firmware ==============
@@ -359,7 +373,11 @@
 1177-dt-bindings-describe-eliza-audio-resources.patch
 1179-ASoC-qcom-fix-duo-speaker-slot-width.patch
 0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch
+0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
+0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch
+0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch
+0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch

@@ -1,0 +1,26 @@
+{
+  "Ymir.toml": {
+    "[Audio]": {
+      "ThreadedSCSP": "true"
+    },
+    "[GUI]": {
+      "OverrideUIScale": "true",
+      "UIScale": "2.0",
+      "ShowSpeedIndicatorForAllSpeeds": "true"
+    },
+    "[System]": {
+      "InternalBackupRAMPerGame": "true",
+      "EmulateSH2Cache": "true"
+    },
+    "[Video]": {
+      "AutoResizeWindow": "true",
+      "FullScreen": "true",
+      "SyncInFullscreenMode": "true",
+      "SyncInWindowedMode": "true",
+      "UseFullRefreshRateWithVideoSync": "true"
+    },
+    "[Video.Enhancements]": {
+      "Deinterlace": "true"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+From 444a73a3c1ba2739b02348715a6951b9a593b528 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 28 Dec 2026 22:52:45 -0500
+Subject: [PATCH] ASoC: qcom: sm8250: limit the headphone amplifier to 0 dB
+
+The WCD938x headphone amplifier goes up to +6 dB and sound servers take
+the top of the range for 100%. That makes the headphones 6 dB louder at
+every volume than on Android, which keeps the amplifier at 0 dB on the
+Retroid Pocket 5, and than on the AYN Odin 2 with the same codec.
+
+Limit the amplifier next to the digital gains this card already limits.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/sm8250.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 34a797d..d89b61d 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -48,6 +48,9 @@ static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 		snd_soc_limit_volume(rtd->card, "RX_RX0 Digital Volume", 84);
+ 		snd_soc_limit_volume(rtd->card, "RX_RX1 Digital Volume", 84);
+ 		snd_soc_limit_volume(rtd->card, "RX_RX2 Digital Volume", 84);
++		/* The headphone amplifier goes up to +6 dB, stop it at 0 dB too */
++		snd_soc_limit_volume(rtd->card, "HPHL Volume", 20);
++		snd_soc_limit_volume(rtd->card, "HPHR Volume", 20);
+ 		fallthrough;
+ 	default:
+ 		return qcom_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);

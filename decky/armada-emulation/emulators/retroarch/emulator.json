@@ -1,0 +1,107 @@
+{
+  "id": "retroarch",
+  "name": "RetroArch",
+  "system": "Multi-platform",
+  "shortSystem": "Multi-platform",
+  "summary": "Multiple systems through libretro cores",
+  "note": "Use the in-game menu to configure core options.",
+  "icon": "https://dl.flathub.org/media/org/libretro/RetroArch/608ad8984f80cbcf61daf07ab00ee716/icons/128x128/org.libretro.RetroArch.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "flatpak",
+        "ref": "org.libretro.RetroArch"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/retroarch/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/retroarch/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/retroarch/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/retroarch/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/retroarch/icon.png"
+      },
+      "note": null
+    }
+  ],
+  "esde": {
+    "emulator": "RETROARCH",
+    "commands": {
+      "n64": {
+        "Mupen64Plus-Next": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/mupen64plus_next_libretro.so %ROM%"
+      },
+      "wiiu": {
+        "Cemu": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/cemu_libretro.so %ROM%"
+      },
+      "xbox": {
+        "hakuX-lr": "%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/hakux-lr_libretro.so %ROM%"
+      }
+    }
+  },
+  "backup": [
+    ".var/app/org.libretro.RetroArch/config/retroarch/config/**/*"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "1.22.2",
+    "cores": {
+      "captured": "2026-12-04",
+      "versions": {
+        "Beetle Lynx": "v1.24.0",
+        "Beetle NeoPop": "v0.9.36.1",
+        "Beetle PCE": "v0.9.38.7",
+        "Beetle PCE Fast": "v0.9.38.7",
+        "Beetle PSX": "v0.9.44.1",
+        "Beetle Saturn": "v0.9.45.1",
+        "Beetle SuperGrafx": "v1.23.0",
+        "Beetle WonderSwan": "v0.9.35.1",
+        "BlastEm": "v0.6.3-pre",
+        "blueMSX": "SVN",
+        "bsnes": "115",
+        "Cemu": "2.6",
+        "FinalBurn Neo": "v1.0.0.03",
+        "Flycast": "Git",
+        "Gambatte": "v0.5.0",
+        "Gearboy": "unversioned",
+        "Geargrafx": "unversioned",
+        "Gearlynx": "unversioned",
+        "Gearsystem": "unversioned",
+        "Genesis Plus GX": "v1.7.4",
+        "Geolith": "0.5.1",
+        "hakuX-lr": "0.39.1",
+        "Handy": "0.95",
+        "MAME": "Git",
+        "melonDS DS": "1.4.0",
+        "Mesen": "0.9.9",
+        "mGBA": "0.10-dev",
+        "Mupen64Plus-Next": "1.0",
+        "NeoCD": "2019",
+        "PicoDrive": "1.99",
+        "PPSSPP": "Git",
+        "SMS Plus GX": "1.8",
+        "Snes9x": "1.61",
+        "Stella": "6.6",
+        "SwanStation": "v0.1",
+        "YabaSanshiro": "v2.6.8",
+        "Yabause": "v0.9.15"
+      }
+    }
+  },
+  "configType": "cfg",
+  "paths": {
+    "appimage": {
+      "data": ".config/retroarch",
+      "config": ".config/retroarch/retroarch.cfg",
+      "controls": ".config/retroarch/config"
+    },
+    "flatpak": {
+      "data": ".var/app/org.libretro.RetroArch/config/retroarch",
+      "primary": true,
+      "config": ".var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg",
+      "controls": ".var/app/org.libretro.RetroArch/config/retroarch/config"
+    }
+  },
+  "home": {
+    "roms": ["atari2600", "atarilynx", "atomiswave", "dreamcast", "famicom", "fbneo", "fds", "gamegear", "gb", "gba", "gbah", "gbc", "gbch", "gbh", "genesis", "mame", "mastersystem", "megacd", "megadrive", "megadrivejp", "msx", "msx2", "n64", "naomi", "nds", "neogeo", "neogeocd", "nes", "ngp", "ngpc", "pcengine", "pcenginecd", "psp", "pspminis", "psx", "psxh", "saturn", "sega32x", "segacd", "sfc", "sg-1000", "snes", "snesna", "supergrafx", "tg-cd", "tg16", "wiiu", "wonderswan", "wonderswancolor", "xbox"]
+  }
+}

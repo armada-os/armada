@@ -1,0 +1,105 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "xemu.toml",
+    "section": "[display]",
+    "property": "renderer",
+    "defaultValue": "OPENGL",
+    "options": [
+      { "label": "OpenGL", "value": "OPENGL" },
+      { "label": "Vulkan", "value": "VULKAN" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "xemu.toml",
+    "section": "[display.quality]",
+    "property": "surface_scale",
+    "defaultValue": "1",
+    "options": [
+      { "value": "1", "common": "1" },
+      { "value": "2", "common": "2" },
+      { "value": "3", "common": "3" },
+      { "value": "4", "common": "4" }
+    ]
+  },
+  {
+    "label": "Window Size",
+    "category": "Graphics",
+    "file": "xemu.toml",
+    "section": "[display.window]",
+    "property": "startup_size",
+    "defaultValue": "1280x960",
+    "options": [
+      { "label": "1280x720", "value": "1280x720" },
+      { "label": "1280x800", "value": "1280x800" },
+      { "label": "1280x960", "value": "1280x960" },
+      { "label": "1920x1080", "value": "1920x1080" },
+      { "label": "2560x1440", "value": "2560x1440" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "xemu.toml",
+    "section": "[display.ui]",
+    "property": "aspect_ratio",
+    "defaultValue": "auto",
+    "options": [
+      { "value": "auto", "common": "auto" },
+      { "label": "Native", "value": "native" },
+      { "value": "4x3", "common": "4:3" },
+      { "value": "16x9", "common": "16:9" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "xemu.toml",
+    "section": "[display.window]",
+    "property": "vsync",
+    "defaultValue": "true",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Shader Cache",
+    "category": "Graphics",
+    "file": "xemu.toml",
+    "section": "[perf]",
+    "property": "cache_shaders",
+    "defaultValue": "true",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Fullscreen",
+    "category": "Graphics",
+    "file": "xemu.toml",
+    "section": "[display.window]",
+    "property": "fullscreen_on_startup",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Exclusive Fullscreen",
+    "category": "Graphics",
+    "file": "xemu.toml",
+    "section": "[display.window]",
+    "property": "fullscreen_exclusive",
+    "defaultValue": "false",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

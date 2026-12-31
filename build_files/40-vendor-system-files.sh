@@ -34,6 +34,11 @@ done
 # feedbackd's role-routing sinks can wedge Steam audio during session startup.
 rm -f /usr/share/wireplumber/wireplumber.conf.d/media-role-nodes.conf
 
+# chronyd slows the clock by up to 8.3% to correct it, which starves PipeWire's
+# timers and makes sound crackle. 500 ppm is the kernel's own NTP limit.
+grep -q '^makestep' /etc/chrony.conf
+echo 'maxslewrate 500' >> /etc/chrony.conf
+
 # CachyOS Proton's ARM64 GStreamer asks for Arch's libbz2 soname.
 ln -sf libbz2.so.1 /usr/lib64/libbz2.so.1.0
 

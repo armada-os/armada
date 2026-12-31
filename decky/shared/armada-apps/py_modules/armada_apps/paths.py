@@ -1,3 +1,4 @@
+import functools
 import os
 import pwd
 from pathlib import Path
@@ -11,10 +12,16 @@ def user_home():
     env = os.environ.get("DECKY_USER_HOME")
     if env:
         return Path(env)
+    return _passwd_home(user_name())
+
+
+# getpwnam goes through NSS (systemd-userdb), about 1 ms a call.
+@functools.lru_cache(maxsize=None)
+def _passwd_home(name):
     try:
-        return Path(pwd.getpwnam(user_name()).pw_dir)
+        return Path(pwd.getpwnam(name).pw_dir)
     except KeyError:
-        return Path("/var/home") / user_name()
+        return Path("/var/home") / name
 
 
 def user_ids():

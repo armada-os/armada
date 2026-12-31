@@ -1,0 +1,40 @@
+{
+  "Dolphin.ini": {
+    "[Analytics]": {
+      "PermissionAsked": "True"
+    },
+    "[Core]": {
+      "AudioPreservePitch": "True",
+      "CPUThread": "True",
+      "GFXBackend": "Vulkan"
+    },
+    "[Display]": {
+      "Fullscreen": "True",
+      "RenderToMain": "True"
+    },
+    "[DSP]": {
+      "DSPThread": "True"
+    },
+    "[General]": {
+      "UseDiscordPresence": "False"
+    },
+    "[Interface]": {
+      "ConfirmStop": "False"
+    }
+  },
+  "GFX.ini": {
+    "[Hacks]": {
+      "SkipDuplicateXFBs": "False"
+    },
+    "[Hardware]": {
+      "VSync": "True"
+    },
+    "[Settings]": {
+      "ShaderCompilationMode": "2",
+      "WaitForShadersBeforeStarting": "True",
+      "EnableMods": "True",
+      "HiresTextures": "True",
+      "CacheHiresTextures": "False"
+    }
+  }
+}

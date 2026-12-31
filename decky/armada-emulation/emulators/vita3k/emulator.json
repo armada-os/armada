@@ -1,0 +1,45 @@
+{
+  "id": "vita3k",
+  "name": "Vita3K",
+  "system": "Sony PlayStation Vita",
+  "shortSystem": "Sony PS Vita",
+  "summary": "Sony PlayStation Vita",
+  "icon": "https://github.com/Vita3K.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/Vita3K/Vita3K/releases?per_page=10",
+        "asset": "^Vita3K-aarch64\\.AppImage$",
+        "filename": "Vita3K.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/vita3k/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/vita3k/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/vita3k/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/vita3k/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/vita3k/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "VITA3K"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "continuous 2026-11-28"
+  },
+  "configType": "yaml",
+  "home": {
+    "roms": ["psvita"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/Vita3K/Vita3K",
+      "primary": true,
+      "config": ".config/Vita3K/config.yml"
+    }
+  }
+}
