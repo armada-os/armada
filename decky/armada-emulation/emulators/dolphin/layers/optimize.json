@@ -1,0 +1,47 @@
+{
+  "resolution": {
+    "GFX.ini": {
+      "[Settings]": {
+        "InternalResolution": {
+          "1240x1080": "2",
+          "1280x960": "2",
+          "1920x1080": {
+            "SM8250": "2",
+            "SM8550": "3"
+          },
+          "2560x1440": {
+            "SM8250": "2",
+            "SM8550": "3",
+            "SM8750": "4"
+          }
+        }
+      }
+    }
+  },
+  "quality": {
+    "GFX.ini": {
+      "[ColorCorrection]": {
+        "CorrectColorSpace": "True",
+        "CorrectGamma": "False",
+        "GameGamma": "2.4"
+      },
+      "[Enhancements]": {
+        "MaxAnisotropy": "4",
+        "ArbitraryMipmapDetection": "True"
+      },
+      "[Settings]": {
+        "EnablePixelLighting": {
+          "SM8250": "False",
+          "SM8550": "True"
+        }
+      }
+    }
+  },
+  "latency": {
+    "Dolphin.ini": {
+      "[Core]": {
+        "AudioBufferSize": "16"
+      }
+    }
+  }
+}

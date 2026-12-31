@@ -1,0 +1,7 @@
+{
+  "BigPEmuConfig.bigpcfg": {
+    "": {
+      "BigPEmuConfig.ROMPath": "{emulation}/roms/atarijaguar"
+    }
+  }
+}

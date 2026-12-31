@@ -1,0 +1,10 @@
+{
+  "qt-config.ini": {
+    "[Layout]": {
+      "layout_option": "5"
+    },
+    "[Renderer]": {
+      "bottom_resolution_factor": "4"
+    }
+  }
+}

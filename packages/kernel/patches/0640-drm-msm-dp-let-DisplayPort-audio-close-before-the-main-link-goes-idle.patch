@@ -1,0 +1,96 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] drm/msm/dp: let DisplayPort audio close before the main link
+ goes idle
+
+When a DisplayPort display is disabled while an audio stream runs,
+.atomic_disable() pushes the main link to the idle pattern first, and
+only .atomic_post_disable() waits for the audio side to close the
+stream. Without an HPD drop, as when the screen goes off, it is also
+the first to report the audio jack unplugged. After an HPD drop,
+msm_dp_hpd_unplug_handle() reports the unplug earlier, but an audio
+server that takes longer than the display disable to close the stream
+still closes it after the link has stopped carrying frames. Android's
+closes it about a second after the unplug, because it delays the
+disconnection of the device.
+
+With "ASoC: qcom: q6apm-lpass-dais: stop DisplayPort graphs before the
+codec shuts down", q6apm-lpass-dais stops DisplayPort graphs in
+.hw_free, before hdmi-codec turns the DP audio engine off. Such a stop
+then reaches the ADSP while the engine is still enabled but the link is
+idle, and on SC8280XP the ADSP fails it after about half a second:
+
+  qcom-apm gprsvc:service:2:1: DSP returned error[1001003] 1
+  q6apm-lpass-dais ...: failed to stop APM port (-22)
+
+The audio close and the display disable both wait for this. In a test,
+it happened every time the screen went off with a DisplayPort stream
+running (5 of 5).
+
+Report the unplug and wait for the audio teardown at the start of
+.atomic_disable(), while the link still runs. Qualcomm's downstream DP
+driver has this order: dp_display_pre_disable() turns audio off and
+waits for the audio side before dp_display_stream_pre_disable() pushes
+the link idle. The wait itself is not new. It moves from
+.atomic_post_disable() to .atomic_disable(), so the picture now stays
+on until audio has closed, with the same 5 s limit.
+
+.atomic_post_disable() keeps its call. msm_dp_audio_prepare() enables
+the engine as long as power_on is set, which lasts until
+.atomic_post_disable(), so a stream that starts between the two
+callbacks must still be closed before the controller is turned off.
+The stop of such a stream still fails after about 500 ms.
+
+The same change was proposed for linux-next, where the disable path has
+been reworked for MST:
+https://lore.kernel.org/all/20261208-upstream-dp-audio-order-v1-1-95a3565d0e47@gmail.com/
+
+Tested on a Huawei MateBook E Go (SC8280XP) with a monitor on the first
+USB-C port and a stream on DISPLAY_PORT_RX_0 that was closed as soon as
+the jack reported the unplug. When the screen went off, the stop failed
+5 of 5 times before this change, each close taking about 640 ms; with
+it, none of 5 failed and each close took 13 to 28 ms. With the close
+delayed by 500 ms after a simulated HPD drop, as from a slow audio
+server, the link stayed up until the stream had closed and none of 5
+stops failed. None of 3 failed when the cable was pulled during
+playback; there the stream had closed before the display was disabled.
+No start failed on the test kernel (220 short starts and 18 long
+streams).
+
+Assisted-by: Claude:claude-opus-5-5
+Origin: local
+Upstream-Status: Pending
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index a26f5d8..2af3020 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1572,6 +1572,14 @@ void msm_dp_display_atomic_disable(struct msm_dp *dp)
+ 
+ 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+ 
++	/*
++	 * Let a running audio stream close while the main link still carries
++	 * frames. Once the link is idle, the ADSP on SC8280XP fails to stop a
++	 * DisplayPort stream whose audio engine is still enabled, after waiting
++	 * for about 500 ms.
++	 */
++	msm_dp_display_audio_notify_disable(msm_dp_display);
++
+ 	/*
+ 	 * If .atomic_enable() bailed out - link training failure is the common
+ 	 * case - the mainlink was never brought up and ->power_on stayed false.
+@@ -1623,6 +1631,11 @@ void msm_dp_display_atomic_post_disable(struct msm_dp *dp)
+ 		msm_dp_hpd_unplug_handle(msm_dp_display);
+ 	}
+ 
++	/*
++	 * Normally done in .atomic_disable() already. A stream that started
++	 * after that, on the idle link, must still close before the
++	 * controller is turned off.
++	 */
+ 	msm_dp_display_audio_notify_disable(msm_dp_display);
+ 
+ 	msm_dp_display_disable(msm_dp_display, msm_dp_display->panel);

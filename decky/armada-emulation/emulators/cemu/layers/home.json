@@ -1,0 +1,8 @@
+{
+  "settings.xml": {
+    "": {
+      "mlc_path": "{emulation}/data/cemu/mlc01",
+      "GamePaths.Entry": "{emulation}/roms/wiiu"
+    }
+  }
+}

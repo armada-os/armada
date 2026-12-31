@@ -1,0 +1,24 @@
+{
+  "quality": {
+    "mame.ini": {
+      "": {
+        "unevenstretch": "1",
+        "prescale": {
+          "1240x1080": "4",
+          "1280x960": "4",
+          "1920x1080": "4",
+          "2560x1440": "6"
+        },
+        "filter": "1",
+        "gl_glsl_filter": "2"
+      }
+    }
+  },
+  "latency": {
+    "mame.ini": {
+      "": {
+        "syncrefresh": "0"
+      }
+    }
+  }
+}

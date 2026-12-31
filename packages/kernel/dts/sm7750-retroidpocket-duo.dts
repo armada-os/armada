@@ -255,6 +255,22 @@
 				sound-dai = <&lpass_vamacro 0>;
 			};
 		};
+
+		dp-dai-link {
+			link-name = "DisplayPort Playback";
+
+			cpu {
+				sound-dai = <&q6apmbedai DISPLAY_PORT_RX_0>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+
+			codec {
+				sound-dai = <&mdss_dp0>;
+			};
+		};
 	};
 
 	vdd_codec_1v8: vdd-codec-1v8-regulator {
@@ -652,7 +668,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 127 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <1>;
-		awinic,sync-flag;
 		firmware-name = "qcom/sm7750/retroidpocket/duo/aw883xx_acf.bin";
 		sound-name-prefix = "SPK_L";
 	};
@@ -663,7 +678,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 126 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <0>;
-		awinic,sync-flag;
 		firmware-name = "qcom/sm7750/retroidpocket/duo/aw883xx_acf.bin";
 		sound-name-prefix = "SPK_R";
 	};

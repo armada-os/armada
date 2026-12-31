@@ -23,6 +23,7 @@ function post_gamescope_start {
 	if [[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]]; then
 		systemctl --user --no-block restart armada-bottom-screen-lock.service
 	fi
+	systemctl --user --no-block restart armada-edge-swipes.service
 
 	# Run steam-tweaks if exists
 	if command -v steam-tweaks > /dev/null; then

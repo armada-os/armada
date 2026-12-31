@@ -4,13 +4,13 @@ Date: Sat, 7 Nov 2026 00:40:00 -0500
 Subject: [PATCH] add AYN Odin 3 Portal device quirks
 
 ---
- usr/share/gamescope-session-plus/device-quirks | 8 ++++++++
- 1 file changed, 8 insertions(+)
+ usr/share/gamescope-session-plus/device-quirks | 7 +++++++
+ 1 file changed, 7 insertions(+)
 
 diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
 --- a/usr/share/gamescope-session-plus/device-quirks
 +++ b/usr/share/gamescope-session-plus/device-quirks
-@@ -387,3 +387,11 @@
+@@ -387,3 +387,10 @@
  
    export STEAM_DISPLAY_REFRESH_LIMITS=60,120
  fi
@@ -18,7 +18,6 @@ diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescop
 +if [[ ":AYN Odin 3 Portal:" =~ ":$SYS_ID:" ]]; then
 +  CUSTOM_REFRESH_RATES=60,120
 +  OUTPUT_CONNECTOR='*,DSI-1'
-+  FAKE_OUTPUT_MM=206x116
 +
 +  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
 +fi

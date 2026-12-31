@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Check Armada Store catalogs the way a Store built from this checkout reads
-them: every category and entry must pass, and every category icon must be a
-usable SVG. Merging publishes, so a rejected entry would vanish from every
-Store. The Emulation catalog gets the same checks, and no app, package or
-folder may belong to two entries across them.
+them: every category and entry must pass, every category icon must be a
+usable SVG, and every art slot must be one a device would use, with
+Armada's own art committed. Merging publishes, so a rejected entry would
+vanish from every Store. The Emulation catalog gets the same checks, and
+no app, package or folder may belong to two entries across them and the
+emulators' own apps.
 Usage: tools/check-store-catalog.py [catalog ...]"""
+import json
 import os
 import re
 import shlex
@@ -26,14 +29,14 @@ os.environ["DECKY_PLUGIN_DIR"] = str(STORE)
 sys.path[:0] = [str(ROOT / "decky/shared/armada-apps/py_modules"), str(STORE / "py_modules")]
 
 import armada_store  # noqa: E402,F401  configures the engine as the Store
-from armada_apps import catalog, icons, target  # noqa: E402
+from armada_apps import art, catalog, icons, target  # noqa: E402
 
 # A feature no profile exports yet still needs its name here.
 FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
 # Stores skip what they don't know, so a misspelled key would pass unnoticed.
 CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
 APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
-            "desktopOnly", "desktopCategory", "controllerTemplate", "minStoreVersion", "devices"}
+            "art", "desktopOnly", "desktopCategory", "recommended", "controllerTemplate", "minStoreVersion", "devices"}
 TEXT_KEYS = ("name", "summary", "confirmation")
 # Desktop menus have no section for an entry with any other category.
 MAIN_CATEGORIES = ("AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office",
@@ -151,6 +154,13 @@ def format_problems(doc):
     return found
 
 
+def emulator_apps():
+    """The apps of each emulator.json, which validate-emulators.py checks in full."""
+    return [{"id": emulator["id"], **app}
+            for emulator in (json.loads(path.read_text("utf-8")) for path in sorted(EMULATION.glob("emulators/*/emulator.json")))
+            for app in emulator.get("apps") or []]
+
+
 def owned_problems(docs):
     """Entries sharing an id, package, file or folder would remove each other's app."""
     catalogs, owners, found = {}, {}, []
@@ -194,6 +204,8 @@ def problems(path, devices=None, vocabulary=()):
         elif isinstance(app, dict) and "devices" in app and devices is not None:
             found += ["app {}: {}".format(app["id"], error)
                       for error in devices_problems(app, devices, vocabulary)]
+        found += ["app {}: {}".format(app.get("id"), error)
+                  for error in art.problems(app) + art.hosted_problems(app, STORE / "art")]
     return found
 
 
@@ -207,6 +219,7 @@ def main(paths):
     found = [(path, problem) for path in paths + [emulation] for problem in problems(path, devices, vocabulary)]
     # The newest Store catalog only: older schema versions list the same apps.
     docs = [catalog.parse_document(Path(path).read_bytes()) for path in paths[-1:] + [emulation]]
+    docs[-1]["apps"] += emulator_apps()
     found += [("catalogs", problem) for problem in owned_problems(docs)]
     for path, problem in found:
         print("::error::{}: {}".format(path, problem))

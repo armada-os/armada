@@ -66,6 +66,7 @@ pkgs=(
     pipewire-utils
     pulseaudio-utils
     wireplumber
+    ladspa-swh-plugins
 
     # Graphics - see 12-armada-packages.sh for mesa
     openal-soft

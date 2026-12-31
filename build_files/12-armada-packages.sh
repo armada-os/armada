@@ -36,6 +36,8 @@ pkgs=(
     /packages/wpa_supplicant/*.rpm
     # Patched WirePlumber: per-game audio groups get a stereo channel layout.
     /packages/wireplumber/*.rpm
+    # Patched PipeWire: a profile change keeps the volume of the outputs.
+    /packages/pipewire/*.rpm
 
 
     # Boot splash for Armada, runs all the way from initramfs into gamescope
@@ -105,8 +107,9 @@ pkgs=(
     /packages/protontricks/protontricks-[0-9]*.rpm
 )
 
-# Fedora's WirePlumber, before the rebuilt one replaces it.
+# Fedora's versions, before the rebuilt ones replace them.
 wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+pw_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
 
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
@@ -118,7 +121,10 @@ for pkg in kwin powerdevil; do
         || { echo "ERROR: $pkg $ver does not match Plasma $plasma_ver; rebase packages/$pkg"; exit 1; }
 done
 
-# A stale rebuilt WirePlumber would replace a newer Fedora one.
+# A stale rebuilt WirePlumber or PipeWire would replace a newer Fedora one.
 wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
 [ "$wp_ver" = "${wp_base}.armada" ] \
     || { echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber"; exit 1; }
+pw_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
+[ "$pw_ver" = "${pw_base}.armada" ] \
+    || { echo "ERROR: pipewire $pw_ver is not Fedora's $pw_base rebuilt; rebase packages/pipewire"; exit 1; }

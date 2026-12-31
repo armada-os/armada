@@ -66,15 +66,15 @@ def _load_device_tags():
     try:
         found = _read_device_env()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        saved = records._read(FALLBACK_FILE, None)
+        saved = records.read(FALLBACK_FILE, None)
         if not (isinstance(saved, list) and all(isinstance(tag, str) for tag in saved)):
             _log_once("device-env failed ({}), no saved device; entries with devices hidden".format(error))
             return None
         _log_once("device-env failed ({}), using the saved device".format(error))
         return frozenset(saved)
-    if records._read(FALLBACK_FILE, None) != found:
+    if records.read(FALLBACK_FILE, None) != found:
         try:
-            records._write(FALLBACK_FILE, found)
+            records.write(FALLBACK_FILE, found)
         except OSError as error:
             _log_once("could not save the device: {}".format(error))
     return frozenset(found)
