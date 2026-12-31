@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""Show the desktop's file dialog for Steam, whose ARM64 client has none."""
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_steam_ui as steam_ui
+
+# Steam's ARM64 client has no file picker: SteamClient.System.OpenFileDialog
+# always fails with result 2. Remove once Valve's ARM64 client ships one.
+#
+# Takes the answer to the request it returned last and returns the next request.
+# Steam's own picker is always asked first, and only that failure is taken over.
+NEXT_REQUEST = """(async (answer) => {
+  const picker = (window.armadaFilePicker ??= {});
+  const system = window.SteamClient?.System;
+  const original = system?.OpenFileDialog;
+  if (typeof original === "function" && !original.armadaFilePicker) {
+    const withDesktopDialog = function (options) {
+      const steam = original.apply(this, arguments);
+      if (typeof steam?.catch !== "function") return steam;
+      return steam.catch((error) => {
+        const ask = picker.ask;
+        if (error?.result !== 2 || !ask) throw error;
+        // Nobody answers a second request while a dialog is open.
+        picker.ask = null;
+        return new Promise((resolve, reject) => ask({ options, resolve, reject, error }));
+      });
+    };
+    withDesktopDialog.armadaFilePicker = true;
+    system.OpenFileDialog = withDesktopDialog;
+  }
+
+  const asked = picker.asked;
+  picker.asked = null;
+  if (asked && answer?.path) asked.resolve(answer.path);
+  // 52 is what Steam's own picker fails with when it is closed.
+  else if (asked && answer?.cancelled) asked.reject({ result: 52, message: "" });
+  else if (asked) asked.reject(asked.error);
+
+  picker.asked = await new Promise((resolve) => { picker.ask = resolve; });
+  return JSON.stringify(picker.asked.options ?? {});
+})"""
+
+PORTAL = "org.freedesktop.portal.Desktop"
+
+
+def requests(answer_to):
+    """Answer each file dialog request of Steam's interface with `answer_to(options, socket)`."""
+    with steam_ui.Connection(steam_ui.pages(), "armadaFilePickerNext") as steam:
+        answer = None
+        while True:
+            options = json.loads(steam.ask(f"{NEXT_REQUEST}({json.dumps(answer)})"))
+            answer = answer_to(options, steam.socket.fileno())
+
+
+def portal_call(options):
+    """Translate Steam's options to a FileChooser method, title and options."""
+    def text(value):
+        return value if isinstance(value, str) else ""
+
+    if not isinstance(options, dict):
+        options = {}
+    save = options.get("bSaveMode") is True
+    chosen = {}
+    start = text(options.get("strInitialFile"))
+    if save:
+        start, name = os.path.split(start)
+        if name:
+            chosen["current_name"] = name
+    elif not os.path.isdir(start):
+        start = os.path.dirname(start)
+    if os.path.isabs(start) and os.path.isdir(start):
+        chosen["current_folder"] = start
+    if options.get("bChooseDirectory") is True and not save:
+        chosen["directory"] = True
+    else:
+        filters = []
+        steam_filters = options.get("rgFilters")
+        for steam_filter in steam_filters if isinstance(steam_filters, list) else []:
+            if not isinstance(steam_filter, dict):
+                continue
+            patterns = steam_filter.get("rFilePatterns")
+            patterns = [pattern for pattern in patterns if text(pattern)] if isinstance(patterns, list) else []
+            if not patterns:
+                continue
+            # 0 marks a glob pattern.
+            filters.append((text(steam_filter.get("strFileTypeName")) or " ".join(patterns),
+                            [(0, pattern) for pattern in patterns]))
+        if filters:
+            chosen["filters"] = filters
+    return "SaveFile" if save else "OpenFile", text(options.get("strTitle")), chosen
+
+
+def choose(options, steam):
+    """Show the file dialog. Answers with the path, a cancellation or, on failure, nothing."""
+    from gi.repository import Gio, GLib
+
+    method, title, chosen = portal_call(options)
+    types = {"current_name": "s", "current_folder": "ay", "directory": "b", "filters": "a(sa(us))"}
+    if "current_folder" in chosen:
+        chosen["current_folder"] = os.fsencode(chosen["current_folder"]) + b"\0"
+    arguments = {key: GLib.Variant(types[key], value) for key, value in chosen.items()}
+    arguments["handle_token"] = GLib.Variant("s", "armada")
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    request = f"/org/freedesktop/portal/desktop/request/{bus.get_unique_name()[1:].replace('.', '_')}/armada"
+    loop = GLib.MainLoop()
+    response = []
+
+    def answered(_bus, _sender, _path, _interface, _signal, parameters):
+        response[:] = parameters.unpack()
+        loop.quit()
+
+    # The answer can come before the call returns.
+    signal = bus.signal_subscribe(PORTAL, "org.freedesktop.portal.Request", "Response", request, None,
+                                  Gio.DBusSignalFlags.NONE, answered)
+    watch = 0
+    # Steam sends nothing during a dialog, so anything to read means it is gone.
+    gone = GLib.io_add_watch(steam, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                             lambda *_: loop.quit() or True)
+    try:
+        bus.call_sync(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", method,
+                      GLib.Variant("(ssa{sv})", ("", title, arguments)), GLib.VariantType("(o)"),
+                      Gio.DBusCallFlags.NONE, -1, None)
+        # A portal that goes away never answers. The call above may have started it.
+        watch = Gio.bus_watch_name_on_connection(bus, PORTAL, Gio.BusNameWatcherFlags.NONE, None,
+                                                 lambda *_: loop.quit())
+        loop.run()
+    except GLib.Error as error:
+        print(f"The desktop's file dialog failed: {error.message}", flush=True)
+    finally:
+        bus.signal_unsubscribe(signal)
+        if watch:
+            Gio.bus_unwatch_name(watch)
+        GLib.source_remove(gone)
+    if not response:
+        # A dialog nobody waits for would stay open, possibly behind Steam.
+        bus.call(PORTAL, request, "org.freedesktop.portal.Request", "Close", None, None,
+                 Gio.DBusCallFlags.NONE, -1, None, None)
+        return {}
+    code, results = response
+    if code == 1:
+        return {"cancelled": True}
+    uris = (results.get("uris") or []) if code == 0 else []
+    path = Gio.File.new_for_uri(uris[0]).get_path() if uris else None
+    return {"path": path} if path else {}
+
+
+def main():
+    logged = None
+    while True:
+        try:
+            requests(choose)
+        except Exception as error:
+            # Steam is not running, still starting or has reloaded its interface.
+            if not isinstance(error, OSError) and repr(error) != logged:
+                logged = repr(error)
+                print(f"Steam keeps its own file picker, will ask again: {logged}", flush=True)
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
