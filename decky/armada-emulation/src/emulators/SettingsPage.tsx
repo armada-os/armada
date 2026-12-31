@@ -8,8 +8,9 @@ import { theme } from "../theme";
 import { useEmulatorCatalog } from "./catalog";
 import { EmulatorIcon, emulatorStyles } from "./EmulatorIcon";
 import { GeneralPane } from "./GeneralPane";
+import { InstallWatcher } from "./InstallPane";
 import { emulatorRoute } from "./routes";
-import { reloadAllSettings, SettingsPane } from "./SettingsPane";
+import { EmulatorPane, reloadAllSettings } from "./SettingsPane";
 import { isEditable, shortSystemName, type EmulatorEntry } from "./types";
 
 // No separators: the dialog keeps its uncontrolled selection as a list
@@ -118,6 +119,14 @@ const styles = `
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .armada-emulation-install {
+    flex: 0 1 auto;
+    min-width: min(150px, 100%);
+    text-align: center;
+  }
+  .armada-emulation-optimize-row .armada-emulation-install > .armada-emulation-optimize-button {
+    width: 100%;
+  }
 `;
 
 // Marks where the emulators without a config start. The list cannot hold a
@@ -157,7 +166,9 @@ export function SettingsPage({ id }: { id?: string }) {
   const locale = useLocale();
   // Once per visit, before any pane reads the cache.
   useState(() => void reloadAllSettings(true).catch(() => {}));
-  const { emulators, error } = useEmulatorCatalog();
+  // Bumped when an install ends, which can make an emulator's settings available.
+  const [reads, setReads] = useState(0);
+  const { emulators, error } = useEmulatorCatalog(reads);
   const prefs = usePrefs();
   const listBy: ListBy = prefs?.listBy ?? "name";
   // The dialog keeps its own selection, as a list position. Reordering the list
@@ -217,7 +228,7 @@ export function SettingsPage({ id }: { id?: string }) {
       identifier: emulator.id,
       route: routed ? emulatorRoute(emulator.id) : undefined,
       hideTitle: true,
-      content: <SettingsPane key={emulator.id} emulator={emulator} />,
+      content: <EmulatorPane key={emulator.id} emulator={emulator} />,
     });
     const found = emulators.filter(isEditable).sort(byTitle(listBy));
     const missing = emulators.filter((emulator) => !isEditable(emulator)).sort(byTitle(listBy));
@@ -289,6 +300,10 @@ export function SettingsPage({ id }: { id?: string }) {
       }}
     >
       <style>{emulatorStyles + styles}</style>
+      <InstallWatcher onChanged={() => {
+        void reloadAllSettings(true).catch(() => {});
+        setReads((count) => count + 1);
+      }} />
       {body}
     </Focusable>
   );

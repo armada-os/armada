@@ -43,8 +43,9 @@ export function preloadCatalog() {
   void loadCatalog().catch(() => {});
 }
 
-// Which configs exist changes as emulators are installed and run, so every visit loads it again.
-export function useEmulatorCatalog(): EmulatorCatalog {
+// Which configs exist changes as emulators are installed and run, so every visit loads it again,
+// and so does a change of reads.
+export function useEmulatorCatalog(reads = 0): EmulatorCatalog {
   const [catalog, setCatalog] = useState<EmulatorCatalog>(() => last ?? { emulators: null, error: null });
 
   useEffect(() => {
@@ -55,7 +56,7 @@ export function useEmulatorCatalog(): EmulatorCatalog {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reads]);
 
   return catalog;
 }

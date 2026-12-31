@@ -7,6 +7,7 @@ import { confirm, toastDone } from "../dialogs";
 import { SWITCHES } from "../prefs";
 import { t, type Key } from "../i18n";
 import { EmulatorIcon, PathTypeBadge } from "./EmulatorIcon";
+import { InstallPane } from "./InstallPane";
 import { useLocale } from "../armada-apps/hooks/useLocale";
 import { errorText } from "../armada-apps/lib/errors";
 import { displayVersion } from "../armada-apps/lib/updates";
@@ -138,16 +139,41 @@ export function useStickyHeader() {
   return header;
 }
 
-export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
+function PaneHeader({ emulator }: { emulator: EmulatorEntry }) {
   const locale = useLocale();
   const version = displayVersion(locale, emulator.version ?? undefined, emulator.date ?? undefined);
+  const header = useStickyHeader();
+  return (
+    <div ref={header} className="armada-emulation-settings-header">
+      <EmulatorIcon emulator={emulator} size={48} />
+      <div className="armada-emulation-settings-heading">
+        <div className="armada-emulation-settings-name">{emulator.name}</div>
+        <div className="armada-emulation-settings-summary">{emulator.summary || systemName(emulator)}</div>
+      </div>
+      <div className="armada-emulation-settings-install">
+        <PathTypeBadge emulator={emulator} />
+        {version ? <span className="armada-emulation-settings-version" title={version}>{t("editor.version", { version })}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+export function EmulatorPane({ emulator }: { emulator: EmulatorEntry }) {
+  return (
+    <div className="armada-emulation-settings">
+      <PaneHeader emulator={emulator} />
+      {isEditable(emulator) ? <SettingsPane emulator={emulator} /> : <InstallPane emulator={emulator} />}
+    </div>
+  );
+}
+
+function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
   const entries = useMemo(() => toSettingEntries(emulator.settings), [emulator]);
   const [values, setValues] = useState<Values | null>(() => loaded.get(emulator.name) ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveErrors, setSaveErrors] = useState<Record<string, string>>({});
   // The latest write per setting wins; older replies must not undo it.
   const writes = useRef<Record<string, number>>({});
-  const header = useStickyHeader();
   // Bumped to read the settings again after an Optimize button wrote them.
   const [reads, setReads] = useState(0);
   const [optimizing, setOptimizing] = useState<OptimizeSwitch | "all" | null>(null);
@@ -212,12 +238,12 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
         <DialogControlsSectionHeader>{t("actions.reset")}</DialogControlsSectionHeader>
         <Focusable flow-children="horizontal" className="armada-emulation-optimize-row">
           <DialogButton className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button armada-emulation-reset-button`}
-            disabled={!isEditable(emulator) || busy} onClick={runReset}>
+            disabled={busy} onClick={runReset}>
             {t(resetting ? "editor.resetting" : "editor.resetSettings")}
           </DialogButton>
           {emulator.id === "retroarch" ? (
             <DialogButton className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button armada-emulation-reset-button`}
-              disabled={!isEditable(emulator) || busy} onClick={() => void runAction(t("editor.resetCores"), "installRetroArchConfigs")}>
+              disabled={busy} onClick={() => void runAction(t("editor.resetCores"), "installRetroArchConfigs")}>
               {t(coresRunning ? "editor.resetting" : "editor.resetCores")}
             </DialogButton>
           ) : null}
@@ -255,7 +281,7 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
         <Focusable flow-children="horizontal" className="armada-emulation-optimize-row">
           {buttons.map((item) => (
             <DialogButton key={item.name} className={`${gamepadDialogClasses.NoMinWidth} armada-emulation-optimize-button`}
-              disabled={!isEditable(emulator) || optimizing !== null || resetting} onClick={() => runOptimize(item.name)}>
+              disabled={optimizing !== null || resetting} onClick={() => runOptimize(item.name)}>
               {t(optimizing === item.name ? "editor.optimizeRunning" : item.short)}
             </DialogButton>
           ))}
@@ -306,13 +332,12 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
     ) : undefined;
 
     return (
-      <Field key={key} label={setting.label} description={description} childrenContainerWidth="fixed" disabled={!isEditable(emulator)}>
+      <Field key={key} label={setting.label} description={description} childrenContainerWidth="fixed">
         <Dropdown
           rgOptions={options}
           selectedOption={selected?.data ?? null}
           strDefaultLabel={unlisted}
           menuLabel={setting.label}
-          disabled={!isEditable(emulator)}
           onChange={(option) => change(key, option.data as SettingValue)}
         />
       </Field>
@@ -320,24 +345,10 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
   };
 
   return (
-    <div className="armada-emulation-settings">
-      <div ref={header} className="armada-emulation-settings-header">
-        <EmulatorIcon emulator={emulator} size={48} />
-        <div className="armada-emulation-settings-heading">
-          <div className="armada-emulation-settings-name">{emulator.name}</div>
-          <div className="armada-emulation-settings-summary">{emulator.summary || systemName(emulator)}</div>
-        </div>
-        <div className="armada-emulation-settings-install">
-          <PathTypeBadge emulator={emulator} />
-          {version ? <span className="armada-emulation-settings-version" title={version}>{t("editor.version", { version })}</span> : null}
-        </div>
-      </div>
-
+    <>
       {emulator.note ? <div className="armada-emulation-settings-notice">{emulator.note}</div> : null}
-      {!isEditable(emulator) || !emulator.configFound ? (
-        <div className="armada-emulation-settings-notice">
-          {t(isEditable(emulator) ? "editor.createsConfig" : "editor.noConfig", { name: emulator.name })}
-        </div>
+      {!emulator.configFound ? (
+        <div className="armada-emulation-settings-notice">{t("editor.createsConfig", { name: emulator.name })}</div>
       ) : null}
       {loadError ? (
         <div className="armada-emulation-settings-notice armada-emulation-settings-error">
@@ -361,6 +372,6 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
       )}
 
       {resetSection()}
-    </div>
+    </>
   );
 }

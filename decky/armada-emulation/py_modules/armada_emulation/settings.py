@@ -214,6 +214,7 @@ def emulator_catalog() -> dict[str, Any]:
     emulators = defs.emulators()
     installed = _installed()
     return {"emulators": [{**defs.panel_fields(emulator),
+                           "appIds": sorted(defs.app_ids(emulator)),
                            "settings": defs.offered_settings(emulator, installed),
                            "configFound": defs.config_exists(emulator),
                            "installed": emulator["id"] in installed,
