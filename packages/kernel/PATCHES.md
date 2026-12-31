@@ -347,6 +347,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
   upstream: unknown
+- `patches/0121-ASoC-codecs-aw88166-start-the-amplifier-before-the-stream.patch`
+  source: armada
+  reference: https://github.com/torvalds/linux/commit/caea99ac809dfba58b3d2db60ae101c627cec889
+  upstream: local
 - `patches/0030-leds-Add-driver-for-HEROIC-HTR3212.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0030-leds-Add-driver-for-HEROIC-HTR3212.patch
   upstream: unknown
@@ -910,7 +914,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Imported verbatim from ROCKNIX; SHA-256 `62a06545c46fe052c69699c20c8c6b330c4b64a3ecdb6b5ba99420868a78597d`. Authored by Philippe Simons; retains the original BSD-3-Clause SPDX identifier and Retroid Pocket copyright notice.
 - `dts/sm8250-ayn-thorlite.dts.patch`
   source: armada
-  notes: Armada removes the kernel touchscreen coordinate transforms after copying `dts/sm8250-ayn-thorlite.dts`; Gamescope/libinput maps the native digitizer coordinates to the rotated outputs, and applying both transforms makes the right edge behave as the top edge. This matches Armada's full Thor handling. Also enables the AYN button.
+  notes: Armada removes the kernel touchscreen coordinate transforms after copying `dts/sm8250-ayn-thorlite.dts`; Gamescope/libinput maps the native digitizer coordinates to the rotated outputs, and applying both transforms makes the right edge behave as the top edge. This matches Armada's full Thor handling. Also enables the AYN button and lets the speaker amplifiers keep their settings between sounds.
 - `dts/sm8250-mangmi-air-y-pro.dts`
   source: https://github.com/ROCKNIX/distribution/blob/807c74fc46c124891d8aa9b57a68533d38e9a6b2/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-mangmi-air-y-pro.dts
   notes: Imported verbatim from ROCKNIX; SHA-256 `d98f1104f4fe29f9bf8c94692beb491e840332a851f1f6994f015973ba24c018`.
@@ -977,7 +981,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Armada keeps the AYA Space, Menu, LC, and RC auxiliary keys from waking the system.
 - `dts/qcs8550-ayn-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. It marks `usb_1` as a Type-C mode switch for patch 0631. It routes the internal microphone and its bias supply. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, and marks the shared RSInput node as connected to the PM8550B haptics device declared in the same common tree; this covers the AYN and Retroid products that inherit both nodes, including Pocket 6 and Nova. Armada also drops the unused IPA node, drops PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, idles the codec rails in LPM during s2idle, and powers RSInput from `vdd_mcu_3v3` instead of the shared `vreg_bob2`, without always-on, so the driver can cut the MCU in suspend. It also sets `link-frequencies` on the DisplayPort output so the link can train at HBR3; without it the msm DP driver caps it at HBR2. It marks `usb_1` as a Type-C mode switch for patch 0631. It routes the internal microphone and its bias supply, and lets the speaker amplifiers keep their settings between sounds. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayn-odin2.dts.patch`
   source: armada
   upstream: local
