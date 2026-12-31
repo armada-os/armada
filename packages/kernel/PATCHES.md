@@ -659,6 +659,33 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   reference: https://github.com/pulpoff/linux-gts4lv/commit/939ada8d2e2ec8f263013ad2c737589f94fb2a5e
   upstream: local
+- `patches/0637-ASoC-hdmi-codec-Clear-the-parsed-ELD-on-unplug.patch`
+  source: https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git/commit/?id=6c397da8ecfe8e021a6af2cac4faaf5892acac0b
+  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git/commit/?id=6c397da8ecfe8e021a6af2cac4faaf5892acac0b
+- `patches/0638-ASoC-hdmi-codec-Hold-the-lock-while-the-ELD-is-updated-or-read.patch`
+  source: https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git/commit/?id=4fdb265083992c80e44393158462cbcc958367a5
+  upstream: https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git/commit/?id=4fdb265083992c80e44393158462cbcc958367a5
+- `patches/0639-ASoC-hdmi-codec-restart-a-running-stream-when-the-sink-is-plugged-again.patch`
+  source: https://lore.kernel.org/all/20261208-upstream-hdmi-codec-replug-v2-1-e483dddb7ac7@gmail.com/
+  upstream: https://lore.kernel.org/all/20261208-upstream-hdmi-codec-replug-v2-1-e483dddb7ac7@gmail.com/
+  notes: Armada also restarts a stream that is prepared but not started, because PipeWire often prepares it after a wake before the display is back.
+- `patches/0640-drm-msm-dp-let-DisplayPort-audio-close-before-the-main-link-goes-idle.patch`
+  source: https://github.com/gaokun3-dev/linux-patches/blob/fe37edf81839f1e9ec79858e28126ed5d6a9e31e/patches/drm/0026-drm-msm-dp-let-DisplayPort-audio-close-before-the-main-link-goes-idle.patch
+  upstream: https://lore.kernel.org/all/20261208-upstream-dp-audio-order-v1-1-95a3565d0e47@gmail.com/
+  notes: Context adjusted to this series.
+- `patches/0641-drm-msm-dp-don-t-wait-for-audio-at-system-suspend.patch`
+  source: armada
+  upstream: local
+- `patches/0642-ASoC-qcom-sm8250-stop-the-DisplayPort-port-when-the-display-goes-off.patch`
+  source: armada
+  upstream: local
+- `patches/0643-drm-msm-dp-turn-audio-off-and-on-with-the-display.patch`
+  source: armada
+  upstream: local
+- `patches/0644-ASoC-qcom-q6afe-dai-stop-the-DisplayPort-port-before-the-codec.patch`
+  source: armada
+  reference: https://github.com/gaokun3-dev/linux-patches/pull/20
+  upstream: local
 - `patches/0100-revert-force-16bit-audio.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8250/patches/linux/0100-revert-force-16bit-audio.patch
   upstream: unknown
@@ -916,14 +943,14 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: armada
   notes: Armada removes the kernel touchscreen coordinate transforms after copying `dts/sm8250-ayn-thorlite.dts`; Gamescope/libinput maps the native digitizer coordinates to the rotated outputs, and applying both transforms makes the right edge behave as the top edge. This matches Armada's full Thor handling. Also enables the AYN button and lets the speaker amplifiers keep their settings between sounds.
 - `dts/sm8250-mangmi-air-y-pro.dts`
-  source: https://github.com/ROCKNIX/distribution/blob/807c74fc46c124891d8aa9b57a68533d38e9a6b2/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-mangmi-air-y-pro.dts
-  notes: Imported verbatim from ROCKNIX; SHA-256 `d98f1104f4fe29f9bf8c94692beb491e840332a851f1f6994f015973ba24c018`.
+  source: https://github.com/ROCKNIX/distribution/blob/7b4da83200a051c27b691f4b86c0e06bb79d2bdb/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-mangmi-air-y-pro.dts
+  notes: Imported verbatim from ROCKNIX; SHA-256 `8cabaea29f2f810429a25e38a2eab2c3cb14eba365c060cc4e640d5f9c68efc7`.
 - `dts/sm8250-mangmi-air-y-pro.dts.patch`
   source: armada
   notes: Exposes the two centre-logo RGB LEDs on left AW20036 channels 24–29, verified on Air Y Pro hardware.
 - `dts/sm8250-mangmi-pocket-max.dts`
-  source: https://github.com/ROCKNIX/distribution/blob/807c74fc46c124891d8aa9b57a68533d38e9a6b2/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-mangmi-pocket-max.dts
-  notes: Imported verbatim from ROCKNIX; SHA-256 `f6128a97cf510fcd9ecf568a2e512c3f6f4210ad43e4fb1f542740f4b140dfd2`.
+  source: https://github.com/ROCKNIX/distribution/blob/7b4da83200a051c27b691f4b86c0e06bb79d2bdb/projects/ROCKNIX/devices/SM8250/linux/dts/qcom/sm8250-mangmi-pocket-max.dts
+  notes: Imported verbatim from ROCKNIX; SHA-256 `4728ff1b354bdad3ceb27299552a2faeb5594a0fca173cceba8ed8697bcbdfb0`.
 - `dts/sm8250-mangmi-pocket-max.dts.patch`
   source: armada
   notes: Drops ROCKNIX's kernel thermal-zone fan include after copying the DTS; Armada powerd owns the PWM fan curve and must not race a second controller.

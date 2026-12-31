@@ -244,6 +244,14 @@
 0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch
 0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch
 0097-ASoC-qcom-sm8250-let-the-DisplayPort-port-prepare-without-a-display.patch
+0637-ASoC-hdmi-codec-Clear-the-parsed-ELD-on-unplug.patch
+0638-ASoC-hdmi-codec-Hold-the-lock-while-the-ELD-is-updated-or-read.patch
+0639-ASoC-hdmi-codec-restart-a-running-stream-when-the-sink-is-plugged-again.patch
+0640-drm-msm-dp-let-DisplayPort-audio-close-before-the-main-link-goes-idle.patch
+0641-drm-msm-dp-don-t-wait-for-audio-at-system-suspend.patch
+0642-ASoC-qcom-sm8250-stop-the-DisplayPort-port-when-the-display-goes-off.patch
+0643-drm-msm-dp-turn-audio-off-and-on-with-the-display.patch
+0644-ASoC-qcom-q6afe-dai-stop-the-DisplayPort-port-before-the-codec.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch
