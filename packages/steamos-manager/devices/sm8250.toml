@@ -20,6 +20,12 @@ variant       = "AirYPro"
 friendly_name = "MANGMI Air Y Pro"
 
 [[device]]
+dt.compatible = "mangmi,pocket-max"
+device        = "mangmi_pocket_max"
+variant       = "PocketMax"
+friendly_name = "MANGMI Pocket Max"
+
+[[device]]
 dt.compatible = "retroidpocket,rp5"
 device        = "retroid_pocket_5"
 variant       = "RP5"
