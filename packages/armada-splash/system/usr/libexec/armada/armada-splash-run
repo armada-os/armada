@@ -60,26 +60,28 @@ cef_up && cef_stale=1
 steam_pid=$!
 
 waited=0
-# Forward bootstrapper lines ("[ 45%] Downloading update...") to the splash.
+# Steam prints "[ 45%] Downloading..." or "[<time>] Set status message: Downloading...".
+# The splash font has Latin glyphs only, so translated lines are skipped.
 fwd_last=""
 saw_update=0
 forward_updater() {
     local raw
-    raw="$(tail -c 8192 "$steamlog" 2>/dev/null \
-        | grep -aE '^(\[[0-9 -]{1,4}%?\]|Installing bootstrap)' | tail -1)"
+    raw="$(tail -c 8192 "$steamlog" 2>/dev/null | tr -d '\r' \
+        | sed -nE 's/^\[[^]]*\] Set status message: //p; /^(\[[0-9 -]{1,4}%?\]|Installing bootstrap)/p' | tail -1)"
     [[ -z "$raw" || "$raw" == "$fwd_last" ]] && return
     fwd_last="$raw"
     # The sub-second "Checking..." and every-boot "Verifying..." are noise
-    # unless a real update was seen.
+    # unless a real update was seen. In any language, a download counts its size.
     case "$raw" in
         *"Checking for available updates"*) return ;;
-        *[Dd]ownload*|*Extracting*|*Applying*|"Installing bootstrap"*) saw_update=1 ;;
-        *"Verifying installation"*) (( saw_update )) || return ;;
+        *[Dd]ownload*|*Extracting*|*Applying*|*Installing*|*[0-9]" "*) saw_update=1 ;;
+        *) (( saw_update )) || return ;;
     esac
+    LC_ALL=C grep -q '[^ -~]' <<<"$raw" && return
     case "$raw" in
         "Installing bootstrap"*) say "Installing Steam" ;;
         # Valve's wording; drop its trailing ellipsis to match the rest.
-        *) say "$(sed -E 's/^\[-+\] *//; s/\.\.\.$//' <<<"$raw")" ;;
+        *) say "$(sed -E 's/^\[-+\] *//; s/ *\.\.\.$//' <<<"$raw")" ;;
     esac
 }
 
