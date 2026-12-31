@@ -116,7 +116,7 @@ export function AppsTab() {
                   <div className="armada-store-row">
                     {tabIcons.Settings}
                     <div className="armada-store-row-text">
-                      <div className="armada-store-row-name">{t("app.manage")}</div>
+                      <div className="armada-store-row-name">{t("app.settings")}</div>
                     </div>
                   </div>
                 </ButtonItem>

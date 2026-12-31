@@ -16,7 +16,7 @@ DEFAULTS: dict[str, Any] = {
     "backupDir": "",
     "addToCollection": False,
     "collectionName": "Emulation",
-    # Whether emulators use the Emulation home. Unset, it is on where one was set up or links to a card.
+    # Whether emulators use the Emulation folder. Unset, it is on where one was set up or links to a card.
     "emulationHome": False,
     "listBy": "name",
     # The guided setup was finished once.
@@ -47,7 +47,7 @@ def _check(key: str, value: Any, *, saving: bool = False) -> Any:
             raise ValueError("backupDir must be an absolute path")
         if value and saving:
             if not Path(value).is_dir():
-                raise ValueError(f"Not a folder: {value}")
+                raise ValueError(f"Folder not found: {value}")
             # Resolved: a folder under the Emulation link must not follow it when storage changes.
             value = os.path.realpath(value)
     elif key == "collectionName":

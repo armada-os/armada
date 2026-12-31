@@ -32,7 +32,7 @@ interface Draft {
   addToCollection: boolean;
   collectionName: string;
   installs: string[];
-  // Where to create the Emulation home on Apply, "" for none.
+  // Where to create the Emulation folder on Apply, "" for none.
   homeTarget: string;
   // The emulators whose data moves in; null for all of them.
   homeMoves: string[] | null;

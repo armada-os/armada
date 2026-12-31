@@ -230,10 +230,10 @@ def start(options: Any) -> dict[str, Any]:
     # The backup folder comes from the settings, never from the panel.
     job = Job({**_normalize(options), "backupDir": str(prefs.backup_dir())})
     with _lock:
-        # Restores, resets and Emulation home changes rewrite the same files.
+        # Restores, resets and Emulation folder changes rewrite the same files.
         busy = next((entry for entry in _jobs.values() if not entry.ended_at), None)
         if busy is not None:
-            raise RuntimeError(f"Another action is still running: {busy.options['action']}")
+            raise RuntimeError("Another change is still in progress. Wait for it to finish, then try again.")
         _jobs[job.job_id] = job
         finished = [key for key, entry in _jobs.items() if entry.ended_at]
         for key in finished[:-KEEP_FINISHED]:

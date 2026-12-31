@@ -6,7 +6,7 @@ from armada_emulation import actions, defs, esde, home, migrations, prefs, setti
 
 # Shown instead of the list on an image that doesn't ship Emulation: its Store
 # manages emulators there.
-UNSUPPORTED = "This Armada image manages emulators in Armada Store. Update Armada to use Armada Emulation."
+UNSUPPORTED = "This version of Armada manages emulators in Armada Store. Update Armada to use Armada Emulation."
 
 
 def _supported():
@@ -168,7 +168,7 @@ class Plugin:
     async def get_emulator_shortcuts(self):
         return await asyncio.to_thread(settings.emulator_shortcuts)
 
-    # Data and Backups tabs: the Emulation home, config resets, backups and downloads.
+    # Data and Backups tabs: the Emulation folder, config resets, backups and downloads.
 
     async def get_emulation_home_state(self):
         return await asyncio.to_thread(setup.home_state)
@@ -177,7 +177,7 @@ class Plugin:
         return await asyncio.to_thread(setup.home_summary)
 
     async def get_migration_plan(self, root=None):
-        """root: where an Emulation home still to be set up would be."""
+        """root: where an Emulation folder still to be set up would be."""
         return await asyncio.to_thread(useros.call, "migration_plan", {"root": root if isinstance(root, str) and root else None})
 
     async def get_data_overview(self):

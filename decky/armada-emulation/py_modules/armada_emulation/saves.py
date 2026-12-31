@@ -2,7 +2,7 @@
 saves_<name>_<stamp>.tar.gz, with its manifest as the first member.
 What counts as a save is a saves entry, or what a data entry's saves globs name; save states only
 when asked. Archive paths are relative to the layout entry they came from, so
-a backup restores wherever the data is now: the Emulation home, the
+a backup restores wherever the data is now: the Emulation folder, the
 emulator's own folders, or another device. Runs in the user worker."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any, Iterable
 from urllib.parse import quote, unquote
 
 from . import configs, defs, fileops, layout
-from .report import ProgressCallback, display_path, timestamp
+from .report import ProgressCallback, display_path, size_text, timestamp
 
 PREFIX = "saves_"
 SUFFIX = ".tar.gz"
@@ -43,7 +43,7 @@ def _items(emulator: dict[str, Any]) -> list[tuple[dict[str, Any], layout.Entry]
 
 def _location(entry: layout.Entry, own: bool) -> Path:
     """Where the emulator keeps this entry's data now: own is for an emulator
-    whose config does not point at the Emulation home. An entry still waiting
+    whose config does not point at the Emulation folder. An entry still waiting
     for its data to move is in the own folder either way, or where the user
     linked that to."""
     if entry.own is None:
@@ -144,7 +144,7 @@ def backup(*, emulators: list[str], own: list[str], states: bool = False, backup
         return {"status": "empty", "summary": "No saves found", "emulators": []}
     total = sum(path.stat().st_size for _, files in plan for _, path in files)
     if total > shutil.disk_usage(parent).free:
-        raise RuntimeError(f"Not enough space in {display_path(parent)}")
+        raise RuntimeError(f"Not enough space in {display_path(parent)}: up to {size_text(total)} needed.")
     stamp = timestamp()
     created = datetime.now().isoformat(timespec="seconds")
     count = done = 0
@@ -234,7 +234,7 @@ def _backup(path: str, backup_dir: str | None) -> tuple[Path, dict[str, Any]]:
         raise ValueError(f"Not a save backup: {path}")
     manifest = _manifest(backup_path)
     if manifest is None:
-        raise FileNotFoundError(f"Save backup not found: {path}")
+        raise FileNotFoundError(f"Backup not found: {path}")
     return backup_path, manifest
 
 
@@ -252,10 +252,10 @@ def _members(tar: tarfile.TarFile, items: dict[str, tuple[dict[str, Any], layout
             continue
         parts = PurePosixPath(member.name).parts
         if not member.isfile() or not parts or member.name.startswith("/") or ".." in parts:
-            raise ValueError(f"Unsafe path in save backup: {member.name}")
+            raise ValueError(f"This backup has a file that cannot be restored: {member.name}. Nothing was restored.")
         key = unquote(parts[0])
         if key not in items:
-            raise ValueError(f"Save backup has a folder this emulator does not: {key}")
+            raise ValueError(f"This backup has a folder that is no longer used: {key}. Nothing was restored.")
         found.append((member, key, "/".join(parts[1:])))
     return found
 
@@ -269,7 +269,7 @@ def restore(*, backup_path: str, emulators: list[str], own: list[str], replace: 
     listed = {entry.get("id") for entry in manifest.get("emulators") or [] if isinstance(entry, dict)}
     chosen = [emulator for emulator in defs.emulators() if emulator["id"] in emulators and emulator["id"] in listed]
     if not chosen:
-        raise ValueError("Nothing to restore: the backup has none of these emulators")
+        raise ValueError("This backup has no saves for these emulators.")
     plans = []
     for emulator in chosen:
         items = {_key(item): (item, entry) for item, entry in _items(emulator)}

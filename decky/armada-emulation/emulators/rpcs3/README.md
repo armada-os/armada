@@ -17,7 +17,7 @@ Whole files:
 
 - `~/.config/rpcs3/GuiConfigs/CurrentSettings.ini`
 
-## Emulation home
+## Emulation folder
 
 Whole files:
 

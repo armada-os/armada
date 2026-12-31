@@ -1,8 +1,8 @@
-"""The Emulation home's data folder: ~/Emulation/data/<folder>, one per emulator,
+"""The Emulation folder's data folder: ~/Emulation/data/<folder>, one per emulator,
 laid out like the emulator's own data folder (layers/layout.json in its folder). The
 home layer's settings, or links from the own folder, point the emulator there.
 
-An entry whose own folder still holds data that is not in the Emulation home
+An entry whose own folder still holds data that is not in the Emulation folder
 waits for the migration: pointing the emulator away would hide that data."""
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ class Entry:
 
     @property
     def relative(self) -> str:
-        """Under the Emulation home."""
+        """Under the Emulation folder."""
         return self.target.relative_to(emulation()).as_posix()
 
 
@@ -95,7 +95,7 @@ def has_data(path: Path | None, entry: Entry) -> bool:
 
 def source(entry: Entry) -> Path | None:
     """Where the own folder's data is: in it, or where the user linked it to.
-    None when that is in the Emulation home."""
+    None when that is in the Emulation folder."""
     own = entry.own
     if own is None or not own.exists() or fileops.same_place(own, entry.target):
         return None
@@ -107,7 +107,7 @@ def source(entry: Entry) -> Path | None:
 
 
 def lacking(entry: Entry) -> bool:
-    """The own folder has data the Emulation home does not."""
+    """The own folder has data the Emulation folder does not."""
     found = source(entry)
     if found is None:
         return False
@@ -141,7 +141,7 @@ def waits(entry: Entry) -> bool:
 
 
 def waiting(emulator: dict[str, Any], kept: bool = False) -> set[str]:
-    """Entries the home layer leaves alone, under the Emulation home: all of
+    """Entries the home layer leaves alone, under the Emulation folder: all of
     them for an emulator the user kept on its own folders, otherwise those
     whose data is still in the own folder (waits)."""
     if kept:
@@ -226,7 +226,7 @@ def _set_configs_aside(emulator: dict[str, Any], entry: Entry, clash: list[str])
 
 
 def link(emulator: dict[str, Any], skip: set[str]) -> tuple[int, list[str]]:
-    """Own folders into the Emulation home, for entries no setting can move.
+    """Own folders into the Emulation folder, for entries no setting can move.
     What the own folder holds that is not data (a config) moves along. Returns
     the links made and what had to be left alone."""
     made, left = 0, []
@@ -261,7 +261,7 @@ def linked(emulator: dict[str, Any]) -> list[Entry]:
 
 
 def unlink(emulator: dict[str, Any]) -> list[str]:
-    """Back to the own folders: the data stays in the Emulation home, and what
+    """Back to the own folders: the data stays in the Emulation folder, and what
     is not data (a config beside it) moves back. Returns where the data is. An
     entry that fails is linked again."""
     found = []

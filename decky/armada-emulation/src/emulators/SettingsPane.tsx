@@ -229,7 +229,7 @@ export function SettingsPane({ emulator }: { emulator: EmulatorEntry }) {
 
   const runOptimize = async (name: OptimizeSwitch | "all") => {
     const label = name === "all" ? t("editor.optimizeAllName") : t(SWITCHES.find((item) => item.name === name)!.label);
-    const title = name === "all" ? t("editor.optimizeAllTitle") : t("editor.optimizeTitle", { name: label });
+    const title = name === "all" ? t("editor.optimizeAllTitle", { emulator: emulator.name }) : t("editor.optimizeTitle", { name: label, emulator: emulator.name });
     if (!(await confirm(title, t("editor.optimizeText", { name: emulator.name }), t("editor.optimizeRun")))) return;
     setOptimizing(name);
     setOptimizeError(null);

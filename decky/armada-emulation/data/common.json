@@ -69,7 +69,7 @@
   },
   {
     "id": "widescreen",
-    "label": "Widescreen",
+    "label": "Force Widescreen",
     "options": [
       { "label": "Off", "value": "off" },
       { "label": "On", "value": "on" }

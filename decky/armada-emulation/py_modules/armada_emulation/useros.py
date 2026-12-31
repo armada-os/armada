@@ -133,7 +133,7 @@ def call(op: str, kwargs: dict[str, Any] | None = None, progress: ProgressCallba
         if expired.is_set():
             raise RuntimeError("This took too long and was stopped. Some changes may be missing. Try again.")
         detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"exit code {code}"
-        raise RuntimeError(f"Setup worker failed: {detail}")
+        raise RuntimeError(f"Something went wrong: {detail}")
     if "error" in outcome:
         raise RuntimeError(outcome["error"])
     return outcome.get("result")

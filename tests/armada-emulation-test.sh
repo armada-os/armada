@@ -443,7 +443,7 @@ text = es_settings.read_text()
 assert f'value="{home}/Games"' in text and '<int name="ScreenWidth" value="1" />' in text, text
 esde_files.settings_keys = real_keys
 prefs.update({"autoApplyConfigs": was})
-# The ROM folder follows the Emulation home, whatever the preference, and stays once it stops.
+# The ROM folder follows the Emulation folder, whatever the preference, and stays once it stops.
 prefs.update({"autoApplyConfigs": False})
 es_settings.write_text('<?xml version="1.0"?>\n<string name="ThemeSet" value="mine" />\n')
 real_in_use = esde.home.in_use
@@ -732,7 +732,7 @@ assert "notice" not in payload and len(payload["apps"]) == 22, payload.get("noti
 print("emulation: setup, overrides, takeover and rollback guard OK")
 PY
 
-# Emulator settings and the Files/Setup tabs: defs, settings, Emulation home,
+# Emulator settings and the Files/Setup tabs: defs, settings, Emulation folder,
 # config resets, backups and controls, all against a scratch home.
 python3 "$EMU/scripts/validate-emulators.py"
 python3 "$EMU/scripts/validate-emulators.py" "$DROP_INS"
@@ -771,10 +771,10 @@ def run(action, **options):
     assert result["status"] in ("ok", "empty"), result
     return result
 
-# An Emulation home outside the offered locations is refused.
+# An Emulation folder outside the offered locations is refused.
 try:
     actions.run({"action": "createFolder", "emulationRoot": "/etc"})
-    raise AssertionError("created an Emulation home at an arbitrary path")
+    raise AssertionError("created an Emulation folder at an arbitrary path")
 except ValueError:
     pass
 # It holds bios, roms and data, with the ROM folders of the emulators installed.
@@ -969,7 +969,7 @@ save(".lexaloffle/pico-8/cdata/cart.p8d.txt", "pico")
 run("migrateData", emulators=["mgba", "pico-8"])
 assert (data / "mgba/saves/Game.sav").read_text() == "sav" and (home / "Emulation/roms/gba/Notes.sav").is_file()
 assert os.readlink(home / ".lexaloffle/pico-8") == str(data / "pico-8") and (data / "pico-8/cdata/cart.p8d.txt").is_file()
-# The earlier script's layout: links inside the Emulation home, cards it moved
+# The earlier script's layout: links inside the Emulation folder, cards it moved
 # where ARMSX2 does not look, every Flycast .bin, and MAME in two cases.
 save("Emulation/storage/pcsx2/saves/Mcd003.ps2", "stranded card")
 save("Emulation/storage/Cemu/mlc01/usr/save/00050000/1010ed00/user/80000001/save.dat", "wii u")
@@ -1137,7 +1137,7 @@ try:
     actions.run({"action": "restoreEmulatorConfigs", "archivePath": listed[0]["path"]})
     raise AssertionError("restored under an open emulator")
 except RuntimeError as error:
-    assert "Close first: melonDS" in str(error), error
+    assert "Close melonDS" in str(error), error
 assert melon.read_text() == "changed\n"
 running.among = real_among
 melon.write_bytes(original)
@@ -1497,7 +1497,7 @@ assert info_path() == str(ra / "info"), info_path()
 layers.drop_pending()
 shutil.rmtree(ra / "info")
 assert retroarch._info_job().url.endswith("/info.zip")
-print("emulation tabs: defs, settings, prefs, General page, Emulation home, configs, backups and controls OK")
+print("emulation tabs: defs, settings, prefs, General page, Emulation folder, configs, backups and controls OK")
 PY
 
 # Each config format, on strings.
@@ -1642,7 +1642,7 @@ psp = home / ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP"
 (psp / "PPSSPP_STATE").mkdir(parents=True)
 assert not layers.failures(layers.run(["ppsspp"]))
 assert os.readlink(psp / "SAVEDATA") == str(data / "ppsspp/PSP/SAVEDATA") and os.readlink(psp / "PPSSPP_STATE") == str(data / "ppsspp/PSP/PPSSPP_STATE")
-# Saves only in the own folder keep the emulator there until they are in the Emulation home.
+# Saves only in the own folder keep the emulator there until they are in the Emulation folder.
 cemu_save = home / ".local/share/Cemu/mlc01/usr/save/game/data"
 cemu_save.parent.mkdir(parents=True)
 cemu_save.write_text("save")
@@ -1865,7 +1865,7 @@ for path in ("/tmp", str(home / "Emulation")):
 print("save backups: an archive per emulator, restore, replace, own folders, delete and unsafe archives OK")
 PY
 
-# An Emulation home linked to a card: the earlier layout's data waits for the
+# An Emulation folder linked to a card: the earlier layout's data waits for the
 # user to move it in, for every emulator, and no path points away from it until then.
 drop_ins "$WORK/linked-home"
 DECKY_USER_HOME="$WORK/linked-home" HOME="$WORK/linked-home" ARMADA_EMULATION_STATE_DIR="$WORK/linked-state" python3 - "$WORK" <<'PY'
@@ -1945,7 +1945,7 @@ save(card / "data/primehack/GC/USA/Card A/01-GM8E-b.gci", "prime card")
 save(own_gc / "USA/IPL.bin", "bios")
 (own_gc / "JAP/Card A").mkdir(parents=True)
 move_in(["dolphin"])
-# Dolphin's own GC merges into the one in the Emulation home, nested folders and all.
+# Dolphin's own GC merges into the one in the Emulation folder, nested folders and all.
 assert os.readlink(own_gc) == str(home / "Emulation/data/dolphin/GC") and (card / "data/dolphin/GC/USA/IPL.bin").read_text() == "bios"
 # Sync patterns: one file per data folder or one for all, matching what is
 # synced on Windows wherever the share starts at the same place.
@@ -2546,7 +2546,7 @@ for emulator in defs.emulators():
 leftovers = [str(path) for path in home.rglob("*.armada-*")] + [str(p) for p in home.rglob("*") if p.is_file() and b"{emulation}" in p.read_bytes()
                                                                 and defs.user_dir() not in p.parents]
 assert not leftovers, leftovers
-# Without the Emulation home a reset goes back to the stock paths, and waits for
+# Without the Emulation folder a reset goes back to the stock paths, and waits for
 # it only if asked to.
 layers._save({"owned": {}, "pending": {}})
 (home / "Emulation").rename(home / "Parked")
@@ -2604,7 +2604,7 @@ layers.run = lambda *args, **kwargs: calls.append(("layers", *args, *kwargs.get(
 for app_id in ("azahar", "es-de"):
     setup.after_install({"id": app_id})
 # Another app coming or going rechecks ES-DE's defaults, only if what is installed changed.
-# Without the preference the Emulation home's paths still come: the home is its own opt-in.
+# Without the preference the Emulation folder's paths still come: the home is its own opt-in.
 assert calls == [("esde", False), ("layers", ["azahar"], "home"), ("esde", True)], calls
 azahar.unlink()
 del calls[:]
@@ -2718,7 +2718,7 @@ for emulator in defs.emulators():
     others = [layer for layer in layers.LAYERS if layer != "home"]
     found = json.dumps(layers.patches(emulator["id"], others)) + "".join(path.read_text() for path in layers.whole_files(emulator["id"], others).values())
     assert "{emulation}" not in found and "~/Emulation" not in found, emulator["id"]
-# Asked for with the preference off: default paths become the Emulation home's,
+# Asked for with the preference off: default paths become the Emulation folder's,
 # the user's stay, an open emulator follows later, and unused ones are not created.
 setup.save_prefs({"autoApplyConfigs": False})
 shutil.rmtree(home / "Emulation")
@@ -2773,7 +2773,7 @@ for again in range(2):  # created, then updated
 assert (home / own["armsx2"]).read_text() == "save"
 layers.run(["duckstation"], reset=True)
 assert not home_paths("duckstation", "settings.ini")["Directory"]
-# One already in the Emulation home stays there, a reset included.
+# One already in the Emulation folder stays there, a reset included.
 edit("[MemoryCards]", "Directory", str(home / "Emulation/data/duckstation/memcards"))
 layers.run(["duckstation"], reset=True)
 assert home_paths("duckstation", "settings.ini") == {"SaveStates": False, "RecursivePaths": True, "SearchDirectory": True, "Directory": True}
@@ -2878,7 +2878,7 @@ try:
     setup.write_setting(name, key, setting["options"][0]["value"])
     raise AssertionError("wrote an open emulator's config")
 except RuntimeError as error:
-    assert "Close first: DuckStation" in str(error) and duck.read_bytes() == before, error
+    assert "Close DuckStation" in str(error) and duck.read_bytes() == before, error
 # One installed but never started reads as stock, and its first change creates
 # the config: from stock alone, or with the layers where the plugin manages them.
 shutil.rmtree(proc / "16")
@@ -3119,7 +3119,7 @@ typo = variant("typo")
 assert "typo" in ids()
 done = layers.apply(["typo", "kestrel"], ["base"], {}, False, switched={"screen": "1920x1080", "soc": "SM8550", "switches": {}})
 assert set(done["results"]) == {"typo", "kestrel"} and not layers.failures(done["results"]) or all(
-    name.startswith("typo ") for name in layers.failures(done["results"])), done["results"]
+    name.startswith("Typo") or name.startswith("typo") for name in layers.failures(done["results"])), done["results"]
 shutil.rmtree(home / ".config/kestrel")
 
 # The check for authors reports a clash with what ships and between the folders given.
@@ -3152,7 +3152,7 @@ assert ids() == shipped | {"kestrel", "osprey"} and set(listed()) == shipped_app
 print("emulation drop-ins: folders and catalog files add or replace, protected ones stay, bad ones are skipped")
 PY
 
-# The Emulation home's lifecycle: set up, an emulator on its own folders and
+# The Emulation folder's lifecycle: set up, an emulator on its own folders and
 # back, moved to a card and back, and stopped with and without moving data back.
 python3 - "$EMU" "$WORK" <<'PY'
 import os, pathlib, sys
@@ -3202,7 +3202,7 @@ assert memcards() == str(data / "duckstation/memcards"), memcards()
 rows = {row["id"]: row for row in setup.data_overview()["emulators"]}
 assert (rows["bigpemu"]["location"], rows["duckstation"]["location"], rows["duckstation"]["mode"]) == ("own", "home", "home"), rows
 
-# One emulator into the Emulation home and back to its own folders.
+# One emulator into the Emulation folder and back to its own folders.
 run("emulatorLocation", emulators=["bigpemu"], mode="home")
 assert "bigpemu" not in layers.kept() and own("bigpemu").is_symlink() and (data / "bigpemu/game_eeprom.bigpeep").read_text() == "eeprom"
 run("emulatorLocation", emulators=["bigpemu"], mode="own")
@@ -3247,7 +3247,7 @@ assert prefs.get()["emulationHome"] is False and not emu_home.in_use() and layer
 assert duck.read_text() == "duck" and not gci.parents[2].is_symlink() and gci.read_text() == "gci"
 assert layers.home_in_use() == [] and not (data / "duckstation").exists() and (emulation / "roms/psx/game.cue").is_file()
 assert setup.home_state()["state"] == "setup" and setup.data_overview()["emulators"][0]["mode"] == "none"
-# Again, leaving the data in the Emulation home.
+# Again, leaving the data in the Emulation folder.
 run("homeSetUp", emulationRoot=str(emulation), emulators=["duckstation", "dolphin"])
 assert not duck.exists() and gci.parents[2].is_symlink()
 run("homeStop", moveBack=False)
@@ -3507,7 +3507,7 @@ elif case == "played-while-moving":
         move()
         raise AssertionError("moved under an open emulator")
     except RuntimeError as error:
-        assert "Close first: DuckStation" in str(error), error
+        assert "Close DuckStation" in str(error), error
     assert not emulation.is_symlink() and not (card / "Emulation").exists() and found("played")
     running.among = real_among
     save(data / "a/save.bin", "old")
@@ -3558,7 +3558,7 @@ elif case == "restore-saves":
     assert current.read_text() == "backed up" and not extra.exists()
     assert sorted(p.name for p in (own("duckstation") / "memcards").iterdir()) == ["left.mcd"]
 elif case == "config-in-both":
-    # A config that differs does not keep the saves in the Emulation home out of sight.
+    # A config that differs does not keep the saves in the Emulation folder out of sight.
     set_up()
     for name, folder in (("used", own("bigpemu")), ("unused", data / "bigpemu")):
         save(folder / "BigPEmuConfig.bigpcfg", '{"mark": "%s"}' % name)

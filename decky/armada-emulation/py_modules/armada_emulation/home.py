@@ -1,4 +1,4 @@
-"""The Emulation home: ~/Emulation, either a folder or a link to one on a card,
+"""The Emulation folder: ~/Emulation, either a folder or a link to one on a card,
 holding the BIOS and ROM folders and each emulator's data (layout.py)."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from armada_apps.paths import user_home
 
 from . import defs, fileops, layout, migrate, running
-from .report import ProgressCallback, SetupReport, display_path, timestamp
+from .report import ProgressCallback, SetupReport, close_first, display_path, size_text, timestamp
 
 TOP_LEVEL = ("bios", "roms", "data")
 
@@ -65,7 +65,7 @@ def card_checking() -> bool:
 
 
 def missing_target() -> str | None:
-    """Where the Emulation home in use should be, while its card is not inserted."""
+    """Where the Emulation folder in use should be, while its card is not inserted."""
     from . import prefs
     if not _link_broken() or not prefs.get()["emulationHome"]:
         return None
@@ -176,7 +176,7 @@ def _size_on_disk(folder: Path) -> int:
 
 
 def folder_sizes() -> dict[str, dict[str, Any]]:
-    """Each folder's size, and whether it is on the Emulation home's drive: a
+    """Each folder's size, and whether it is on the Emulation folder's drive: a
     folder can be a link to another one."""
     root = default_home()
     drive = root.stat().st_dev
@@ -184,7 +184,7 @@ def folder_sizes() -> dict[str, dict[str, Any]]:
              for name in TOP_LEVEL}
     # On an unmounted card everything is only missing.
     if not is_set_up() or root.stat().st_dev != drive:
-        raise RuntimeError("The Emulation home went away while its folders were counted")
+        raise RuntimeError("The Emulation folder went away while its folders were counted")
     return sizes
 
 
@@ -200,14 +200,14 @@ def create_emulation_folder(*, emulation_root: str | None = None,
     default = default_home()
     emu_home = Path(emulation_root) if emulation_root else default
     if emulation_root and emulation_root not in {target["path"] for target in _targets()}:
-        raise ValueError("This location is no longer available. Insert its storage and try again.")
+        raise ValueError("This location is no longer available. Insert the SD card or drive, then try again.")
 
     report = SetupReport("create_emulation_folder", progress=progress)
     if emu_home != default or not default.is_symlink():
         for name in TOP_LEVEL:
             path = emu_home / name
             if path.is_symlink() and not path.is_dir():
-                raise RuntimeError(f"{display_path(path)} links to a folder that is not there. Insert its storage or remove the link, then try again.")
+                raise RuntimeError(f"{display_path(path)} links to a folder that is not there. Insert the SD card or drive it is on, or remove the link, then try again.")
             if path.exists() and not path.is_dir():
                 raise RuntimeError(f"{display_path(path)} is not a folder. Move it away, then try again.")
 
@@ -283,7 +283,7 @@ class _Copy:
             opened = running.among(defs.emulators())
             if opened:
                 names = sorted(emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in opened)
-                return ["ERROR Close first: " + ", ".join(names)]
+                return ["ERROR " + close_first(names)]
             if not self._pass():
                 try:
                     fileops.sync(self.placed)
@@ -291,7 +291,7 @@ class _Copy:
                     return [f"ERROR {display_path(self.target)}: {error}"]
                 if not self._pass():
                     return self.problems
-        return self.problems or ["ERROR Files in the Emulation home keep changing"]
+        return self.problems or ["ERROR Files in the Emulation folder keep changing. Close other apps, then try again."]
 
     def _pass(self) -> int:
         """Files that are new or changed since the last pass. Returns how many."""
@@ -302,7 +302,7 @@ class _Copy:
                 fileops.make_folder(there, folder)
                 real = there.resolve()
                 if self.source in (real, *real.parents) or fileops.same_place(folder, there):
-                    raise OSError("it links back to the Emulation home")
+                    raise OSError("it links back to the Emulation folder")
             except OSError as error:
                 self.problems.append(f"ERROR {display_path(there)}: {error}")
                 dirs[:] = []
@@ -369,7 +369,7 @@ def move_home(*, emulation_root: str | None, mode: str, progress: ProgressCallba
     targets = _targets()
     chosen = next((target for target in targets if target["path"] == emulation_root), None)
     if chosen is None:
-        raise ValueError("This location is no longer available. Insert its storage and try again.")
+        raise ValueError("This location is no longer available. Insert the SD card or drive, then try again.")
     if mode == "link":
         if chosen["kind"] != "external" or not chosen.get("existing"):
             raise ValueError("There is no Emulation folder there to use.")
@@ -379,17 +379,17 @@ def move_home(*, emulation_root: str | None, mode: str, progress: ProgressCallba
 
     current = default_home()
     if not current.exists():
-        raise RuntimeError("The Emulation home is not available. Insert its storage and try again.")
+        raise RuntimeError("The Emulation folder is not available. Insert the SD card or drive, then try again.")
     source = current.resolve()
     internal = chosen["kind"] == "internal"
     if internal and not current.is_symlink():
-        raise ValueError("The Emulation home is already on internal storage.")
+        raise ValueError("The Emulation folder is already on internal storage.")
     dest = user_home() / MOVE_SCRATCH if internal else Path(chosen["path"])
     real = dest.resolve(strict=False)
     if not internal and real == source:
-        raise ValueError("The Emulation home is already there.")
+        raise ValueError("The Emulation folder is already there.")
     if source in real.parents or real in source.parents:
-        raise ValueError("The Emulation home cannot move there: one of the two folders is inside the other.")
+        raise ValueError("The Emulation folder cannot move there: one of the two folders is inside the other.")
 
     report = SetupReport("move_emulation_home", progress=progress)
     report.add("Counting files", percent=0)
@@ -398,7 +398,7 @@ def move_home(*, emulation_root: str | None, mode: str, progress: ProgressCallba
                  if (folder / name).is_file() and not (folder / name).is_symlink())
     free_at = dest.parent if not dest.exists() else dest
     if shutil.disk_usage(free_at).free < needed:
-        raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
+        raise RuntimeError(f"Not enough space: {size_text(needed)} needed.")
 
     done = [0, -1]
 
@@ -421,7 +421,8 @@ def move_home(*, emulation_root: str | None, mode: str, progress: ProgressCallba
             _remove(dest)
         for line in problems[:50]:
             report.add(line)
-        raise RuntimeError(f"{len(problems)} files could not be copied. The Emulation home was not moved. " + problems[0].removeprefix("ERROR "))
+        more = f" ({len(problems) - 1} more problems)" if len(problems) > 1 else ""
+        raise RuntimeError("The Emulation folder was not moved. " + problems[0].removeprefix("ERROR ") + more)
 
     report.add("Switching to the new location", percent=96)
     if internal:

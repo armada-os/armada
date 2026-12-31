@@ -38,7 +38,7 @@ export const refresh = async () => {
     const home = await backend.getHomeSummary();
     update({ home, space: home.space });
   } catch (error) {
-    console.error("Failed to load Emulation home state", error);
+    console.error("Failed to load Emulation folder state", error);
   }
 };
 

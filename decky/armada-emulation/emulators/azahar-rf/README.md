@@ -37,7 +37,7 @@ Replaces Base's values with these.
 | `[Layout] layout_option` | Screen Layout | 0 (Default) | 5 (Hybrid Screen) |
 | `[Renderer] bottom_resolution_factor` | Bottom Screen Resolution | 0 (Same as Top Screen) | 4 (4x Native (1280x960)) |
 
-## Emulation home
+## Emulation folder
 
 `~/.config/azahar-emu/qt-config.ini`
 

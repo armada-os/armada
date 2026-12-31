@@ -104,7 +104,7 @@ def page():
         "- `data/<folder>`: each emulator's saves, save states and other data, laid out like the emulator's own data folder.",
         "",
         "An emulator is pointed at its `data` folder by a setting in its config (the home layer), or by a link from its own folder into `data`. "
-        "Data still in the emulator's own folder keeps its path until it is moved into the Emulation home.",
+        "Data still in the emulator's own folder keeps its path until it is moved into the Emulation folder.",
         "",
         "## Syncing",
         "",

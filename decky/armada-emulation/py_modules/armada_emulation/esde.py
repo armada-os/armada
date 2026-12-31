@@ -13,6 +13,7 @@ from armada_apps import records
 from armada_apps.paths import apps_dir
 
 from . import defs, home, prefs, running, useros
+from .report import close_first
 
 APP_ID = "es-de"
 STATE_FILE = "es-de.json"
@@ -38,7 +39,7 @@ def _has_settings() -> bool:
 def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
     """After an install or update, whatever the preference; the settings keys
     only with "Set Up Emulators Automatically" on, and the ROM folder only while
-    the Emulation home is in use. reset starts the files over,
+    the Emulation folder is in use. reset starts the files over,
     keeping the old ones as .bak. Without force, only when the AppImage, the
     data or the plugin changed since the last run."""
     path = appimage()
@@ -51,7 +52,7 @@ def run(*, reset: bool = False, force: bool = True) -> dict[str, Any]:
         record = record if isinstance(record, dict) else {}
         is_open = running.appimage_open(path)
         if reset and is_open:
-            raise RuntimeError("Close first: ES-DE")
+            raise RuntimeError(close_first(["ES-DE"]))
         wanted = reset or prefs.get()["autoApplyConfigs"]
         # ES-DE rewrites its settings while it runs.
         settings = wanted and not (is_open and _has_settings())

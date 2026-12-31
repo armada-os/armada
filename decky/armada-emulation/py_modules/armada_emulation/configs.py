@@ -45,7 +45,7 @@ def _documents_backup_dir() -> Path:
 
 
 def default_backup_dir() -> Path:
-    """In the Emulation home once it is set up, else in Documents."""
+    """In the Emulation folder once it is set up, else in Documents."""
     from . import home
     return _home_backup_dir() if home.is_set_up() else _documents_backup_dir()
 
@@ -70,7 +70,7 @@ def backup_folder(backup_dir: str | None) -> Path:
         elif folder == _home_backup_dir() and folder.parent.is_dir():
             folder.mkdir(exist_ok=True)
         else:
-            raise RuntimeError(f"Backup folder not found: {display_path(folder)}")
+            raise RuntimeError(f"Backup folder not found: {display_path(folder)}. Insert the SD card or drive it is on, or choose another folder on the Backups tab.")
     return folder
 
 
@@ -131,9 +131,9 @@ def _config_backup(archive_path: str, backup_dir: str | None) -> Path:
     archive = Path(archive_path)
     allowed = {folder.resolve() for folder in _backup_dirs(backup_dir)}
     if archive.parent.resolve() not in allowed or not archive.match(BACKUP_GLOB) or archive.is_symlink():
-        raise ValueError(f"Not an emulator config backup: {archive_path}")
+        raise ValueError(f"Not a settings backup: {archive_path}")
     if not archive.is_file():
-        raise FileNotFoundError(f"Backup archive not found: {archive_path}")
+        raise FileNotFoundError(f"Backup not found: {archive_path}")
     return archive
 
 
@@ -156,14 +156,14 @@ def restore_emulator_configs(*, archive_path: str, backup_dir: str | None = None
         # All checked before anything is written, so a bad member cannot leave a
         # half-restored home: that includes a path through a link out of it.
         real_home = home.resolve()
-        # Configs beside an emulator's data are in the Emulation home, maybe on a card.
+        # Configs beside an emulator's data are in the Emulation folder, maybe on a card.
         emulation = home / "Emulation"
         roots = [real_home, *([emulation.resolve()] if emulation.is_dir() else [])]
         places = []
         for member in members:
             parts = Path(member.name).parts
             if Path(member.name).is_absolute() or ".." in parts or not (member.isfile() or member.isdir()):
-                raise ValueError(f"Unsafe archive member: {member.name}")
+                raise ValueError(f"This backup has a file that cannot be restored: {member.name}. Nothing was restored.")
             destination = (home / member.name).resolve()
             root = next((root for root in roots if root in (destination, *destination.parents)), None)
             if root is None:
@@ -183,12 +183,12 @@ def create_backup_folder(parent: str, name: str) -> str:
     """Runs as the user, so the folder is the user's and only where they could make one."""
     name = name.strip() if isinstance(name, str) else ""
     if not name or name in (".", "..") or "/" in name or "\0" in name:
-        raise ValueError(f"Not a folder name: {name!r}")
+        raise ValueError(f"{name!r} cannot be used as a folder name.")
     base = Path(parent) if isinstance(parent, str) else Path()
     if not base.is_absolute() or not base.is_dir():
-        raise ValueError(f"Not a folder: {parent}")
+        raise ValueError(f"Folder not found: {parent}")
     folder = base / name
     if folder.exists() or folder.is_symlink():
-        raise ValueError(f"Already exists: {folder}")
+        raise ValueError(f"{folder} already exists. Choose another name.")
     folder.mkdir()
     return str(folder)

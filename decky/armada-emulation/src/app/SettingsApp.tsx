@@ -214,7 +214,7 @@ function atTop(focused: HTMLElement | null) {
 // The tab shown last, for coming back.
 let remembered: SettingsTab = "emulators";
 
-// The Settings page: emulator settings, the Emulation home's data, backups
+// The Settings page: emulator settings, the Emulation folder's data, backups
 // and the plugin's settings. Steam's tabs change with L1 and R1.
 export function SettingsApp() {
   const locale = useLocale();

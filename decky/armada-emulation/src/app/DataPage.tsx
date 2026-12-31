@@ -149,7 +149,7 @@ function StorageTile({ space, sizes }: { space: { free: number; total: number };
   );
 }
 
-// The Emulation home at a glance: where it is, and what fills its drive.
+// The Emulation folder at a glance: where it is, and what fills its drive.
 function Dashboard({ health, status, lines, space, sizes }: {
   health: Health;
   status: string;
@@ -189,7 +189,7 @@ function Buttons({ children }: { children: ReactNode }) {
   return <Focusable className="armada-emulation-settings-app-buttons" flow-children="row">{children}</Focusable>;
 }
 
-// Whether the Emulation home's card is not inserted.
+// Whether the Emulation folder's card is not inserted.
 const cardMissing = (home: backend.EmulationHomeState | null) => home?.state === "info" && home.isSymlink && !home.isSymlinkValid;
 
 const CONFIRM_WAIT_S = 5;

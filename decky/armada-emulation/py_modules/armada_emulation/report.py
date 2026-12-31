@@ -33,6 +33,22 @@ class SetupReport:
         return result
 
 
+def close_first(names: list[str]) -> str:
+    """What to do about emulators that are open."""
+    listed = " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+    return f"Close {listed}, then try again."
+
+
+def size_text(size: int) -> str:
+    """As the panel writes sizes."""
+    value, unit = float(size), "B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            break
+        value /= 1024
+    return f"{value:.0f} {unit}" if value >= 10 or unit == "B" else f"{value:.1f} {unit}"
+
+
 def timestamp() -> str:
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 

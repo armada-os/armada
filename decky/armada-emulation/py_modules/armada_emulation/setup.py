@@ -108,7 +108,7 @@ def after_install(app):
     step = STEPS.get(app_id)
     if step:
         step()
-    # The Emulation home is its own opt-in: its paths come without automatic setup.
+    # The Emulation folder is its own opt-in: its paths come without automatic setup.
     if prefs.get()["emulationHome"] and layers.covers(app_id) and layers.has(app_id, "home"):
         failed = layers.failures(layers.run([app_id], layers=("home",)))
         if failed:
@@ -181,7 +181,7 @@ def _names(app_ids):
 
 
 def home_state(saves=None):
-    """The Emulation home, without the emulators the user chose to keep on their
+    """The Emulation folder, without the emulators the user chose to keep on their
     own folders among those with data to move in."""
     state = home.get_emulation_home_state(saves)
     state["saves"] = [name for name in state["saves"] if name not in _names(layers.kept())]
@@ -189,7 +189,7 @@ def home_state(saves=None):
 
 
 def on_own_folders():
-    """Emulators whose config does not point at the Emulation home."""
+    """Emulators whose config does not point at the Emulation folder."""
     in_home = set(layers.home_in_use()) if home.in_use() else set()
     return [emulator["id"] for emulator in defs.emulators() if emulator["id"] not in in_home]
 
@@ -205,16 +205,16 @@ def _space(state):
 
 
 def home_summary():
-    """The Emulation home and its free space, without scanning for data to move in."""
+    """The Emulation folder and its free space, without scanning for data to move in."""
     state = home_state([])
     state["space"] = _space(state)
     return state
 
 
 def data_overview():
-    """The Emulation home and, for each emulator installed, using the Emulation
+    """The Emulation folder and, for each emulator installed, using the Emulation
     home or with data to move in, where its folders are and whether it uses the
-    Emulation home."""
+    Emulation folder."""
     # home_in_use goes through the user worker and offered scans the data folders: each runs once.
     found = home.in_use()
     in_home = set(layers.home_in_use()) if found else set()
@@ -239,7 +239,7 @@ def data_overview():
             "name": emulator.get("name") or app_id,
             "installed": app_id in installed,
             "mode": mode,
-            # What the user chose: the Emulation home unless kept on its own folders.
+            # What the user chose: the Emulation folder unless kept on its own folders.
             "location": "own" if app_id in kept else "home",
             "saves": [display_path(path) for path in saves.folders(emulator, app_id not in in_home)],
         })
@@ -263,7 +263,7 @@ def folder_sizes():
 
 
 def refresh_sync_patterns():
-    """At start and after the Emulation home is created. Data in the earlier
+    """At start and after the Emulation folder is created. Data in the earlier
     layout is not moved here: the Data tab offers it, like the emulators' own folders."""
     if not home.in_use():
         return
@@ -297,7 +297,7 @@ def _step(progress, start, end):
 
 
 def _home_emulators():
-    """Installed emulators the home layer points into the Emulation home."""
+    """Installed emulators the home layer points into the Emulation folder."""
     installed = _installed()
     kept = layers.kept()
     return [emulator["id"] for emulator in defs.emulators() if emulator["id"] in installed and emulator["id"] not in kept
@@ -312,7 +312,7 @@ def _moved_report(report, result):
 
 
 def home_set_up(options, progress=None):
-    """Sets up the Emulation home and turns it on: the chosen emulators' data
+    """Sets up the Emulation folder and turns it on: the chosen emulators' data
     moves in, the others with data keep their own folders, and every installed
     emulator gets the home's paths."""
     report = SetupReport("set_up_emulation_home", progress=progress)
@@ -345,7 +345,7 @@ def home_set_up(options, progress=None):
 
 
 def home_move(options, progress=None):
-    """The Emulation home to another location. The emulators' paths name
+    """The Emulation folder to another location. The emulators' paths name
     ~/Emulation, so they follow it."""
     layers.require_closed([emulator["id"] for emulator in defs.emulators()])
     old = home.default_home().resolve()
@@ -362,7 +362,7 @@ def home_move(options, progress=None):
 
 
 def home_stop(options, progress=None):
-    """Stops using the Emulation home: every emulator on it goes back to its
+    """Stops using the Emulation folder: every emulator on it goes back to its
     stock paths, with its data when moveBack. ~/Emulation, its BIOS files and
     ROMs stay. One whose data did not all move keeps the home on."""
     reachable = home.default_home().exists()
@@ -388,10 +388,10 @@ def home_stop(options, progress=None):
 
 
 def emulator_location(options, progress=None):
-    """One emulator on the Emulation home, its data moved in, or on its own
+    """One emulator on the Emulation folder, its data moved in, or on its own
     folders, its data moved back."""
     if not home.in_use():
-        raise RuntimeError("Set up the Emulation home first")
+        raise RuntimeError("Set up the Emulation folder first.")
     if len(options["emulators"]) != 1 or options["mode"] not in ("home", "own"):
         raise ValueError("emulatorLocation takes one emulator and home or own")
     app_id = options["emulators"][0]
@@ -449,7 +449,7 @@ def _installed():
 
 
 def _reset(app_ids):
-    # Without the Emulation home, its paths are not set later.
+    # Without the Emulation folder, its paths are not set later.
     return layers.run(app_ids, reset=True, defer=prefs.get()["emulationHome"])
 
 

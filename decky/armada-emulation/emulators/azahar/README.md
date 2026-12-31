@@ -30,7 +30,7 @@ Replaces Base's values with these.
 |---|---|---|---|
 | `[Layout] layout_option` | Screen Layout | 0 (Default) | 5 (Hybrid Screen) |
 
-## Emulation home
+## Emulation folder
 
 `~/.config/azahar-emu/qt-config.ini`
 

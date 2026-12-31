@@ -18,7 +18,7 @@ from armada_emulation import cores, defs, formats, layers, optimize  # noqa: E40
 from armada_emulation.stock import primary, relative, text as stock_text  # noqa: E402
 
 ROOT = PLUGIN / "emulators"
-TITLES = {"base": "Base", "home": "Emulation home","optimize": "Optimize", "controls": "Controls"}
+TITLES = {"base": "Base", "home": "Emulation folder","optimize": "Optimize", "controls": "Controls"}
 SWITCH_TITLES = {"resolution": "Optimize Resolution", "quality": "Optimize Quality", "latency": "Optimize Latency"}
 NOTES = "## Notes"
 TABLE = ("<!-- layers -->\n", "<!-- /layers -->")

@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from . import defs, fileops, layout, memcards
-from .report import ProgressCallback, SetupReport, display_path
+from .report import ProgressCallback, SetupReport, display_path, size_text
 
 CONFLICTS = layout.CONFLICTS
 KEPT_SUFFIX = ".before-emulation-home"
 
-# (folder under the Emulation home in the earlier layout, emulator, where it goes
+# (folder under the Emulation folder in the earlier layout, emulator, where it goes
 # under its data folder). Matched without regard to case: both MAME and mame exist.
 OLD: tuple[tuple[str, str, str], ...] = (
     ("saves/pcsx2/saves", "armsx2", "memcards"),
@@ -96,7 +96,7 @@ class Move:
     own: bool = False
     # From where the user linked the own folder: the files there stay.
     copy: bool = False
-    # That link, when the emulator needs one into the Emulation home in its place.
+    # That link, when the emulator needs one into the Emulation folder in its place.
     link: Path | None = None
 
 
@@ -215,7 +215,7 @@ def _mgba(emulation: Path) -> list[Move]:
 
 
 def plans(only: Iterable[str] | None = None, before: bool = False) -> list[Plan]:
-    """before: for an Emulation home still to be set up."""
+    """before: for an Emulation folder still to be set up."""
     emulation = layout.emulation()
     if not before and not (emulation / layout.DATA).is_dir():
         return []
@@ -234,8 +234,8 @@ def plans(only: Iterable[str] | None = None, before: bool = False) -> list[Plan]
 
 
 def offered(in_home: Iterable[str] | None = None, before: bool = False) -> list[Plan]:
-    """The plans to offer: not for an emulator already on the Emulation home's
-    paths, unless its own folders have data the Emulation home lacks or could not be
+    """The plans to offer: not for an emulator already on the Emulation folder's
+    paths, unless its own folders have data the Emulation folder lacks or could not be
     linked, or there is data in the earlier layout."""
     found = plans(before=before)
     if found and in_home is None:
@@ -274,7 +274,7 @@ def summary(plan: Plan) -> dict[str, Any]:
 
 
 def preview(root: str | None = None) -> list[dict[str, Any]]:
-    """root: where an Emulation home still to be set up would be."""
+    """root: where an Emulation folder still to be set up would be."""
     device = _device(Path(root)) if root is not None else None
     found = []
     for plan in offered(before=root is not None):
@@ -471,7 +471,7 @@ def run(chosen: list[str], keep: list[str], *, progress: ProgressCallback | None
 
     needed = sum(path.stat().st_size for plan in work for move in plan.moves if _crosses(move) for path in _files(move.source, move.only))
     if needed and shutil.disk_usage(fileops.existing(emulation / layout.DATA)).free < needed:
-        raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
+        raise RuntimeError(f"Not enough space: {size_text(needed)} needed.")
     moved = conflicts = 0
     problems: list[str] = []
     aside = layout.conflicts_folder()
@@ -533,7 +533,7 @@ def reorganize(emulator: dict[str, Any], aside: Path | None = None) -> dict[str,
 
 
 def _back_files(entry: layout.Entry) -> list[tuple[Path, Path]]:
-    """(file in the Emulation home, where it goes in the own folder) for one entry.
+    """(file in the Emulation folder, where it goes in the own folder) for one entry.
     A setting's whole folder takes back only its globs; Syncthing's files stay."""
     if entry.own is None or fileops.same_place(entry.own, entry.target):
         return []
@@ -555,7 +555,7 @@ def back_size(entries: Iterable[layout.Entry]) -> int:
 
 
 def move_back(emulator: dict[str, Any], entries: Iterable[layout.Entry], aside: Path, step: Callable[[int], None]) -> tuple[int, int, list[str]]:
-    """These entries' data from the Emulation home to the own folders. Where
+    """These entries' data from the Emulation folder to the own folders. Where
     both have a file and they differ, the newer one is used and the other goes
     to aside. Returns the files moved, the clashes and what failed."""
     emulation = layout.emulation()

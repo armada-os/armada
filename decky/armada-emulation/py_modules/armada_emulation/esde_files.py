@@ -104,7 +104,7 @@ def find_rules() -> dict[str, Any]:
     return dict(sorted(found.items()))
 
 
-# Written while the Emulation home is in use, whatever the preference, and left
+# Written while the Emulation folder is in use, whatever the preference, and left
 # as it is once it stops.
 HOME_SETTINGS = {"ROMDirectory": "{emulation}/roms"}
 
@@ -457,7 +457,7 @@ def merge_settings(text: str, keys: dict[str, Any], recorded: dict[str, str],
 
 
 def _stamp(appimage: Path, settings: bool, home: bool, installed: list[str], spec: dict[str, Any], mounted: set[str]) -> str:
-    """Changes with the AppImage, the data, the plugin, the emulators installed and the Emulation home."""
+    """Changes with the AppImage, the data, the plugin, the emulators installed and the Emulation folder."""
     info = appimage.stat()
     digest = hashlib.sha256(f"{info.st_size}:{info.st_mtime_ns}:{settings}:{home}:{','.join(installed)}".encode("utf-8"))
     for path in [plugin_dir() / "package.json", *sorted(_data_dir().rglob("*"))]:

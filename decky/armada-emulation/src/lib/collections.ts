@@ -10,7 +10,7 @@ export async function addToCollection(name: string, appid: number): Promise<void
   if (!collectionStore || !appStore) throw new Error(t("collections.unavailable"));
 
   const overview = await waitForOverview(appid);
-  if (!overview) throw new Error(t("collections.notInLibrary", { appid }));
+  if (!overview) throw new Error(t("collections.notInLibrary"));
 
   const existing = collectionStore.GetUserCollectionsByName?.(name)?.[0]
     ?? collectionStore.userCollections?.find((collection: any) => collection.displayName === name);

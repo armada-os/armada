@@ -1,5 +1,5 @@
 """Armada's changes over each emulator's stock config. Its folder's layers/ holds
-them: base, home (paths into the Emulation home, once it is set
+them: base, home (paths into the Emulation folder, once it is set
 up), controls per profile, whole files the emulator does not create itself, and
 cores (RetroArch's per-core overrides). A missing config starts from its stock/.
 
@@ -19,7 +19,7 @@ from armada_apps import records
 from armada_apps.paths import user_home
 
 from . import cores, datalock, defs, downloads, fileops, home, layout, memcards, migrate, optimize, prefs, running, settings, useros
-from .report import display_path
+from .report import close_first, display_path, size_text
 from .stock import names as stock_names, relative as _relative, text as _stock
 
 STATE_FILE = "layers.json"
@@ -41,7 +41,7 @@ _lock = threading.Lock()
 
 def _state() -> dict[str, Any]:
     """owned: what was written, per emulator. pending: the layers waiting for an
-    emulator to close or for the Emulation home. kept: emulators whose saves the
+    emulator to close or for the Emulation folder. kept: emulators whose saves the
     user chose not to migrate, so their save paths stay. switched: Optimize
     switches turned on while an emulator was open, which replace the user's values."""
     stored = records.read(STATE_FILE, None)
@@ -61,7 +61,7 @@ def _running(emulators: list[str]) -> set[str]:
 
 def _open(waiting: set[str]) -> RuntimeError:
     names = sorted(emulator.get("name") or emulator["id"] for emulator in defs.emulators() if emulator["id"] in waiting)
-    return RuntimeError("Close first: " + ", ".join(names))
+    return RuntimeError(close_first(names))
 
 
 def require_closed(emulators: list[str]) -> None:
@@ -201,13 +201,13 @@ def _restore(state: dict[str, Any], emulators: list[str], dry_run: bool) -> dict
 
 
 def home_in_use() -> list[str]:
-    """Emulators whose config has the Emulation home's paths."""
+    """Emulators whose config has the Emulation folder's paths."""
     return _restore(_state(), [emulator["id"] for emulator in defs.emulators() if has(emulator["id"], "home")], True)["changed"]
 
 
 def leave_home(emulators: list[str], move_back: bool, progress=None) -> dict[str, Any]:
     """Back to the stock paths, with the data moved back to the own folders
-    when move_back. One whose data did not all move stays on the Emulation home."""
+    when move_back. One whose data did not all move stays on the Emulation folder."""
     with _lock:
         state = _state()
         require_closed(emulators)
@@ -220,8 +220,10 @@ def leave_home(emulators: list[str], move_back: bool, progress=None) -> dict[str
 
 
 def failures(results: dict[str, Any]) -> list[str]:
-    return [f"{app_id} {name}: {result['error']}" for app_id, files in results.items()
-            for name, result in files.items() if "error" in result]
+    """For the user: the emulator by name, with the file where there is one."""
+    names = {emulator["id"]: emulator.get("name") for emulator in defs.emulators()}
+    return [f"{names.get(app_id) or app_id}{'' if name in (EVERY_FILE, FOLLOW_UP, layout.DATA) else f' {name}'}: {result['error']}"
+            for app_id, files in results.items() for name, result in files.items() if "error" in result]
 
 
 def _root(app_id: str) -> Path:
@@ -487,7 +489,7 @@ def _restore_one(emulator: dict[str, Any], record: dict[str, Any], dry_run: bool
         try:
             done = _restore_file(emulator, name, sections, record, dry_run) or done
         except Exception as error:  # noqa: BLE001 - reported per file
-            failed.append(f"{app_id} {name}: {error}")
+            failed.append(f"{emulator.get('name') or app_id} {name}: {error}")
     for relative, source in whole_files(app_id, ["home"]).items():
         target = defs.user_path(relative)
         try:
@@ -497,19 +499,19 @@ def _restore_one(emulator: dict[str, Any], record: dict[str, Any], dry_run: bool
                     target.unlink()
                     record["files"].pop(relative, None)
         except Exception as error:  # noqa: BLE001 - reported per file
-            failed.append(f"{app_id} {relative}: {error}")
+            failed.append(f"{emulator.get('name') or app_id} {relative}: {error}")
     if layout.linked(emulator):
         done = True
         if not dry_run:
             try:
                 layout.unlink(emulator)
             except OSError as error:
-                failed.append(f"{app_id}: {error}")
+                failed.append(f"{emulator.get('name') or app_id}: {error}")
     if done and not dry_run:
         try:
             _follow_up(emulator)
         except OSError as error:
-            failed.append(f"{app_id}: {error}")
+            failed.append(f"{emulator.get('name') or app_id}: {error}")
     return done
 
 
@@ -526,7 +528,7 @@ def restore(emulators: list[str], owned: dict[str, Any], dry_run: bool) -> dict[
             if _restore_one(emulator, record, dry_run, failed):
                 changed.append(app_id)
         except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
-            failed.append(f"{app_id}: {error}")
+            failed.append(f"{emulator.get('name') or app_id}: {error}")
     return {"changed": changed, "failed": failed, "owned": records}
 
 
@@ -544,13 +546,13 @@ def _link_again(emulator: dict[str, Any], linked: list[layout.Entry], failed: li
         _, left = layout.link(emulator, others)
         failed += left
     except OSError as error:
-        failed.append(f"{emulator['id']}: {error}")
+        failed.append(f"{emulator.get('name') or emulator['id']}: {error}")
 
 
 def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress=None) -> dict[str, Any]:
     """In the user's process. Setting entries' data moves back before their
     paths do, linked entries' once their link is a folder again, so a failure
-    before the paths change leaves the emulator on the Emulation home. One with
+    before the paths change leaves the emulator on the Emulation folder. One with
     linked entries that fail gets its links again."""
     chosen = [emulator for emulator in migrate.emulators() if emulator["id"] in emulators]
     work = {emulator["id"]: [entry for entry in layout.entries(emulator) if entry.by != "link" or entry in layout.linked(emulator)
@@ -579,7 +581,7 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
             needed = migrate.back_size(entries)
             own = next((entry.own for entry in entries if entry.own is not None), None)
             if needed and own is not None and shutil.disk_usage(fileops.existing(own)).free < needed:
-                raise RuntimeError(f"Not enough space: {needed // (1 << 20)} MB needed")
+                raise RuntimeError(f"Not enough space: {size_text(needed)} needed.")
             count, clashes, problems = migrate.move_back(emulator, [entry for entry in entries if entry.by != "link"], aside, step)
             moved, conflicts = moved + count, conflicts + clashes
             if problems:
@@ -605,7 +607,7 @@ def leave(emulators: list[str], owned: dict[str, Any], move_back: bool, progress
             if done_any:
                 changed.append(app_id)
         except Exception as error:  # noqa: BLE001 - one emulator failing does not stop the rest
-            failed.append(f"{app_id}: {error}")
+            failed.append(f"{emulator.get('name') or app_id}: {error}")
             stayed.append(app_id)
     if progress:
         progress(100, f"Moved {moved} files")

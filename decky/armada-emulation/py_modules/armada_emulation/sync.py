@@ -1,4 +1,4 @@
-"""Syncthing ignore patterns for the Emulation home's data, from each emulator's
+"""Syncthing ignore patterns for the Emulation folder's data, from each emulator's
 layout.json: a .stignore in each data/<folder>, for a share of that emulator,
 or one in data/ for a share of all of them, as the user chose. A .stignore is
 Armada's while it holds only patterns of the kind Armada writes; one with

@@ -5,7 +5,7 @@ What Armada changes over each emulator's stock config. Each emulator's folder ha
 Counts are config keys, plus whole files:
 
 <!-- layers -->
-| Emulator | Base | Emulation home | Optimize | Controls |
+| Emulator | Base | Emulation folder | Optimize | Controls |
 |---|---|---|---|---|
 | [ARMSX2](armsx2/README.md) | 24 | 4 | 9 | 32 |
 | [Azahar](azahar/README.md) | 11 | 8 | 6 | 21 |
@@ -34,7 +34,7 @@ Counts are config keys, plus whole files:
 | Layer | File | For |
 |---|---|---|
 | Base | `base.json` | What every device gets whatever the switches: first-run prompts, fullscreen, UI, update checks, audio, renderer, threads, fixes for Turnip, other paths |
-| Emulation home | `home.json` | Paths into `~/Emulation/data/<folder>`; `layout.json` adds links from the emulators' own folders. Waits until the Files tab has set it up |
+| Emulation folder | `home.json` | Paths into `~/Emulation/data/<folder>`; `layout.json` adds links from the emulators' own folders. Waits until the Files tab has set it up |
 | Optimize | `optimize.json` | The Optimize Resolution, Quality and Latency switches' values, per screen class and SoC (`optimize.py`) |
 | Controls | `controls/<profile>.json` | Bindings; the only profile is `steamos-handheld` |
 | Cores | `cores.json` | RetroArch only: overrides and shader presets per core |
@@ -60,16 +60,16 @@ A JSON config needs values of the right type (numbers and booleans, not text): B
 ## When they apply
 
 - After an install or update, only with "Set Up Emulators Automatically" on.
-- The home layer, also after data is moved into the Emulation home, whatever the preference: moved and not pointed at, the data would look lost.
+- The home layer, also after data is moved into the Emulation folder, whatever the preference: moved and not pointed at, the data would look lost.
 - The home layer leaves data in the earlier layout (`saves`, `storage`) for the user to move in, then makes its `data` folders (some emulators ignore a folder that does not exist), then the links, then the settings.
 - An entry whose data is still only in the emulator's own folder or in the earlier layout keeps its path until the data is moved (`layout.waiting`).
 - An emulator whose data the user chose not to move keeps its own folders; its BIOS and ROM paths still apply.
-- An open emulator, or the home layer without its folder, stays pending. It is retried when the plugin starts, when the catalog loads and after the Emulation home is created. Turning the preference off drops it.
+- An open emulator, or the home layer without its folder, stays pending. It is retried when the plugin starts, when the catalog loads and after the Emulation folder is created. Turning the preference off drops it.
 - Turning the preference off offers to put the home layer's paths back to stock.
-- Reset Settings (one emulator) and Reset All Emulator Settings (every one installed or with a config) start each file over from stock, then all layers but Cores, whatever the preference. Without the Emulation home, its paths are stock.
+- Reset Settings (one emulator) and Reset All Emulator Settings (every one installed or with a config) start each file over from stock, then all layers but Cores, whatever the preference. Without the Emulation folder, its paths are stock.
 - Reset RetroArch Core Settings starts the Cores files over, whatever the preference.
-- Set All Controls overwrites with the controls layer. A file no other layer touches starts over from stock.
-- Resets and Set All Controls refuse while one of the emulators is open.
+- Reset All Controls overwrites with the controls layer. A file no other layer touches starts over from stock.
+- All resets refuse while one of the emulators is open.
 - Optimize: only the switches that are on, and none while "Set Up Emulators Automatically" is off. Turning a switch on writes its keys at once, replacing the user's values (old file kept as `.bak`); turning one off writes nothing. A button on an emulator's page writes one switch's keys into it the same way, whatever the switches say.
 
 ## What gets written

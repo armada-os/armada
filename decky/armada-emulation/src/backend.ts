@@ -36,7 +36,7 @@ export interface DataEmulator {
   id: string;
   name: string;
   installed: boolean;
-  // none: no Emulation home; home: its config has the Emulation home's paths; waiting: data still to move in.
+  // none: no Emulation folder; home: its config has the Emulation folder's paths; waiting: data still to move in.
   mode: "home" | "own" | "waiting" | "none";
   // Where the user chose for it: own when kept on its own folders.
   location: "home" | "own";
@@ -48,7 +48,7 @@ export interface DataOverview {
   home: EmulationHomeState;
   space: { free: number; total: number } | null;
   emulators: DataEmulator[];
-  // Emulators whose config does not point at the Emulation home, for getDataSizes.
+  // Emulators whose config does not point at the Emulation folder, for getDataSizes.
   own: string[];
 }
 
@@ -177,7 +177,7 @@ export const getDataOverview = () => call<[], DataOverview>("get_data_overview")
 export const getDataSizes = (emulators: string[], own: string[]) => call<[string[], string[]], Record<string, DataSizes>>("get_data_sizes", emulators, own);
 export const getFolderSizes = () => call<[], FolderSizes>("get_folder_sizes");
 export const getSaveBackups = () => call<[], SaveBackup[]>("get_save_backups");
-// root: where an Emulation home still to be set up would be.
+// root: where an Emulation folder still to be set up would be.
 export const getMigrationPlan = (root?: string) => call<[string | null], MigrationPlanItem[]>("get_migration_plan", root ?? null);
 // Queued with the app's installs; progress shows on its row.
 export type AppTask = "downloadRetroArch" | "updateRetroArchCores" | "updateRetroArchAssets";

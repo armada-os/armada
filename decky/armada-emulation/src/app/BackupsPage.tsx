@@ -30,18 +30,18 @@ const publish = (changes: Partial<SaveJob>) => job.set({ ...job.get(), ...change
 
 export const useSaveJob = job.use;
 
-const runSaveJob = async (key: string, label: string, options: backend.SetupActionOptions) => {
+const runSaveJob = async (key: string, failedTitle: string, options: backend.SetupActionOptions) => {
   if (job.get().running) return null;
   publish({ running: key, percent: 0 });
   try {
     const status = await runSetupJob(options, (percent) => publish({ percent }));
     if (status.status !== "ok") {
-      showResult(label, jobDetails(status));
+      showResult(failedTitle, jobDetails(status));
       return null;
     }
     return (status.result ?? {}) as Record<string, unknown>;
   } catch (error) {
-    showResult(label, t("common.error", { error: errorText(error) }));
+    showResult(failedTitle, t("common.error", { error: errorText(error) }));
     return null;
   } finally {
     publish({ running: null, percent: 0, done: job.get().done + 1 });
@@ -51,10 +51,10 @@ const runSaveJob = async (key: string, label: string, options: backend.SetupActi
 // Every emulator's saves without emulators.
 export const backUpSaves = async (emulators: string[] = []) => {
   const label = t("backups.saved");
-  const result = await runSaveJob(emulators.length ? `backup-${emulators.join(",")}` : "backup-all", label, { action: "backupSaves", emulators });
+  const result = await runSaveJob(emulators.length ? `backup-${emulators.join(",")}` : "backup-all", t("backups.backUpFailed"), { action: "backupSaves", emulators });
   if (!result) return;
   if (result.status === "empty") {
-    toaster.toast({ title: label, body: t("backups.nothing"), duration: 3000 });
+    toaster.toast({ title: t("backups.nothingTitle"), body: t("backups.nothing"), duration: 3000 });
     return;
   }
   toastDone(label, ((result.emulators as string[] | undefined) ?? []).join(", "));
@@ -62,7 +62,7 @@ export const backUpSaves = async (emulators: string[] = []) => {
 
 const backUpConfigs = async () => {
   const label = t("actions.backupConfigs");
-  const result = await runSaveJob("backup-configs", label, { action: "backup" });
+  const result = await runSaveJob("backup-configs", t("backups.backUpFailed"), { action: "backup" });
   if (result) toastDone(label, result.status === "empty" ? t("actions.nothingToBackUp") : undefined);
 };
 
@@ -104,7 +104,7 @@ const restoreSaves = async (backup: backend.SaveBackup) => {
   const choice = await new Promise<{ emulators: string[]; replace: boolean } | null>((resolve) => showModal(<RestoreSavesModal backup={backup} onDone={resolve} />));
   if (!choice) return;
   const label = t("backups.restored");
-  const result = await runSaveJob(`restore-${backup.path}`, label, { action: "restoreSaves", archivePath: backup.path, emulators: choice.emulators, replace: choice.replace });
+  const result = await runSaveJob(`restore-${backup.path}`, t("backups.restoreFailed"), { action: "restoreSaves", archivePath: backup.path, emulators: choice.emulators, replace: choice.replace });
   if (result) toastDone(label, ((result.emulators as string[] | undefined) ?? []).join(", "));
 };
 
@@ -112,12 +112,12 @@ const restoreConfigs = async (backup: backend.EmulatorConfigBackupArchive) => {
   const name = backupTitle(backup.modifiedAt, backup.name);
   if (!(await confirm(t("actions.restoreTitle", { name }), t("actions.restoreWarning"), t("actions.restoreButton")))) return;
   const label = t("backups.configsRestored");
-  if (await runSaveJob(`restore-${backup.path}`, label, { action: "restoreEmulatorConfigs", archivePath: backup.path })) toastDone(label);
+  if (await runSaveJob(`restore-${backup.path}`, t("backups.restoreFailed"), { action: "restoreEmulatorConfigs", archivePath: backup.path })) toastDone(label);
 };
 
 const deleteBackup = async (path: string, name: string) => {
   if (!(await confirm(t("backups.deleteTitle", { name }), t("backups.deleteText"), t("backups.delete")))) return;
-  await runSaveJob(`delete-${path}`, t("backups.delete"), { action: "deleteBackup", archivePath: path });
+  await runSaveJob(`delete-${path}`, t("backups.deleteFailed"), { action: "deleteBackup", archivePath: path });
 };
 
 const backupTitle = (when: string, fallback: string) => {
