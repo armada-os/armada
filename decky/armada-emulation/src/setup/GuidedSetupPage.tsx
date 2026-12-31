@@ -202,6 +202,17 @@ const styles = `
   .armada-setup-tile.armada-setup-picked .armada-setup-tile-check {
     display: block;
   }
+  .armada-setup-radio {
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    border: 2px solid ${theme.muted};
+    border-radius: 50%;
+  }
+  .armada-setup-radio-picked {
+    border: 6px solid ${theme.accent};
+    background: #fff;
+  }
   .armada-setup-tile.armada-setup-unavailable {
     opacity: 0.45;
   }
@@ -248,6 +259,15 @@ function AppTile({ app, system, picked, state, onToggle }: { app: CatalogApp; sy
     >
       {body}
     </Focusable>
+  );
+}
+
+// One of several, of which one is always picked: picking the picked one does nothing.
+function ChoiceRow({ label, description, picked, onPick }: { label: string; description: string; picked: boolean; onPick: () => void }) {
+  return (
+    <Field label={label} description={description} focusable highlightOnFocus onActivate={() => !picked && onPick()}>
+      <div role="radio" aria-checked={picked} aria-label={label} className={`armada-setup-radio${picked ? " armada-setup-radio-picked" : ""}`} />
+    </Field>
   );
 }
 
@@ -334,8 +354,11 @@ export function GuidedSetupPage() {
   };
   const appName = (id: string) => catalog.apps.find((app) => app.id === id)?.name ?? id;
   const byName = (ids: string[]) => [...ids].sort((a, b) => appName(a).localeCompare(appName(b), locale));
-  // Only a switch turned on writes now; turning on automatic setup waits for the next install.
-  const turningOn = draft.autoApply && SWITCHES.some((entry) => draft.switches[entry.pref] && !prefs[entry.pref]);
+  // The first setup, or one that turns on automatic setup, also optimizes the emulators
+  // installed; later ones only write a switch turned on, so changes made since are kept.
+  const optimizeInstalled = draft.autoApply && (!prefs.onboarded || !prefs.autoApplyConfigs);
+  const replacing = draft.autoApply && SWITCHES.some((entry) => draft.switches[entry.pref] && (optimizeInstalled || !prefs[entry.pref]))
+    && [...systems.keys()].some((id) => status?.installed?.[id]?.installed);
 
   const targets = home?.targets ?? [];
   const pickedTarget = targets.find((target) => target.path === draft.homeTarget);
@@ -376,7 +399,7 @@ export function GuidedSetupPage() {
         addToCollection: draft.addToCollection,
         ...(name ? { collectionName: name } : {}),
         onboarded: true,
-      });
+      }, optimizeInstalled);
       let queued: string[] = [];
       if (chosen.length) {
         setPhase({ kind: "applying", step: t("setup.stepInstall") });
@@ -407,8 +430,7 @@ export function GuidedSetupPage() {
     </>
   );
 
-  const choiceLine = (target: Target) =>
-    t(target.kind === "internal" ? "setup.homeInternalLine" : target.existing ? "setup.homeExistingLine" : "setup.homeExternalLine");
+  const choiceLine = (target: Target) => t(target.existing ? "setup.homeExistingLine" : "setup.homeCreateLine", { path: target.path });
   const planIds = Array.isArray(plan) ? plan.map((item) => item.id) : [];
   const toggleMove = (id: string, on: boolean) => {
     const current = (draft.homeMoves ?? planIds).filter((entry) => entry !== id);
@@ -432,20 +454,19 @@ export function GuidedSetupPage() {
       ) : (
         <>
           {home.oldLayout ? <div className="armada-setup-intro">{t("home.oldLayout")}</div> : null}
-          {/* One choice at a time: turning one off goes back to Don't Use. */}
-          <ToggleField
+          <ChoiceRow
             label={t("setup.homeDontUse")}
             description={t("setup.homeDontUseLine")}
-            checked={!pickedTarget}
-            onChange={() => change({ homeTarget: "" })}
+            picked={!pickedTarget}
+            onPick={() => change({ homeTarget: "" })}
           />
           {targets.map((target) => (
-            <ToggleField
+            <ChoiceRow
               key={target.path}
               label={targetLabel(target)}
-              description={`${choiceLine(target)} ${target.path}`}
-              checked={pickedTarget?.path === target.path}
-              onChange={(on) => change(on ? { homeTarget: target.path, homeMoves: null, homeKeep: [] } : { homeTarget: "" })}
+              description={choiceLine(target)}
+              picked={pickedTarget?.path === target.path}
+              onPick={() => change({ homeTarget: target.path, homeMoves: null, homeKeep: [] })}
             />
           ))}
           {pickedTarget ? (
@@ -592,7 +613,8 @@ export function GuidedSetupPage() {
       <Heading title={t("setup.finishTab")} />
       <div className="armada-setup-intro">{t("setup.done")}</div>
       {homeNotice ? <div className="armada-setup-intro armada-setup-error">{homeNotice}</div> : null}
-      {phase.queued.map((id) => <Field key={id} label={appName(id)} childrenContainerWidth="max"><span className="armada-setup-job-state">{finishState(id)}</span></Field>)}
+      {/* Focusable, so the d-pad can scroll the list. */}
+      {phase.queued.map((id) => <Field key={id} label={appName(id)} childrenContainerWidth="max" focusable highlightOnFocus><span className="armada-setup-job-state">{finishState(id)}</span></Field>)}
       <Action label={t("common.close")} onClick={() => leaveFullPage()} />
     </>
   ) : (
@@ -623,7 +645,7 @@ export function GuidedSetupPage() {
         <div>{chosen.length ? chosen.map(appName).join(", ") : t("setup.none")}</div>
       </div>
       <div className="armada-setup-intro">
-        {turningOn ? `${t("setup.applyHint")} ${t("setup.optimizeNow")}` : t("setup.applyHint")}
+        {replacing ? `${t("setup.applyHint")} ${t("setup.optimizeNow")}` : t("setup.applyHint")}
       </div>
       {phase.kind === "applying" ? (
         <div className="armada-setup-intro">

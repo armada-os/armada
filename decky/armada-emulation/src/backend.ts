@@ -159,7 +159,9 @@ export interface Prefs {
 }
 
 export const getPrefs = () => call<[], Prefs>("get_prefs");
-export const setPrefs = (changes: Partial<Prefs>) => call<[Partial<Prefs>], Prefs>("set_prefs", changes);
+// optimizeInstalled: every Optimize switch that is on also writes its values in the emulators installed.
+export const setPrefs = (changes: Partial<Prefs>, optimizeInstalled = false) =>
+  call<[Partial<Prefs>, boolean], Prefs>("set_prefs", changes, optimizeInstalled);
 export const createBackupFolder = (parent: string, name: string) =>
   call<[string, string], Prefs>("create_backup_folder", parent, name);
 export const getEmulatorShortcuts = () =>

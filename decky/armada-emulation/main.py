@@ -136,8 +136,8 @@ class Plugin:
     async def get_prefs(self):
         return await asyncio.to_thread(prefs.snapshot)
 
-    async def set_prefs(self, changes):
-        return await asyncio.to_thread(setup.save_prefs, changes)
+    async def set_prefs(self, changes, optimize_installed=False):
+        return await asyncio.to_thread(setup.save_prefs, changes, optimize_installed is True)
 
     async def create_backup_folder(self, parent, name):
         def create():

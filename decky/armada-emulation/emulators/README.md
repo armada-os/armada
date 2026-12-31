@@ -70,7 +70,7 @@ A JSON config needs values of the right type (numbers and booleans, not text): B
 - Reset RetroArch Core Settings starts the Cores files over, whatever the preference.
 - Reset All Controls overwrites with the controls layer. A file no other layer touches starts over from stock.
 - All resets refuse while one of the emulators is open.
-- Optimize: only the switches that are on, and none while "Set Up Emulators Automatically" is off. Turning a switch on writes its keys at once, replacing the user's values (old file kept as `.bak`); turning one off writes nothing. A button on an emulator's page writes one switch's keys into it the same way, whatever the switches say.
+- Optimize: only the switches that are on, and none while "Set Up Emulators Automatically" is off. Turning a switch on writes its keys at once, replacing the user's values (old file kept as `.bak`); turning one off writes nothing. The guided setup does the same for every switch that is on, the first time or when it turns "Set Up Emulators Automatically" on. A button on an emulator's page writes one switch's keys into it the same way, whatever the switches say.
 
 ## What gets written
 

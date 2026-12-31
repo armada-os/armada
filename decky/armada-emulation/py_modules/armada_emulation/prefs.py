@@ -21,10 +21,10 @@ DEFAULTS: dict[str, Any] = {
     "listBy": "name",
     # The guided setup was finished once.
     "onboarded": False,
-    # The Optimize switches.
-    "optimizeResolution": False,
-    "optimizeQuality": False,
-    "optimizeLatency": False,
+    # The Optimize switches, used only while autoApplyConfigs is on.
+    "optimizeResolution": True,
+    "optimizeQuality": True,
+    "optimizeLatency": True,
     # Where the Syncthing ignore files go: sync.MODES.
     "syncIgnore": "off",
 }

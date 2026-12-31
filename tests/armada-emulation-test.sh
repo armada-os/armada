@@ -2173,6 +2173,15 @@ assert value("[EmuCore/GS]", "upscale_multiplier") == "1", "only the switch turn
 # Turning one off writes nothing.
 setup.save_prefs({"optimizeResolution": False})
 assert value("[EmuCore/GS]", "upscale_multiplier") == "1"
+# The guided setup also writes the switches already on.
+setup.save_prefs({"optimizeResolution": True})
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "upscale_multiplier"}, "1"))
+setup.save_prefs({"onboarded": True})
+assert value("[EmuCore/GS]", "upscale_multiplier") == "1"
+setup.save_prefs({"onboarded": True}, True)
+assert value("[EmuCore/GS]", "upscale_multiplier") == "2"
+setup.save_prefs({"optimizeResolution": False})
+pcsx2.write_text(formats.set("ini", pcsx2.read_text(), {"section": "[EmuCore/GS]", "property": "upscale_multiplier"}, "1"))
 # With the emulator open, a switch replaces the user's value once it closes,
 # unless it was turned off again by then.
 def anisotropy(number):

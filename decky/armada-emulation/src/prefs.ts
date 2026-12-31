@@ -19,7 +19,7 @@ export function loadPrefs(): Promise<Prefs> {
   return loading;
 }
 
-export const savePrefs = (changes: Partial<Prefs>) => setPrefs(changes).then(publish);
+export const savePrefs = (changes: Partial<Prefs>, optimizeInstalled = false) => setPrefs(changes, optimizeInstalled).then(publish);
 export const newBackupFolder = (parent: string, name: string) => createBackupFolder(parent, name).then(publish);
 
 // The Optimize switches, with their preference and labels.

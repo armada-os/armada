@@ -119,16 +119,17 @@ def after_uninstall(app):
     esde.refresh()
 
 
-def save_prefs(changes):
+def save_prefs(changes, optimize_installed=False):
     """A switch turned on writes its values; "Set Up Emulators Automatically"
-    turned on does not: the switches' values come with the next install."""
+    turned on does not: the switches' values come with the next install, or now
+    with optimize_installed, from the guided setup."""
     old = prefs.get()
     saved = prefs.update(changes)
     if saved["syncIgnore"] != old["syncIgnore"] and home.in_use():
         write_sync_patterns()
     if not saved["autoApplyConfigs"]:
         layers.drop_pending(("home",) if saved["emulationHome"] else ())
-    elif turned := sorted(set(optimize.chosen(saved)) - set(optimize.chosen(old))):
+    elif turned := sorted(set(optimize.chosen(saved)) - (set() if optimize_installed else set(optimize.chosen(old)))):
         _switched_on({app_id: turned for app_id in _present()})
     return saved
 
@@ -143,6 +144,10 @@ def _switched_on(turned: dict[str, list[str]]) -> None:
     failed = []
     ready = [app_id for app_id in turned if app_id not in opened]
     if ready:
+        try:
+            _create_configs(ready)
+        except RuntimeError as error:
+            failed.append(str(error))
         failed += layers.failures(layers.run(ready, layers=(layers.OPTIMIZE,), overwrite=True, switches=turned))
     if opened:
         layers.defer_switches({app_id: turned[app_id] for app_id in opened})

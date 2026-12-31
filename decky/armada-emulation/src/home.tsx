@@ -100,8 +100,8 @@ const noticeText = (result: Record<string, unknown>) => {
   return lines.length ? lines.join("\n") : null;
 };
 
-// One change at a time; resolves to whether it finished.
-async function run(label: string, done: string, options: backend.SetupActionOptions, emulator?: string) {
+// One change at a time; resolves to whether it finished. done: its toast, if any.
+async function run(label: string, done: string | null, options: backend.SetupActionOptions, emulator?: string) {
   if (view.get().job) return false;
   update({ job: { label, percent: 0, text: "", emulator }, notice: null });
   try {
@@ -113,7 +113,7 @@ async function run(label: string, done: string, options: backend.SetupActionOpti
     }
     const notice = noticeText(status.result ?? {});
     update({ notice });
-    if (!notice) toastDone(done);
+    if (!notice && done) toastDone(done);
     return true;
   } catch (error) {
     update({ notice: t("common.error", { error: errorText(error) }) });
@@ -125,7 +125,7 @@ async function run(label: string, done: string, options: backend.SetupActionOpti
 }
 
 export const setUp = (target: Target, emulators: string[], keep: string[]) =>
-  run(t("data.settingUp"), t("data.setUpDone"), { action: "homeSetUp", emulationRoot: target.path, emulators, keep });
+  run(t("data.settingUp"), null, { action: "homeSetUp", emulationRoot: target.path, emulators, keep });
 
 export const changeLocation = (target: Target, mode: "move" | "link") =>
   run(t("data.moving"), t("data.movedDone"), { action: "homeMove", emulationRoot: target.path, mode });
