@@ -38,7 +38,23 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		regulator-boot-on;
  		enable-active-high;
  	};
-@@ -1063,6 +1064,14 @@
+@@ -991,7 +992,6 @@
+ 		#sound-dai-cells = <1>;
+ 		reset-gpios = <&tlmm 103 GPIO_ACTIVE_LOW>;
+ 		awinic,audio-channel = <0>;
+-		awinic,sync-flag;
+ 		sound-name-prefix = "SPK_L";
+ 	};
+ 
+@@ -1001,7 +1001,6 @@
+ 		#sound-dai-cells = <1>;
+ 		reset-gpios = <&tlmm 100 GPIO_ACTIVE_LOW>;
+ 		awinic,audio-channel = <1>;
+-		awinic,sync-flag;
+ 		sound-name-prefix = "SPK_R";
+ 	};
+ };
+@@ -1063,6 +1062,14 @@
  	sound-name-prefix = "Display Port0";
  };
  
@@ -53,7 +69,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  &mdss_dsi1 {
  	vdda-supply = <&vreg_l3e_1p2>;
  	status = "okay";
-@@ -1095,8 +1104,7 @@
+@@ -1095,8 +1102,7 @@
  	status = "okay";
  };
  
@@ -63,7 +79,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1462,7 +1470,6 @@
+@@ -1462,7 +1468,6 @@
  	no-mmc;
  
  	qcom,dll-config = <0x0007442c>;
@@ -71,7 +87,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  	status = "okay";
  };
-@@ -1700,6 +1707,7 @@
+@@ -1700,6 +1705,7 @@
  
  	gamepad: gamepad {
  		compatible = "gamepad,rsinput";
@@ -79,7 +95,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  
  		gamepad-name = "AYN Odin2 Gamepad";
  		gamepad-bus = <0x0003>;
-@@ -1707,7 +1715,7 @@
+@@ -1707,7 +1713,7 @@
  		gamepad-pid = <0x3001>;
  		gamepad-rev = <0x0001>;
  
@@ -88,7 +104,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
  		pinctrl-0 = <&mcu_en_active>;
  		pinctrl-names = "default";
-@@ -1733,6 +1741,8 @@
+@@ -1733,6 +1739,8 @@
  };
  
  &usb_1 {
@@ -97,7 +113,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: enable SDHCI capabilities and ru
  	status = "okay";
  };
  
-@@ -1765,3 +1775,18 @@
+@@ -1765,3 +1773,18 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

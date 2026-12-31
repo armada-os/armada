@@ -121,6 +121,7 @@
 0064-ASoC-wcd-mbhc-clear-stale-jack-report-on-mechanical-removal.patch
 0036_ASoC--qcom--sc8280xp-Add-support-for-Primary-I2S.patch
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
+0121-ASoC-codecs-aw88166-start-the-amplifier-before-the-stream.patch
 0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch
 0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
 0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch
