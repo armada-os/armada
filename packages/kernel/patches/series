@@ -300,6 +300,7 @@
 0528a-ASoC-qcom-sm8250-suspend-the-card-and-its-streams.patch
 0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch
 0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch
+0528d-ASoC-qcom-sc8280xp-limit-the-headphone-gain-to-0-dB.patch
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-qcom-sc8280xp-release-the-board-i2s-clock-across-system-suspend.patch

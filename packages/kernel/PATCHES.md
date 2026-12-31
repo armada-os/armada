@@ -844,6 +844,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch`
   source: armada
   upstream: local
+- `patches/0528d-ASoC-qcom-sc8280xp-limit-the-headphone-gain-to-0-dB.patch`
+  source: armada
+  upstream: local
 - `patches/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch`
   source: armada
   upstream: local
