@@ -1,0 +1,39 @@
+From d520e2b3ec796d07de61e49893820dad2e9fa8de Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Sun, 20 Dec 2026 00:13:39 -0800
+Subject: [PATCH] mangoapp: keep preset 4 out of the msm DPU scale step
+
+On msm a rotated HUD's height scales the DPU plane's clock and bandwidth
+votes by src_height / dst_height. Preset 4's 352x768 HUD on an AYN Odin 3
+doubles the bandwidth vote above 704 px and raises the DPU core clock from
+269 to 417 MHz above about 617 px. On msm GPUs draw the CPU cores as a bar
+graph, use the 50 px frame time graph, and leave out the debug graphs so the
+HUD is 352x512.
+
+The HUD's DPU bandwidth vote drops from 802 to 401 MB/s and the DPU clock
+stays at 269 MHz; the game's own plane is unchanged.
+---
+ src/overlay_params.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/overlay_params.cpp b/src/overlay_params.cpp
+index b10a0ce..b39bcb7 100644
+--- a/src/overlay_params.cpp
++++ b/src/overlay_params.cpp
+@@ -1395,6 +1395,13 @@ void presets(int preset, struct overlay_params *params, bool inherit) {
+             if (gpu->device_id == 0x1681 || gpu->device_id == 0x15bf){
+                add_to_options(params, "gpu_power_limit", "0");
+             }
++            // A rotated HUD's height scales the msm DPU clock/bandwidth votes
++            // (src_height/dst_height); 768 px bumps the clock 269 to 417 MHz.
++            if (gpu->driver == "msm_dpu" || gpu->driver == "msm_drm") {
++               add_to_options(params, "core_bars", "1");
++               add_to_options(params, "frame_timing_detailed", "0");
++               add_to_options(params, "debug", "0");
++            }
+          }
+ 
+          break;
+-- 
+2.56.1
+

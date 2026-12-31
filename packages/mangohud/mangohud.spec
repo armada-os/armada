@@ -31,6 +31,7 @@ Patch8:         0008-mangoapp-show-active-upscaler.patch
 Patch9:         0009-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch
 Patch10:        0010-msm-report-gpu-memory.patch
 Patch11:        0011-mangoapp-fit-the-overlay-window-around-the-HUD.patch
+Patch12:        0012-mangoapp-keep-preset-4-out-of-the-msm-DPU-scale-step.patch
 
 BuildRequires:  vulkan-headers
 BuildRequires:  appstream
