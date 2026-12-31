@@ -283,6 +283,13 @@
 0509-soc-qcom-pmic_glink_altmode-defer-until-mux-switch-ready.patch
 0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch
 0519-usb-typec-ucsi-clear-USB-role.patch
+0647-usb-typec-ucsi-Clear-the-connector-state-on-unregist.patch
+0648-usb-typec-ucsi-Disable-notifications-after-unregiste.patch
+0649-usb-typec-ucsi-glink-Handle-a-restart-of-the-remote-.patch
+0650-soc-qcom-pmic_glink-Deliver-notifications-from-a-fre.patch
+0651-soc-qcom-pmic_glink-Report-wakeup-events-on-behalf-o.patch
+0652-usb-typec-ucsi-glink-Wake-up-the-system-on-connector.patch
+0653-power-supply-qcom_battmgr-Allow-charger-changes-to-w.patch
 0603-ASoC-codecs-wcd939x-keep-the-codec-resumed-while-a-ja.patch
 0060-ASoC-qcom-sc8280xp-enable-MI2S-bit-clock-on-BE-startup.patch
 0072-ASoC-lpass-rx-macro-add-HPH-PCM-mode.patch

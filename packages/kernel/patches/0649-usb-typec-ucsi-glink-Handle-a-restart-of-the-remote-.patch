@@ -1,0 +1,86 @@
+From fd67e15e6f91764ac12a6b0fb7c56a2635807516 Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:33 +0200
+Subject: [PATCH 649/653] usb: typec: ucsi: glink: Handle a restart of the
+ remote before the work runs
+
+When the remote service goes down and comes back up before
+register_work runs, the work sees the service running and UCSI already
+registered, and does nothing, leaving the restarted firmware
+uninitialized.
+
+Record that the service went down so register_work unregisters and
+registers UCSI anew. Re-read the service state and clear pd_restarted
+after ucsi_unregister(), and only mark UCSI registered if
+ucsi_register() succeeds.
+
+Fixes: 11bb2ffb6793 ("usb: typec: ucsi: Move unregister out of atomic section")
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/usb/typec/ucsi/ucsi_glink.c | 27 ++++++++++++++++++++++-----
+ 1 file changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi_glink.c b/drivers/usb/typec/ucsi/ucsi_glink.c
+index 1c64b3a..1ac8032 100644
+--- a/drivers/usb/typec/ucsi/ucsi_glink.c
++++ b/drivers/usb/typec/ucsi/ucsi_glink.c
+@@ -77,6 +77,7 @@ struct pmic_glink_ucsi {
+ 	spinlock_t state_lock;
+ 	bool ucsi_registered;
+ 	bool pd_running;
++	bool pd_restarted;
+ 
+ 	u8 read_buf[UCSI_BUF_V2_SIZE];
+ };
+@@ -313,19 +314,33 @@ static void pmic_glink_ucsi_notify(struct work_struct *work)
+ static void pmic_glink_ucsi_register(struct work_struct *work)
+ {
+ 	struct pmic_glink_ucsi *ucsi = container_of(work, struct pmic_glink_ucsi, register_work);
++	bool pd_running, pd_restarted;
+ 	unsigned long flags;
+-	bool pd_running;
++	int ret;
+ 
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+ 	pd_running = ucsi->pd_running;
++	pd_restarted = ucsi->pd_restarted;
++	ucsi->pd_restarted = false;
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 
+-	if (!ucsi->ucsi_registered && pd_running) {
+-		ucsi_register(ucsi->ucsi);
+-		ucsi->ucsi_registered = true;
+-	} else if (ucsi->ucsi_registered && !pd_running) {
++	if (ucsi->ucsi_registered && (pd_restarted || !pd_running)) {
+ 		ucsi_unregister(ucsi->ucsi);
+ 		ucsi->ucsi_registered = false;
++
++		/* The service may have changed state in the meantime */
++		spin_lock_irqsave(&ucsi->state_lock, flags);
++		pd_running = ucsi->pd_running;
++		ucsi->pd_restarted = false;
++		spin_unlock_irqrestore(&ucsi->state_lock, flags);
++	}
++
++	if (!ucsi->ucsi_registered && pd_running) {
++		ret = ucsi_register(ucsi->ucsi);
++		if (ret)
++			dev_err(ucsi->dev, "failed to register UCSI: %d\n", ret);
++		else
++			ucsi->ucsi_registered = true;
+ 	}
+ }
+ 
+@@ -354,6 +369,8 @@ static void pmic_glink_ucsi_pdr_notify(void *priv, int state)
+ 
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+ 	ucsi->pd_running = (state == SERVREG_SERVICE_STATE_UP);
++	if (!ucsi->pd_running)
++		ucsi->pd_restarted = true;
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 	schedule_work(&ucsi->register_work);
+ }
+-- 
+2.54.0 (Apple Git-157)
+

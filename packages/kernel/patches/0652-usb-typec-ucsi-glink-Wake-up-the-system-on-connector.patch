@@ -1,0 +1,130 @@
+From 1fb3cf3b6612bff200dea9eb26bd613467f27eec Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:36 +0200
+Subject: [PATCH 652/653] usb: typec: ucsi: glink: Wake up the system on
+ connector changes
+
+Enable wakeup on the device, so that pmic_glink reports the UCSI
+notifications as wakeup events: plugging a cable in or out brings the
+system out of suspend-to-idle. So does any other UCSI notification that
+is enabled, such as a change of the negotiated power level. User space
+can disable wakeup through power/wakeup.
+
+Notifications that arrive while a command is in flight bypass the queue
+of pmic_glink and its wakeup events, and only CCI tells a connector
+change from the completion of the command. Report the wakeup event from
+notify_work when CCI has a connector change, so that a change in that
+window still aborts suspend. CCI keeps the connector until the change
+is acknowledged, so a command that completes before that, usually the
+GET_CONNECTOR_STATUS for this change, is reported as well. A completion
+with no change pending is not.
+
+For notifications that are passed on while no command is in flight, hold
+the wakeup source of the device until notify_work has passed the event
+to the UCSI core, so that autosleep cannot suspend the system again once
+pmic_glink has relaxed its own.
+
+On SC8180X the altmode notifications have the same owner and opcode, so
+they are wakeup events there as well, unless a command is in flight.
+
+Jishnu Prakash proposed the same [1], with the event reported from the
+callback, which queued notifications now reach only after the system has
+resumed.
+
+Link: https://lore.kernel.org/all/20260722-ucsi_glink_wakeup-v2-1-b43dee56df24@oss.qualcomm.com/ [1]
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/usb/typec/ucsi/ucsi_glink.c | 33 +++++++++++++++++++++++++++--
+ 1 file changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi_glink.c b/drivers/usb/typec/ucsi/ucsi_glink.c
+index 60e4789..4a5c9d0 100644
+--- a/drivers/usb/typec/ucsi/ucsi_glink.c
++++ b/drivers/usb/typec/ucsi/ucsi_glink.c
+@@ -5,6 +5,7 @@
+  */
+ #include <linux/atomic.h>
+ #include <linux/auxiliary_bus.h>
++#include <linux/device.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/of_device.h>
+@@ -13,6 +14,7 @@
+ #include <linux/usb/typec_mux.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/soc/qcom/pmic_glink.h>
++#include <linux/suspend.h>
+ #include "ucsi.h"
+ 
+ #define PMIC_GLINK_MAX_PORTS		3
+@@ -316,16 +318,32 @@ static void pmic_glink_ucsi_write_ack(struct pmic_glink_ucsi *ucsi, const void *
+ static void pmic_glink_ucsi_notify(struct work_struct *work)
+ {
+ 	struct pmic_glink_ucsi *ucsi = container_of(work, struct pmic_glink_ucsi, notify_work);
++	unsigned long flags;
+ 	u32 cci;
+ 	int ret;
+ 
+ 	ret = pmic_glink_ucsi_read(ucsi->ucsi, UCSI_CCI, &cci, sizeof(cci));
+ 	if (ret) {
+ 		dev_err(ucsi->dev, "failed to read CCI on notification\n");
+-		return;
++	} else {
++		ucsi_notify_common(ucsi->ucsi, cci);
++
++		/*
++		 * Notifications during a command bypass the pmic_glink wakeup.
++		 * CCI has the connector until the change is acknowledged, so
++		 * this can report the same change twice.
++		 */
++		if (UCSI_CCI_CONNECTOR(cci) && !(cci & UCSI_CCI_BUSY) &&
++		    device_may_wakeup(ucsi->dev)) {
++			pm_stay_awake(ucsi->dev);
++			pm_system_wakeup();
++		}
+ 	}
+ 
+-	ucsi_notify_common(ucsi->ucsi, cci);
++	spin_lock_irqsave(&ucsi->state_lock, flags);
++	if (!work_pending(&ucsi->notify_work))
++		pm_relax(ucsi->dev);
++	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ }
+ 
+ static void pmic_glink_ucsi_register(struct work_struct *work)
+@@ -374,6 +392,7 @@ static void pmic_glink_ucsi_callback(const void *data, size_t len, void *priv)
+ {
+ 	struct pmic_glink_ucsi *ucsi = priv;
+ 	const struct pmic_glink_hdr *hdr = data;
++	unsigned long flags;
+ 
+ 	switch (le32_to_cpu(hdr->opcode)) {
+ 	case UC_UCSI_READ_BUF_REQ:
+@@ -383,7 +402,12 @@ static void pmic_glink_ucsi_callback(const void *data, size_t len, void *priv)
+ 		pmic_glink_ucsi_write_ack(ucsi, data, len);
+ 		break;
+ 	case UC_UCSI_USBC_NOTIFY_IND:
++		spin_lock_irqsave(&ucsi->state_lock, flags);
+ 		schedule_work(&ucsi->notify_work);
++		/* notify_work relaxes it, also when it was queued already */
++		if (!atomic_read(&ucsi->sync_pending))
++			pm_stay_awake(ucsi->dev);
++		spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 		break;
+ 	}
+ }
+@@ -498,6 +522,11 @@ static int pmic_glink_ucsi_probe(struct auxiliary_device *adev,
+ 		ucsi->port_orientation[port] = desc;
+ 	}
+ 
++	/* pmic_glink reports the notifications as wakeup events */
++	ret = devm_device_init_wakeup(dev);
++	if (ret)
++		return ret;
++
+ 	ucsi->client = devm_pmic_glink_client_alloc(dev, PMIC_GLINK_OWNER_USBC,
+ 						    pmic_glink_ucsi_callback,
+ 						    pmic_glink_ucsi_pdr_notify,
+-- 
+2.54.0 (Apple Git-157)
+

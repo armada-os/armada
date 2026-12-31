@@ -1,0 +1,217 @@
+From 13a1e263d8e5553248d6c2229d61530863a5175a Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:31 +0200
+Subject: [PATCH 647/653] usb: typec: ucsi: Clear the connector state on
+ unregister
+
+Glue drivers such as ucsi_ccg, ucsi_stm32g0 and ucsi_glink register the
+same UCSI instance again after unregistering it. ucsi_unregister() leaves
+ucsi->connector pointing to freed memory, ucsi->ntfy set and
+EVENT_PENDING possibly set, which leads to use-after-free, double-free
+on a failed re-init, or dropped connector change events.
+
+Clear all three on unregister, and protect all accesses to ucsi->ntfy
+and ucsi->connector updates with a spinlock so a concurrent notification
+cannot schedule work on freed connectors and recovery in ucsi_role_cmd()
+does not race with unregister or stall with notifications cleared.
+
+cros_ec_ucsi can also call ucsi_resume() while the instance is being
+unregistered. Clear ucsi->ntfy before canceling resume_work and let
+ucsi_resume() check it under the lock, so that resume_work cannot be
+queued again and use the freed connectors. Do the same where ucsi_init()
+clears ucsi->connector after an error, because an earlier ucsi_init() can
+have set ucsi->ntfy. Connector work can be queued there for the same
+reason, so cancel it and clear EVENT_PENDING as well.
+
+Fixes: c1b0bc2dabfa ("usb: typec: Add support for UCSI interface")
+Cc: stable@vger.kernel.org
+Link: https://lore.kernel.org/all/20260903030356.58597-1-ivanrwcm25@gmail.com/
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/usb/typec/ucsi/ucsi.c | 64 +++++++++++++++++++++++++++++------
+ drivers/usb/typec/ucsi/ucsi.h |  3 ++
+ 2 files changed, 57 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
+index 8c41555..b2b538c 100644
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -6,7 +6,9 @@
+  * Author: Heikki Krogerus <heikki.krogerus@linux.intel.com>
+  */
+ 
++#include <linux/cleanup.h>
+ #include <linux/completion.h>
++#include <linux/spinlock.h>
+ #include <linux/property.h>
+ #include <linux/device.h>
+ #include <linux/module.h>
+@@ -1560,7 +1562,10 @@ void ucsi_connector_change(struct ucsi *ucsi, u8 num)
+ {
+ 	struct ucsi_connector *con;
+ 
+-	if (!(ucsi->ntfy & UCSI_ENABLE_NTFY_CONNECTOR_CHANGE)) {
++	guard(spinlock_irqsave)(&ucsi->ntfy_lock);
++
++	if (!(ucsi->ntfy & UCSI_ENABLE_NTFY_CONNECTOR_CHANGE) ||
++	    !ucsi->connector) {
+ 		dev_dbg(ucsi->dev, "Early connector change event\n");
+ 		return;
+ 	}
+@@ -1685,12 +1690,17 @@ static int ucsi_role_cmd(struct ucsi_connector *con, u64 command)
+ 
+ 	ret = ucsi_send_command(con->ucsi, command, NULL, 0);
+ 	if (ret == -ETIMEDOUT) {
+-		u64 c;
++		u64 c, ntfy;
+ 
+ 		/* PPM most likely stopped responding. Resetting everything. */
+ 		ucsi_reset_ppm(con->ucsi);
+ 
+-		c = UCSI_SET_NOTIFICATION_ENABLE | con->ucsi->ntfy;
++		scoped_guard(spinlock_irqsave, &con->ucsi->ntfy_lock)
++			ntfy = con->ucsi->ntfy;
++		if (!ntfy)
++			return ret;
++
++		c = UCSI_SET_NOTIFICATION_ENABLE | ntfy;
+ 		ucsi_send_command(con->ucsi, c, NULL, 0);
+ 
+ 		ucsi_reset_connector(con, true);
+@@ -2139,7 +2149,8 @@ static int ucsi_init(struct ucsi *ucsi)
+ 	 * enabled below, and ucsi_connector_change() indexes into
+ 	 * ucsi->connector, so it must not be NULL at that point.
+ 	 */
+-	ucsi->connector = connector;
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		ucsi->connector = connector;
+ 
+ 	/* Enable all supported notifications */
+ 	ntfy = ucsi_get_supported_notifications(ucsi);
+@@ -2148,7 +2159,8 @@ static int ucsi_init(struct ucsi *ucsi)
+ 	if (ret < 0)
+ 		goto err_unregister;
+ 
+-	ucsi->ntfy = ntfy;
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		ucsi->ntfy = ntfy;
+ 
+ 	mutex_lock(&ucsi->ppm_lock);
+ 	ret = ucsi->ops->read_cci(ucsi, &cci);
+@@ -2161,13 +2173,25 @@ static int ucsi_init(struct ucsi *ucsi)
+ 	return 0;
+ 
+ err_unregister:
+-	ucsi->connector = NULL;
+-	for (con = connector; con->port; con++)
++	/* An earlier ucsi_init() may have set it before it failed */
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		ucsi->ntfy = 0;
++
++	cancel_delayed_work_sync(&ucsi->resume_work);
++
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		ucsi->connector = NULL;
++	for (con = connector; con->port; con++) {
++		cancel_work_sync(&con->work);
+ 		ucsi_unregister_port(con);
++	}
+ 	for (i = 0; i < ucsi->cap.num_connectors; i++)
+ 		lockdep_unregister_key(&connector[i].lock_key);
+ 
+ 	kfree(connector);
++
++	/* The canceled work can no longer clear it */
++	clear_bit(EVENT_PENDING, &ucsi->flags);
+ err_reset:
+ 	memset(&ucsi->cap, 0, sizeof(ucsi->cap));
+ 	ucsi_reset_ppm(ucsi);
+@@ -2193,7 +2217,11 @@ static void ucsi_resume_work(struct work_struct *work)
+ 	int ret;
+ 
+ 	/* Restore UCSI notification enable mask after system resume */
+-	command = UCSI_SET_NOTIFICATION_ENABLE | ucsi->ntfy;
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		command = ucsi->ntfy;
++	if (!command)
++		return;
++	command |= UCSI_SET_NOTIFICATION_ENABLE;
+ 	ret = ucsi_send_command(ucsi, command, NULL, 0);
+ 	if (ret < 0) {
+ 		if (++ucsi->resume_retries < 5) {
+@@ -2235,7 +2263,9 @@ EXPORT_SYMBOL_GPL(ucsi_suspend);
+ 
+ int ucsi_resume(struct ucsi *ucsi)
+ {
+-	if (ucsi->connector) {
++	guard(spinlock_irqsave)(&ucsi->ntfy_lock);
++
++	if (ucsi->ntfy) {
+ 		ucsi->resume_retries = 0;
+ 		queue_delayed_work(system_dfl_long_wq, &ucsi->resume_work, 0);
+ 	}
+@@ -2364,6 +2394,7 @@ struct ucsi *ucsi_create(struct device *dev, const struct ucsi_operations *ops)
+ 	INIT_DELAYED_WORK(&ucsi->resume_work, ucsi_resume_work);
+ 	INIT_DELAYED_WORK(&ucsi->work, ucsi_init_work);
+ 	mutex_init(&ucsi->ppm_lock);
++	spin_lock_init(&ucsi->ntfy_lock);
+ 	init_completion(&ucsi->complete);
+ 	ucsi->dev = dev;
+ 	ucsi->ops = ops;
+@@ -2423,10 +2454,16 @@ EXPORT_SYMBOL_GPL(ucsi_register);
+ void ucsi_unregister(struct ucsi *ucsi)
+ {
+ 	u64 cmd = UCSI_SET_NOTIFICATION_ENABLE;
++	struct ucsi_connector *connector;
+ 	int i;
+ 
+ 	/* Make sure that we are not in the middle of driver initialization */
+ 	cancel_delayed_work_sync(&ucsi->work);
++
++	/* From here on connector changes and ucsi_resume() are ignored */
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock)
++		ucsi->ntfy = 0;
++
+ 	cancel_delayed_work_sync(&ucsi->resume_work);
+ 
+ 	ucsi_debugfs_unregister(ucsi);
+@@ -2443,7 +2480,14 @@ void ucsi_unregister(struct ucsi *ucsi)
+ 		lockdep_unregister_key(&ucsi->connector[i].lock_key);
+ 	}
+ 
+-	kfree(ucsi->connector);
++	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock) {
++		connector = ucsi->connector;
++		ucsi->connector = NULL;
++	}
++	kfree(connector);
++
++	/* The canceled work can no longer clear it */
++	clear_bit(EVENT_PENDING, &ucsi->flags);
+ }
+ EXPORT_SYMBOL_GPL(ucsi_unregister);
+ 
+diff --git a/drivers/usb/typec/ucsi/ucsi.h b/drivers/usb/typec/ucsi/ucsi.h
+index 140d34e..126ca69 100644
+--- a/drivers/usb/typec/ucsi/ucsi.h
++++ b/drivers/usb/typec/ucsi/ucsi.h
+@@ -8,6 +8,7 @@
+ #include <linux/completion.h>
+ #include <linux/device.h>
+ #include <linux/power_supply.h>
++#include <linux/spinlock_types.h>
+ #include <linux/types.h>
+ #include <linux/usb/typec.h>
+ #include <linux/usb/pd.h>
+@@ -498,6 +499,8 @@ struct ucsi {
+ 
+ 	/* The latest "Notification Enable" bits (SET_NOTIFICATION_ENABLE) */
+ 	u64 ntfy;
++	/* Serializes connector change events with ntfy and connector updates */
++	spinlock_t ntfy_lock;
+ 
+ 	/* PPM communication flags */
+ 	unsigned long flags;
+-- 
+2.54.0 (Apple Git-157)
+

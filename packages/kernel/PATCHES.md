@@ -773,6 +773,29 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0519-usb-typec-ucsi-clear-USB-role.patch`
   source: https://github.com/ROCKNIX/distribution/commit/c9629c95a5655dcfb68e8f3aaf75f9967a9e9656
   upstream: unknown
+- `patches/0647-usb-typec-ucsi-Clear-the-connector-state-on-unregist.patch`
+  source: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+- `patches/0648-usb-typec-ucsi-Disable-notifications-after-unregiste.patch`
+  source: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+- `patches/0649-usb-typec-ucsi-glink-Handle-a-restart-of-the-remote-.patch`
+  source: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+- `patches/0650-soc-qcom-pmic_glink-Deliver-notifications-from-a-fre.patch`
+  source: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  notes: Refreshed qcom_battmgr_probe() context against 7.4.
+- `patches/0651-soc-qcom-pmic_glink-Report-wakeup-events-on-behalf-o.patch`
+  source: https://lore.kernel.org/all/ba269cfb3839e737218a62404e0c057ea3ff4004.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/ba269cfb3839e737218a62404e0c057ea3ff4004.1798025834.git.tvlad744@gmail.com/
+- `patches/0652-usb-typec-ucsi-glink-Wake-up-the-system-on-connector.patch`
+  source: https://lore.kernel.org/all/687015eade2218a5635482cb0a086162022b1e76.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/687015eade2218a5635482cb0a086162022b1e76.1798025834.git.tvlad744@gmail.com/
+- `patches/0653-power-supply-qcom_battmgr-Allow-charger-changes-to-w.patch`
+  source: https://lore.kernel.org/all/1c7ad1897fab65e1384f69add1b520d835a3c8f5.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/1c7ad1897fab65e1384f69add1b520d835a3c8f5.1798025834.git.tvlad744@gmail.com/
+  notes: Refreshed qcom_battmgr.c includes and probe context against 7.4.
 - `patches/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch
   upstream: unknown
