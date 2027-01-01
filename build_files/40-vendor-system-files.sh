@@ -79,6 +79,10 @@ sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/arma
 # Terminal-only tools, and a keyboard that is chosen in System Settings
 sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop,wheekboard-uinput}.desktop
 
+# Fedora's Plasma themes name "Default" or "Fedora" (a link to Default) as their wallpaper.
+test -L /usr/share/wallpapers/Default
+ln -sfn Armada /usr/share/wallpapers/Default
+
 find /etc/NetworkManager/system-connections -name '*.nmconnection' -exec chmod 0600 {} + -exec chown root:root {} + 2>/dev/null || true
 
 # Fedora's default VT console opens the display, which the splash and gamescope own.

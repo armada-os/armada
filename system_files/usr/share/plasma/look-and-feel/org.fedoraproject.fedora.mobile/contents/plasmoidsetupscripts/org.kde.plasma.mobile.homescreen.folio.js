@@ -11,4 +11,7 @@ applet.writeConfig("Favourites", `[
     {"storageId": "org.kde.mobile.plasmasettings.desktop", "type": "application"}
 ]`);
 
+// The bar's background is a white layer that washes out the wallpaper
+applet.writeConfig("showFavoritesBarBackground", false);
+
 applet.reloadConfig();
