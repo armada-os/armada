@@ -1,4 +1,4 @@
-From cd5be6f27de94e2592fcbe4bd31360af78c8e97c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: nesdeq <129054196+nesdeq@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 13:30:35 +0000
 Subject: [PATCH] steamcompmgr: generate a frame between every two of the
@@ -20,8 +20,8 @@ time of every flip as the app's frame time and shows the same rate.
 
 "gamescopectl frame_generation 1" turns it on. It is off by default and does
 nothing on a GPU without block matching, for HDR content, for Steam itself, for
-frames with child surfaces and below 15 fps. The log scope frame_generation
-reports rates, GPU times and pacing every 10 seconds.
+frames with child surfaces and below 15 fps on average. The log scope
+frame_generation reports rates, GPU times and pacing every 10 seconds.
 
 clearState() now clears every lookup table: a pass that binds none read the
 pointers of an earlier one.
@@ -31,13 +31,13 @@ pointers of an earlier one.
  src/meson.build                     |   3 +
  src/rendervulkan.cpp                | 249 +++++++++++++++++-
  src/rendervulkan.hpp                |  28 +-
- src/shaders/cs_framegen_blend.comp  |  72 ++++++
+ src/shaders/cs_framegen_blend.comp  |  73 ++++++
  src/shaders/cs_framegen_luma.comp   |  46 ++++
  src/shaders/cs_framegen_motion.comp |  99 +++++++
- src/steamcompmgr.cpp                | 382 ++++++++++++++++++++++------
+ src/steamcompmgr.cpp                | 388 ++++++++++++++++++++++------
  src/steamcompmgr.hpp                |   1 +
  src/steamcompmgr_shared.hpp         |   5 +
- 11 files changed, 816 insertions(+), 82 deletions(-)
+ 11 files changed, 823 insertions(+), 82 deletions(-)
  create mode 100644 src/shaders/cs_framegen_blend.comp
  create mode 100644 src/shaders/cs_framegen_luma.comp
  create mode 100644 src/shaders/cs_framegen_motion.comp
@@ -580,10 +580,10 @@ index 2dd5be24..d798a980 100644
  	template<class PushData, class... Args>
 diff --git a/src/shaders/cs_framegen_blend.comp b/src/shaders/cs_framegen_blend.comp
 new file mode 100644
-index 00000000..334a4d87
+index 00000000..8973b050
 --- /dev/null
 +++ b/src/shaders/cs_framegen_blend.comp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,73 @@
 +#version 460
 +
 +#extension GL_GOOGLE_include_directive : require
@@ -619,14 +619,15 @@ index 00000000..334a4d87
 +    vec2 center = vec2(pos) + 0.5;
 +    vec2 grid = center / u_cell - 0.5;
 +    ivec2 base = ivec2(floor(grid));
-+    f16vec2 near = f16vec2(grid - vec2(base));
++    vec2 near = grid - vec2(base);
 +    ivec2 last = textureSize(s_samplers[2], 0) - 1;
 +
-+    f16vec3 sum = f16vec3(0.0);
-+    float16_t weight = 0.0hf;
++    // The weights get smaller than what the GPU keeps in 16 bits.
++    vec3 sum = vec3(0.0);
++    float weight = 0.0;
 +    vec2 known = vec2(1e9);
-+    f16vec3 color;
-+    float16_t match;
++    vec3 color;
++    float match;
 +    for (int i = 0; i < 4; i++)
 +    {
 +        ivec2 corner = ivec2(i & 1, i >> 1);
@@ -637,14 +638,14 @@ index 00000000..334a4d87
 +            f16vec3 a = f16vec3(textureLod(s_samplers[0], (center - motion) * texel, 0).rgb);
 +            f16vec3 b = f16vec3(textureLod(s_samplers[1], (center + motion) * texel, 0).rgb);
 +            // A moving pixel does not come from where the picture stands still.
-+            f16vec2 side = f16vec2(1.0);
++            vec2 side = vec2(1.0);
 +            if (motion != vec2(0.0))
-+                side = 1.001hf - f16vec2(still(center - motion), still(center + motion));
-+            color = (a * side.x + b * side.y) / (side.x + side.y);
-+            match = (exp2(-6.0hf * dot(abs(a - b), f16vec3(1.0))) + 0.001hf) * max(side.x, side.y);
++                side = 1.001 - vec2(still(center - motion), still(center + motion));
++            color = (vec3(a) * side.x + vec3(b) * side.y) / (side.x + side.y);
++            match = (exp2(-6.0 * float(dot(abs(a - b), f16vec3(1.0)))) + 0.001) * max(side.x, side.y);
 +        }
-+        f16vec2 share = mix(1.0hf - near, near, f16vec2(corner));
-+        float16_t w = (share.x * share.y + 0.001hf) * match;
++        vec2 share = mix(1.0 - near, near, vec2(corner));
++        float w = (share.x * share.y + 0.001) * match;
 +        sum += color * w;
 +        weight += w;
 +    }
@@ -652,9 +653,9 @@ index 00000000..334a4d87
 +    f16vec3 a = f16vec3(textureLod(s_samplers[0], center * texel, 0).rgb);
 +    f16vec3 b = f16vec3(textureLod(s_samplers[1], center * texel, 0).rgb);
 +    // Without any match, as after a cut, the new frame comes early instead of a mixture.
-+    float16_t lost = smoothstep(0.15hf, 0.3hf, float16_t(textureLod(s_samplers[2], center * texel, 0).z));
-+    color = mix(sum / weight, b, lost);
-+    imageStore(dst, pos, vec4(mix(color, (a + b) * 0.5hf, still(center)), 1.0));
++    float16_t lost = smoothstep(0.15hf, 0.3hf, float16_t(textureLod(s_samplers[2], center / (u_cell * vec2(last + 1)), 0).z));
++    f16vec3 moved = mix(f16vec3(sum / weight), b, lost);
++    imageStore(dst, pos, vec4(mix(moved, (a + b) * 0.5hf, still(center)), 1.0));
 +}
 diff --git a/src/shaders/cs_framegen_luma.comp b/src/shaders/cs_framegen_luma.comp
 new file mode 100644
@@ -814,7 +815,7 @@ index 00000000..087a4fc6
 +    imageStore(dst, cell, vec4(vec2(g_best * u_scale), g_error, 0.0));
 +}
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index b0bca399..8af51b8c 100644
+index b0bca399..f4a3cc49 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -1308,6 +1308,19 @@ uint32_t g_uCurrentBasePlaneAppID = 0;
@@ -902,7 +903,7 @@ index b0bca399..8af51b8c 100644
  static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, const commit_t &commit, uint64_t now )
  {
  	const uint64_t predicted = predicted_present_time( commit );
-@@ -8295,13 +8324,108 @@ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, c
+@@ -8295,13 +8324,112 @@ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, c
  	if ( first )
  		present_timing_log.debugf( "hold commit %lu until %lu, next scanout %lu", entry.commitID, target, predicted );
  
@@ -996,13 +997,15 @@ index b0bca399..8af51b8c 100644
  	}
 -	return true;
 +
-+	if ( std::any_of( listCommitsDone.begin(), listCommitsDone.end(), [&]( const auto &done ) { return done.commitID == commit.ulGeneratedID; } ) )
-+		return GeneratedState::Pending;
-+
-+	const uint64_t ulDeadline = commit.present_time + (*generated)->ulGeneratedLead;
-+	if ( now < ulDeadline )
++	const bool bFinished = std::any_of( listCommitsDone.begin(), listCommitsDone.end(), [&]( const auto &done ) { return done.commitID == commit.ulGeneratedID; } );
++	// One that was finished after its pass is late as well, showing it at the next would push back the app's own frame.
++	const commit_t &previous = *(*generated)->pPrevious;
++	const uint64_t ulPrevious = bFinished && s_PredictedRefreshGrid ? previous.latch_time : previous.predicted_present_time;
++	// Nothing is late while the app's frame before still waits for its turn.
++	const uint64_t ulDeadline = ( previous.done ? std::max( commit.present_time, ulPrevious ) : now ) + (*generated)->ulGeneratedLead;
++	if ( ( bFinished ? (*generated)->present_time : now ) < ulDeadline )
 +	{
-+		if ( !s_PredictedRefreshGrid )
++		if ( !bFinished && !s_PredictedRefreshGrid )
 +			schedule_vrr_wake( ulDeadline );
 +		return GeneratedState::Pending;
 +	}
@@ -1011,12 +1014,14 @@ index b0bca399..8af51b8c 100644
 +	commit.presentation_feedbacks = std::move( (*generated)->presentation_feedbacks );
 +	commit.present_timing = std::exchange( (*generated)->present_timing, {} );
 +	commit.ulGeneratedID = 0;
++	// The app's frame before this one may not have been shown yet.
++	entry.fifo = true;
 +	w->commit_queue.erase( generated );
 +	return GeneratedState::Absent;
  }
  
  static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_win_t *w, CommitDoneEntry_t &entry, uint64_t now )
-@@ -8309,6 +8433,9 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8309,6 +8437,9 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  	const auto [status, selected] = gamescope::CommitQueue::Select( w->commit_queue, entry.commitID );
  	if ( status != gamescope::CommitQueue::SelectionResult::Ready )
  		return status;
@@ -1026,7 +1031,7 @@ index b0bca399..8af51b8c 100644
  	if ( hold_done_commit( entry, w, **selected, now ) )
  		return gamescope::CommitQueue::SelectionResult::Blocked;
  
-@@ -8330,6 +8457,14 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8330,6 +8461,14 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  		entry.route->last_expected_refresh_grid = s_PredictedRefreshGrid;
  	}
  
@@ -1041,7 +1046,7 @@ index b0bca399..8af51b8c 100644
  	// Window just got a new available commit, determine if that's worth a repaint
  
  	// If this is a forwarded vr plane, repaint
-@@ -8399,15 +8534,23 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8399,15 +8538,23 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  		w->outdatedInteractiveFocus = false;
  	}
  
@@ -1069,7 +1074,7 @@ index b0bca399..8af51b8c 100644
  
  	// commits that were not ready to be presented based on their display timing.
  	static std::vector< CommitDoneEntry_t > commits_before_their_time;
-@@ -8422,23 +8565,21 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+@@ -8422,23 +8569,21 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
  	uint64_t now = get_time_in_nanos();
  
  	// very fast loop yes
@@ -1104,7 +1109,7 @@ index b0bca399..8af51b8c 100644
  
  		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
  		{
-@@ -8453,58 +8594,31 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+@@ -8453,58 +8598,31 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
  			fifo_win_seqs.insert(entry.winSeq);
  	}
  
@@ -1181,7 +1186,7 @@ index b0bca399..8af51b8c 100644
  }
  
  gamescope::ConVar<bool> cv_mangoapp_use_output_timing{ "mangoapp_use_output_timing", true };
-@@ -8673,6 +8787,122 @@ static PooledImage_t *GetOverrideBlitImage( steamcompmgr_win_t *w, CVulkanTextur
+@@ -8673,6 +8791,124 @@ static PooledImage_t *GetOverrideBlitImage( steamcompmgr_win_t *w, CVulkanTextur
  	return GetPooledImage( w->overrideBlitImages, w->uNextOverrideBlitImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "override blit" );
  }
  
@@ -1225,22 +1230,24 @@ index b0bca399..8af51b8c 100644
 +	const uint64_t ulInterval = commit.present_time - (*previous)->present_time;
 +	// A limited app gets its next image half a turn earlier after a frame without a generated one, so the gap after that is longer.
 +	const uint64_t ulLongestInterval = std::max( 2 * 1'000'000'000ul / k_nMinGeneratedFPS, window_refresh_cycle( w ) * 3 / 2 );
-+	// One refresh late is fine.
++	// One refresh late is fine, but not on average.
 +	if ( ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
 +	{
-+		w->ulFrameInterval = 0;
++		w->ulFrameInterval = ulLongestInterval + g_SteamCompMgrAppRefreshCycle;
 +		return;
 +	}
 +	// Weight 1/8 for the newest, as for TCP round trips (RFC 6298).
 +	w->ulFrameInterval = w->ulFrameInterval ? ( w->ulFrameInterval * 7 + ulInterval ) / 8 : ulInterval;
++	if ( w->ulFrameInterval > ulLongestInterval )
++		return;
 +
 +	gamescope::Rc<CVulkanTexture> pBefore = (*previous)->vulkanTex;
 +	gamescope::Rc<CVulkanTexture> pAfter = commit.vulkanTex;
 +	const bool bAlike = pBefore != pAfter && pBefore->format() == pAfter->format() && (*previous)->colorspace() == commit.colorspace() &&
 +		pBefore->width() == pAfter->width() && pBefore->height() == pAfter->height();
-+	// An app that does not wait for its turn would get further and further ahead of the screen.
-+	const bool bBehind = !commit.fifo && std::any_of( w->commit_queue.begin(), selected,
-+		[&]( const auto &other ) { return other->surf == commit.surf && other->ulGeneratedLead && !other->done; } );
++	// An app that does not wait for its turn would get further and further ahead of the screen. OpenGL apps cannot tell that they do, and come up to one frame early.
++	const bool bBehind = !commit.fifo && std::count_if( w->commit_queue.begin(), selected,
++		[&]( const auto &other ) { return other->surf == commit.surf && other->ulGeneratedLead && !other->done; } ) > ( commit.async ? 0 : 1 );
 +	if ( !bAlike || bBehind )
 +		return;
 +
@@ -1304,7 +1311,7 @@ index b0bca399..8af51b8c 100644
  static std::optional<VulkanTimelinePoint_t> GetBufferWait( PooledImage_t &image, const std::shared_ptr<gamescope::CAcquireTimelinePoint> &pAcquirePoint, struct wlr_buffer *pBuffer )
  {
  	if ( pAcquirePoint )
-@@ -10937,6 +11167,10 @@ steamcompmgr_main(int argc, char **argv)
+@@ -10937,6 +11173,10 @@ steamcompmgr_main(int argc, char **argv)
  
  					g_SteamCompMgrLimitedAppRefreshCycle = g_SteamCompMgrAppRefreshCycle * nVblankDivisor;
  				}
@@ -1343,3 +1350,6 @@ index 9951393e..6f0bb0b0 100644
  	steamcompmgr_win_type_t		type;
  
  	std::optional<uint64_t> oulTargetVROverlay;
+-- 
+2.54.0
+
