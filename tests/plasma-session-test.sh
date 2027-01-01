@@ -46,6 +46,15 @@ keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[General]\nalwaysShowKeyboardToggleOnNavigationPanel=true\n\n[InitialStart]\nwizardRun=true' ]]
 # Fedora's Plasma Mobile needs two taps on that button while a text field has the focus.
 grep -Fq /packages/plasma-mobile/ "$ROOT/build_files/12-armada-packages.sh"
+for patch in "$ROOT"/packages/plasma-mobile/patches/*.patch; do
+    grep -Fq ": ${patch##*/}\"" "$ROOT/packages/plasma-mobile/build.sh"
+    grep -Fq "\`patches/${patch##*/}\`" "$ROOT/packages/plasma-mobile/PATCHES.md"
+done
+# Every Plasma session without a wallpaper of its own shows Armada's.
+[[ -f "$ROOT/system_files/usr/share/wallpapers/Armada/metadata.json" ]]
+grep -Fxq 'ln -sfn Armada /usr/share/wallpapers/Default' "$ROOT/build_files/40-vendor-system-files.sh"
+grep -Fq 'applet.writeConfig("showFavoritesBarBackground", false);' \
+    "$ROOT/system_files/usr/share/plasma/look-and-feel/org.fedoraproject.fedora.mobile/contents/plasmoidsetupscripts/org.kde.plasma.mobile.homescreen.folio.js"
 
 mkdir -p "$tmp/bin" "$tmp/run" "$tmp/drm"/card1-DSI-{1,2}
 echo 1080x1920 >"$tmp/drm/card1-DSI-1/modes"

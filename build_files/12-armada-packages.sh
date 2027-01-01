@@ -67,8 +67,8 @@ pkgs=(
     /packages/powerdevil/powerdevil-*.fc45.armada.*.rpm
 
     # Patched Plasma Mobile: its keyboard button takes two taps while a text field has
-    # the focus, and its task switcher does not load with Qt 6.12 (fixed in 6.8.5).
-    # Go back to Fedora's once it has both patches of packages/plasma-mobile.
+    # the focus, its task switcher does not load with Qt 6.12 (fixed in 6.8.5), and its
+    # screen recorder loads FFmpeg into the shell at start.
     /packages/plasma-mobile/*.rpm
 
     # scx_cosmos/scx_lavd for the Armada Control scheduler setting; without the

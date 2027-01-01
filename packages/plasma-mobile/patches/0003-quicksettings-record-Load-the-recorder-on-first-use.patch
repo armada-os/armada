@@ -1,4 +1,4 @@
-From 9e0d6356536ed4acb519bdad42613eea0a0aba8b Mon Sep 17 00:00:00 2001
+From a36d471b77c435336d7460ec726880151a5dc706 Mon Sep 17 00:00:00 2001
 From: virtudude <virtudude@protonmail.com>
 Date: Fri, 1 Jan 2027 00:47:30 -0500
 Subject: [PATCH] quicksettings/record: Load the recorder on first use
@@ -137,3 +137,6 @@ index 041568e..5f2a2c2 100644
 +        source: "Recorder.qml"
      }
  }
+-- 
+2.56.1
+

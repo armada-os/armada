@@ -244,7 +244,7 @@ grep -Fxq 'After=armada-bottom-gamescope.service' "$BOTTOM_SERVICE"
 grep -Fxq 'ExecStart=/usr/bin/armada-run-bottom -- /usr/libexec/armada/armada-plasma-session bottom' "$BOTTOM_SERVICE"
 grep -Fxq 'Restart=always' "$BOTTOM_SERVICE"
 grep -Fxq 'IOWeight=1' "$BOTTOM_SERVICE"
-grep -Fxq 'CPUWeight=idle' "$BOTTOM_SERVICE"
+grep -Fxq 'CPUWeight=10' "$BOTTOM_SERVICE"
 # On by default, and a no-op on devices without a second screen.
 grep -Fxq 'ExecCondition=/usr/libexec/armada/bottom-gamescope --supported' "$BOTTOM_SERVICE"
 grep -Fxq 'systemctl --global enable armada-bottom-screen.service' "$ROOT/build_files/40-vendor-system-files.sh"
