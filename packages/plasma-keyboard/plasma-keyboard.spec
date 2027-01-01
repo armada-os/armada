@@ -23,6 +23,7 @@ Patch10:        0010-Stay-hidden-when-the-application-resizes.patch
 Patch11:        0011-Let-Steam-provide-the-keyboard.patch
 Patch12:        0012-Exit-at-once-on-SIGTERM.patch
 Patch13:        0013-Make-the-modifier-keys-work-like-real-ones.patch
+Patch14:        0014-Build-the-emoji-picker-only-while-it-is-open.patch
 
 BuildRequires:  cmake
 BuildRequires:  desktop-file-utils

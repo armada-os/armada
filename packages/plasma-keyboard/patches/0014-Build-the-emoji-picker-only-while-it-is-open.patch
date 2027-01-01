@@ -1,0 +1,40 @@
+From a0b032429d5996104cf34cc695399ae6e4d9f352 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 18:53:08 -0500
+Subject: [PATCH] Build the emoji picker only while it is open
+
+The picker is created with the keyboard and stays for its whole life,
+although most sessions never open it. With its dictionary and font it
+doubles the keyboard's memory and makes the first show take over a
+second on a handheld.
+---
+ virtualkeyboard/components/Keyboard.qml | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/virtualkeyboard/components/Keyboard.qml b/virtualkeyboard/components/Keyboard.qml
+index 1277e46..597bb55 100644
+--- a/virtualkeyboard/components/Keyboard.qml
++++ b/virtualkeyboard/components/Keyboard.qml
+@@ -228,11 +228,15 @@ Item {
+                 }
+             }
+ 
+-            EmojiPicker {
++            // The picker loads the emoji dictionary and font, so build it only while it is open
++            Loader {
+                 anchors.fill: parent
+-                visible: root.emojiController && root.emojiController.active && !root.emojiController.searchActive
+-                emojiController: root.emojiController
+-                inputEngine: root.inputEngine
++                active: !!root.emojiController?.active
++                visible: active && !root.emojiController.searchActive
++                sourceComponent: EmojiPicker {
++                    emojiController: root.emojiController
++                    inputEngine: root.inputEngine
++                }
+             }
+         }
+     }
+-- 
+2.56.1
+
