@@ -1,0 +1,302 @@
+From abba092983547752e3911f7a2fe3c161201669d4 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 19:55:42 -0500
+Subject: [PATCH] remote: Export configured remotes once
+
+When a configured remote's service restarted, the user daemon stopped
+answering every call, Peer.Ping included. Each remote has a task
+that unloads and loads its interface on an owner change. It holds
+RemoteInterface1 for writing and then waits for the object server's
+lock, while another remote's task holds that lock and waits to read
+RemoteInterface1. Several remotes on one bus name hit this on nearly
+every restart.
+
+Configured remotes are addressed by a well-known name, so their proxies
+reach the next owner without being exported again. Export them once,
+whether or not the service is running, and leave the owner-change
+task to transient remotes, which are tied to a unique name. Don't
+cache properties, because a cache would keep the previous owner's
+values. Start the property relay at the same time; before, it only
+started after an owner change.
+---
+ steamos-manager-macros/src/lib.rs   |  59 +++++--------
+ steamos-manager/src/manager/user.rs | 130 ++++++++++++++--------------
+ 2 files changed, 89 insertions(+), 100 deletions(-)
+
+diff --git a/steamos-manager-macros/src/lib.rs b/steamos-manager-macros/src/lib.rs
+index df44a3f..2f24d74 100644
+--- a/steamos-manager-macros/src/lib.rs
++++ b/steamos-manager-macros/src/lib.rs
+@@ -717,12 +717,10 @@ impl ToTokens for BaseInterface {
+                 system: Connection,
+                 destination: OwnedBusName,
+                 path: OwnedObjectPath,
+-                load_task: JoinHandle<anyhow::Result<()>>,
++                load_task: Option<JoinHandle<anyhow::Result<()>>>,
+                 signal_task: Option<JoinHandle<anyhow::Result<()>>>,
+                 registered: bool,
+                 is_transient: bool,
+-                #[cfg(test)]
+-                ping_success: bool,
+                 context: <Self as RemoteOwner>::Context,
+                 job_manager: UnboundedSender<JobManagerCommand>,
+             }
+@@ -740,14 +738,21 @@ impl ToTokens for BaseInterface {
+                     job_manager: UnboundedSender<JobManagerCommand>,
+                 )
+                 -> fdo::Result<#owner_name> {
+-                    let load_task = Self::load_task(
+-                        destination.clone(),
+-                        path.clone(),
+-                        session.clone(),
+-                        system.clone()
+-                    )
+-                    .await
+-                    .map_err(to_zbus_fdo_error)?;
++                    // A configured remote's well-known name outlives its owner
++                    let load_task = if is_transient {
++                        Some(
++                            Self::load_task(
++                                destination.clone(),
++                                path.clone(),
++                                session.clone(),
++                                system.clone()
++                            )
++                            .await
++                            .map_err(to_zbus_fdo_error)?,
++                        )
++                    } else {
++                        None
++                    };
+                     Ok(#owner_name {
+                         session: session.clone(),
+                         system: system.clone(),
+@@ -757,8 +762,6 @@ impl ToTokens for BaseInterface {
+                         signal_task: None,
+                         is_transient,
+                         registered: false,
+-                        #[cfg(test)]
+-                        ping_success: false,
+                         context,
+                         job_manager,
+                     })
+@@ -842,31 +845,12 @@ impl ToTokens for BaseInterface {
+                 async fn register(&mut self) -> fdo::Result<bool> {
+                     use zbus::proxy::ProxyImpl;
+ 
+-                    if !self.is_transient {
+-                        #[cfg(not(test))]
+-                        {
+-                            // Ping the remote to see if the service exists
+-                            // TODO: Tap into the ObjectManager to find out if the object exists too
+-                            let peer_proxy = fdo::PeerProxy::new(
+-                                &self.system,
+-                                &self.destination,
+-                                "/",
+-                            )
+-                            .await?;
+-                            peer_proxy.ping().await?;
+-                        }
+-                        #[cfg(test)]
+-                        {
+-                            if !self.ping_success {
+-                                return Err(fdo::Error::ServiceUnknown(String::from("No")));
+-                            }
+-                        }
+-                    }
+-
+                     let object_server = self.session.object_server();
+                     let proxy = #proxy_name::builder(&self.system)
+                         .path(self.path.clone())
+                         .destination(self.destination.clone())
++                        // The cache would survive a change of owner
++                        .cache_properties(zbus::proxy::CacheProperties::No)
+                         .build()
+                         .await?;
+                     #register
+@@ -882,7 +866,9 @@ impl ToTokens for BaseInterface {
+ 
+             impl Drop for #owner_name {
+                 fn drop(&mut self) {
+-                    self.load_task.abort();
++                    if let Some(load_task) = self.load_task.take() {
++                        load_task.abort();
++                    }
+                     if let Some(signal_task) = self.signal_task.take() {
+                         signal_task.abort();
+                     }
+@@ -1208,6 +1194,9 @@ pub fn remote_manager(input: TokenStream) -> TokenStream {
+                         None,
+                         false,
+                     ).await?;
++                    if let Some(remote) = self.#var.as_mut() && remote.registered {
++                        remote.start_signal_task().await?;
++                    }
+                 })*
+                 Ok(())
+             }
+diff --git a/steamos-manager/src/manager/user.rs b/steamos-manager/src/manager/user.rs
+index 821fa35..5c84ff8 100644
+--- a/steamos-manager/src/manager/user.rs
++++ b/steamos-manager/src/manager/user.rs
+@@ -3346,22 +3346,6 @@ mod test {
+                 }
+             }
+ 
+-            let manager = connection
+-                .object_server()
+-                .interface::<_, RemoteInterface1>(MANAGER_PATH)
+-                .await?;
+-            {
+-                let mut manager = manager.get_mut().await;
+-                if let Some(remote) = manager.remote_battery_charge_limit1.as_mut() {
+-                    remote.ping_success = true;
+-                    remote.register().await?;
+-                }
+-                if let Some(remote) = manager.remote_tdp_limit1.as_mut() {
+-                    remote.ping_success = true;
+-                    remote.register().await?;
+-                }
+-            }
+-
+             Ok(())
+         }
+     }
+@@ -3476,54 +3460,6 @@ mod test {
+             .await
+             .unwrap();
+ 
+-        assert!(
+-            test_remote_interface_missing::<BatteryChargeLimit1, _>(&proxy, &test)
+-                .await
+-                .unwrap()
+-        );
+-    }
+-
+-    #[tokio::test]
+-    async fn remote_battery_charge_limit1_autoadd_late_remote() {
+-        let test = start(TestConfig::only_setup(RemoteSetup::new(
+-            "BatteryChargeLimit1",
+-            1,
+-        )))
+-        .await
+-        .unwrap();
+-
+-        let new_conn = test.handle.new_connection().await.unwrap();
+-        let proxy = RemoteInterface1Proxy::builder(&new_conn)
+-            .destination(test.connection.unique_name().unwrap())
+-            .build()
+-            .await
+-            .unwrap();
+-
+-        assert!(
+-            test_remote_interface_missing::<BatteryChargeLimit1, _>(&proxy, &test)
+-                .await
+-                .unwrap()
+-        );
+-
+-        let manager = test
+-            .connection
+-            .object_server()
+-            .interface::<_, RemoteInterface1>(MANAGER_PATH)
+-            .await
+-            .unwrap();
+-        {
+-            let mut manager = manager.get_mut().await;
+-            if let Some(remote) = manager.remote_battery_charge_limit1.as_mut() {
+-                remote.ping_success = true;
+-            }
+-        }
+-        let new_conn = test.handle.new_connection().await.unwrap();
+-        new_conn
+-            .request_name("com.steampowered.TestDaemon")
+-            .await
+-            .unwrap();
+-        sleep(Duration::from_millis(4)).await;
+-
+         assert!(
+             !test_remote_interface_missing::<BatteryChargeLimit1, _>(&proxy, &test)
+                 .await
+@@ -3562,7 +3498,7 @@ mod test {
+         sleep(Duration::from_millis(4)).await;
+ 
+         assert!(
+-            test_remote_interface_missing::<BatteryChargeLimit1, _>(&proxy, &test)
++            !test_remote_interface_missing::<BatteryChargeLimit1, _>(&proxy, &test)
+                 .await
+                 .unwrap()
+         );
+@@ -3619,6 +3555,70 @@ mod test {
+         assert_eq!(proxy.max_charge_level().await.unwrap(), 20);
+     }
+ 
++    #[tokio::test]
++    async fn remote_battery_charge_limit1_owner_restarts() {
++        async fn serve(conn: &Connection, limit: i32) {
++            let remote = MockBatteryChargeLimit1 { limit };
++            conn.object_server().at("/foo", remote).await.unwrap();
++            conn.request_name("com.steampowered.TestDaemon")
++                .await
++                .unwrap();
++        }
++
++        let test = start(TestConfig::only_setup(RemoteSetup::new(
++            "BatteryChargeLimit1",
++            1,
++        )))
++        .await
++        .unwrap();
++
++        let new_conn = test.handle.new_connection().await.unwrap();
++        let proxy = BatteryChargeLimit1Proxy::builder(&new_conn)
++            .destination(test.connection.unique_name().unwrap())
++            .cache_properties(zbus::proxy::CacheProperties::No)
++            .build()
++            .await
++            .unwrap();
++        let relay = BatteryChargeLimit1Proxy::builder(&new_conn)
++            .destination(test.connection.unique_name().unwrap())
++            .build()
++            .await
++            .unwrap();
++
++        let remote = test.handle.new_connection().await.unwrap();
++        serve(&remote, 50).await;
++        assert_eq!(proxy.max_charge_level().await.unwrap(), 50);
++
++        remote.close().await.unwrap();
++        assert!(proxy.max_charge_level().await.is_err());
++
++        let remote = test.handle.new_connection().await.unwrap();
++        serve(&remote, 20).await;
++        assert_eq!(proxy.max_charge_level().await.unwrap(), 20);
++
++        let mut changes = relay.receive_max_charge_level_changed().await;
++        let initial = changes.next().await.unwrap();
++        assert_eq!(initial.get().await.unwrap(), 20);
++
++        let service = remote
++            .object_server()
++            .interface::<_, MockBatteryChargeLimit1>("/foo")
++            .await
++            .unwrap();
++        service.get_mut().await.limit = 30;
++        service
++            .get()
++            .await
++            .max_charge_level_changed(service.signal_emitter())
++            .await
++            .unwrap();
++        let changed = tokio::time::timeout(Duration::from_secs(2), changes.next())
++            .await
++            .expect("the change is relayed")
++            .unwrap();
++        assert_eq!(changed.get().await.unwrap(), 30);
++    }
++
+     #[derive(Debug)]
+     struct MockTdpLimit1 {
+         limit: u32,
+-- 
+2.56.1
+

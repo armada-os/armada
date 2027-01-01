@@ -1,0 +1,15 @@
+{
+  "id": "construct-gameinput",
+  "title": "Install Microsoft's GameInput redistributable",
+  "why": "Construct 3 games exported for WebView2 read controllers only through GameInput's GameInputInitialize, which Wine does not have",
+  "when": {
+    "game.files": [
+      "scirra-gameinput-x64.ext.dll"
+    ]
+  },
+  "change": {
+    "install": [
+      "gameinput"
+    ]
+  }
+}

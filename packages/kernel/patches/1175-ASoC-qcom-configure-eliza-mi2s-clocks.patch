@@ -1,0 +1,84 @@
+From: Armada contributors <noreply@armada-os.org>
+Subject: [PATCH] ASoC: qcom: sc8280xp: configure Eliza MI2S clocks
+
+Backport the Eliza MI2S clock and codec setup from RetroidPocket/linux
+592a27a5a0376a80db2271c6e97c4f7643b279d8 and its sc8280xp hw_params
+path. Keep the existing machine driver and select the clocks through
+match data. Use the existing fixed 48 kHz, stereo S16_LE backend
+parameters, and apply codec format/clock setup to both speaker
+amplifiers.
+---
+ sound/soc/qcom/sc8280xp.c | 32 +++++++++++++++++++++-----------
+ 1 file changed, 21 insertions(+), 11 deletions(-)
+
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index 8e9de691699f..58fcede85f85 100644
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -408,7 +408,7 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
+ 				  struct snd_pcm_hw_params *params)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	struct snd_soc_dai *codec_dai;
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	const struct sc8280xp_dai_data *dai_data;
+@@ -417,7 +417,7 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
+ 	bool mi2s_bclk_enable = data->priv->mi2s_bclk_enable;
+ 	int mclk_freq;
+ 	int bclk_freq = sc8280xp_get_bclk_freq(params);
+-	int ret;
++	int i, ret;
+ 
+ 	dai_data = sc8280xp_get_dai_data(data->priv, cpu_dai->id);
+ 	mclk_freq = sc8280xp_get_mclk_freq(params);
+@@ -440,10 +440,12 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
+ 			return ret;
+ 
+ 		if (data->priv->codec_dai_fmt) {
+-			ret = snd_soc_dai_set_fmt(codec_dai,
+-						  data->priv->codec_dai_fmt);
+-			if (ret && ret != -ENOTSUPP)
+-				return ret;
++			for_each_rtd_codec_dais(rtd, i, codec_dai) {
++				ret = snd_soc_dai_set_fmt(codec_dai,
++							  data->priv->codec_dai_fmt);
++				if (ret && ret != -ENOTSUPP)
++					return ret;
++			}
+ 		}
+ 
+ 		if (mi2s_mclk_enable) {
+@@ -463,11 +465,13 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
+ 		}
+ 
+ 		if (codec_sysclk_set) {
+-			ret = snd_soc_dai_set_sysclk(codec_dai,
+-						     0, mclk_freq,
+-						     SND_SOC_CLOCK_IN);
+-			if (ret && ret != -ENOTSUPP)
+-				return ret;
++			for_each_rtd_codec_dais(rtd, i, codec_dai) {
++				ret = snd_soc_dai_set_sysclk(codec_dai,
++							     0, mclk_freq,
++							     SND_SOC_CLOCK_IN);
++				if (ret && ret != -ENOTSUPP)
++					return ret;
++			}
+ 		}
+ 		break;
+ 	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
+@@ -685,6 +689,12 @@ static const struct qcom_snd_soc_common eliza_priv_data = {
+ 	.dapm_widgets = sc8280xp_dapm_widgets,
+ 	.num_dapm_widgets = ARRAY_SIZE(sc8280xp_dapm_widgets),
+ 	.wcd_jack = true,
++	.codec_sysclk_set = true,
++	.mi2s_mclk_enable = true,
++	.mi2s_bclk_enable = true,
++	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
++			 SND_SOC_DAIFMT_NB_NF |
++			 SND_SOC_DAIFMT_I2S,
+ };
+ 
+ static const struct qcom_snd_soc_common hawi_priv_data = {

@@ -1,0 +1,15 @@
+{
+  "xemu.toml": {
+    "[input]": {
+      "gamepad_mappings": [
+        {
+          "gamepad_id": "030079f6de280000ff11000001000000"
+        }
+      ]
+    },
+    "[input.bindings]": {
+      "port1_driver": "usb-xbox-gamepad",
+      "port1": "030079f6de280000ff11000001000000"
+    }
+  }
+}

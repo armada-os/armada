@@ -1,0 +1,81 @@
+[
+  {
+    "label": "Aspect Ratio",
+    "category": "Graphics",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "ForcedAspect",
+    "options": [
+      { "label": "4:3", "value": "4:3" },
+      { "label": "3:2", "value": "3:2" },
+      { "label": "16:10", "value": "16:10" },
+      { "label": "16:9", "value": "16:9" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "ForceIntegerScaling",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Deinterlace",
+    "category": "Graphics",
+    "file": "Ymir.toml",
+    "section": "[Video.Enhancements]",
+    "property": "Deinterlace",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "SyncInFullscreenMode",
+    "options": [
+      { "value": "false", "common": "off" },
+      { "value": "true", "common": "on" }
+    ]
+  },
+  {
+    "label": "Full Refresh Rate",
+    "category": "Graphics",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "UseFullRefreshRateWithVideoSync",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Reduce Latency",
+    "category": "Graphics",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "ReduceLatency",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Fullscreen",
+    "category": "Graphics",
+    "file": "Ymir.toml",
+    "section": "[Video]",
+    "property": "FullScreen",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "id": "witcher-3-feature-level",
+  "title": "Report D3D12 feature level 12_0",
+  "why": "On GPUs without sparse images vkd3d-proton reports 11_1, and the DirectX 12 version says the GPU does not meet the minimum requirements",
+  "when": {
+    "game.steam_appid": [
+      "292030"
+    ],
+    "device.gpu": [
+      "adreno-650",
+      "adreno-660",
+      "adreno-730",
+      "adreno-740"
+    ]
+  },
+  "change": {
+    "env": {
+      "VKD3D_FEATURE_LEVEL": "12_0"
+    }
+  }
+}

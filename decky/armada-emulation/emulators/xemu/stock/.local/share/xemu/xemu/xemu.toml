@@ -1,0 +1,7 @@
+[display.window]
+last_width = 1920
+last_height = 1080
+
+[sys.files]
+eeprom_path = '/var/home/armada/.local/share/xemu/xemu/eeprom.bin'
+

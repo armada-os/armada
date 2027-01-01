@@ -1,4 +1,7 @@
-use crate::{ChannelBackend, ColorCorrection, LightingBackend, MulticolorBackend, SerialBackend};
+use crate::{
+    ChannelBackend, ColorCorrection, LightingBackend, MulticolorBackend, SerialBackend,
+    SerialProtocol,
+};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -32,24 +35,46 @@ struct DeviceProfile {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum BackendProfile {
-    Serial { device: String },
-    Channels { targets: Vec<String> },
-    Multicolor { targets: Vec<String> },
+    Serial {
+        device: String,
+        protocol: ProfileSerialProtocol,
+    },
+    Channels {
+        targets: Vec<String>,
+    },
+    Multicolor {
+        targets: Vec<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ProfileSerialProtocol {
+    Micro2,
+    PocketS2,
+}
+
+pub(crate) fn sysfs_root() -> PathBuf {
+    env::var_os("ARMADA_RGB_SYSFS_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| SYSFS_ROOT.into())
+}
+
+pub(crate) fn config_path() -> PathBuf {
+    env::var_os("ARMADA_RGB_CONFIG_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| CONFIG_PATH.into())
 }
 
 pub(crate) fn from_env() -> (PathBuf, LightingBackend) {
-    let config_path: PathBuf = env::var_os("ARMADA_RGB_CONFIG_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| CONFIG_PATH.into());
+    let config_path = config_path();
     let model_path: PathBuf = env::var_os("ARMADA_RGB_MODEL_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| MODEL_PATH.into());
     let profiles_path: PathBuf = env::var_os("ARMADA_RGB_PROFILES_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| PROFILES_PATH.into());
-    let sysfs_root: PathBuf = env::var_os("ARMADA_RGB_SYSFS_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| SYSFS_ROOT.into());
+    let sysfs_root: PathBuf = sysfs_root();
     let dev_root: PathBuf = env::var_os("ARMADA_RGB_DEV_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| DEV_ROOT.into());
@@ -88,9 +113,16 @@ fn load_backend(
         .transpose()?;
 
     match profile.backend {
-        BackendProfile::Serial { device } => Ok(LightingBackend::Serial(
-            SerialBackend::new(dev_root, device).with_correction(profile.correction),
-        )),
+        BackendProfile::Serial { device, protocol } => {
+            let serial_protocol = match protocol {
+                ProfileSerialProtocol::Micro2 => SerialProtocol::Micro2,
+                ProfileSerialProtocol::PocketS2 => SerialProtocol::PocketS2,
+            };
+            Ok(LightingBackend::Serial(
+                SerialBackend::new(dev_root, device, serial_protocol)
+                    .with_correction(profile.correction),
+            ))
+        }
         BackendProfile::Channels { targets } if !targets.is_empty() => {
             Ok(LightingBackend::Channels(
                 ChannelBackend::new(root, targets).with_correction(profile.correction),
@@ -138,12 +170,16 @@ mod tests {
     fn packaged_profiles_cover_current_devices() {
         let catalog: ProfileCatalog = parse_catalog(include_str!("../profiles.json")).unwrap();
         for model in [
+            "AYANEO Pocket DMG",
             "AYANEO Pocket MICRO 2",
+            "AYANEO Pocket S2",
             "AYN Odin 2",
             "AYN Odin 2 Portal",
+            "AYN Odin 2 Portal V2 Display",
             "AYN Thor",
             "AYN Thor Lite",
             "AYN Odin 3",
+            "AYN Odin 3 Portal",
             "KONKR Pocket FIT Elite",
             "MANGMI Air Y Pro",
             "MANGMI Pocket Max",

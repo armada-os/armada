@@ -24,19 +24,20 @@ function setup(ready: Promise<boolean>) {
       return { BSuccess: () => true, Body: () => ({ tools: [] }) };
     },
   };
-  const webpack = Object.assign(
-    () => ({ getStore: () => ({ GetDefaultTransport: () => transport }) }),
-    { m: { transport: () => "Multiple attempts to set a default WebUI transport" } },
-  );
+  const store = { GetDefaultTransport: () => transport, SetDefaultTransport: () => {} };
+  // Steam's minified accessor for the transport store, as in the Vite build: function Nt(){return Mt}
+  const getter = new Function("Mt", "return function Nt(){return Mt}")(store);
+  const throwing = new Function("return function Bt(){return Ct}")();
+  const sideEffects: string[] = [];
+  const nonTrivial = () => { sideEffects.push("called"); return store; };
+  const moduleExports = [nonTrivial, throwing, messageClass, getter];
   const exports: any = {};
   runInNewContext(compiled, {
     exports,
-    require: () => ({ findModuleExport: () => messageClass }),
-    window: {
-      App: { WaitForServicesInitialized: () => ready },
-      webpackChunksteamui: { push: (chunk: any) => chunk[2](webpack) },
-    },
+    require: () => ({ findModuleExport: (filter: (value: any) => boolean) => moduleExports.find(filter) }),
+    window: { App: { WaitForServicesInitialized: () => ready } },
   });
+  assert.deepEqual(sideEffects, []);
   return { requests, getTools: exports.getCompatManagerTools };
 }
 

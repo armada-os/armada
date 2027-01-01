@@ -1,0 +1,16 @@
+{
+  "id": "dotnet-write-xor-execute",
+  "title": "Turn off .NET's double mapping of code",
+  "why": ".NET writes its code through a second mapping, and FEX can then run old code: Slay the Spire 2 spins on a black screen",
+  "when": {
+    "game.files": [
+      "coreclr.dll",
+      "hostfxr.dll"
+    ]
+  },
+  "change": {
+    "env": {
+      "DOTNET_EnableWriteXorExecute": "0"
+    }
+  }
+}

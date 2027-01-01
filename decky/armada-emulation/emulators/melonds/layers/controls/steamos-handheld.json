@@ -1,0 +1,20 @@
+{
+  "melonDS.toml": {
+    "[Instance0.Joystick]": {
+      "HK_SwapScreens": "10",
+      "Left": "264",
+      "HK_FastForward": "86048774",
+      "Select": "6",
+      "B": "0",
+      "Down": "260",
+      "A": "1",
+      "L": "4",
+      "R": "5",
+      "Up": "257",
+      "X": "3",
+      "Right": "258",
+      "Start": "7",
+      "Y": "2"
+    }
+  }
+}

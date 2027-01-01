@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:34 -0500
+Subject: [PATCH] OpcodeDispatcher: Fix segment handling in MOVS and LODS
+
+MOVS wrote linear addresses back to the index registers. Repeating it
+one iteration at a time added the segment base again on each iteration.
+
+Advance RSI and RDI from their original offsets. Honor the source
+segment override in both forms of LODS so that single iterations read
+the same bytes as REP LODS.
+---
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -3400,8 +3400,9 @@ void OpDispatchBuilder::MOVSOp(OpcodeArgs) {
+       _StoreMem(RegClass::GPR, Size, Src, RDI, Invalid(), OpSize::i8Bit, MemOffsetType::SXTX, 1);
+     }
+ 
+-    RSI = OffsetByDir(RSI, IR::OpSizeToSize(Size));
+-    RDI = OffsetByDir(RDI, IR::OpSizeToSize(Size));
++    // RSI and RDI hold offsets even with a segment override.
++    RSI = OffsetByDir(LoadGPRRegister(X86State::REG_RSI), IR::OpSizeToSize(Size));
++    RDI = OffsetByDir(LoadGPRRegister(X86State::REG_RDI), IR::OpSizeToSize(Size));
+ 
+     StoreGPRRegister(X86State::REG_RSI, RSI);
+     StoreGPRRegister(X86State::REG_RDI, RDI);
+@@ -3564,7 +3565,7 @@ void OpDispatchBuilder::LODSOp(OpcodeArgs) {
+ 
+   if (!Repeat) {
+     Ref Src_RSI = LoadGPRRegister(X86State::REG_RSI, AddrSize);
+-    Ref Dest_RSI = AppendSegmentOffset(Src_RSI, 0, X86Tables::DecodeFlags::FLAG_DS_PREFIX, true);
++    Ref Dest_RSI = AppendSegmentOffset(Src_RSI, Op->Flags, X86Tables::DecodeFlags::FLAG_DS_PREFIX);
+ 
+     auto Src = _LoadMemGPRAutoTSO(Size, Dest_RSI, Size);
+ 
+@@ -3582,7 +3583,7 @@ void OpDispatchBuilder::LODSOp(OpcodeArgs) {
+     // Calculate flags early. because end of block
+     CalculateDeferredFlags();
+ 
+-    ForeachDirection([this, Size, AddrSize](int32_t PtrDir) {
++    ForeachDirection([this, Op, Size, AddrSize](int32_t PtrDir) {
+       // XXX: Theoretically LODS could be optimized to
+       // RSI += {-}(RCX * Size)
+       // RAX = [RSI - Size]
+@@ -3611,7 +3612,7 @@ void OpDispatchBuilder::LODSOp(OpcodeArgs) {
+       // Working loop
+       {
+         Ref Src_RSI = LoadGPRRegister(X86State::REG_RSI, AddrSize);
+-        Ref Dest_RSI = AppendSegmentOffset(Src_RSI, 0, X86Tables::DecodeFlags::FLAG_DS_PREFIX, true);
++        Ref Dest_RSI = AppendSegmentOffset(Src_RSI, Op->Flags, X86Tables::DecodeFlags::FLAG_DS_PREFIX);
+ 
+         auto Src = _LoadMemGPRAutoTSO(Size, Dest_RSI, Size);
+ 

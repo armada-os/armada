@@ -16,7 +16,7 @@ pub(crate) fn load(path: &Path) -> Result<LightingConfig> {
     config.validate()
 }
 
-pub(crate) fn save(path: &Path, config: &LightingConfig) -> Result<()> {
+pub(crate) fn save(path: &Path, config: &impl serde::Serialize) -> Result<()> {
     let directory: &Path = path.parent().context("config path has no parent")?;
     let temporary: PathBuf = path.with_extension("tmp");
     let mut contents: Vec<u8> = serde_json::to_vec_pretty(config)?;

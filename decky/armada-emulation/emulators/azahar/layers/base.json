@@ -1,0 +1,25 @@
+{
+  "qt-config.ini": {
+    "[Layout]": {
+      "layout_option": "0",
+      "layouts_to_cycle": "0, 1, 2, 5, 3"
+    },
+    "[Miscellaneous]": {
+      "enable_gamemode": "false"
+    },
+    "[Renderer]": {
+      "async_shader_compilation": "true",
+      "disable_right_eye_render": "false",
+      "shaders_accurate_mul": "false",
+      "turbo_limit": "400"
+    },
+    "[UI]": {
+      "confirmClose": "false",
+      "fullscreen": "true"
+    },
+    "[Utility]": {
+      "custom_textures": "true",
+      "preload_textures": "false"
+    }
+  }
+}

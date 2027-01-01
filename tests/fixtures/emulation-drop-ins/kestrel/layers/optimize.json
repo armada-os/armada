@@ -1,0 +1,32 @@
+{
+  "resolution": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "resolution_setup": "3"
+      }
+    }
+  },
+  "quality": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "gpu_accuracy": {
+          "SM8250": "0",
+          "SM8650": "1"
+        },
+        "scaling_filter": {
+          "SM8250": "1",
+          "SM8550": "7"
+        },
+        "max_anisotropy": "5"
+      }
+    }
+  },
+  "latency": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "use_vsync": "0",
+        "async_presentation": "false"
+      }
+    }
+  }
+}

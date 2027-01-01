@@ -1,0 +1,35 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] hwcomposer: wait for a window's configure on a private queue
+
+Creating a window waits for its first configure with a roundtrip on the
+default queue, which the Wayland thread dispatches too. That thread can
+take the roundtrip's reply just after the waiter has checked for it. The
+waiter then sleeps until another event arrives, and with no window up
+there may be none: SurfaceFlinger hangs and the game never appears.
+
+Do the roundtrip on its own queue and dispatch the default one after it.
+
+---
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 9fec6d6..cf8e264 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -659,12 +659,17 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
+         // the configure, or may be blocked on windowsMutex (recursive, and possibly held by
+         // our caller), so dispatch ourselves too. Don't move the xdg_surface to a private
+         // queue: our libwayland doesn't support resetting a proxy to the default queue.
++        // The roundtrip itself needs one, or that thread can take its reply and leave us
++        // waiting for an event that never comes.
++        struct wl_event_queue *queue = wl_display_create_queue(display->display);
+         while (!window->configured) {
+-            if (wl_display_roundtrip(display->display) == -1) {
++            if (wl_display_roundtrip_queue(display->display, queue) == -1 ||
++                wl_display_dispatch_pending(display->display) == -1) {
+                 ALOGE("Failed waiting for the first configure of %s", window->appID.c_str());
+                 break;
+             }
+         }
++        wl_event_queue_destroy(queue);
+     }
+ 
+     if (calibrating) {

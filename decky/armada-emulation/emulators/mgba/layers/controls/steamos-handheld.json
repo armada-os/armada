@@ -1,0 +1,44 @@
+{
+  "config.ini": {
+    "[gba.input-profile.SteamOS Handheld Controller]": {
+      "keyA": "1",
+      "keyB": "0",
+      "keySelect": "4",
+      "keyStart": "6",
+      "keyL": "9",
+      "keyR": "10",
+      "keyUp": "11",
+      "keyDown": "12",
+      "keyLeft": "13",
+      "keyRight": "14",
+      "axisUpAxis": "-1",
+      "axisUpValue": "-12289",
+      "axisDownAxis": "+1",
+      "axisDownValue": "12287",
+      "axisLeftAxis": "-0",
+      "axisLeftValue": "-12288",
+      "axisRightAxis": "+0",
+      "axisRightValue": "12288"
+    },
+    "[gba.input.SDLC]": {
+      "keyA": "1",
+      "keyB": "0",
+      "keySelect": "4",
+      "keyStart": "6",
+      "keyL": "9",
+      "keyR": "10",
+      "keyUp": "11",
+      "keyDown": "12",
+      "keyLeft": "13",
+      "keyRight": "14",
+      "axisUpAxis": "-1",
+      "axisUpValue": "-12289",
+      "axisDownAxis": "+1",
+      "axisDownValue": "12287",
+      "axisLeftAxis": "-0",
+      "axisLeftValue": "-12288",
+      "axisRightAxis": "+0",
+      "axisRightValue": "12288"
+    }
+  }
+}

@@ -1,0 +1,102 @@
+From ca1852fdc0e58956aa4ce4f229a13fbef1422010 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 10:46:44 -0500
+Subject: [PATCH 06/12] Give the emoji and hide keys a full key width
+
+The desktop layouts squeeze both into the width of one key. On a small
+panel that leaves them about 1.5 mm wide, with the icons drawn past the
+key edges. Move the emoji key to the left of the space bar and take the
+width from the space bar, which keeps Down below Up.
+---
+ layouts/defaultplugin/Desktop.qml                | 6 +++---
+ layouts/defaultplugin/FullDesktop.qml            | 6 +++---
+ layouts/zh_TW/contents/layouts/DesktopZhuyin.qml | 6 +++---
+ layouts/zh_TW/contents/layouts/FullZhuyin.qml    | 6 +++---
+ 4 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/layouts/defaultplugin/Desktop.qml b/layouts/defaultplugin/Desktop.qml
+index 5c885d3..b2c3cf4 100644
+--- a/layouts/defaultplugin/Desktop.qml
++++ b/layouts/defaultplugin/Desktop.qml
+@@ -85,7 +85,8 @@ KeyboardLayout {
+             weight: visible ? root.defaultKeyWeight : 0
+             modes: root.inputModeKeyModes
+         }
+-        SpaceKey { weight: root.defaultKeyWeight * (root.inputModeKeyVisible ? 4 : 5) }
++        ChangeLanguageKey {}
++        SpaceKey { weight: root.defaultKeyWeight * (root.inputModeKeyVisible ? 3 : 4) }
+         KeysymKey { key: Qt.Key_Left; iconName: "go-previous-symbolic"; displayText: ""; repeat: true }
+         KeyboardColumn {
+             weight: root.defaultKeyWeight
+@@ -93,7 +94,6 @@ KeyboardLayout {
+             KeysymKey { implicitHeight: -1; key: Qt.Key_Down; iconName: "go-down-symbolic"; displayText: ""; repeat: true }
+         }
+         KeysymKey { key: Qt.Key_Right; iconName: "go-next-symbolic"; displayText: ""; repeat: true }
+-        ChangeLanguageKey { weight: root.defaultKeyWeight / 2 }
+-        HideKeyboardKey { weight: root.defaultKeyWeight / 2 }
++        HideKeyboardKey {}
+     }
+ }
+diff --git a/layouts/defaultplugin/FullDesktop.qml b/layouts/defaultplugin/FullDesktop.qml
+index f802a3c..96e5dd8 100644
+--- a/layouts/defaultplugin/FullDesktop.qml
++++ b/layouts/defaultplugin/FullDesktop.qml
+@@ -191,11 +191,11 @@ KeyboardLayout {
+             weight: visible ? root.defaultKeyWeight : 0
+             modes: root.inputModeKeyModes
+         }
+-        SpaceKey { weight: root.defaultKeyWeight * (root.inputModeKeyVisible ? 6.5 : 7.5) }
++        ChangeLanguageKey {}
++        SpaceKey { weight: root.defaultKeyWeight * (root.inputModeKeyVisible ? 5.5 : 6.5) }
+         KeysymKey { key: Qt.Key_Left; iconName: "go-previous-symbolic"; displayText: ""; repeat: true }
+         KeysymKey { key: Qt.Key_Down; iconName: "go-down-symbolic"; displayText: ""; repeat: true }
+         KeysymKey { key: Qt.Key_Right; iconName: "go-next-symbolic"; displayText: ""; repeat: true }
+-        ChangeLanguageKey { weight: root.defaultKeyWeight / 2 }
+-        HideKeyboardKey { weight: root.defaultKeyWeight / 2 }
++        HideKeyboardKey {}
+     }
+ }
+diff --git a/layouts/zh_TW/contents/layouts/DesktopZhuyin.qml b/layouts/zh_TW/contents/layouts/DesktopZhuyin.qml
+index c48a807..c0bada8 100644
+--- a/layouts/zh_TW/contents/layouts/DesktopZhuyin.qml
++++ b/layouts/zh_TW/contents/layouts/DesktopZhuyin.qml
+@@ -102,7 +102,8 @@ KeyboardLayoutDefinition {
+                     { value: "latin", label: "英" }
+                 ]
+             }
+-            SpaceKey { weight: root.defaultKeyWeight * 4 }
++            ChangeLanguageKey {}
++            SpaceKey { weight: root.defaultKeyWeight * 3 }
+             KeysymKey { key: Qt.Key_Left; iconName: "go-previous-symbolic"; displayText: ""; repeat: true }
+             KeyboardColumn {
+                 weight: root.defaultKeyWeight
+@@ -110,8 +111,7 @@ KeyboardLayoutDefinition {
+                 KeysymKey { implicitHeight: -1; key: Qt.Key_Down; iconName: "go-down-symbolic"; displayText: ""; repeat: true }
+             }
+             KeysymKey { key: Qt.Key_Right; iconName: "go-next-symbolic"; displayText: ""; repeat: true }
+-            ChangeLanguageKey { weight: root.defaultKeyWeight / 2 }
+-            HideKeyboardKey { weight: root.defaultKeyWeight / 2 }
++            HideKeyboardKey {}
+         }
+     }
+ }
+diff --git a/layouts/zh_TW/contents/layouts/FullZhuyin.qml b/layouts/zh_TW/contents/layouts/FullZhuyin.qml
+index 72033c3..1363480 100644
+--- a/layouts/zh_TW/contents/layouts/FullZhuyin.qml
++++ b/layouts/zh_TW/contents/layouts/FullZhuyin.qml
+@@ -193,12 +193,12 @@ KeyboardLayoutDefinition {
+                     { value: "latin", label: "英" }
+                 ]
+             }
+-            SpaceKey { weight: root.defaultKeyWeight * 6.5 }
++            ChangeLanguageKey {}
++            SpaceKey { weight: root.defaultKeyWeight * 5.5 }
+             KeysymKey { key: Qt.Key_Left; iconName: "go-previous-symbolic"; displayText: ""; repeat: true }
+             KeysymKey { key: Qt.Key_Down; iconName: "go-down-symbolic"; displayText: ""; repeat: true }
+             KeysymKey { key: Qt.Key_Right; iconName: "go-next-symbolic"; displayText: ""; repeat: true }
+-            ChangeLanguageKey { weight: root.defaultKeyWeight / 2 }
+-            HideKeyboardKey { weight: root.defaultKeyWeight / 2 }
++            HideKeyboardKey {}
+         }
+     }
+ }

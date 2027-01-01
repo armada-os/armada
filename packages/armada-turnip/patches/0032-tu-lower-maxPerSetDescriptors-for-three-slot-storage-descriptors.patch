@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 00:30:00 -0500
+Subject: [PATCH] tu: lower maxPerSetDescriptors for three-slot storage
+ descriptors
+
+maxPerSetDescriptors assumes the largest descriptor takes two 64-byte
+slots. With 8-bit storage on a6xx gen3, storage buffer descriptors
+take three, so vkGetDescriptorSetLayoutSupport rejects storage buffer
+bindings between about 5.59M and 8.39M descriptors although the limit
+advertises them.
+
+Size the limit for three slots there.
+---
+ src/freedreno/vulkan/tu_device.cc | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 6990000..17ba511 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1044,9 +1044,13 @@ tu_get_physical_device_properties_1_1(struct tu_physical_device *pdevice,
+    p->maxMultiviewInstanceIndex = INT_MAX;
+    p->protectedNoFault = false;
+    /* Our largest descriptors are 2 texture descriptors, or a texture and
+-    * sampler descriptor.
++    * sampler descriptor, except for storage buffer descriptors with 8-bit
++    * storage on a6xx gen3, which take 3.
+     */
+-   p->maxPerSetDescriptors = MAX_SET_SIZE / (2 * FDL6_TEX_CONST_DWORDS * 4);
++   const bool three_slot_ssbo = pdevice->info->props.storage_8bit &&
++                                !pdevice->info->props.has_isam_v;
++   p->maxPerSetDescriptors = MAX_SET_SIZE /
++      ((three_slot_ssbo ? 3 : 2) * FDL6_TEX_CONST_DWORDS * 4);
+    /* Our buffer size fields allow only this much */
+    p->maxMemoryAllocationSize = 0xFFFFFFFFull;
+ 
+-- 
+2.56.0
+

@@ -1,0 +1,18 @@
+{
+  "id": "slay-the-spire-2-tabtip-off",
+  "title": "Turn off Wine's touch keyboard helper",
+  "why": "tabtip.exe calls the game's UI Automation provider, and the game crashes answering it",
+  "when": {
+    "game.steam_appid": [
+      "2868840"
+    ],
+    "program.name": [
+      "slaythespire2.exe"
+    ]
+  },
+  "change": {
+    "dll": {
+      "tabtip.exe": "d"
+    }
+  }
+}

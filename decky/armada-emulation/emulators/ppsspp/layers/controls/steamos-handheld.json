@@ -1,0 +1,20 @@
+{
+  "ppsspp.ini": {
+    "[Control]": {
+      "AnalogDeadzone": "0.000000",
+      "AnalogTriggerThreshold": "0.250400",
+      "AnalogStickThreshold": "0.246800",
+      "AllowMappingCombos": "True"
+    }
+  },
+  "controls.ini": {
+    "[ControlMapping]": {
+      "Pause": "1-111,10-109,10-106:10-107",
+      "SpeedToggle": "1-68,10-196:10-4010",
+      "Save State": "10-196:10-192",
+      "Load State": "10-196:10-193",
+      "Previous Slot": "10-196:10-21",
+      "Next Slot": "10-196:10-22"
+    }
+  }
+}

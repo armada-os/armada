@@ -1,0 +1,49 @@
+{
+  "id": "ppsspp",
+  "name": "PPSSPP",
+  "system": "Sony PlayStation Portable",
+  "shortSystem": "Sony PSP",
+  "summary": "Sony PlayStation Portable",
+  "icon": "https://dl.flathub.org/media/org/ppsspp/PPSSPP/38b2798efcaad131e5a694a9edbccf53/icons/128x128/org.ppsspp.PPSSPP.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "flatpak",
+        "ref": "org.ppsspp.PPSSPP"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/ppsspp/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/ppsspp/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/ppsspp/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/ppsspp/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/ppsspp/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "PPSSPP"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "1.20.4"
+  },
+  "configType": "ini",
+  "home": {
+    "roms": ["psp", "pspminis"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".config/ppsspp",
+      "config": ".config/ppsspp/PSP/SYSTEM/ppsspp.ini",
+      "controls": ".config/ppsspp/PSP/SYSTEM/controls.ini"
+    },
+    "flatpak": {
+      "data": ".var/app/org.ppsspp.PPSSPP/config/ppsspp",
+      "primary": true,
+      "config": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/ppsspp.ini",
+      "controls": ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/controls.ini"
+    }
+  }
+}

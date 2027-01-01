@@ -1,0 +1,283 @@
+Core:
+  PPU Decoder: Recompiler (LLVM)
+  PPU Threads: 2
+  PPU Debug: false
+  PPU Calling History: false
+  Save LLVM logs: false
+  Use LLVM CPU: ""
+  Max LLVM Compile Threads: 0
+  LLVM Precompilation: true
+  Thread Scheduler Mode: Operating System
+  Set DAZ and FTZ: false
+  SPU Decoder: Recompiler (LLVM)
+  SPU Reservation Busy Waiting Percentage 1: 100
+  SPU Reservation Busy Waiting Enabled: false
+  SPU GETLLAR Busy Waiting Percentage: 100
+  Disable SPU GETLLAR Spin Optimization: false
+  SPU Debug: false
+  MFC Debug: false
+  Preferred SPU Threads: 0
+  SPU delay penalty: 3
+  SPU loop detection: false
+  Max SPURS Threads: 6
+  SPU Block Size: Safe
+  Accurate SPU DMA: false
+  Accurate SPU Reservations: true
+  SPU MMIO Delay Enabled: false
+  SPU MMIO Delay: 100
+  Accurate Cache Line Stores: false
+  Accurate RSX reservation access: false
+  PPU Reservation Priority Over SPUs: false
+  RSX FIFO Fetch Accuracy: Atomic
+  SPU Verification: true
+  SPU Cache: true
+  SPU Profiler: false
+  PPU Profiler: false
+  MFC Commands Shuffling Limit: 0
+  MFC Shuffle Instructions Decrementer: 30
+  MFC Commands Shuffling In Steps: false
+  SPU XFloat Accuracy: Approximate
+  Accurate PPU 128-byte Reservation Op Max Length: 0
+  Stub PPU Traps: 0
+  Precise SPU Verification: false
+  PPU Vector NaN Handling: true
+  Use Accurate DFMA: true
+  PPU Set Saturation Bit: false
+  PPU Accurate Non-Java Mode: false
+  PPU Accurate Vector NaN Values: false
+  PPU Set FPCC Bits: false
+  PPU Accurate Vector Estimates: false
+  Debug Console Mode: false
+  Hook static functions: false
+  Libraries Control:
+    []
+  HLE lwmutex: false
+  Clocks scale: 100
+  SPU Wake-Up Delay: 0
+  SPU Wake-Up Delay Thread Mask: 63
+  Max CPU Preempt Count: 0
+  PPU Event Wake-Up Delay: 0
+  Allow RSX CPU Preemptions: true
+  Sleep Timers Accuracy: As Host
+  Usleep Time Addend: 0
+  Performance Report Threshold: 500
+  Enable Performance Report: false
+  Assume External Debugger: false
+VFS:
+  Enable /host_root/: false
+  Initialize Directories: true
+  Limit disk cache size: false
+  Disk cache maximum size (MB): 5120
+  Empty /dev_hdd0/tmp/: true
+  Emulate HDD Read Speed: false
+  Emulate BD-ROM Read Speed: false
+Video:
+  Renderer: Vulkan
+  Resolution: 1280x720
+  Aspect ratio: 16:9
+  Frame limit: Auto
+  Second Frame Limit: 0
+  MSAA: Auto
+  Shader Mode: Async Recompiler with Shader Interpreter
+  Shader Precision: High
+  VSync Mode: Disabled
+  Write Color Buffers: false
+  Write Depth Buffer: false
+  Read Color Buffers: false
+  Read Depth Buffer: false
+  Handle RSX Memory Tiling: false
+  Log shader programs: false
+  Debug output: false
+  Debug overlay: false
+  Renderdoc Compatibility Mode: false
+  Use GPU texture scaling: false
+  Stretch To Display Area: false
+  Force High Precision Z buffer: false
+  Strict Rendering Mode: false
+  Framebuffer Aliasing Heuristic Bias: Auto
+  Disable ZCull Occlusion Queries: false
+  Disable Video Output: false
+  Disable Vertex Cache: false
+  Disable FIFO Reordering: false
+  Emulate Special Depth Comparison: false
+  Emulate Extended Depth Range: false
+  Enable Frame Skip: false
+  Force CPU Blit: false
+  Disable On-Disk Shader Cache: false
+  Disable Vulkan Memory Allocator: false
+  Use full RGB output range: true
+  Strict Texture Flushing: false
+  Multithreaded RSX: false
+  Relaxed ZCULL Sync: false
+  Force Hardware MSAA Resolve: false
+  3D Display Enabled: false
+  3D Display Mode: Disabled
+  Screen size in inches: 24
+  Debug Program Analyser: false
+  Accurate ZCULL stats: true
+  Consecutive Frames To Draw: 1
+  Consecutive Frames To Skip: 1
+  Resolution Scale: 100
+  Anisotropic Filter Override: 0
+  Texture LOD Bias Addend: 0
+  Minimum Scalable Dimension: 16
+  Shader Compiler Threads: 0
+  Driver Recovery Timeout: 1000000
+  Driver Wake-Up Delay: 0
+  Vblank Rate: 60
+  Vblank NTSC Fixup: true
+  DECR memory layout: false
+  Allow Host GPU Labels: false
+  Disable MSL Fast Math: false
+  Disable Asynchronous Memory Manager: false
+  Output Scaling Mode: Bilinear
+  Record With Overlays: true
+  Disable Hardware Blending: false
+  Disable Hardware ColorSpace Remapping: false
+  FidelityFX CAS Sharpening Intensity: 50
+  Disable Blit Engine Upscaling: false
+  Vulkan:
+    Exclusive Fullscreen Mode: Automatic
+    Asynchronous Texture Streaming: false
+    Asynchronous Queue Scheduler: Safe
+    VRAM allocation limit (MB): 65536
+    Use Re-BAR for GPU uploads: false
+  Performance Overlay:
+    Enabled: false
+    Enable Framerate Graph: false
+    Enable Frametime Graph: false
+    Framerate datapoints: 50
+    Frametime datapoints: 170
+    Detail level: Medium
+    Framerate graph detail level: All
+    Frametime graph detail level: All
+    Metrics update interval (ms): 350
+    Font size (px): 10
+    Position: Top Left
+    Font: n023055ms.ttf
+    Horizontal Margin (%): 4
+    Vertical Margin (%): 7
+    Center Horizontally: false
+    Center Vertically: false
+    Opacity (%): 70
+    Body Color (hex): "#FFE138FF"
+    Body Background (hex): "#002339FF"
+    Title Color (hex): "#F26C24FF"
+    Title Background (hex): "#00000000"
+    Use Window Space: false
+  Native UI:
+    Default Font: Arial
+  Shader Loading Dialog:
+    Allow custom background: true
+    Darkening effect strength: 30
+    Blur effect strength: 0
+  Custom Anaglyph Matrices:
+    Matrix Left:
+      {}
+    Matrix Right:
+      {}
+Audio:
+  Renderer: Cubeb
+  Audio Provider: CellAudio
+  RSXAudio Avport: HDMI 0
+  Dump to file: false
+  Convert to 16 bit: false
+  Audio Format: Stereo
+  Audio Formats: 0
+  Audio Channel Layout: Automatic
+  Audio Device: "@@@default@@@"
+  Master Volume: 100
+  Enable Buffering: true
+  Desired Audio Buffer Duration: 34
+  Enable Time Stretching: false
+  Disable Sampling Skip: false
+  Time Stretching Threshold: 75
+  Microphone Type: "Null"
+  Microphone Devices: "@@@@@@@@@@@@"
+  Music Handler: Qt
+Input/Output:
+  Keyboard: "Null"
+  Mouse: Basic
+  Camera: "Null"
+  Camera type: Unknown
+  Camera flip: None
+  Camera ID: Default
+  SDL Camera ID: Default
+  Move: "Null"
+  Buzz emulated controller: "Null"
+  Turntable emulated controller: "Null"
+  GHLtar emulated controller: "Null"
+  Pad handler mode: Single-threaded
+  Keep pads connected: false
+  Pad handler sleep (microseconds): 1000
+  Background input enabled: true
+  Show move cursor: false
+  Paint move spheres: false
+  Allow move hue set by game: false
+  Lock overlay input to player one: false
+  Emulated Midi devices: Keyboardßßß@@@Keyboardßßß@@@Keyboardßßß@@@
+  Load SDL GameController Mappings: true
+  Mouse-based gyro enabled: false
+  IO Debug overlay: false
+  Mouse Debug overlay: false
+  Fake Move Rotation Cone: 10
+  Fake Move Rotation Cone (Vertical): 10
+  USIO handler mode: Fighting Games
+System:
+  License Area: SCEA
+  Language: English (US)
+  Keyboard Type: English keyboard (US standard)
+  Enter button assignment: Enter with cross
+  Date Format: ddmmyyyy
+  Time Format: clock24
+  Console time offset (s): 0
+  HDD Model Name: ""
+  HDD Serial Number: ""
+  Process ARGV:
+    {}
+Net:
+  Internet enabled: Disconnected
+  IP address: 0.0.0.0
+  Bind address: 0.0.0.0
+  DNS address: 8.8.8.8
+  IP swap list: ""
+  UPNP Enabled: false
+  Derive MAC from PSID: false
+  PSN status: Disconnected
+  PSN Country: us
+  Clans Enabled: false
+Savestate:
+  Start Paused: false
+  Suspend Emulation Savestate Mode: false
+  Compatible Savestate Mode: false
+  Inspection Mode Savestates: false
+  Save Disc Game Data: false
+  Maximum SaveState Files: 4
+  Maximum SaveState Files Space (MiB): 4096
+Miscellaneous:
+  Automatically start games after boot: true
+  Exit RPCS3 when process finishes: false
+  Pause emulation on RPCS3 focus loss: false
+  Start games in fullscreen mode: true
+  Start Big Picture Mode on boot: false
+  Prevent display sleep while running games: true
+  Show trophy popups: true
+  Show RPCN popups: true
+  Show shader compilation hint: false
+  Show PPU compilation hint: true
+  Show autosave/autoload hint: false
+  Show pressure intensity toggle hint: true
+  Show analog limiter toggle hint: true
+  Show mouse and keyboard toggle hint: true
+  Show fatal error hints: false
+  Show capture hints: true
+  Use native user interface: true
+  Use recursive scan: false
+  GDB Server: 127.0.0.1:2345
+  Silence All Logs: false
+  Window Title Format: "FPS: %F | %R | %V | %T [%t]"
+  Pause Emulation During Home Menu: false
+  Play music during boot sequence: true
+  Enable GameMode: false
+Log:
+  {}

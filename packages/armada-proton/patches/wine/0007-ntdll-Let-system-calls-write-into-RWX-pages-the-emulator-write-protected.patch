@@ -1,0 +1,111 @@
+Subject: [PATCH] ntdll: Let system calls write into RWX pages the emulator write-protected.
+
+FEX tracks self-modifying code by write-protecting RWX pages it translated code from.
+A system call writing its output into such a page faulted on the Unix side and
+returned STATUS_ACCESS_VIOLATION, where Windows succeeds. Make the page writable
+again for the write. From GameNative proton-wine PR 131, extended to image
+sections marked writable and executable (Code Vein patches its own code in one).
+---
+diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+index eed1a49..fc6e90b 100644
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1177,6 +1177,9 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     else rec.ExceptionInformation[0] = EXCEPTION_READ_FAULT;
+     rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
+     if (!virtual_handle_fault( &rec, (void *)SP_sig(context) )) return;
++    if (rec.ExceptionCode == STATUS_ACCESS_VIOLATION && rec.ExceptionInformation[0] == EXCEPTION_WRITE_FAULT &&
++        is_inside_syscall( SP_sig(context) ) && virtual_handle_emulated_code_write( siginfo->si_addr ))
++        return;
+     if (handle_syscall_fault( context, &rec )) return;
+     setup_exception( context, &rec );
+ }
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index fe0c0cb..46d13f0 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -321,6 +321,7 @@ extern NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_
+ extern void virtual_map_user_shared_data(void);
+ extern void virtual_init_user_shared_data(void);
+ extern NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack );
++extern BOOL virtual_handle_emulated_code_write( void *addr );
+ extern unsigned int virtual_locked_server_call( void *req_ptr );
+ extern ssize_t virtual_locked_read( int fd, void *addr, size_t size );
+ extern ssize_t virtual_locked_pread( int fd, void *addr, size_t size, off_t offset );
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 6b3bd34..938ada1 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5011,6 +5011,72 @@ NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack )
+ }
+ 
+ 
++/***********************************************************************
++ *           image_section_is_rwx
++ *
++ * Whether the image section holding the page is writable and executable, as an
++ * x86-64 image may mark a section that mixes code and data.
++ */
++static BOOL image_section_is_rwx( const struct file_view *view, const char *page )
++{
++    const IMAGE_DOS_HEADER *dos = view->base;
++    const IMAGE_NT_HEADERS *nt;
++    const IMAGE_SECTION_HEADER *sec;
++    ULONG rva = page - (const char *)view->base, i;
++
++    if (!(view->protect & SEC_IMAGE) || !(get_unix_prot( get_host_page_vprot( view->base )) & PROT_READ)) return FALSE;
++    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
++        dos->e_lfanew > host_page_size - sizeof(*nt)) return FALSE;
++    nt = (const IMAGE_NT_HEADERS *)((const char *)view->base + dos->e_lfanew);
++    if (nt->Signature != IMAGE_NT_SIGNATURE) return FALSE;
++    sec = IMAGE_FIRST_SECTION( nt );
++    if ((const char *)(sec + nt->FileHeader.NumberOfSections) > (const char *)view->base + host_page_size)
++        return FALSE;
++    for (i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++)
++    {
++        ULONG size = max( sec->Misc.VirtualSize, sec->SizeOfRawData );
++        if (rva < sec->VirtualAddress || rva - sec->VirtualAddress >= size) continue;
++        return (sec->Characteristics & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) ==
++               (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE);
++    }
++    return FALSE;
++}
++
++
++/***********************************************************************
++ *           virtual_handle_emulated_code_write
++ *
++ * An ARM64EC emulator write-protects RWX pages it has translated code from, so that
++ * it notices self-modifying code. On Windows a system call writing its output into
++ * such a page succeeds; here the unix side faults and the call would return
++ * STATUS_ACCESS_VIOLATION. Make the page writable again so the call completes.
++ */
++BOOL virtual_handle_emulated_code_write( void *addr )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++    struct file_view *view;
++    BOOL ret = FALSE;
++    BYTE vprot;
++
++    if (!is_arm64ec()) return FALSE;
++
++    mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
++    if ((view = find_view( page, host_page_size )) &&
++        (is_view_valloc( view ) || image_section_is_rwx( view, page )))
++    {
++        vprot = get_host_page_vprot( page );
++        if ((vprot & VPROT_COMMITTED) && (vprot & VPROT_EXEC) && (vprot & VPROT_READ) &&
++            !(vprot & (VPROT_WRITE | VPROT_WRITECOPY | VPROT_GUARD)))
++        {
++            set_page_vprot_bits( page, host_page_size, VPROT_WRITE, 0 );
++            ret = !mprotect_range( page, host_page_size, 0, 0 );
++        }
++    }
++    mutex_unlock( &virtual_mutex );
++    return ret;
++}
++
++
+ /***********************************************************************
+  *           virtual_setup_exception
+  */

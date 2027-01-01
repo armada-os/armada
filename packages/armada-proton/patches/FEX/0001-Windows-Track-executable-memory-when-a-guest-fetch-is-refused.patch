@@ -1,0 +1,270 @@
+Subject: [PATCH] Windows: Track executable memory when a guest fetch is refused
+
+Not every mapping or protection change is notified, so the tracked intervals can
+miss executable memory. Ask the OS about the exact refused byte before raising the
+fault. Prompted by DroidDeck-Proton's FEX patches 0003 and 0006, which it replaces.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index c903d3b..35c6b4d 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -88,6 +88,8 @@ void Dispatcher::EmitDispatcher() {
+   str(ARMEmitter::XReg::x0, STATE_PTR(CpuStateFrame, ReturningStackLocation));
+ 
+   ARMEmitter::ForwardLabel CompileSingleStep;
++  ARMEmitter::BackwardLabel LoopTopFillSRA {};
++  (void)Bind(&LoopTopFillSRA);
+   AbsoluteLoopTopAddressFillSRA = GetCursorAddress<uint64_t>();
+ 
+   FillStaticRegs();
+@@ -459,8 +461,12 @@ void Dispatcher::EmitDispatcher() {
+     if (!CTX->Config.DisableVixlIndirectCalls) [[unlikely]] {
+       GenerateIndirectRuntimeCall<void, void*, void*>(ARMEmitter::Reg::r2);
+     } else {
+-      br(ARMEmitter::Reg::r2);
++      blr(ARMEmitter::Reg::r2);
+     }
++
++    // The frontend only returns if the guest should be resumed from the stored state.
++    mov(ARMEmitter::Size::i32Bit, ENTRY_FILL_SRA_SINGLE_INST_REG, ARMEmitter::Reg::zr);
++    (void)b(&LoopTopFillSRA);
+   }
+ 
+   {
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index 94e4ac5..b99e202 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -134,7 +134,7 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+ uint8_t Decoder::ReadByte() {
+   std::optional<uint8_t> Byte = PeekByte(0);
+   if (!Byte || InstructionSize == MAX_INST_SIZE) {
+-    HitNonExecutableRange = true;
++    SetNonExecutable(InstructionSize);
+     // Pretend we read 0, the main decode loop will see HitNonExecutableRange and rollback the instruction.
+     return 0;
+   }
+@@ -164,7 +164,7 @@ std::pair<uint64_t, bool> Decoder::ReadData(uint8_t Size) {
+   if (ReadableSize == Size) {
+     std::memcpy(&Res, &InstStream.AdjustedInstStream[InstructionSize], Size);
+   } else {
+-    HitNonExecutableRange = true;
++    SetNonExecutable(InstructionSize + std::abs(ReadableSize));
+     // See PeekByte, this specific case may cause some executable memory to read as 0 but it doesn't matter as the entire instruction will be rolled back anyway.
+     Res = 0;
+   }
+@@ -1124,6 +1124,8 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+     // A decode error can be caused by substituting zero for an inaccessible
+     // instruction byte, so the instruction fetch fault takes priority.
+     if (HitNonExecutableRange) {
++      // Decoding continues with zeroes after the first inaccessible byte, so this can't rely on where it stopped.
++      DecodeInst->InstSize = NonExecutableOffset;
+       return DecodeInst->InstSize ? DecodedBlockStatus::PARTIAL_DECODE_INST : DecodedBlockStatus::NOEXEC_INST;
+     }
+ 
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+index ade14bc..fef7051 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -123,6 +123,12 @@ private:
+   // Size: Returns Size if able to decode all bytes.
+   // Negative: Number of bytes that failed to decode.
+   int32_t CheckRangeExecutable(uint64_t Address, uint64_t Size);
++  void SetNonExecutable(uint8_t Offset) {
++    if (!HitNonExecutableRange) {
++      HitNonExecutableRange = true;
++      NonExecutableOffset = Offset;
++    }
++  }
+ 
+   uint8_t ReadByte();
+   std::optional<uint8_t> PeekByte(uint8_t Offset);
+@@ -159,6 +165,8 @@ private:
+   uint64_t ExecutableRangeEnd {};
+   bool ExecutableRangeWritable {};
+   bool HitNonExecutableRange {};
++  // Offset of the first inaccessible byte from the start of the instruction, if `HitNonExecutableRange`.
++  uint8_t NonExecutableOffset {};
+   bool HitBadRelocation {};
+   uint32_t HitBreakpoint {~0U};
+ 
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 9a17a88..725d096 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -362,6 +362,22 @@ void HandleImageUnmap(uint64_t Address, uint64_t Size) {
+ }
+ } // namespace
+ 
++class ScopedCallbackDisable {
++private:
++  bool Prev;
++
++public:
++  ScopedCallbackDisable() {
++    const auto CPUArea = GetCPUArea();
++    Prev = CPUArea.Area->InSyscallCallback;
++    CPUArea.Area->InSyscallCallback = true;
++  }
++
++  ~ScopedCallbackDisable() {
++    GetCPUArea().Area->InSyscallCallback = Prev;
++  }
++};
++
+ namespace Exception {
+ static std::optional<FEX::Windows::TSOHandlerConfig> HandlerConfig;
+ static uintptr_t KiUserExceptionDispatcher;
+@@ -655,11 +671,21 @@ static void RethrowGuestException(FEXCore::Core::InternalThreadState* Thread, co
+   RaiseException(Thread, Rec, GuestContext);
+ }
+ 
+-[[noreturn]]
++// Returns if the guest should be resumed from the current thread state.
+ static void SynchronousExceptionHandler(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) {
+   // Coming in to this function, the guest state is synchronized and the host thread is in a safe location.
+   auto Thread = Frame->Thread;
+ 
++  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip)) {
++    // Invalidation can free memory, don't let that call back into the notification handlers.
++    ScopedCallbackDisable guard;
++    std::scoped_lock Lock(ThreadCreationMutex);
++    if (InvalidationTracker && InvalidationTracker->HandleUntrackedExecute(*Address)) {
++      Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
++      return;
++    }
++  }
++
+   uint64_t FPCR, FPSR;
+   __asm volatile("mrs %[fpcr], fpcr" : [fpcr] "=r"(FPCR));
+   __asm volatile("mrs %[fpsr], fpsr" : [fpsr] "=r"(FPSR));
+@@ -868,22 +894,6 @@ void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
+   }
+ }
+ 
+-class ScopedCallbackDisable {
+-private:
+-  bool Prev;
+-
+-public:
+-  ScopedCallbackDisable() {
+-    const auto CPUArea = GetCPUArea();
+-    Prev = CPUArea.Area->InSyscallCallback;
+-    CPUArea.Area->InSyscallCallback = true;
+-  }
+-
+-  ~ScopedCallbackDisable() {
+-    GetCPUArea().Area->InSyscallCallback = Prev;
+-  }
+-};
+-
+ // Returns true if exception dispatch should be halted and the execution context restored to NativeContext
+ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* Exception, CONTEXT* GuestContext, ARM64_NT_CONTEXT* NativeContext) {
+   auto Thread = CPUArea.ThreadState();
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+index 9e54a69..c67fe9e 100644
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -8,6 +8,8 @@
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ 
++#include <optional>
++
+ namespace FEX::Windows {
+ 
+ static inline EXCEPTION_RECORD ReconstructExceptionRecordFromSynchronousFault(FEXCore::Core::CpuStateFrame::SynchronousFaultDataStruct& Fault) {
+@@ -31,6 +33,20 @@ static inline EXCEPTION_RECORD ReconstructExceptionRecordFromSynchronousFault(FE
+   return Record;
+ }
+ 
++// If `Fault` is a refused instruction fetch, returns the address of the first byte that couldn't be fetched.
++static inline std::optional<uint64_t>
++GetFetchFaultAddress(const FEXCore::Core::CpuStateFrame::SynchronousFaultDataStruct& Fault, uint64_t Rip) {
++  if (!Fault.FaultToTopAndGeneratedException || Fault.Signal != FEXCore::Core::FAULT_SIGSEGV ||
++      Fault.TrapNo != FEXCore::X86State::X86_TRAPNO_PF) {
++    return std::nullopt;
++  }
++  // An instruction with all of its bytes fetched was rejected for being too long.
++  if (Fault.FaultAddress - Rip >= 15) {
++    return std::nullopt;
++  }
++  return Fault.FaultAddress;
++}
++
+ template<typename TReg>
+ static inline EXCEPTION_RECORD HandleGuestException(FEXCore::Core::CpuStateFrame::SynchronousFaultDataStruct& Fault,
+                                                     const EXCEPTION_RECORD& Src, TReg& Rip, TReg Rax, TReg Cx, BOOL& FirstChance) {
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+index 155403d..0cf94f8 100644
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -84,6 +84,26 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
+   }
+ }
+ 
++bool InvalidationTracker::HandleUntrackedExecute(uint64_t Address) {
++  MEMORY_BASIC_INFORMATION Info;
++  if (NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &Info, sizeof(Info), nullptr)) {
++    return false;
++  }
++
++  if (Info.State != MEM_COMMIT || (Info.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
++    return false;
++  }
++
++  // DEPDisabled only changes with the caller's lock held.
++  if (!ProtHasExec(Info.Protect) && !(DEPDisabled && ProtIsReadable(Info.Protect))) {
++    return false;
++  }
++
++  // This also drops the block that raised the fault.
++  HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(Info.BaseAddress), Info.RegionSize, Info.Protect);
++  return true;
++}
++
+ void InvalidationTracker::HandleProcessExecuteFlagsChange(ULONG Flags) {
+   const bool DisableDEP = (Flags & MEM_EXECUTE_OPTION_ENABLE) != 0;
+ 
+diff --git a/Source/Windows/Common/InvalidationTracker.h b/Source/Windows/Common/InvalidationTracker.h
+index d2a80bc..d629fb5 100644
+--- a/Source/Windows/Common/InvalidationTracker.h
++++ b/Source/Windows/Common/InvalidationTracker.h
+@@ -24,6 +24,12 @@ class InvalidationTracker {
+ public:
+   InvalidationTracker(FEXCore::Context::Context& CTX, const std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>& Threads);
+   void HandleMemoryProtectionNotification(uint64_t Address, uint64_t Size, ULONG Prot);
++  // Called when fetching guest code from `Address` was refused. Returns true if the OS considers it executable, in which case it
++  // is now tracked and execution should be retried. Not every mapping or protection change is notified, so the tracked intervals
++  // can be missing executable memory.
++  // NOTE: The caller must hold the lock held across memory notifications, and cannot hold the code invalidation mutex.
++  bool HandleUntrackedExecute(uint64_t Address);
++
+   void HandleProcessExecuteFlagsChange(ULONG Flags);
+   void HandleImageMap(std::string_view Name, uint64_t Address);
+   struct InvalidateContainingSectionResult {
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index b2964e4..d701fc2 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -488,9 +488,18 @@ static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const PEX
+   NtRaiseException(&FrontendData->TmpRecord, GetTLS().EntryContext(), FirstChance);
+ }
+ 
+-[[noreturn]]
++// Returns if the guest should be resumed from the current thread state.
+ static void SynchronousExceptionHandler(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) {
+   auto Thread = Frame->Thread;
++
++  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip)) {
++    std::scoped_lock Lock(ThreadCreationMutex);
++    if (InvalidationTracker && InvalidationTracker->HandleUntrackedExecute(*Address)) {
++      Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
++      return;
++    }
++  }
++
+   WOW64_CONTEXT* WowContext = GetWow64Context();
+   auto* XSave = reinterpret_cast<XSAVE_FORMAT*>(WowContext->ExtendedRegisters);
+   XSave->ControlWord = 0x27f;

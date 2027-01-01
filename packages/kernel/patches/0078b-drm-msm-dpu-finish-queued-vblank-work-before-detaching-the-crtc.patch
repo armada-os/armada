@@ -1,0 +1,69 @@
+From 49dfa24559a8c1abde9430ce6b05a08af99184e3 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 13:25:56 -0500
+Subject: [PATCH] drm/msm/dpu: finish queued vblank work before detaching the
+ CRTC
+
+drm_crtc_vblank_off() only queues the interrupt disable, and
+dpu_crtc_disable() then detaches the encoder. If the work runs after
+that, the request is dropped: the driver keeps counting the interrupt as
+enabled and never writes the register again. A command mode display then
+gets no vblank until a reboot.
+
+Implement sync_vblank and wait for the queue there, while the encoder is
+still attached. The queue holds only vblank requests and the encoder
+idle work, and neither needs a lock that the caller holds.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c |    1 +
+ drivers/gpu/drm/msm/msm_drv.h            |    1 +
+ drivers/gpu/drm/msm/msm_kms.c            |   10 ++++++++++
+ 3 files changed, 12 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 05fa1a9..a4588f2 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -2069,6 +2069,7 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
+ 	.set_crc_source = dpu_crtc_set_crc_source,
+ 	.enable_vblank  = msm_crtc_enable_vblank,
+ 	.disable_vblank = msm_crtc_disable_vblank,
++	.sync_vblank = msm_crtc_sync_vblank,
+ 	.get_vblank_timestamp = drm_crtc_vblank_helper_get_vblank_timestamp,
+ 	.get_vblank_counter = dpu_crtc_get_vblank_counter,
+ };
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index 2840e8a..603a184 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -216,6 +216,7 @@ struct drm_atomic_commit *msm_atomic_state_alloc(struct drm_device *dev);
+ 
+ int msm_crtc_enable_vblank(struct drm_crtc *crtc);
+ void msm_crtc_disable_vblank(struct drm_crtc *crtc);
++void msm_crtc_sync_vblank(struct drm_crtc *crtc);
+ 
+ int msm_register_mmu(struct drm_device *dev, struct msm_mmu *mmu);
+ void msm_unregister_mmu(struct drm_device *dev, struct msm_mmu *mmu);
+diff --git a/drivers/gpu/drm/msm/msm_kms.c b/drivers/gpu/drm/msm/msm_kms.c
+index e5d0ea6..2149e60 100644
+--- a/drivers/gpu/drm/msm/msm_kms.c
++++ b/drivers/gpu/drm/msm/msm_kms.c
+@@ -165,6 +165,16 @@ void msm_crtc_disable_vblank(struct drm_crtc *crtc)
+ 	vblank_ctrl_queue_work(priv, crtc, false);
+ }
+ 
++/* Wait until the hardware follows the last queued vblank enable or disable */
++void msm_crtc_sync_vblank(struct drm_crtc *crtc)
++{
++	struct msm_drm_private *priv = crtc->dev->dev_private;
++	struct msm_kms *kms = priv->kms;
++	if (!kms)
++		return;
++	flush_workqueue(kms->wq);
++}
++
+ static int msm_kms_fault_handler(void *arg, unsigned long iova, int flags, void *data)
+ {
+ 	struct msm_kms *kms = arg;
+-- 
+2.56.1
+

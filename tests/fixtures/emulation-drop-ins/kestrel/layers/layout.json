@@ -1,0 +1,6 @@
+[
+  { "path": "nand", "by": "setting", "holds": "data", "sync": true },
+  { "path": "sdmc", "by": "setting", "holds": "data", "sync": true },
+  { "path": "load", "by": "setting", "holds": "data", "sync": true },
+  { "path": "keys", "by": "link", "holds": "data", "sync": true }
+]

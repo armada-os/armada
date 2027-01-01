@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 4 Dec 2026 03:10:38 -0500
+Subject: [PATCH] winedmo: Keep the media converter for streams without a Media
+ Foundation decoder.
+
+With the bundled FFmpeg, mediaconv_demuxer_open() finds a decoder for
+formats such as MPEG-1/2, MPEG-4 part 2 and HEVC, which Wine has no Media
+Foundation transform for, so those videos stopped falling back to the
+transcoded copy or placeholder. Also fall back for audio and video
+streams the source reader cannot decode, skipping attached pictures, and
+probe MPEG program streams first since they list no streams until then.
+Clear *ctx after freeing it on that path to avoid a double free.
+---
+ dlls/winedmo/unix_demuxer_mediaconv.c | 35 +++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/dlls/winedmo/unix_demuxer_mediaconv.c b/dlls/winedmo/unix_demuxer_mediaconv.c
+index 38caa11b..d74c538a 100644
+--- a/dlls/winedmo/unix_demuxer_mediaconv.c
++++ b/dlls/winedmo/unix_demuxer_mediaconv.c
+@@ -179,6 +179,35 @@ static int chunk_hasher_read( void *opaque, uint8_t *buffer, size_t size, size_t
+     return CONV_OK;
+ }
+ 
++/* Formats the source reader is known to decode. */
++static BOOL has_mf_decoder( enum AVCodecID id )
++{
++    if (id >= AV_CODEC_ID_PCM_S16LE && id < AV_CODEC_ID_ADPCM_IMA_QT) return TRUE;
++
++    switch (id)
++    {
++    case AV_CODEC_ID_H264:
++    case AV_CODEC_ID_WMV1:
++    case AV_CODEC_ID_WMV2:
++    case AV_CODEC_ID_WMV3:
++    case AV_CODEC_ID_VC1:
++    case AV_CODEC_ID_THEORA:
++    case AV_CODEC_ID_VP9:
++    case AV_CODEC_ID_RAWVIDEO:
++    case AV_CODEC_ID_AAC:
++    case AV_CODEC_ID_MP3:
++    case AV_CODEC_ID_OPUS:
++    case AV_CODEC_ID_VORBIS:
++    case AV_CODEC_ID_WMAV1:
++    case AV_CODEC_ID_WMAV2:
++    case AV_CODEC_ID_WMAPRO:
++    case AV_CODEC_ID_WMALOSSLESS:
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
+ int mediaconv_demuxer_open( AVFormatContext **ctx, struct stream_context *context )
+ {
+     struct fozdb_entry *transcoded = NULL;
+@@ -189,21 +218,27 @@ int mediaconv_demuxer_open( AVFormatContext **ctx, struct stream_context *contex
+     if (*ctx)
+     {
+         AVCodecParameters *par;
++        /* MPEG program streams have no streams until probed. */
++        if (!(*ctx)->nb_streams) avformat_find_stream_info( *ctx, NULL );
+         for (i = 0; i < (*ctx)->nb_streams; i++)
+         {
+             par = (*ctx)->streams[i]->codecpar;
++            if ((*ctx)->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC) continue;
+             if (par->codec_id && !strcmp("h264", avcodec_get_name(par->codec_id)))
+                     create_placeholder_file("h264-used");
+             if (!par->codec_id) FIXME( "Ignoring unknown codec on stream %u\n", i );
+             else if (par->codec_id == AV_CODEC_ID_AV1) continue;
+             else if (par->codec_id == AV_CODEC_ID_PNG) continue;
+             else if (par->codec_id != AV_CODEC_ID_OPUS && !avcodec_find_decoder( par->codec_id )) break;
++            else if ((par->codec_type == AVMEDIA_TYPE_AUDIO || par->codec_type == AVMEDIA_TYPE_VIDEO)
++                     && !has_mf_decoder( par->codec_id )) break;
+         }
+         if (i == (*ctx)->nb_streams) return 0;
+ 
+         WARN( "Failed to find decoder for stream %u, codec %#x %s\n", i, par->codec_id, avcodec_get_name(par->codec_id) );
+         avio_context_free( &(*ctx)->pb );
+         avformat_free_context( *ctx );
++        *ctx = NULL;
+     }
+ 
+     if (!(buffer = calloc( 1, HASH_CHUNK_SIZE ))) return AVERROR(ENOMEM);
+-- 
+2.56.0
+

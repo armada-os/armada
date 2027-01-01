@@ -1,10 +1,8 @@
+import { showArmadaModal } from "./modalFocusView";
 import {
-  DialogBody,
   DialogButton,
-  DialogFooter,
-  ModalRoot,
+  DialogButtonPrimary,
   ProgressBar,
-  showModal,
 } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -13,85 +11,103 @@ import {
   getControllerState,
   resetCalibration,
   saveCalibration,
+  startCalibrationRecording,
 } from "../backend";
-import { makeCapture, normalizedValue, triggerPercent, updateCapture } from "../lib/calibration";
+import { normalizedValue, triggerPercent } from "../lib/calibration";
 import { t } from "../i18n";
-import type { CalibrationState, Capture } from "../types";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { SupportingText } from "./widgets";
+import type { CalibrationState, StickProgress, StickSide } from "../types";
 
 type Phase = "idle" | "recording";
 
-function StickPlot({ title, xName, yName, state }: { title: string; xName: string; yName: string; state: CalibrationState | null }) {
+const MARKER_SIZE = 18;
+const STICK_SIDES: StickSide[] = ["left", "right", "up", "down"];
+const MARKER_RADIUS = MARKER_SIZE / 2 - 2;
+const MARKER_CIRCUMFERENCE = 2 * Math.PI * MARKER_RADIUS;
+const PLOT_SIZE = 100;
+const PLOT_CENTER = PLOT_SIZE / 2;
+const STICK_TRAVEL = 44;
+
+function Marker({ progress, side }: { progress: number; side?: StickSide }) {
+  const done = progress >= 1;
+  const center = MARKER_SIZE / 2;
+  return (
+    <svg className="armada-calibration-marker" data-side={side} data-complete={done} viewBox={`0 0 ${MARKER_SIZE} ${MARKER_SIZE}`}>
+      <circle
+        className="armada-calibration-marker-base"
+        cx={center}
+        cy={center}
+        r={MARKER_RADIUS}
+        strokeWidth={2}
+      />
+      {!done && (
+        <circle
+          className="armada-calibration-marker-progress"
+          data-progressing={progress > 0}
+          cx={center}
+          cy={center}
+          r={MARKER_RADIUS}
+          strokeWidth={2}
+          strokeDasharray={MARKER_CIRCUMFERENCE}
+          strokeDashoffset={MARKER_CIRCUMFERENCE * (1 - progress)}
+          transform={`rotate(-90 ${center} ${center})`}
+        />
+      )}
+      {done && <path className="armada-calibration-marker-check" d="M5 9.4 L7.8 12.2 L13 6.6" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  );
+}
+
+function StickPlot({ title, xName, yName, state, progress }: { title: string; xName: string; yName: string; state: CalibrationState | null; progress?: StickProgress }) {
   const x = normalizedValue(state, xName);
   const y = normalizedValue(state, yName);
   return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ marginBottom: "10px", fontSize: "15px", fontWeight: 600, opacity: 0.9 }}>{title}</div>
-      <div
-        style={{
-          position: "relative",
-          width: "132px",
-          height: "132px",
-          border: "2px solid rgba(255,255,255,0.34)",
-          background: "rgba(255,255,255,0.055)",
-          boxSizing: "border-box",
-        }}
-      >
-        <div style={{ position: "absolute", left: "8%", right: "8%", top: "50%", height: "1px", background: "rgba(255,255,255,0.22)" }} />
-        <div style={{ position: "absolute", top: "8%", bottom: "8%", left: "50%", width: "1px", background: "rgba(255,255,255,0.22)" }} />
-        <div
-          style={{
-            position: "absolute",
-            width: "18px",
-            height: "18px",
-            margin: "-9px 0 0 -9px",
-            border: "2px solid #fff",
-            borderRadius: "50%",
-            background: "#2677d8",
-            left: `${50 + x * 44}%`,
-            top: `${50 + y * 44}%`,
-          }}
-        />
+    <div className="armada-calibration-control">
+      <div className="armada-calibration-label">{title}</div>
+      <div className="armada-calibration-surround">
+        {progress &&
+          STICK_SIDES.map((side) => (
+            <Marker
+              key={side}
+              progress={progress[side]}
+              side={side}
+            />
+          ))}
+        <svg className="armada-calibration-plot" viewBox={`0 0 ${PLOT_SIZE} ${PLOT_SIZE}`}>
+          <rect className="armada-calibration-frame" x={1} y={1} width={PLOT_SIZE - 2} height={PLOT_SIZE - 2} />
+          <path className="armada-calibration-axis" d="M8 50H92 M50 8V92" />
+          <circle className="armada-calibration-dot" cx={PLOT_CENTER + x * STICK_TRAVEL} cy={PLOT_CENTER + y * STICK_TRAVEL} r={6} />
+        </svg>
       </div>
     </div>
   );
 }
 
-function TriggerBar({ title, name, state }: { title: string; name: string; state: CalibrationState | null }) {
+function TriggerBar({ title, name, state, progress }: { title: string; name: string; state: CalibrationState | null; progress?: number }) {
   return (
-    <div>
-      <div style={{ marginBottom: "10px", fontSize: "15px", fontWeight: 600, opacity: 0.9 }}>{title}</div>
-      <ProgressBar nProgress={triggerPercent(state, name)} nTransitionSec={0} />
+    <div className="armada-calibration-control">
+      <div className="armada-calibration-label">
+        {title}
+        {progress !== undefined && <Marker progress={progress} />}
+      </div>
+      <div className="armada-calibration-trigger"><ProgressBar nProgress={triggerPercent(state, name)} nTransitionSec={0} /></div>
     </div>
   );
 }
 
-const gridTwoCol = { display: "grid", gridTemplateColumns: "repeat(2, 132px)", gap: "22px", justifyContent: "center", width: "100%" } as const;
-
-// Modal input capture leaves gamepad focus frozen on the last-touched button.
-const focusStyles = `
-  .armada-cal-footer button.gpfocus,
-  .armada-cal-footer button:focus,
-  .armada-cal-footer button:hover {
-    background-color: rgba(255, 255, 255, 0.1) !important;
-    color: #ffffff !important;
-    box-shadow: none !important;
-    transform: none !important;
-    -webkit-filter: none !important;
-    filter: none !important;
-  }
-`;
-
-function CalibrationModal({ closeModal }: { closeModal?: () => void }) {
+function CalibrationModal({ closeModal, onChanged }: {
+  closeModal?: () => void;
+  onChanged?: (state: CalibrationState) => void;
+}) {
   const [state, setState] = useState<CalibrationState | null>(null);
-  const [capture, setCapture] = useState<Capture | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const sessionToken = useRef(`${Date.now()}-${Math.random()}`);
-  const phaseRef = useRef<Phase>("idle");
+  const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const busyRef = useRef(false);
   const canApply = !!state?.canApply;
-  useEffect(() => {
-    phaseRef.current = phase;
-  }, [phase]);
-
+  const progress = phase === "recording" ? state?.progress : undefined;
   useEffect(() => {
     let cancelled = false;
     let inflight = false;
@@ -102,9 +118,6 @@ function CalibrationModal({ closeModal }: { closeModal?: () => void }) {
         const next = await getControllerState();
         if (cancelled) return;
         setState(next);
-        if (phaseRef.current === "recording" && next.supported) {
-          setCapture((current) => updateCapture(current || makeCapture(next), next));
-        }
       } catch (error) {
         if (!cancelled) setState({ supported: false, reason: String(error), controls: {} } as CalibrationState);
       } finally {
@@ -129,33 +142,56 @@ function CalibrationModal({ closeModal }: { closeModal?: () => void }) {
     };
   }, []);
 
-  const close = () => {
-    closeModal?.();
-  };
-  const start = () => {
-    setCapture(null);
-    setPhase("recording");
-  };
-  const save = async () => {
-    if (!capture) return;
+  // Save, reset and close each finish before another can start, so Close always sees a saved change.
+  const exclusive = async (work: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
-      const next = await saveCalibration(capture);
-      setState(next);
-      setCapture(null);
-      setPhase("idle");
-    } catch (error) {
-      setState((current) => ({ ...(current || {}), supported: false, reason: String(error) } as CalibrationState));
-      setPhase("idle");
+      await work();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
-  const reset = async () => {
-    try {
-      const next = await resetCalibration();
-      setState(next);
-    } catch (error) {
-      setState((current) => ({ ...(current || {}), supported: false, reason: String(error) } as CalibrationState));
-    }
-  };
+  const close = () =>
+    exclusive(async () => {
+      // Ending the session restarts InputPlumber after a change; stay open until the controller is back.
+      setClosing(true);
+      await endCalibrationSession(sessionToken.current).catch(() => {});
+      closeModal?.();
+    });
+  const start = () =>
+    exclusive(async () => {
+      try {
+        setState(await startCalibrationRecording());
+        setPhase("recording");
+      } catch (error) {
+        setState((current) => ({ ...(current || {}), supported: false, reason: String(error) } as CalibrationState));
+      }
+    });
+  const save = () =>
+    exclusive(async () => {
+      try {
+        const next = await saveCalibration();
+        setState(next);
+        onChanged?.(next);
+        setPhase("idle");
+      } catch (error) {
+        setState((current) => ({ ...(current || {}), supported: false, reason: String(error) } as CalibrationState));
+        setPhase("idle");
+      }
+    });
+  const reset = () =>
+    exclusive(async () => {
+      try {
+        const next = await resetCalibration();
+        setState(next);
+        onChanged?.(next);
+      } catch (error) {
+        setState((current) => ({ ...(current || {}), supported: false, reason: String(error) } as CalibrationState));
+      }
+    });
 
   const instructions = !state
     ? t("calibration.checking")
@@ -166,41 +202,43 @@ function CalibrationModal({ closeModal }: { closeModal?: () => void }) {
         : t("calibration.startDescription");
 
   return (
-    <ModalRoot onCancel={close}>
-      <DialogBody>
-        <div style={{ ...gridTwoCol, alignItems: "start", marginBottom: "22px" }}>
-          <StickPlot title={t("calibration.leftStick")} xName="left_x" yName="left_y" state={state} />
-          <StickPlot title={t("calibration.rightStick")} xName="right_x" yName="right_y" state={state} />
+    <ArmadaModalRoot bAllowFullSize onCancel={close}>
+      <ArmadaDialogHeader>{t("controller.calibrationTitle")}</ArmadaDialogHeader>
+      <ArmadaDialogBody>
+        <div className="armada-calibration-grid">
+          <StickPlot title={t("calibration.leftStick")} xName="left_x" yName="left_y" state={state} progress={progress?.left_stick} />
+          <StickPlot title={t("calibration.rightStick")} xName="right_x" yName="right_y" state={state} progress={progress?.right_stick} />
         </div>
-        <div style={{ ...gridTwoCol, marginBottom: "16px" }}>
-          <TriggerBar title="LT" name="left_trigger" state={state} />
-          <TriggerBar title="RT" name="right_trigger" state={state} />
+        <div className="armada-calibration-grid">
+          <TriggerBar title={t("calibration.leftTrigger")} name="left_trigger" state={state} progress={progress?.left_trigger} />
+          <TriggerBar title={t("calibration.rightTrigger")} name="right_trigger" state={state} progress={progress?.right_trigger} />
         </div>
-        <div style={{ fontSize: "13px", lineHeight: "18px", opacity: 0.72, textAlign: "center" }}>{instructions}</div>
-      </DialogBody>
-      <DialogFooter>
-        <style>{focusStyles}</style>
+        <SupportingText className="armada-calibration-instructions">{instructions}</SupportingText>
+      </ArmadaDialogBody>
+      <ArmadaDialogFooter>
         {!canApply ? (
-          <div className="armada-cal-footer" style={{ display: "flex", gap: "10px" }}>
-            <DialogButton onClick={close}>{t("common.close")}</DialogButton>
-          </div>
+          <DialogButton onClick={close}>{t("common.close")}</DialogButton>
         ) : phase === "recording" ? (
-          <div className="armada-cal-footer" style={{ display: "flex", gap: "10px" }}>
-            <DialogButton onClick={save} disabled={!capture}>{t("calibration.save")}</DialogButton>
-            <DialogButton onClick={close}>{t("common.close")}</DialogButton>
-          </div>
+          <>
+            <DialogButtonPrimary onClick={save} disabled={!progress?.ready || busy}>{t("calibration.save")}</DialogButtonPrimary>
+            <DialogButton onClick={close} disabled={busy}>
+              {closing ? t("calibration.applying") : t("common.close")}
+            </DialogButton>
+          </>
         ) : (
-          <div className="armada-cal-footer" style={{ display: "flex", gap: "10px" }}>
-            <DialogButton onClick={start}>{t("calibration.start")}</DialogButton>
-            <DialogButton onClick={reset}>{t("calibration.resetDefaults")}</DialogButton>
-            <DialogButton onClick={close}>{t("common.close")}</DialogButton>
-          </div>
+          <>
+            <DialogButtonPrimary onClick={start} disabled={busy}>{t("calibration.start")}</DialogButtonPrimary>
+            <DialogButton onClick={reset} disabled={busy}>{t("calibration.resetDefaults")}</DialogButton>
+            <DialogButton onClick={close} disabled={busy}>
+              {closing ? t("calibration.applying") : t("common.close")}
+            </DialogButton>
+          </>
         )}
-      </DialogFooter>
-    </ModalRoot>
+      </ArmadaDialogFooter>
+    </ArmadaModalRoot>
   );
 }
 
-export function openCalibration() {
-  showModal(<CalibrationModal />);
+export function openCalibration(onChanged?: (state: CalibrationState) => void) {
+  showArmadaModal(<CalibrationModal onChanged={onChanged} />);
 }

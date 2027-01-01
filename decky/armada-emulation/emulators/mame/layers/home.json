@@ -1,0 +1,48 @@
+{
+  "mame.ini": {
+    "": {
+      "rompath": "/app/share/mame/roms;{emulation}/roms/mame",
+      "hashpath": "/app/share/mame/hash;{emulation}/data/mame/hash",
+      "samplepath": "/app/share/mame/samples;{emulation}/data/mame/samples",
+      "artpath": "/app/share/mame/artwork;{emulation}/data/mame/artwork",
+      "ctrlrpath": "/app/share/mame/ctrlr;{emulation}/data/mame/ctrlr",
+      "inipath": "$HOME/.mame;/app/share/mame/ini;{emulation}/data/mame/ini",
+      "cheatpath": "/app/share/mame/cheat;{emulation}/data/mame/cheat",
+      "crosshairpath": "/app/share/mame/crosshair;{emulation}/data/mame/crosshair",
+      "pluginspath": "/app/share/mame/plugins;{emulation}/data/mame/plugins",
+      "languagepath": "/app/share/mame/language;{emulation}/data/mame/language",
+      "swpath": "/app/share/mame/software;{emulation}/data/mame/software",
+      "homepath": "{emulation}/data/mame",
+      "cfg_directory": "{emulation}/data/mame/cfg",
+      "nvram_directory": "{emulation}/data/mame/nvram",
+      "input_directory": "{emulation}/data/mame/inp",
+      "state_directory": "{emulation}/data/mame/sta",
+      "snapshot_directory": "{emulation}/data/mame/snap",
+      "diff_directory": "{emulation}/data/mame/diff"
+    }
+  },
+  "ui.ini": {
+    "": {
+      "historypath": "{emulation}/data/mame/history;{emulation}/data/mame/dats;.",
+      "categorypath": "{emulation}/data/mame/folders",
+      "cabinets_directory": "{emulation}/data/mame/cabinets;{emulation}/data/mame/cabdevs",
+      "cpanels_directory": "{emulation}/data/mame/cpanel",
+      "pcbs_directory": "{emulation}/data/mame/pcb",
+      "flyers_directory": "{emulation}/data/mame/flyers",
+      "titles_directory": "{emulation}/data/mame/titles",
+      "ends_directory": "{emulation}/data/mame/ends",
+      "marquees_directory": "{emulation}/data/mame/marquees",
+      "artwork_preview_directory": "\"{emulation}/data/mame/artwork preview;{emulation}/data/mame/artpreview\"",
+      "bosses_directory": "{emulation}/data/mame/bosses",
+      "logos_directory": "{emulation}/data/mame/logo",
+      "scores_directory": "{emulation}/data/mame/scores",
+      "versus_directory": "{emulation}/data/mame/versus",
+      "gameover_directory": "{emulation}/data/mame/gameover",
+      "howto_directory": "{emulation}/data/mame/howto",
+      "select_directory": "{emulation}/data/mame/select",
+      "icons_directory": "{emulation}/data/mame/icons",
+      "covers_directory": "{emulation}/data/mame/covers",
+      "ui_path": "{emulation}/data/mame/ui"
+    }
+  }
+}

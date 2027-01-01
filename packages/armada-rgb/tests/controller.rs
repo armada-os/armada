@@ -107,7 +107,11 @@ impl Fixture {
     }
 
     fn serial_command(&self) -> Command {
-        fs::write(&self.model, b"AYANEO Pocket MICRO 2\0").unwrap();
+        self.serial_command_for("AYANEO Pocket MICRO 2")
+    }
+
+    fn serial_command_for(&self, model: &str) -> Command {
+        fs::write(&self.model, format!("{model}\0")).unwrap();
         fs::write(&self.profiles, include_bytes!("../profiles.json")).unwrap();
         self.binary()
     }
@@ -316,12 +320,21 @@ fn cli_supports_channel_backend() {
 }
 
 #[test]
-fn air_y_pro_profile_controls_both_aw20036_rings() {
+fn air_y_pro_profile_controls_both_aw20036_rings_and_logo() {
+    assert_mangmi_profile("MANGMI Air Y Pro", 18);
+}
+
+#[test]
+fn pocket_max_profile_controls_both_aw20036_rings_without_logo() {
+    assert_mangmi_profile("MANGMI Pocket Max", 16);
+}
+
+fn assert_mangmi_profile(model: &str, led_count: usize) {
     let fixture: Fixture = Fixture::new();
-    fs::write(&fixture.model, b"MANGMI Air Y Pro\0").unwrap();
+    fs::write(&fixture.model, format!("{model}\0")).unwrap();
     fs::write(&fixture.profiles, include_bytes!("../profiles.json")).unwrap();
 
-    for index in 0..16 {
+    for index in 0..led_count {
         for color in ["red", "green", "blue"] {
             fixture.channel_target(&format!("{color}:indicator-{index}"), "255");
         }
@@ -341,7 +354,7 @@ fn air_y_pro_profile_controls_both_aw20036_rings() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    for index in 0..16 {
+    for index in 0..led_count {
         assert_eq!(
             fixture.value(&format!("red:indicator-{index}"), "brightness"),
             "64"
@@ -375,6 +388,45 @@ fn pocket_micro2_profile_sends_static_frames_to_the_mcu() {
     let output: std::process::Output = run(&["off"]);
     assert!(output.status.success());
     let frame: [u8; 11] = [0xF7, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0xED];
+    assert_eq!(fs::read(&tty).unwrap(), frame.repeat(3));
+}
+
+#[test]
+fn pocket_s2_protocol_sends_static_frames_to_the_mcu() {
+    for model in ["AYANEO Pocket DMG", "AYANEO Pocket S2"] {
+        assert_pocket_s2_frames(model);
+    }
+}
+
+fn assert_pocket_s2_frames(model: &str) {
+    let fixture: Fixture = Fixture::new();
+    let tty: PathBuf = fixture.serial_target("ttyHS0");
+    let run = |args: &[&str]| {
+        fixture
+            .serial_command_for(model)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let output: std::process::Output = run(&["set", "--color", "FF0000", "--brightness", "100"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let frame: [u8; 27] = [
+        0xF7, 0x00, 0x1C, 0x20, 0x01, 0x80, 0x00, 0x81, 0x00, 0x8B, 0x0F, 0x88, 0xFF, 0x89, 0x00,
+        0x8A, 0x00, 0x86, 0xFF, 0x87, 0xFF, 0x58, 0x08, 0x45, 0x00, 0x22, 0xED,
+    ];
+    assert_eq!(fs::read(&tty).unwrap(), frame.repeat(3));
+
+    let output: std::process::Output = run(&["off"]);
+    assert!(output.status.success());
+    let frame: [u8; 27] = [
+        0xF7, 0x00, 0x1C, 0x20, 0x01, 0x80, 0x00, 0x81, 0x00, 0x8B, 0x0F, 0x88, 0x00, 0x89, 0x00,
+        0x8A, 0x00, 0x86, 0x00, 0x87, 0x00, 0x58, 0x08, 0x45, 0x00, 0x25, 0xED,
+    ];
     assert_eq!(fs::read(&tty).unwrap(), frame.repeat(3));
 }
 
@@ -471,6 +523,24 @@ fn wake_resends_the_saved_color_to_the_mcu() {
     let frame: [u8; 11] = [0xF7, 0x01, 0x40, 0x20, 0x00, 0, 0, 0, 0, 0x61, 0xED];
     assert_eq!(fs::read(&tty).unwrap(), frame.repeat(3));
     assert_eq!(fs::read(&fixture.config).unwrap(), saved);
+}
+
+#[test]
+fn charging_led_restore_error_does_not_block_stick_lighting() {
+    let fixture = Fixture::new();
+    let tty = fixture.serial_target("ttyHS2");
+    let run = |args: &[&str]| fixture.serial_command().args(args).output().unwrap();
+    assert!(run(&["set", "--color", "FF8000", "--brightness", "25"]).status.success());
+    let lit = fs::read(&tty).unwrap();
+    fs::write(fixture.config.with_file_name("charging-led.json"), "{").unwrap();
+
+    let off_frame = [0xF7, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0xED];
+    for (action, expected) in [("sleep", off_frame.repeat(3)), ("wake", lit)] {
+        let output = run(&[action]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("restore charging LED"));
+        assert_eq!(fs::read(&tty).unwrap(), expected);
+    }
 }
 
 #[test]
@@ -628,4 +698,101 @@ fn cli_reports_profile_support() {
         .output()
         .unwrap();
     assert!(!output.status.success());
+}
+
+#[test]
+fn charging_led_restores_off_without_changing_cosmetic_settings() {
+    let fixture = Fixture::new();
+    let run = |args: &[&str]| {
+        let output = fixture.binary().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(&["charging-led"]).trim(), r#"{"enabled":null}"#);
+    fixture.target("rgb:charging", "red green blue", "511");
+    let trigger = fixture.leds.join("rgb:charging/trigger");
+    let automatic = "battery-charging-orange-full-green";
+    fs::write(&trigger, format!("none [{automatic}]")).unwrap();
+    assert_eq!(run(&["charging-led"]).trim(), r#"{"enabled":true}"#);
+    run(&["charging-led", "--enabled", "false"]);
+    assert_eq!(fixture.value("rgb:charging", "trigger"), "none");
+    assert_eq!(fixture.value("rgb:charging", "brightness"), "0");
+    assert!(!fixture.config.exists());
+
+    for action in ["restore-charging-led", "sleep", "wake"] {
+        fs::write(&trigger, format!("none [{automatic}]")).unwrap();
+        fs::write(fixture.leds.join("rgb:charging/brightness"), "255").unwrap();
+        assert_eq!(run(&["charging-led"]).trim(), r#"{"enabled":false}"#);
+        run(&[action]);
+        assert_eq!(fixture.value("rgb:charging", "trigger"), "none");
+        assert_eq!(fixture.value("rgb:charging", "brightness"), "0");
+    }
+    fs::write(&trigger, format!("[none] {automatic}")).unwrap();
+    run(&["charging-led", "--enabled", "true"]);
+    assert_eq!(fixture.value("rgb:charging", "trigger"), automatic);
+}
+
+#[test]
+fn charging_led_maps_slider_values_when_setting_and_restoring() {
+    let fixture = Fixture::new();
+    fixture.target("rgb:charging", "red green blue", "511");
+    let led = fixture.leds.join("rgb:charging");
+    fs::write(led.join("trigger"), "none [battery-charging-orange-full-green]").unwrap();
+    let level = led.join("charging_brightness");
+    let run = |args: &[&str]| {
+        let output = fixture.binary().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    for (slider, actual) in [("0", "0"), ("1", "3"), ("2", "4"), ("50", "51"), ("100", "100")] {
+        fs::write(&level, "100").unwrap();
+        run(&["charging-led", "--brightness", slider]);
+        assert_eq!(fs::read_to_string(&level).unwrap(), actual);
+        assert_eq!(
+            run(&["charging-led"]).trim(),
+            format!(r#"{{"enabled":true,"brightness":{slider}}}"#)
+        );
+        for action in ["restore-charging-led", "sleep", "wake"] {
+            fs::write(&level, "100").unwrap();
+            run(&[action]);
+            assert_eq!(fs::read_to_string(&level).unwrap(), actual);
+        }
+    }
+
+    fs::write(&level, "100\n").unwrap();
+    run(&["restore-charging-led"]);
+    assert_eq!(fs::read_to_string(&level).unwrap(), "100\n");
+}
+
+#[test]
+fn charging_led_reports_both_save_and_rollback_failures() {
+    let fixture = Fixture::new();
+    fixture.target("rgb:charging", "red green blue", "511");
+    let led = fixture.leds.join("rgb:charging");
+    fs::write(led.join("trigger"), "none [battery-charging-orange-full-green]").unwrap();
+    fs::create_dir(led.join("charging_brightness")).unwrap();
+    let saved = fixture.config.with_file_name("charging-led.json");
+    fs::create_dir_all(saved.with_extension("tmp")).unwrap();
+    let settings = r#"{"enabled":true,"brightness":100}"#;
+    fs::write(&saved, settings).unwrap();
+
+    let output = fixture
+        .binary()
+        .args(["charging-led", "--enabled", "false"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("write temporary RGB config"), "{error}");
+    assert!(error.contains("read charging LED brightness"), "{error}");
+    assert_eq!(fs::read_to_string(saved).unwrap(), settings);
 }

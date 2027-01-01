@@ -1,0 +1,46 @@
+From 4502e7f88f956a84ca19ed76ee337ccce7419940 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 30 Dec 2026 17:52:48 -0500
+Subject: [PATCH] add missing refresh rates for five handhelds
+
+Steam gets no list of supported refresh rates on the AYN Thor Lite,
+MANGMI Pocket Max and Air Y Pro, and AYANEO Pocket MICRO 2 and Pocket
+S 1K. List the rates of each panel driver and the internal connectors,
+as for the other devices.
+---
+ .../gamescope-session-plus/device-quirks      | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index 96510bd..bced362 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -397,3 +397,25 @@ if [[ ":AYN Odin 3 Portal:" =~ ":$SYS_ID:" ]]; then
+ 
+   export STEAM_DISPLAY_REFRESH_LIMITS=60,120
+ fi
++
++if [[ ":AYN Thor Lite:" =~ ":$SYS_ID:" ]]; then
++  CUSTOM_REFRESH_RATES=60,120
++  # Prefer top screen
++  OUTPUT_CONNECTOR='*,DSI-1,DSI-2'
++
++  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++fi
++
++if [[ ":MANGMI Pocket Max:" =~ ":$SYS_ID:" ]]; then
++  CUSTOM_REFRESH_RATES=60,90,120,144
++  OUTPUT_CONNECTOR='*,DSI-1'
++
++  export STEAM_DISPLAY_REFRESH_LIMITS=60,90,120,144
++fi
++
++if [[ ":AYANEO Pocket MICRO 2:AYANEO Pocket S 1K:MANGMI Air Y Pro:" =~ ":$SYS_ID:" ]]; then
++  CUSTOM_REFRESH_RATES=60
++  OUTPUT_CONNECTOR='*,DSI-1'
++
++  export STEAM_DISPLAY_REFRESH_LIMITS=60
++fi
+-- 
+2.56.1
+

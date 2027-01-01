@@ -1,0 +1,25 @@
+Subject: [PATCH] DiskCache: Only copy decoded guest code when storing a block
+
+Store hashes only the decoded extents but copies the whole span of the block,
+including gaps that were never decoded and may not be accessible. The copy then
+faults with CodeInvalidationMutex held, and if the guest's handler changes memory
+protection the thread deadlocks waiting on its own lock.
+
+Only the mismatch dump of DiskCacheValidation looks outside the extents when
+reading the copy back, so leave those bytes zeroed.
+
+---
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -1221,7 +1221,10 @@
+       }
+     }
+ 
+-    memcpy(BlobData + GuestCodeOffset, GuestCode.data(), GuestCode.size());
++    // Only touch the bytes that were decoded, the gaps between them may not be accessible.
++    for (size_t i = 0; i < ExactGuestCodeExtents.size(); i += 2) {
++      memcpy(BlobData + GuestCodeOffset + ExactGuestCodeExtents[i], GuestCode.data() + ExactGuestCodeExtents[i], ExactGuestCodeExtents[i + 1]);
++    }
+ 
+     MesaFOZ::foz_payload_key Key = {};
+     {

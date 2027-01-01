@@ -1,0 +1,29 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] drm/msm/dpu: drop the SM8750 DSPP gamma block
+
+The catalog describes the SM8750 GC block as version 1.8, which has its
+table behind MMIO registers. The vendor device trees for SM8750 and
+Eliza, two of its users, give version 2.0, whose table is only loaded
+over the LUT bus. The driver has no support for that, so a GAMMA_LUT set
+by a compositor, such as for night light, has no valid table behind it.
+
+Stop advertising the block, so compositors apply gamma themselves.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+index e8b137e613a9..75f99317da99 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+@@ -499,8 +499,6 @@ static const struct dpu_reg_dma_cfg sm8650_reg_dma = {
+ static const struct dpu_dspp_sub_blks sm8750_dspp_sblk = {
+ 	.pcc = {.name = "pcc", .base = 0x1700,
+ 		.len = 0x90, .version = 0x60000},
+-	.gc = {.name = "gc", .base = 0x17c0,
+-		.len = 0x40, .version = 0x10008},
+ 	.igc = {.name = "igc", .base = 0x1260,
+ 		.len = 0x1c, .version = 0x50000},
+ 	.gamut = {.name = "gamut", .base = 0x1000,

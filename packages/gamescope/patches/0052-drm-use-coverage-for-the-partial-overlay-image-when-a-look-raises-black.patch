@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 17:13:50 -0500
+Subject: [PATCH] drm: use coverage for the partial overlay image when a look
+ raises black
+
+A look that raises black, as Steam's Invert Brightness and Invert
+Colors filters do, turns transparent black into a color on an overlay's
+plane. Overlays then blend by coverage, which multiplies that color by
+the pixel's alpha after the plane's LUTs.
+
+The image that a rotated partial composite presents in the overlays'
+place stayed pre-multiplied under the same LUTs, so each transparent
+pixel added the raised black to the layer below. With Invert Brightness
+on, the Steam UI of an Odin 3 with the performance overlay enabled came
+out as one flat frame, and on a Retroid Pocket 5 the quick menu hid the
+game behind it the same way.
+
+Blend the image's plane by coverage under such a look, as an overlay on
+a plane of its own is, and blend the overlays into the image
+pre-multiplied, so that their alpha is applied by coverage once. A
+pixel that one overlay covers at full opacity then shows as on that
+overlay's own plane. Compositing such a frame in full would also fix
+it, but takes the game off its plane.
+
+On a Retroid Pocket 5 with either filter, the Steam UI under the image
+matches scanout without it bit for bit. With Invert Brightness, Hollow
+Knight keeps its plane under the performance overlay and the quick menu
+at the same GPU time as before. Without such a look nothing changes:
+the overlays and the image's plane are pre-multiplied already.
+---
+ src/Backends/DRMBackend.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 9b7a32d..218dd18 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -633,6 +633,7 @@ struct DRMPresentCtx
+ };
+ 
+ extern gamescope::ConVar<bool> cv_composite_force;
++extern gamescope::ConVar<bool> cv_overlay_unmultiplied_alpha;
+ extern bool g_bColorSliderInUse;
+ extern bool fadingOut;
+ extern std::string g_reshade_effect;
+@@ -5403,6 +5404,8 @@ namespace gamescope
+ 				overlayLayer->tex = pOverlay;
+ 				overlayLayer->physicalOriented = bRotatedPartial;
+ 				overlayLayer->applyColorMgmt = g_ColorMgmt.pending.enabled;
++				// A pre-multiplied plane adds the black a look raises wherever the image is clear.
++				overlayLayer->eAlphaBlendingMode = cv_overlay_unmultiplied_alpha ? ALPHA_BLENDING_MODE_COVERAGE : ALPHA_BLENDING_MODE_PREMULTIPLIED;
+ 
+ 				overlayLayer->filter = GamescopeUpscaleFilter::NEAREST;
+ 				// Partial composition stuff has the same colorspace.
+@@ -5481,6 +5484,10 @@ namespace gamescope
+ 					compositeFrameInfo.layers.get( i - 1 ) = compositeFrameInfo.layers.get( i );
+ 				compositeFrameInfo.layers.pop();
+ 
++				// The image's plane applies the coverage; applying it here too counts alpha twice.
++				for ( int i = 0; i < compositeFrameInfo.layers.count(); i++ )
++					compositeFrameInfo.layers.get( i ).eAlphaBlendingMode = ALPHA_BLENDING_MODE_PREMULTIPLIED;
++
+ 				// When doing partial composition, apply the shaper + 3D LUT stuff
+ 				// at scanout.
+ 				for ( uint32_t nEOTF = 0; nEOTF < EOTF_Count; nEOTF++ ) {
+-- 
+2.56.1
+

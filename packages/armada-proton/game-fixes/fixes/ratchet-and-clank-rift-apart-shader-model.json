@@ -1,0 +1,15 @@
+{
+  "id": "ratchet-and-clank-rift-apart-shader-model",
+  "title": "Report shader model 6_0",
+  "why": "With the default shader model (6.6) the GPU faults on unmapped reads in gameplay and the picture shows speckles and stretched fur; with 6_0 it does not",
+  "when": {
+    "game.steam_appid": [
+      "1895880"
+    ]
+  },
+  "change": {
+    "env": {
+      "VKD3D_SHADER_MODEL": "6_0"
+    }
+  }
+}

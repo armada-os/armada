@@ -1,0 +1,34 @@
+From 76b10182e6c8c3da6331e945d36032a7a75d464f Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 28 Dec 2026 23:17:35 -0500
+Subject: [PATCH] leds: core: remember a brightness set while another is
+ pending
+
+led_set_brightness() hands a new value to the pending work without
+storing it in led_cdev->brightness. sysfs then reports the old value, a
+later color change writes it back, and resume restores it, so a
+multicolor LED can wake up at the wrong level.
+
+Store the value there too, limited to the maximum like on the direct
+path.
+
+Fixes: f92135f10066 ("leds: core: Fix race condition for software blink")
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/leds/led-core.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/leds/led-core.c b/drivers/leds/led-core.c
+index 177a903..b2b99bf 100644
+--- a/drivers/leds/led-core.c
++++ b/drivers/leds/led-core.c
+@@ -308,7 +308,8 @@ void led_set_brightness(struct led_classdev *led_cdev, unsigned int brightness)
+ 		 */
+ 		if (test_bit(LED_SET_BRIGHTNESS, &led_cdev->work_flags) ||
+ 		    test_bit(LED_BLINK_DISABLE, &led_cdev->work_flags)) {
+-			led_cdev->delayed_set_value = brightness;
++			led_cdev->brightness = min(brightness, led_cdev->max_brightness);
++			led_cdev->delayed_set_value = led_cdev->brightness;
+ 			set_bit(LED_SET_BRIGHTNESS, &led_cdev->work_flags);
+ 			queue_work(led_cdev->wq, &led_cdev->set_brightness_work);
+ 			return;

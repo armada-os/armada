@@ -1,0 +1,134 @@
+[
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "GFX.ini",
+    "section": "[Settings]",
+    "property": "InternalResolution",
+    "defaultValue": "1",
+    "options": [
+      { "label": "Native (640x528)", "value": "1", "common": "1" },
+      { "label": "2x Native (1280x1056) for 720p", "value": "2", "common": "2" },
+      { "label": "3x Native (1920x1584) for 1080p", "value": "3", "common": "3" },
+      { "label": "4x Native (2560x2112) for 1440p", "value": "4", "common": "4" },
+      { "label": "5x Native (3200x2640)", "value": "5", "common": "5" },
+      { "label": "6x Native (3840x3168) for 4K", "value": "6", "common": "6" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "GFX.ini",
+    "section": "[Settings]",
+    "property": "AspectRatio",
+    "defaultValue": "0",
+    "options": [
+      { "value": "0", "common": "auto" },
+      { "value": "1", "common": "16:9" },
+      { "value": "2", "common": "4:3" },
+      { "value": "3", "common": "stretch" }
+    ]
+  },
+  {
+    "label": "Anisotropic Filtering",
+    "category": "Graphics",
+    "file": "GFX.ini",
+    "section": "[Enhancements]",
+    "property": "MaxAnisotropy",
+    "defaultValue": "-1",
+    "options": [
+      { "label": "Default", "value": "-1" },
+      { "label": "1x", "value": "0" },
+      { "label": "2x", "value": "1" },
+      { "label": "4x", "value": "2" },
+      { "label": "8x", "value": "3" },
+      { "label": "16x", "value": "4" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "GFX.ini",
+    "section": "[Hardware]",
+    "property": "VSync",
+    "defaultValue": "False",
+    "options": [
+      { "value": "False", "common": "off" },
+      { "value": "True", "common": "on" }
+    ]
+  },
+  {
+    "label": "Precise Frame Timing",
+    "category": "Graphics",
+    "file": "Dolphin.ini",
+    "section": "[Core]",
+    "property": "PrecisionFrameTiming",
+    "defaultValue": "True",
+    "options": [
+      { "label": "Off", "value": "False" },
+      { "label": "On", "value": "True" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "skip_duplicate_frames",
+    "file": "GFX.ini",
+    "section": "[Hacks]",
+    "property": "SkipDuplicateXFBs",
+    "defaultValue": "True",
+    "options": [
+      { "value": "False", "common": "off" },
+      { "value": "True", "common": "on" }
+    ]
+  },
+  {
+    "label": "Shader Compilation",
+    "category": "Graphics",
+    "file": "GFX.ini",
+    "section": "[Settings]",
+    "property": "ShaderCompilationMode",
+    "defaultValue": "0",
+    "options": [
+      { "label": "Specialized", "value": "0" },
+      { "label": "Exclusive Ubershaders", "value": "1" },
+      { "label": "Hybrid Ubershaders", "value": "2" },
+      { "label": "Skip Drawing", "value": "3" }
+    ]
+  },
+  {
+    "label": "Precompile Shaders",
+    "category": "Graphics",
+    "file": "GFX.ini",
+    "section": "[Settings]",
+    "property": "WaitForShadersBeforeStarting",
+    "defaultValue": "False",
+    "options": [
+      { "label": "Off", "value": "False" },
+      { "label": "On", "value": "True" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "widescreen",
+    "file": "GFX.ini",
+    "section": "[Settings]",
+    "property": "wideScreenHack",
+    "defaultValue": "False",
+    "options": [
+      { "value": "False", "common": "off" },
+      { "value": "True", "common": "on" }
+    ]
+  },
+  {
+    "label": "Dual Core",
+    "category": "System",
+    "file": "Dolphin.ini",
+    "section": "[Core]",
+    "property": "CPUThread",
+    "defaultValue": "False",
+    "options": [
+      { "label": "Off", "value": "False" },
+      { "label": "On", "value": "True" }
+    ]
+  }
+]

@@ -6,5 +6,5 @@ SUBSYSTEM=="devfreq", KERNEL=="*.gpu", \
 
 SUBSYSTEM=="backlight", RUN+="/usr/libexec/armada/backlight-acl %k"
 
-SUBSYSTEM=="input", KERNEL=="input[0-9]*", \
+SUBSYSTEM=="input", KERNEL=="input[0-9]*", TEST=="inhibited", \
     RUN+="/bin/sh -c 'chgrp wheel /sys/class/input/%k/inhibited 2>/dev/null; chmod g+w /sys/class/input/%k/inhibited 2>/dev/null'"

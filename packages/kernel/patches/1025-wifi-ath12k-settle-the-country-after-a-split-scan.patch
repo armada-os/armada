@@ -1,0 +1,223 @@
+From 8c5dd4725f6c849e28d77185fb9dfe725a6bdc83 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 12:00:00 -0500
+Subject: [PATCH] wifi: ath12k: settle the country after a split scan
+
+The WCN7860 runs one scan as several commands, and the firmware reports
+the country each of them heard. The driver switched to it at once, which
+made the firmware cancel the next command, so networks in range were
+missing.
+
+Collect the reports and apply one country when the scan ends. A country
+that any part heard wins. The world domain needs a report from every
+part, because a part without one heard the current country.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/net/wireless/ath/ath12k/core.h |  3 ++
+ drivers/net/wireless/ath/ath12k/mac.c  | 40 ++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath12k/mac.h  |  1 +
+ drivers/net/wireless/ath/ath12k/reg.c  | 25 ++++++++++++++++
+ drivers/net/wireless/ath/ath12k/reg.h  |  1 +
+ drivers/net/wireless/ath/ath12k/wmi.c  | 23 ++++-----------
+ 6 files changed, 76 insertions(+), 17 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index b8fc068..06487ca 100644
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -640,6 +640,9 @@ struct ath12k {
+ 		struct ath12k_wmi_scan_req_arg *range_req;
+ 		u32 range_next;
+ 		u32 range_split_freq;
++		u32 range_parts;
++		u32 range_parts_world;
++		u8 range_alpha2[REG_ALPHA2_LEN];
+ 	} scan;
+ 
+ 	struct {
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+index 762ab6d..2b0800b 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -5442,6 +5442,9 @@ static void ath12k_mac_scan_range_free(struct ath12k *ar)
+ 	ar->scan.range_req = NULL;
+ 	ar->scan.range_next = 0;
+ 	ar->scan.range_split_freq = 0;
++	ar->scan.range_parts = 0;
++	ar->scan.range_parts_world = 0;
++	memset(ar->scan.range_alpha2, 0, REG_ALPHA2_LEN);
+ 	spin_unlock_bh(&ar->data_lock);
+ 
+ 	if (!req)
+@@ -5451,6 +5454,25 @@ static void ath12k_mac_scan_range_free(struct ath12k *ar)
+ 	kfree(req);
+ }
+ 
++/* Keep the country reported during a split scan until the scan ends: changing
++ * it earlier makes the firmware cancel the next part. The firmware only reports
++ * a part that heard something other than the current country.
++ */
++bool ath12k_mac_scan_range_new_country(struct ath12k *ar, const u8 *alpha2)
++{
++	guard(spinlock_bh)(&ar->data_lock);
++
++	if (!ar->scan.range_req)
++		return false;
++
++	if (!memcmp(alpha2, "00", REG_ALPHA2_LEN))
++		ar->scan.range_parts_world++;
++	else
++		memcpy(ar->scan.range_alpha2, alpha2, REG_ALPHA2_LEN);
++
++	return true;
++}
++
+ static int ath12k_mac_scan_range_start(struct ath12k *ar)
+ {
+ 	struct ath12k_wmi_scan_req_arg *arg = ar->scan.range_req;
+@@ -5482,6 +5504,7 @@ static int ath12k_mac_scan_range_start(struct ath12k *ar)
+ 	       n * sizeof(*part->chan_list));
+ 
+ 	ar->scan.range_next = next + n;
++	ar->scan.range_parts++;
+ 
+ 	/* Firmware needs home-channel rest between associated batches. */
+ 	if (next && ar->scan.arvif->is_up)
+@@ -5652,6 +5675,7 @@ static void ath12k_scan_vdev_clean_work(struct wiphy *wiphy, struct wiphy_work *
+ 					 scan.vdev_clean_wk);
+ 	struct ath12k_hw *ah = ar->ah;
+ 	struct ath12k_link_vif *arvif;
++	u8 alpha2[REG_ALPHA2_LEN] = {};
+ 	int ret;
+ 
+ 	lockdep_assert_wiphy(wiphy);
+@@ -5726,9 +5750,25 @@ static void ath12k_scan_vdev_clean_work(struct wiphy *wiphy, struct wiphy_work *
+ 		if (ar->scan.range_req &&
+ 		    ar->scan.range_next < ar->scan.range_req->num_chan)
+ 			ar->scan.state = ATH12K_SCAN_ABORTING;
++
++		/* A silent part heard the current country, so the world domain
++		 * needs "00" from every part of a completed scan.
++		 */
++		if (ar->scan.range_alpha2[0]) {
++			memcpy(alpha2, ar->scan.range_alpha2, REG_ALPHA2_LEN);
++		} else if (ar->scan.state != ATH12K_SCAN_ABORTING &&
++			   ar->scan.range_parts_world == ar->scan.range_parts) {
++			memcpy(alpha2, "00", REG_ALPHA2_LEN);
++		} else if (ar->scan.range_parts_world) {
++			ar->state_11d = ATH12K_11D_IDLE;
++			complete(&ar->completed_11d_scan);
++		}
+ 		spin_unlock_bh(&ar->data_lock);
+ 
+ 		ath12k_mac_scan_range_free(ar);
++
++		if (alpha2[0])
++			ath12k_reg_new_country(ar->ab, alpha2);
+ 	}
+ 
+ 	spin_lock_bh(&ar->data_lock);
+diff --git a/drivers/net/wireless/ath/ath12k/mac.h b/drivers/net/wireless/ath/ath12k/mac.h
+index ae44ebf..edf01a5 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.h
++++ b/drivers/net/wireless/ath/ath12k/mac.h
+@@ -149,6 +149,7 @@ extern const struct htt_rx_ring_tlv_filter ath12k_mac_mon_status_filter_default;
+ void ath12k_mac_11d_scan_start(struct ath12k *ar, u32 vdev_id);
+ void ath12k_mac_11d_scan_stop(struct ath12k *ar);
+ void ath12k_mac_11d_scan_stop_all(struct ath12k_base *ab);
++bool ath12k_mac_scan_range_new_country(struct ath12k *ar, const u8 *alpha2);
+ 
+ void ath12k_mac_destroy(struct ath12k_hw_group *ag);
+ void ath12k_mac_unregister(struct ath12k_hw_group *ag);
+diff --git a/drivers/net/wireless/ath/ath12k/reg.c b/drivers/net/wireless/ath/ath12k/reg.c
+index cf69d46..62b9779 100644
+--- a/drivers/net/wireless/ath/ath12k/reg.c
++++ b/drivers/net/wireless/ath/ath12k/reg.c
+@@ -130,6 +130,31 @@ ath12k_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
+ 	}
+ }
+ 
++void ath12k_reg_new_country(struct ath12k_base *ab, const u8 *alpha2)
++{
++	struct ath12k_pdev *pdev;
++	struct ath12k *ar;
++	int i;
++
++	spin_lock_bh(&ab->base_lock);
++	memcpy(&ab->new_alpha2, alpha2, REG_ALPHA2_LEN);
++	spin_unlock_bh(&ab->base_lock);
++
++	ath12k_dbg(ab, ATH12K_DBG_WMI, "wmi 11d new cc %c%c\n",
++		   ab->new_alpha2[0],
++		   ab->new_alpha2[1]);
++
++	for (i = 0; i < ab->num_radios; i++) {
++		pdev = &ab->pdevs[i];
++		ar = pdev->ar;
++		ar->state_11d = ATH12K_11D_IDLE;
++		ar->ah->regd_updated = false;
++		complete(&ar->completed_11d_scan);
++	}
++
++	queue_work(ab->workqueue, &ab->update_11d_work);
++}
++
+ int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait)
+ {
+ 	struct ieee80211_supported_band **bands;
+diff --git a/drivers/net/wireless/ath/ath12k/reg.h b/drivers/net/wireless/ath/ath12k/reg.h
+index 7c37c0d..2dc1d89 100644
+--- a/drivers/net/wireless/ath/ath12k/reg.h
++++ b/drivers/net/wireless/ath/ath12k/reg.h
+@@ -109,6 +109,7 @@ struct ieee80211_regdomain *ath12k_reg_build_regd(struct ath12k_base *ab,
+ 						  enum ieee80211_ap_reg_power power_type);
+ int ath12k_regd_update(struct ath12k *ar, bool init);
+ int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait);
++void ath12k_reg_new_country(struct ath12k_base *ab, const u8 *alpha2);
+ 
+ void ath12k_reg_reset_reg_info(struct ath12k_reg_info *reg_info);
+ int ath12k_reg_handle_chan_list(struct ath12k_base *ab,
+diff --git a/drivers/net/wireless/ath/ath12k/wmi.c b/drivers/net/wireless/ath/ath12k/wmi.c
+index 2158003..822de18 100644
+--- a/drivers/net/wireless/ath/ath12k/wmi.c
++++ b/drivers/net/wireless/ath/ath12k/wmi.c
+@@ -6929,8 +6929,7 @@ static void ath12k_wmi_op_ep_tx_credits(struct ath12k_base *ab)
+ static int ath12k_reg_11d_new_cc_event(struct ath12k_base *ab, struct sk_buff *skb)
+ {
+ 	const struct wmi_11d_new_cc_event *ev;
+-	struct ath12k *ar;
+-	struct ath12k_pdev *pdev;
++	u8 alpha2[REG_ALPHA2_LEN];
+ 	const void **tb;
+ 	int ret, i;
+ 
+@@ -6947,23 +6946,13 @@ static int ath12k_reg_11d_new_cc_event(struct ath12k_base *ab, struct sk_buff *s
+ 		return -EPROTO;
+ 	}
+ 
+-	spin_lock_bh(&ab->base_lock);
+-	memcpy(&ab->new_alpha2, &ev->new_alpha2, REG_ALPHA2_LEN);
+-	spin_unlock_bh(&ab->base_lock);
+-
+-	ath12k_dbg(ab, ATH12K_DBG_WMI, "wmi 11d new cc %c%c\n",
+-		   ab->new_alpha2[0],
+-		   ab->new_alpha2[1]);
++	memcpy(alpha2, &ev->new_alpha2, REG_ALPHA2_LEN);
+ 
+-	for (i = 0; i < ab->num_radios; i++) {
+-		pdev = &ab->pdevs[i];
+-		ar = pdev->ar;
+-		ar->state_11d = ATH12K_11D_IDLE;
+-		ar->ah->regd_updated = false;
+-		complete(&ar->completed_11d_scan);
+-	}
++	for (i = 0; i < ab->num_radios; i++)
++		if (ath12k_mac_scan_range_new_country(ab->pdevs[i].ar, alpha2))
++			return 0;
+ 
+-	queue_work(ab->workqueue, &ab->update_11d_work);
++	ath12k_reg_new_country(ab, alpha2);
+ 
+ 	return 0;
+ }

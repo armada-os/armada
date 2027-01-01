@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 08 Dec 2026 09:30:00 -0500
+Subject: [PATCH] ntdll: Redirect native exports of hybrid modules in x64 processes.
+
+EA's Steam launcher injects its overlay into Star Wars Jedi: Fallen
+Order by starting a thread at kernel32's LoadLibraryW, taking the
+address from the DLL file's native export table. It injects only when
+GetNativeSystemInfo reports AMD64, as Windows does. The emulator ran
+that ARM64 code as x64, and the game crashed.
+
+Native-only code never runs in an x64 process, so when a hybrid module
+is mapped for one, make each named native export jump to the EC export
+of the same name. Entry points outside native code, without room for
+the jump or in a shared section are skipped. The patched pages cost
+about 4 MB per x64 process. PROTON_NO_EXPORT_REDIRECT=1 turns it off.
+---
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3233,6 +3233,154 @@ static void update_arm64x_mapping( struct file_view *view, IMAGE_NT_HEADERS *nt,
+     }
+ }
+ 
++
++/***********************************************************************
++ *           get_image_exports
++ */
++static const IMAGE_EXPORT_DIRECTORY *get_image_exports( const char *base, SIZE_T size,
++                                                        const IMAGE_DATA_DIRECTORY *dir )
++{
++    const IMAGE_EXPORT_DIRECTORY *exports;
++
++    if (!dir->VirtualAddress || dir->VirtualAddress >= size ||
++        size - dir->VirtualAddress < sizeof(*exports)) return NULL;
++    exports = (const IMAGE_EXPORT_DIRECTORY *)(base + dir->VirtualAddress);
++    if (exports->AddressOfFunctions >= size ||
++        exports->NumberOfFunctions > (size - exports->AddressOfFunctions) / sizeof(ULONG)) return NULL;
++    if (exports->AddressOfNames >= size ||
++        exports->NumberOfNames > (size - exports->AddressOfNames) / sizeof(ULONG)) return NULL;
++    if (exports->AddressOfNameOrdinals >= size ||
++        exports->NumberOfNames > (size - exports->AddressOfNameOrdinals) / sizeof(USHORT)) return NULL;
++    return exports;
++}
++
++
++/***********************************************************************
++ *           get_image_export_name
++ */
++static const char *get_image_export_name( const char *base, SIZE_T size,
++                                          const IMAGE_EXPORT_DIRECTORY *exports, ULONG index )
++{
++    ULONG rva = ((const ULONG *)(base + exports->AddressOfNames))[index];
++
++    if (rva >= size || !memchr( base + rva, 0, size - rva )) return NULL;
++    return base + rva;
++}
++
++
++/***********************************************************************
++ *           find_image_export
++ */
++static ULONG find_image_export( const char *base, SIZE_T size,
++                                const IMAGE_EXPORT_DIRECTORY *exports, const char *name )
++{
++    const USHORT *ordinals = (const USHORT *)(base + exports->AddressOfNameOrdinals);
++    const ULONG *functions = (const ULONG *)(base + exports->AddressOfFunctions);
++    int min = 0, max = (int)exports->NumberOfNames - 1;
++
++    while (min <= max)
++    {
++        int res, pos = (min + max) / 2;
++        const char *str = get_image_export_name( base, size, exports, pos );
++
++        if (!str) return 0;
++        if (!(res = strcmp( str, name )))
++            return ordinals[pos] < exports->NumberOfFunctions ? functions[ordinals[pos]] : 0;
++        if (res > 0) max = pos - 1;
++        else min = pos + 1;
++    }
++    return 0;
++}
++
++
++/***********************************************************************
++ *           get_code_range
++ */
++static const IMAGE_CHPE_RANGE_ENTRY *get_code_range( const IMAGE_CHPE_RANGE_ENTRY *map,
++                                                     ULONG count, ULONG rva )
++{
++    ULONG i;
++
++    for (i = 0; i < count; i++)
++        if (rva >= (map[i].StartOffset & ~3) && rva - (map[i].StartOffset & ~3) < map[i].Length)
++            return &map[i];
++    return NULL;
++}
++
++
++/***********************************************************************
++ *           redirect_arm64x_native_exports
++ *
++ * Programs that read exports from the file get native entry points, and
++ * native-only code never runs in an x64 process.
++ */
++static void redirect_arm64x_native_exports( struct file_view *view, IMAGE_NT_HEADERS *nt,
++                                            const IMAGE_DATA_DIRECTORY *dir,
++                                            const IMAGE_SECTION_HEADER *sections, SIZE_T align_mask,
++                                            const IMAGE_DATA_DIRECTORY *native_dir )
++{
++    static int no_redirect = -1;
++    const IMAGE_DATA_DIRECTORY *ec_dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
++    const IMAGE_EXPORT_DIRECTORY *native, *ec;
++    const IMAGE_ARM64EC_METADATA *metadata;
++    const IMAGE_CHPE_RANGE_ENTRY *map, *range;
++    char *base = view->base;
++    const IMAGE_LOAD_CONFIG_DIRECTORY *cfg = (void *)(base + dir->VirtualAddress);
++    SIZE_T size = min( view->size, nt->OptionalHeader.SizeOfImage );
++    ULONG i, j, rva, target, count = 0;
++    ULONG_PTR offset;
++    const char *name;
++    int rel;
++
++    if (no_redirect == -1)
++    {
++        const char *env = getenv( "PROTON_NO_EXPORT_REDIRECT" );
++        no_redirect = env && atoi( env );
++    }
++    if (no_redirect) return;
++    if (ec_dir->VirtualAddress == native_dir->VirtualAddress) return;
++    if (!(native = get_image_exports( base, size, native_dir ))) return;
++    if (!(ec = get_image_exports( base, size, ec_dir ))) return;
++    if (min( dir->Size, cfg->Size ) < offsetof( IMAGE_LOAD_CONFIG_DIRECTORY, CHPEMetadataPointer ) +
++        sizeof(cfg->CHPEMetadataPointer)) return;
++    offset = cfg->CHPEMetadataPointer - nt->OptionalHeader.ImageBase;
++    if (offset >= size || size - offset < sizeof(*metadata)) return;
++    metadata = (const IMAGE_ARM64EC_METADATA *)(base + offset);
++    if (!metadata->CodeMap || metadata->CodeMap >= size ||
++        metadata->CodeMapCount > (size - metadata->CodeMap) / sizeof(*map)) return;
++    map = (const IMAGE_CHPE_RANGE_ENTRY *)(base + metadata->CodeMap);
++
++    for (i = 0; i < native->NumberOfNames; i++)
++    {
++        USHORT ordinal = ((const USHORT *)(base + native->AddressOfNameOrdinals))[i];
++
++        if (ordinal >= native->NumberOfFunctions) continue;
++        rva = ((const ULONG *)(base + native->AddressOfFunctions))[ordinal];
++        if (rva >= size || size - rva < 5) continue;
++        if (!(range = get_code_range( map, metadata->CodeMapCount, rva ))) continue;
++        if ((range->StartOffset & 3) || range->Length - (rva - (range->StartOffset & ~3)) < 5) continue;
++        if (!(name = get_image_export_name( base, size, native, i ))) continue;
++        if (!(target = find_image_export( base, size, ec, name ))) continue;
++        if (!(range = get_code_range( map, metadata->CodeMapCount, target )) || !(range->StartOffset & 3))
++            continue;
++        /* a shared section would carry the jump into other processes */
++        for (j = 0; j < nt->FileHeader.NumberOfSections; j++)
++        {
++            ULONG sec_size = sections[j].Misc.VirtualSize ? sections[j].Misc.VirtualSize
++                                                          : sections[j].SizeOfRawData;
++
++            if ((sections[j].Characteristics & IMAGE_SCN_MEM_SHARED) &&
++                rva - sections[j].VirtualAddress < ROUND_SIZE( 0, sec_size, align_mask )) break;
++        }
++        if (j < nt->FileHeader.NumberOfSections) continue;
++        rel = target - (rva + 5);
++        base[rva] = 0xe9;  /* jmp rel32 */
++        memcpy( base + rva + 1, &rel, sizeof(rel) );
++        count++;
++    }
++    if (count) TRACE_(module)( "redirected %u native exports\n", count );
++}
++
+ #endif  /* __aarch64__ */
+ 
+ /***********************************************************************
+@@ -3492,18 +3640,25 @@ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRIN
+ #ifdef __aarch64__
+     if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG )))
+     {
++        IMAGE_DATA_DIRECTORY native_exports = {0};
++        BOOL arm64x = FALSE;
++
+         if (image_info->machine == IMAGE_FILE_MACHINE_ARM64 &&
+             (machine == IMAGE_FILE_MACHINE_AMD64 ||
+              (!machine && main_image_info.Machine == IMAGE_FILE_MACHINE_AMD64)))
+         {
++            if (nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_EXPORT)
++                native_exports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+             update_arm64x_mapping( view, nt, dir, sec );
+             /* reload changed machine from NT header */
+             image_info->machine = nt->FileHeader.Machine;
++            arm64x = TRUE;
+         }
+         if (image_info->machine == IMAGE_FILE_MACHINE_AMD64)
+         {
+             update_arm64ec_ranges( view, nt, dir, &image_info->entry_point );
+             copy_arm64ec_hybrid_pointers( view, nt, dir, image_info->map_addr );
++            if (arm64x) redirect_arm64x_native_exports( view, nt, dir, sec, align_mask, &native_exports );
+         }
+     }
+ #endif

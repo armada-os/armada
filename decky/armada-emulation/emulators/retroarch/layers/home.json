@@ -1,0 +1,10 @@
+{
+  "retroarch.cfg": {
+    "": {
+      "rgui_browser_directory": "{emulation}/roms",
+      "savefile_directory": "{emulation}/data/retroarch/saves",
+      "savestate_directory": "{emulation}/data/retroarch/states",
+      "system_directory": "{emulation}/bios"
+    }
+  }
+}

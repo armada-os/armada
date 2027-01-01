@@ -28,6 +28,9 @@ def check_output(command, **kwargs):
     commands.append(command)
     if command and command[0] == control.RGB_TOOL:
         rgb_environments.append(kwargs.get("env", {}))
+    if command[-2:] == ["--brightness", "80"]:
+        assert kwargs.get("stderr") == control.subprocess.PIPE
+        raise control.subprocess.CalledProcessError(1, command, stderr="Error: charging LED unavailable\n")
     if command[-1] == "get":
         return '{"version":1,"enabled":false,"linkBrightness":false,"brightness":25,"maxBrightness":25,"color":"FFFFFF","saturation":100}'
     return '{"version":1,"enabled":true,"linkBrightness":true,"brightness":40,"maxBrightness":60,"color":"A1B2C3","saturation":50}'
@@ -43,6 +46,26 @@ control.subprocess.run = run
 # Unsupported devices return no RGB state and do not invoke the RGB tool.
 assert control.action_get_rgb({}) is None
 assert commands == []
+
+control.action_charging_led({})
+assert commands.pop() == [control.RGB_TOOL, "charging-led"]
+control.action_charging_led({"enabled": False})
+assert commands.pop() == [control.RGB_TOOL, "charging-led", "--enabled", "false"]
+control.action_charging_led({"brightness": 0})
+assert commands.pop() == [control.RGB_TOOL, "charging-led", "--brightness", "0"]
+try:
+    control.action_charging_led({"brightness": 80})
+except RuntimeError as exc:
+    assert str(exc) == "Error: charging LED unavailable"
+else:
+    raise AssertionError("discarded the charging LED failure")
+assert commands.pop() == [control.RGB_TOOL, "charging-led", "--brightness", "80"]
+try:
+    control.action_charging_led({"enabled": "false"})
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted an invalid charging LED state")
 
 supported = True
 # Supported devices return the saved RGB configuration through the get command.
@@ -232,8 +255,9 @@ grep -Fq 'ExecStart=/usr/libexec/armada/armada-rgb-env apply' "$ROOT/system_file
 grep -Fq 'systemctl enable armada-rgb.service' "$ROOT/build_files/40-vendor-system-files.sh"
 
 grep -Fq 'ConditionPathExists=/etc/armada/rgb.json' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
-grep -Fq 'Wants=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
-! grep -Fq 'Requires=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
+# Every saved change starts the watcher. Pulling the service in would put back an older color.
+if grep -Eq '^(Wants|Requires)=armada-rgb.service' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"; then exit 1; fi
+grep -Fxq 'StartLimitIntervalSec=0' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
 grep -Fq 'ExecStart=/usr/libexec/armada/armada-rgb-env watch' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.service"
 grep -Fq 'systemctl enable armada-rgb-brightness-watch.service' "$ROOT/build_files/40-vendor-system-files.sh"
 ! grep -Fq 'PathExists=/etc/armada/rgb.json' "$ROOT/system_files/usr/lib/systemd/system/armada-rgb-brightness-watch.path"

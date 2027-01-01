@@ -1,0 +1,32 @@
+From 886a59f00b3c79d614218b81b5f74e837ba8261e Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 15:00:02 -0500
+Subject: [PATCH] backends/drm: reset the offload transform for output tests
+
+testPipelines() resets the primary layer to its most basic
+configuration, but keeps the hardware rotation left by a direct scanout
+attempt. If the display controller can't rotate a full-size buffer, the
+test fails with EINVAL and the whole output configuration is rejected.
+
+On msm this happens with a rotated 1240x1080 panel, as inline rotation
+is limited to 1088 lines. When PowerDevil restarts, the outputs then
+lose their brightness devices and the brightness sliders disappear.
+---
+ src/backends/drm/drm_gpu.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/backends/drm/drm_gpu.cpp b/src/backends/drm/drm_gpu.cpp
+index 9845d25..51d6819 100644
+--- a/src/backends/drm/drm_gpu.cpp
++++ b/src/backends/drm/drm_gpu.cpp
+@@ -528,6 +528,7 @@ std::expected<void, OutputError> DrmGpu::testPipelines()
+             if (layer->type() == OutputLayerType::Primary) {
+                 layer->setTargetRect(Rect(QPoint(0, 0), pipeline->mode()->size()));
+                 layer->setSourceRect(Rect(QPoint(0, 0), pipeline->mode()->size()));
++                layer->setOffloadTransform(OutputTransform::Normal);
+                 layer->setEnabled(true);
+                 // ensure we have suitable buffers for the test
+                 if (!layer->preparePresentationTest()) {
+-- 
+2.56.1
+

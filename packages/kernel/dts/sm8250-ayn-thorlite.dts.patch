@@ -11,18 +11,18 @@ so the right edge of a panel behaves as its top edge.
 Keep the digitizers' native coordinates, matching Armada's full Thor handling.
 
 Add the AYN key using the stock Android GPIO definition.
+
+Drop awinic,sync-flag, so that the speaker amplifiers keep their settings
+between sounds.
 ---
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts b/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts
 --- a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts
-@@ -57,6 +57,20 @@
- 			label = "Volume Up";
- 			linux,code = <KEY_VOLUMEUP>;
- 			gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
-+		};
-+	};
-+
+@@ -60,6 +60,20 @@
+ 		};
+ 	};
+ 
 +	gpio-keys-ayn {
 +		compatible = "gpio-keys";
 +		pinctrl-names = "default";
@@ -34,9 +34,12 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts b/arch/arm64/boot/
 +			linux,code = <KEY_F24>;
 +			debounce-interval = <15>;
 +			linux,can-disable;
- 		};
- 	};
- 
++		};
++	};
++
+ 	gpio-keys-lid {
+ 		compatible = "gpio-keys";
+ 		pinctrl-names = "default";
 @@ -739,8 +753,6 @@
  		label = "bottom_touchscreen";
  		touchscreen-size-x = <1080>;
@@ -46,7 +49,23 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts b/arch/arm64/boot/
  
  		no-regmap-bulk-read;
  	};
-@@ -953,8 +965,6 @@
+@@ -911,7 +923,6 @@
+ 		#sound-dai-cells = <0>;
+ 		reset-gpios = <&tlmm 98 GPIO_ACTIVE_LOW>;
+ 		awinic,audio-channel = <0>;
+-		awinic,sync-flag;
+ 		sound-name-prefix = "SpkrRight";
+ 		firmware-name = "qcom/sm8250/ayn/thor/aw883xx_acf.bin";
+ 	};
+@@ -922,7 +933,6 @@
+ 		#sound-dai-cells = <0>;
+ 		reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
+ 		awinic,audio-channel = <1>;
+-		awinic,sync-flag;
+ 		sound-name-prefix = "SpkrLeft";
+ 		firmware-name = "qcom/sm8250/ayn/thor/aw883xx_acf.bin";
+ 	};
+@@ -953,8 +963,6 @@
  		label = "top_touchscreen";
  		touchscreen-size-x = <1080>;
  		touchscreen-size-y = <1920>;
@@ -55,7 +74,7 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts b/arch/arm64/boot/
  	};
  };
  
-@@ -1475,6 +1485,14 @@
+@@ -1475,6 +1483,14 @@
  };
  
  &tlmm {
@@ -70,5 +89,3 @@ diff --git a/arch/arm64/boot/dts/qcom/sm8250-ayn-thorlite.dts b/arch/arm64/boot/
  	hall_sensor_default: hall-sensor-default-state {
  		pins = "gpio123";
  		function = "gpio";
--- 
-2.55.0

@@ -1,0 +1,30 @@
+{
+  "resolution": {
+    "BigPEmuConfig.bigpcfg": {
+      "": {
+        "BigPEmuConfig.Video.DisplayWidth": {
+          "1240x1080": 1240,
+          "1280x960": 1280,
+          "1920x1080": 1920,
+          "2560x1440": 2560
+        },
+        "BigPEmuConfig.Video.DisplayHeight": {
+          "1240x1080": 1080,
+          "1280x960": 960,
+          "1920x1080": 1080,
+          "2560x1440": 1440
+        }
+      }
+    }
+  },
+  "latency": {
+    "BigPEmuConfig.bigpcfg": {
+      "": {
+        "BigPEmuConfig.System.RunAhead": 0,
+        "BigPEmuConfig.System.RunForward": 1,
+        "BigPEmuConfig.Video.VSync": 0,
+        "BigPEmuConfig.Audio.BufferSize": 0
+      }
+    }
+  }
+}

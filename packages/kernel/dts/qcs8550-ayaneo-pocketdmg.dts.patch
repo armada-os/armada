@@ -1,16 +1,58 @@
-From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: pocketdmg: use GPIO descriptor properties
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 28 Dec 2026 15:08:53 -0500
+Subject: [PATCH] arm64: dts: qcom: pocketdmg: use the cst66xx touch binding
 
+The touchscreen node uses the property names of the vendor hyn_ts
+driver. The hynitron-cst66xx driver also matches "hyn,66xx", is built
+in and binds first, but doesn't know them all: the 3.2 V supply is
+never requested and the pin states are never applied, so touch does
+not work.
+
+Describe the panel with the binding that driver implements. The
+controller reports the long axis as X, so swap the axes as pos-swap
+did.
+
+Based on the fix in SteamOS-ARM-Port.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocketdmg.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocketdmg.dts
-@@ -83,8 +83,8 @@
+@@ -74,27 +74,23 @@
+ 	status = "okay";
+ 	clock-frequency = <400000>;
  
+-	hynitron@5a {
+-		compatible = "hyn,66xx";
++	touchscreen@5a {
++		compatible = "hynitron,cst66xx";
+ 		reg = <0x5a>;
+ 
+-		vdd_ana;
+-		vdd_ana-supply = <&vreg_l14b_3p2>;
+-
  		interrupt-parent = <&tlmm>;
- 		interrupts = <25 0x02>;
+-		interrupts = <25 0x02>;
 -		reset-gpio = <&tlmm 24 0x01>;
 -		irq-gpio = <&tlmm 25 0x02>;
++		interrupts = <25 IRQ_TYPE_EDGE_FALLING>;
 +		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
-+		irq-gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
++
++		vdd-supply = <&vreg_l14b_3p2>;
  
- 		pinctrl-names = "ts_active","ts_suspend";
+-		pinctrl-names = "ts_active","ts_suspend";
  		pinctrl-0 = <&ts_int_active &ts_reset_active>;
+ 		pinctrl-1 = <&ts_int_suspend &ts_reset_suspend>;
++		pinctrl-names = "default", "sleep";
+ 
+-		max-touch-number = <5>;
+-		display-coords = <0 0 1080 1240>;
+-		pos-swap = <1>;
+-		posx-reverse = <0>;
+-		posy-reverse = <0>;
++		touchscreen-size-x = <1240>;
++		touchscreen-size-y = <1080>;
++		touchscreen-swapped-x-y;
+ 	};
+ };
+ 

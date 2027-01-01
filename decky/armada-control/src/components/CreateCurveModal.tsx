@@ -1,24 +1,21 @@
-import { DialogBody, DialogButton, DialogFooter, Field, ModalRoot, PanelSectionRow, TextField } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, DialogControlsSection, Dropdown, Field } from "@decky/ui";
 import { useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
-import { PseudoDropdown } from "./fanWidgets";
 import { t, translateLabel } from "../i18n";
 import { slugifyCurveName } from "../lib/fanCurve";
-import { clone, titleCase } from "../lib/util";
-import { styles } from "../styles";
-import type { CurvesState } from "../types";
+import { titleCase } from "../lib/util";
+import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
+import { SupportingText, TextEdit } from "./widgets";
+import type { CurvesState, FanCurve } from "../types";
 
 export function CreateCurveModal({
   initial,
-  setDraft,
   initialBaseCurve,
   onCreated,
   closeModal,
 }: {
   initial: CurvesState;
-  setDraft: Dispatch<SetStateAction<CurvesState | null>>;
   initialBaseCurve: string;
-  onCreated: (name: string) => void;
+  onCreated: (name: string, curve: FanCurve) => void;
   closeModal?: () => void;
 }) {
   const names = Object.keys(initial.fanCurves || {}).sort();
@@ -32,58 +29,49 @@ export function CreateCurveModal({
     if (!canCreate) return;
     const source = initial.fanCurves[baseCurve];
     if (!source) return;
-    setDraft((current) => {
-      if (!current || current.fanCurves[name]) return current;
-      const next = clone(current);
-      next.fanCurves[name] = {
-        label: titleCase(name.replace(/_/g, " ")),
-        curve: source.curve,
-      };
-      return next;
-    });
-    onCreated(name);
     closeModal?.();
+    onCreated(name, { ...source, label: newName.trim() });
   };
 
   return (
-    <ModalRoot onCancel={() => closeModal?.()}>
-      <style>{styles}</style>
-      <DialogBody className="afc-scope">
-        <h2 className="afc-modal-title">{t("fanCurve.create")}</h2>
-        <PanelSectionRow>
-          <div className="afc-control-inset">
-            <Field
-              label={t("fanCurve.name")}
-              description={t("fanCurve.nameRequirements")}
-              childrenLayout="below"
-              childrenContainerWidth="max"
-            >
-              <TextField value={newName} onChange={(event) => setNewName(event.target.value)} />
-            </Field>
-          </div>
-        </PanelSectionRow>
+    <ArmadaModalRoot onCancel={() => closeModal?.()}>
+      <ArmadaDialogHeader>{t("fanCurve.create")}</ArmadaDialogHeader>
+      <ArmadaDialogBody className="afc-scope">
+        <DialogControlsSection>
+          <TextEdit
+            label={t("fanCurve.name")}
+            description={t("fanCurve.nameRequirements")}
+            value={newName}
+            onChange={(value) => setNewName(value.slice(0, 80))}
+          />
+          <Field
+            label={t("fanCurve.base")}
+            bottomSeparator="standard"
+            childrenLayout="below"
+          >
+            <Dropdown
+              selectedOption={baseCurve}
+              rgOptions={names.map((curveName) => ({
+                data: curveName,
+                label: translateLabel(initial.fanCurves[curveName]?.label || titleCase(curveName)),
+              }))}
+              onChange={(option) => setBaseCurve(String(option.data))}
+            />
+          </Field>
+        </DialogControlsSection>
         {duplicateName ? (
           <div className="afc-modal-error">{t("fanCurve.nameExists", { name })}</div>
         ) : null}
-        <PseudoDropdown
-          label={t("fanCurve.base")}
-          value={baseCurve}
-          options={names.map((curveName) => ({
-            data: curveName,
-            label: translateLabel(initial.fanCurves[curveName]?.label || titleCase(curveName)),
-          }))}
-          onChange={setBaseCurve}
-        />
-        <div className="afc-note">
+        <SupportingText>
           {t("fanCurve.createDescription")}
-        </div>
-      </DialogBody>
-      <DialogFooter>
-        <DialogButton onClick={() => closeModal?.()}>{t("common.cancel")}</DialogButton>
-        <DialogButton onClick={createCurve} disabled={!canCreate}>
+        </SupportingText>
+      </ArmadaDialogBody>
+      <ArmadaDialogFooter>
+        <DialogButtonPrimary onClick={createCurve} disabled={!canCreate}>
           {t("fanCurve.create")}
-        </DialogButton>
-      </DialogFooter>
-    </ModalRoot>
+        </DialogButtonPrimary>
+        <DialogButton onClick={() => closeModal?.()}>{t("common.cancel")}</DialogButton>
+      </ArmadaDialogFooter>
+    </ArmadaModalRoot>
   );
 }

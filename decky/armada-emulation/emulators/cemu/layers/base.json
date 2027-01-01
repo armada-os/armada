@@ -1,0 +1,15 @@
+{
+  "settings.xml": {
+    "": {
+      "use_discord_presence": "false",
+      "check_update": "false",
+      "fullscreen": "true",
+      "Audio.api": "3",
+      "Audio.PortalVolume": "50",
+      "feral_gamemode": "false",
+      "Graphic.OverrideAppGammaPreference": "false",
+      "Graphic.OverrideGammaValue": "2.2",
+      "Graphic.UserDisplayGamma": "2.2"
+    }
+  }
+}
