@@ -103,6 +103,7 @@ def build_experimental_config(env=None):
         "bottomScreenBrightnessSupported": secondary["supported"],
         "bottomScreenActive": secondary["active"],
         "bottomScreenBrightness": secondary["brightness"],
+        "bottomScreenBrightnessSync": secondary["sync"],
         "swipeGesturesEnabled": swipe_gestures_enabled(),
         "mtpEnabled": mtp_enabled(),
         "desktopMode": desktop_mode(),

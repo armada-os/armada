@@ -1,0 +1,16 @@
+{
+  "ppsspp.ini": {
+    "[CPU]": {
+      "CPUSpeed": "333"
+    },
+    "[General]": {
+      "Enable Logging": "False",
+      "IOTimingMethod": "1"
+    },
+    "[Graphics]": {
+      "FullScreen": "True",
+      "GraphicsBackend": "3 (VULKAN)",
+      "HardwareTessellation": "True"
+    }
+  }
+}

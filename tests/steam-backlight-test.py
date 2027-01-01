@@ -19,12 +19,12 @@ for name in ('source', 'target'):
     (conversion_root / name).mkdir()
 
 
-def convert(value, source_max, target_max, gamma=1, input_min=0, output_min=0, output_max=1):
+def convert(value, source_max, target_max, gamma=1, input_min=0, output_min=0, output_max=1, gain=1):
     for name, maximum in (('source', source_max), ('target', target_max)):
         (conversion_root / name / 'max_brightness').write_text(str(maximum) + '\n')
     result = subprocess.run([str(CONVERTER), str(value), str(conversion_root / 'source'),
                              str(conversion_root / 'target'), str(gamma),
-                             str(input_min), str(output_min), str(output_max)],
+                             str(input_min), str(output_min), str(output_max), str(gain)],
                             text=True, capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr)
@@ -53,6 +53,67 @@ class SteamBacklightTest(unittest.TestCase):
         self.assertEqual(values[0], 173)
         self.assertEqual(values[-1], 3445)
         self.assertGreater(values[1], 0)
+
+    def test_gain_saturates_at_panel_maximum(self):
+        self.assertEqual(convert(1000, 4096, 255, gain=1.18), int(1000 * 1.18 * 255 / 4096))
+        self.assertEqual(convert(4096, 4096, 255, gain=1.18), 255)
+        self.assertEqual(convert(3600, 4096, 255, gain=1.18), 255)
+        self.assertEqual(convert(1, 4096, 255, output_min=.001, gain=1.18), 1)
+        with self.assertRaises(ValueError):
+            convert(1, 100, 100, gain=0)
+
+    def test_secondary_panel_sync(self):
+        source = (ROOT / "system_files/usr/bin/steamos-polkit-helpers/steamos-priv-write").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name, maximum in (("primary", 4096), ("secondary", 255)):
+                (path / name).mkdir()
+                (path / name / "brightness").write_text("7\n")
+                (path / name / "max_brightness").write_text(f"{maximum}\n")
+            (path / "device-env").write_text("#!/bin/sh\necho ARMADA_PRIMARY_BACKLIGHT=primary\n"
+                                             "echo ARMADA_SECONDARY_BACKLIGHT=secondary\n"
+                                             "echo ARMADA_SECONDARY_BACKLIGHT_SYNC_RATIO=1.18\n")
+            (path / "device-env").chmod(0o755)
+            (path / "pidof").write_text("#!/bin/sh\nexit 1\n")
+            (path / "pidof").chmod(0o755)
+            xprop = path / "xprop"
+            xprop.write_text("#!/bin/sh\ncat " + str(path / "gain") + "\n")
+            xprop.chmod(0o755)
+            for old, new in (("$EUID -eq 0", "0 -eq 0"),
+                             ("/usr/libexec/armada/device-env", str(path / "device-env")),
+                             ("/usr/libexec/armada/steam-backlight-value", str(CONVERTER)),
+                             ("/etc/armada/bottom-screen-brightness-sync", str(path / "sync")),
+                             ("/sys/class/backlight", tmp)):
+                self.assertIn(old, source)
+                source = source.replace(old, new)
+
+            def write(value, gamescope=True):
+                env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+                env.pop("ARMADA_FORCE_GAMESCOPE", None)
+                if gamescope:
+                    env["ARMADA_FORCE_GAMESCOPE"] = "1"
+                subprocess.run(["bash", "-s", "--", str(path / "secondary/brightness"), str(value)],
+                               input=source, text=True, check=True, env=env)
+                return tuple(int((path / name / "brightness").read_text()) for name in ("primary", "secondary"))
+
+            self.assertEqual(write(100), (1606, 118))
+            self.assertEqual(write(255), (4096, 255))
+            self.assertEqual(write(1), (16, 1))
+            # HDR request and gain captured from Steam on the Thor at 30% and 60%.
+            (path / "gain").write_text("GAMESCOPE_SDR_INPUT_GAIN = 1053724039\n")
+            self.assertEqual(write(48), (771, int(48 * .403424 * 1.18)))
+            (path / "gain").write_text("GAMESCOPE_SDR_INPUT_GAIN = 1053139872\n")
+            self.assertLess(write(255)[1], 125)
+            (path / "gain").write_text("GAMESCOPE_SDR_INPUT_GAIN = 1065353216\n")
+            self.assertEqual(write(100), (1606, 118))
+            (path / "gain").write_text("GAMESCOPE_SDR_INPUT_GAIN:  not found.\n")
+            self.assertEqual(write(1), (16, 1))
+            (path / "sync").write_text("0\n")
+            self.assertEqual(write(100), (1606, 1))
+            (path / "sync").write_text("1\n")
+            self.assertEqual(write(100), (1606, 118))
+            # Without gamescope only the requested panel changes.
+            self.assertEqual(write(200, gamescope=False), (1606, 200))
 
     def test_minimum_brightness(self):
         for value in (0, 1, 34):
@@ -295,6 +356,23 @@ class SteamBacklightTest(unittest.TestCase):
             with open(path / 'armada-backlight-request.lock') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertEqual(writes.read_text().split(), [final])
+
+            # The synced panel follows through logind as well.
+            writes.unlink()
+            synced = source.replace('ARMADA_PRIMARY_BACKLIGHT=primary',
+                                    'ARMADA_PRIMARY_BACKLIGHT=primary\nARMADA_SECONDARY_BACKLIGHT=secondary')
+            sync = path / 'sync'
+            synced = synced.replace('/etc/armada/bottom-screen-brightness-sync', str(sync))
+            xprop = commands / 'xprop'
+            xprop.write_text('#!/bin/sh\nexit 1\n')
+            xprop.chmod(0o755)
+            for setting, expected in ((None, [final, '3000']), ('0', [final]), ('1', [final, '3000'])):
+                if setting is not None:
+                    sync.write_text(setting + '\n')
+                writes.unlink(missing_ok=True)
+                subprocess.run(['bash', '-s', '--', str(target), str(values[-1])],
+                               input=synced, text=True, check=True, env=env)
+                self.assertEqual(writes.read_text().split(), expected)
 
     def test_device_profiles(self):
         for model, expected in (("Retroid Pocket Nova", '2.4'), ("AYN Thor", '1'),

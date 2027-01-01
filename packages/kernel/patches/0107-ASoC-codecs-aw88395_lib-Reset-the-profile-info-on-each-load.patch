@@ -1,0 +1,55 @@
+From 64ee142146ba8c857c57e7d0ca8dfc3ee15878a7 Mon Sep 17 00:00:00 2001
+From: Arina Kharlamova <arina.kharlamova@mbzuai.ac.ae>
+Date: Tue, 1 Dec 2026 23:24:50 +0400
+Subject: [PATCH] ASoC: codecs: aw88395_lib: Reset the profile info on each
+ load
+
+aw87390, aw88081, aw88166, aw88261 and aw88399 call
+aw88395_dev_cfg_load() from their component probe, which runs again on
+every card bind. The parsers add the profiles they find to
+prof_info.count, but nothing sets the count back to 0 after the I2C
+probe. On the second load the count is twice the number of profiles
+and only the first half of the new prof_desc array is filled.
+
+The profile control then lists the extra entries. With a v1 file their
+names are NULL, so reading the control info dereferences a NULL
+pointer. With a v0 file they have no register data, and after one of
+them is selected the amplifier fails to start. The prof_desc and
+prof_name_list arrays of the earlier load also stay allocated until
+the I2C device goes away.
+
+Free the arrays of an earlier load and reset the count at the start of
+aw88395_dev_cfg_load(). For a v0 file prof_name_list points to the
+static profile_name table, which is not freed.
+
+Fixes: 028a2ae25691 ("ASoC: codecs: Add aw88261 amplifier driver")
+Signed-off-by: Arina Kharlamova <arina.kharlamova@mbzuai.ac.ae>
+Link: https://patch.msgid.link/20261201-awinic-reprobe-v1-1-febeb9df7d6a@mbzuai.ac.ae
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/codecs/aw88395/aw88395_lib.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/sound/soc/codecs/aw88395/aw88395_lib.c b/sound/soc/codecs/aw88395/aw88395_lib.c
+index 7d0cbd3574f1c6..e25d75030bb1d0 100644
+--- a/sound/soc/codecs/aw88395/aw88395_lib.c
++++ b/sound/soc/codecs/aw88395/aw88395_lib.c
+@@ -988,9 +988,18 @@ static int aw_dev_load_cfg_by_hdr_v1(struct aw_device *aw_dev,
+ 
+ int aw88395_dev_cfg_load(struct aw_device *aw_dev, struct aw_container *aw_cfg)
+ {
++	struct aw_prof_info *prof_info = &aw_dev->prof_info;
+ 	struct aw_cfg_hdr *cfg_hdr;
+ 	int ret;
+ 
++	/* Drop the result of an earlier load, the parsers start from zero */
++	devm_kfree(aw_dev->dev, prof_info->prof_desc);
++	prof_info->prof_desc = NULL;
++	if (prof_info->prof_name_list != profile_name)
++		devm_kfree(aw_dev->dev, prof_info->prof_name_list);
++	prof_info->prof_name_list = NULL;
++	prof_info->count = 0;
++
+ 	cfg_hdr = (struct aw_cfg_hdr *)aw_cfg->data;
+ 
+ 	switch (cfg_hdr->hdr_version) {

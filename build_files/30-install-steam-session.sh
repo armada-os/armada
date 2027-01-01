@@ -30,12 +30,9 @@ rm -rf "${STEAM_BOOTSTRAP_HOME}"
 mkdir -p "${STEAM_BOOTSTRAP_HOME}"
 tar --zstd -xf /packages/steam-bootstrap/steam-bootstrap.tar.zst -C "${STEAM_BOOTSTRAP_HOME}"
 python3 /ctx/build_files/verify-steam-bootstrap.py \
-    "${STEAM_HOME}/package/steam_client_steamdeck_stable_linuxarm64.installed" "${STEAM_HOME}"
+    "${STEAM_HOME}/package/steam_client_linux_arm64_stable_linuxarm64.installed" "${STEAM_HOME}"
+# sessions.d/steam reads this name to know when first-run setup is done.
+grep -q CompletedOOBEStage1 "${STEAM_HOME}/steamrtarm64/steamui.so"
 rm -f /etc/steamos-oobe-image
 
-# Proton CachyOS, included for SM8250 
-# TODO: consider replacing with Proton 11 (ARM64) from Valve or fetching after install
-mkdir -p /usr/share/steam/compatibilitytools.d
-cp -a /packages/proton-cachyos/proton-cachyos-11.0-arm64 /usr/share/steam/compatibilitytools.d/
-
-echo "Pre-staged: ARM64 Steam bootstrap and Proton CachyOS"
+echo "Pre-staged: ARM64 Steam bootstrap"

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 15 Dec 2026 11:08:59 -0500
+Subject: [PATCH] tu: apply the UBWC coherency quirk to a7xx gen2
+
+A740 shows the symptoms of the bug ubwc_coherency_quirk works around
+on a750: a UBWC image written by a compute shader and then read as a
+texture can return stale data without a CACHE_CLEAN between them.
+
+Lossless Scaling frame generation through lsfg-vk runs this pattern
+on every generated frame: its compute passes write UBWC images that
+the next pass samples. On A740 the output differed between runs of
+the same input and generated frames showed black blocks and garbage,
+mostly with performance mode. TU_DEBUG=noubwc or flushall, or this
+quirk, make the output repeatable and match RADV within rounding.
+
+Enable it for all of a7xx gen2 (A740, A32, A735, X1-85, X1-45);
+only A740 was tested.
+---
+ src/freedreno/common/freedreno_devices.py | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index b7fec4c..de46e45 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -865,6 +865,7 @@ a7xx_gen1 = GPUProps(
+ 
+ a7xx_gen2 = GPUProps(
+         has_event_write_sample_count = True,
++        ubwc_coherency_quirk = True,
+         ubwc_unorm_snorm_int_compatible = True,
+         supports_uav_ubwc = True,
+         # Most devices with a740 have blob v6xx which doesn't have
+-- 
+2.56.0
+

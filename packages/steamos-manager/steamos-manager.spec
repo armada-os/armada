@@ -16,10 +16,11 @@ License:        MIT
 URL:            %{forgeurl}
 Source0:        https://gitlab.steamos.cloud/api/v4/projects/1288/repository/archive.tar.gz?sha=%{commit}#/%{name}-%{commit}.tar.gz
 Source1:        platform.toml
-Source2:        sm8250.toml
-Source3:        sm8550.toml
-Source4:        sm8650.toml
-Source5:        sm8750.toml
+Source2:        sm7750.toml
+Source3:        sm8250.toml
+Source4:        sm8550.toml
+Source5:        sm8650.toml
+Source6:        sm8750.toml
 Patch1:         0001-Allow-CpuScaling1-to-be-served-by-a-remote-interface.patch
 Patch2:         0002-inputplumber-Only-manage-target-devices-when-configu.patch
 Patch3:         0003-wifi-Always-write-wpa_supplicant-as-the-backend.patch
@@ -28,6 +29,7 @@ Patch5:         0005-power-Add-a-power_supply-battery-charge-limit-method.patch
 Patch6:         0006-Allow-LowPowerMode1-to-be-served-by-a-remote-interfa.patch
 Patch7:         0007-root-Keep-running-when-the-ftrace-instance-can-t-be-.patch
 Patch8:         0008-user-Keep-running-when-the-screen-reader-can-t-start.patch
+Patch9:         0009-remote-Export-configured-remotes-once.patch
 
 BuildRequires:  cargo
 BuildRequires:  rust
@@ -65,7 +67,7 @@ rm -f %{buildroot}%{_datadir}/steamos-manager/devices/*.toml
 install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/steamos-manager/platform.toml
 install -dm0755 %{buildroot}%{_datadir}/steamos-manager/devices
 install -pm0644 -t %{buildroot}%{_datadir}/steamos-manager/devices \
-    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5}
+    %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6}
 
 # SteamOS-only: we run SDDM
 rm -f %{buildroot}%{_unitdir}/sddm.service.d/reset-oneshot-boot.conf

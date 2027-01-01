@@ -1,0 +1,38 @@
+From cf717d0fbcc48a33464023dcabcc9d518faeefc3 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 09:35:31 -0500
+Subject: [PATCH] media: v4l2-mem2mem: cancel the job work on release
+
+v4l2_m2m_job_finish() queues job_work to start the next job, also when
+it is called for the last job from v4l2_m2m_ctx_release(). Drivers that
+have one m2m device per open file, such as iris and venus, free it right
+after that, while the work can still be queued. KASAN reports it when
+iris clients are killed during a decode:
+
+  BUG: KASAN: slab-use-after-free in assign_work
+  Freed by: v4l2_m2m_release <- iris_close <- v4l2_release
+  Queued by: v4l2_m2m_job_finish <- iris_m2m_job_abort <-
+             v4l2_m2m_cancel_job <- v4l2_m2m_ctx_release <- iris_close
+
+Cancel the work in v4l2_m2m_release(). There are no contexts left at
+that point that could queue it again.
+---
+ drivers/media/v4l2-core/v4l2-mem2mem.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/media/v4l2-core/v4l2-mem2mem.c b/drivers/media/v4l2-core/v4l2-mem2mem.c
+index a65cbb1..7991603 100644
+--- a/drivers/media/v4l2-core/v4l2-mem2mem.c
++++ b/drivers/media/v4l2-core/v4l2-mem2mem.c
+@@ -1207,6 +1207,8 @@ EXPORT_SYMBOL_GPL(v4l2_m2m_init);
+ 
+ void v4l2_m2m_release(struct v4l2_m2m_dev *m2m_dev)
+ {
++	/* finishing the last job queues the work once more */
++	cancel_work_sync(&m2m_dev->job_work);
+ 	kfree(m2m_dev);
+ }
+ EXPORT_SYMBOL_GPL(v4l2_m2m_release);
+-- 
+2.56.1
+

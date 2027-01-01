@@ -1,0 +1,4 @@
+[
+  { "path": "eeprom.bin", "by": "setting", "holds": "data", "file": true, "sync": true },
+  { "path": "xbox_hdd.qcow2", "by": "setting", "holds": "saves", "file": true }
+]

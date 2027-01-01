@@ -1,6 +1,7 @@
 //! RGB lighting support for Armada devices.
 
 mod backend;
+pub mod charging_led;
 mod config;
 mod controller;
 mod correction;

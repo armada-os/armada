@@ -1,0 +1,45 @@
+From fb42f7402439352616a1f3a7fb2a993740d8abb8 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 25 Dec 2026 01:46:47 -0500
+Subject: [PATCH] inputmethod: stay open when its keys move the focus
+
+The on-screen keyboard only opens for a text field after touch input.
+Plasma Keyboard sends keys such as Tab as fake keyboard input, and
+Steam's keyboard sends its keys through Xwayland and libei. Pressing Tab
+or Enter in a form, or Ctrl+F to search, then moves the focus to another
+text field and closes the keyboard.
+
+Don't count keys sent by an application as input from a physical
+keyboard.
+---
+ src/keyboard_input.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/keyboard_input.cpp b/src/keyboard_input.cpp
+index 5597455..0952542 100644
+--- a/src/keyboard_input.cpp
++++ b/src/keyboard_input.cpp
+@@ -11,6 +11,7 @@
+ #include "config-kwin.h"
+ 
+ #include "a11ymanager.h"
++#include "backends/fakeinput/fakeinputdevice.h"
+ #include "input_event.h"
+ #include "input_event_spy.h"
+ #include "inputmethod.h"
+@@ -278,7 +279,11 @@ static constexpr std::array s_modifierKeys = {
+ 
+ void KeyboardInputRedirection::processKey(uint32_t key, KeyboardKeyState state, std::chrono::microseconds time, InputDevice *device)
+ {
+-    input()->setLastInputHandler(this);
++    // Keys sent by an application, as from an on-screen keyboard, don't count.
++    // EisDevice is part of a plugin. Repeated keys have no device.
++    if (device && !qobject_cast<FakeInputDevice *>(device) && !device->inherits("KWin::EisDevice")) {
++        input()->setLastInputHandler(this);
++    }
+     if (!m_inited) {
+         return;
+     }
+-- 
+2.56.1
+

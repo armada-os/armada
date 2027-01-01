@@ -1,0 +1,10 @@
+{
+  "quality": {
+    "Config.json": {
+      "": {
+        "max_anisotropy": 16,
+        "scaling_filter": "Area"
+      }
+    }
+  }
+}

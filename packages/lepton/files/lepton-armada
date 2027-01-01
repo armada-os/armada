@@ -45,16 +45,28 @@ if [[ "$(cat "${tool}/.stamp" 2>/dev/null || true)" != "${stamp}" ]]; then
     mkdir -p "${tool}.new/images"
     cp -a "${lepton}/lepton" "${lepton}/liblepton" "${lepton}/version.txt" "${tool}.new/"
     cp -a "${lepton}/images/rootfs_overlay" "${lepton}/images/version.txt" "${tool}.new/images/"
-    ln -s "${lepton}/images/rootfs" "${tool}.new/images/rootfs"
-    ln -s "${lepton}/sysbake" "${lepton}/sysbake.xattrs" "${tool}.new/"
+    for file in "${lepton}"/* "${lepton}"/images/*; do
+        [[ -e "${tool}.new/${file#"${lepton}/"}" ]] || ln -s "${file}" "${tool}.new/${file#"${lepton}/"}"
+    done
     cp -a "${here}/overlay/." "${tool}.new/images/rootfs_overlay/"
     # lepton sources liblepton/liblepton.sh; armada's takes that name and loads Valve's.
     mv "${tool}.new/liblepton/liblepton.sh" "${tool}.new/liblepton/liblepton.valve.sh"
     cp "${here}/liblepton.sh" "${tool}.new/liblepton/liblepton.sh"
-    # A split install makes `pm path` print a line per APK and leaves the originals behind.
+    # A split install makes `pm path` print a line per APK.
     guest=("${tool}.new/images/rootfs_overlay/system/bin/cmd" "${tool}.new/images/rootfs_overlay/vendor/bin/fix_obb_symlink.sh")
     sed -E -i 's#(\$\((pm|cmd_real package) path [^|)]*[^|) ])( *)#\1 | grep "/base.apk$" | head -n 1\3#' "${guest[@]}" || true
-    sed -i '\#^ *mv "${APP_PATH}"/\* /data/steam_app/#i\    find /data/steam_app -maxdepth 1 -type f -name '"'*.apk'"' -delete' "${guest[0]}" || true
+    # Installed splits are only links to the originals here, so deleting those would break them.
+    sed -i '\#^ *mv "${APP_PATH}"/\* /data/steam_app/#{
+        i\    for APK in "${APP_PATH}"/split_*.apk; do
+        i\        [ -L "${APK}" ] || continue
+        i\        ORIGINAL="$(readlink "${APK}")"
+        i\        rm "${APK}"
+        i\        [ "${ORIGINAL}" = "/data/steam_app/${APK##*/}" ] || mv "${ORIGINAL}" "/data/steam_app/${APK##*/}"
+        i\    done
+        i\    find /data/steam_app -maxdepth 1 -type f -name "*.apk" ! -name base.apk ! -name "split_*.apk" -delete
+    }' "${guest[0]}" || true
+    grep -q 'split_\*\.apk' "${guest[0]}" ||
+        echo "lepton-armada: Lepton $(< "${lepton}/version.txt") installs apps differently; skipping: split APKs" >&2
     printf '%s\n' "${stamp}" > "${tool}.new/.stamp"
     rm -rf "${tool}"
     mv "${tool}.new" "${tool}"

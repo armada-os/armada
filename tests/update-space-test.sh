@@ -57,7 +57,7 @@ PATH="$tmp/bin:$PATH"
 ARMADA_OSTREE_REPO="$tmp"
 stat() {
     case "${3:-}" in
-        '%S %f') printf '4096 12345\n' ;;
+        '%S %a') printf '4096 12345\n' ;;
         '%S %b') printf '4096 67890\n' ;;
         *) command stat "$@" ;;
     esac

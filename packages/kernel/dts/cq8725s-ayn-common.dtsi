@@ -729,7 +729,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 128 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <1>;
-		awinic,sync-flag;
 		sound-name-prefix = "SPK_L";
 	};
 
@@ -739,7 +738,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 126 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <0>;
-		awinic,sync-flag;
 		sound-name-prefix = "SPK_R";
 	};
 };
@@ -818,7 +816,6 @@
 };
 
 &pcieport0 {
-	wake-gpios = <&tlmm 104 GPIO_ACTIVE_LOW>;
 	reset-gpios = <&tlmm 102 GPIO_ACTIVE_LOW>;
 
 	wifi@0 {
@@ -1186,6 +1183,10 @@
 };
 
 &usb {
+	/delete-property/ wakeup-source;
+
+	mode-switch;
+
 	status = "okay";
 };
 

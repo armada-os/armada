@@ -1,0 +1,23 @@
+{
+  "melonDS.toml": {
+    "": {
+      "LastROMFolder": "{emulation}/roms/nds"
+    },
+    "[DS]": {
+      "BIOS9Path": "{emulation}/bios/bios9.bin",
+      "BIOS7Path": "{emulation}/bios/bios7.bin",
+      "FirmwarePath": "{emulation}/bios/firmware.bin"
+    },
+    "[DSi]": {
+      "NANDPath": "{emulation}/bios/dsi_nand.bin",
+      "BIOS7Path": "{emulation}/bios/dsi_bios7.bin",
+      "BIOS9Path": "{emulation}/bios/dsi_bios9.bin",
+      "FirmwarePath": "{emulation}/bios/dsi_firmware.bin"
+    },
+    "[Instance0]": {
+      "SaveFilePath": "{emulation}/data/melonds/saves",
+      "SavestatePath": "{emulation}/data/melonds/states",
+      "CheatFilePath": "{emulation}/data/melonds/cheats"
+    }
+  }
+}

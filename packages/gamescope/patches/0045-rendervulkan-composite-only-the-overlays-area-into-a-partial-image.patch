@@ -1,0 +1,248 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 20:54:17 -0500
+Subject: [PATCH] rendervulkan: composite only the overlays' area into a
+ partial image
+
+A panel-oriented partial overlay image has its own memory, and outside
+the overlay layers it holds nothing but clear pixels. The composite now
+runs only over the bounding box of the layers, joined with the box last
+drawn into the same image so that pixels an overlay left are cleared.
+A layer with a black border, or a debug view, still covers the output.
+A cropped pass keeps the image's contents instead of discarding them.
+
+On a Retroid Pocket 5 with the GPU at 587 MHz and mangoapp's window
+sized to its HUD, the HUD over Hollow Knight at presets 2 and 4 costs
+gamescope 8 to 11 ms of GPU time per second instead of 84 to 90.
+---
+ src/rendervulkan.cpp               | 77 ++++++++++++++++++++++++++----
+ src/rendervulkan.hpp               |  7 ++-
+ src/shaders/blit_push_data.h       |  1 +
+ src/shaders/cs_composite_blit.comp |  2 +-
+ 4 files changed, 74 insertions(+), 13 deletions(-)
+
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 7b6c7ea..94fcdf1 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -7,6 +7,7 @@
+ #include <string.h>
+ #include <sys/stat.h>
+ #include <algorithm>
++#include <cfloat>
+ #include <array>
+ #include <bitset>
+ #include <deque>
+@@ -1680,9 +1681,10 @@ void CVulkanCmdBuffer::setSamplerUnnormalized(uint32_t slot, bool unnormalized)
+ 	m_samplerState[slot].bUnnormalized = unnormalized;
+ }
+ 
+-void CVulkanCmdBuffer::bindTarget(gamescope::Rc<CVulkanTexture> target)
++void CVulkanCmdBuffer::bindTarget(gamescope::Rc<CVulkanTexture> target, bool keepContents)
+ {
+ 	m_target = target.get();
++	m_keepTarget = keepContents;
+ 	if (target)
+ 		m_textureRefs.emplace_back(std::move(target));
+ }
+@@ -1699,6 +1701,7 @@ void CVulkanCmdBuffer::clearState()
+ 		sampler = {};
+ 
+ 	m_target = nullptr;
++	m_keepTarget = false;
+ 	m_useSrgb.reset();
+ }
+ 
+@@ -1725,7 +1728,7 @@ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y, uint32_t z)
+ 			prepareSrcImage(src);
+ 	}
+ 	assert(m_target != nullptr);
+-	prepareDestImage(m_target);
++	prepareDestImage(m_target, m_keepTarget);
+ 	insertBarrier();
+ 
+ 	VkDescriptorSet descriptorSet = m_device->descriptorSet( this );
+@@ -1963,13 +1966,16 @@ void CVulkanCmdBuffer::prepareSrcImage(CVulkanTexture *image)
+ 	result.first->second.needsExport = image->externalImage();
+ }
+ 
+-void CVulkanCmdBuffer::prepareDestImage(CVulkanTexture *image)
++void CVulkanCmdBuffer::prepareDestImage(CVulkanTexture *image, bool keepContents)
+ {
+ 	auto result = m_textureState.emplace(image, TextureState());
+ 	// no need to discard if the image is already image/in the correct layout
+ 	if (!result.second)
+ 		return;
+-	result.first->second.discarded = true;
++	// a target written only in part keeps the rest, so take it back as the last frame left it
++	result.first->second.discarded = !keepContents;
++	result.first->second.dirty = keepContents;
++	result.first->second.needsImport = keepContents && image->externalImage();
+ 	result.first->second.needsExport = image->externalImage();
+ 	result.first->second.needsPresentLayout = image->outputImage();
+ }
+@@ -3530,6 +3536,7 @@ static bool vulkan_make_output_images( VulkanOutput_t *pOutput )
+ 		for ( uint32_t i = 0; i < 3; i++ )
+ 		{
+ 			CVulkanTexture *pAlias = g_uPartialOverlayRotation ? nullptr : pOutput->outputImages[i].get();
++			pOutput->partialOverlayRects[i] = { 0u, 0u, uOutputWidth, uOutputHeight };
+ 			pOutput->outputImagesPartialOverlay[i] = new CVulkanTexture();
+ 			bSuccess = pOutput->outputImagesPartialOverlay[i]->BInit( uPartialWidth, uPartialHeight, 1u, uPartialDRMFormat, outputImageflags, nullptr, 0, 0, pAlias );
+ 			if ( bSuccess != true )
+@@ -3958,12 +3965,15 @@ struct BlitPushData_t
+     float u_itmTargetNits; // unset
+ 
+ 	uint32_t u_rotation;
++	uint32_t u_origin[2] = {};
+ 
+-	explicit BlitPushData_t(const struct FrameInfo_t *frameInfo, uint32_t rotation = 0)
++	explicit BlitPushData_t(const struct FrameInfo_t *frameInfo, uint32_t rotation = 0, uint32_t originX = 0, uint32_t originY = 0)
+ 	{
+ 		u_shaderFilter = 0;
+ 		u_alphaMode = 0;
+ 		u_rotation = rotation;
++		u_origin[0] = originX;
++		u_origin[1] = originY;
+ 
+ 		for (int i = 0; i < frameInfo->layers.count(); i++) {
+ 			const FrameInfo_t::Layer_t *layer = &frameInfo->layers.get( i );
+@@ -4454,6 +4464,39 @@ namespace
+ 
+ ReshadeEffectPipeline *g_pLastReshadeEffect = nullptr;
+ 
++// The logical rect the layers draw into, out to whole dispatch groups and clamped to the output.
++static std::array<uint32_t, 4> partial_overlay_rect( const struct FrameInfo_t *frameInfo, uint32_t uAlign )
++{
++	// Debug views and border-clamped layers can draw anywhere.
++	if ( g_uCompositeDebug || frameInfo->borderMask() )
++		return { 0u, 0u, currentOutputWidth, currentOutputHeight };
++
++	float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
++	for ( int i = 0; i < frameInfo->layers.count(); i++ )
++	{
++		const FrameInfo_t::Layer_t &layer = frameInfo->layers.get( i );
++		if ( !layer.tex )
++			continue;
++		// The shader samples from the pixel centre, so a layer reaches half a texel before its
++		// offset; a pixel either side covers rounding.
++		const vec2_t origin = layer.offsetPixelCenter();
++		x0 = std::min( x0, -origin.x - 1.0f );
++		y0 = std::min( y0, -origin.y - 1.0f );
++		x1 = std::max( x1, -origin.x + layer.tex->width() / layer.scale.x + 1.0f );
++		y1 = std::max( y1, -origin.y + layer.tex->height() / layer.scale.y + 1.0f );
++	}
++	// Nothing to draw: an inverted rect, which leaves a union unchanged.
++	if ( x0 >= x1 || y0 >= y1 )
++		return { currentOutputWidth, currentOutputHeight, 0u, 0u };
++
++	auto clampTo = [&]( float v, uint32_t uMax ) { return (uint32_t) std::clamp( v, 0.0f, (float) uMax ); };
++	uint32_t ux0 = clampTo( x0, currentOutputWidth ) / uAlign * uAlign;
++	uint32_t uy0 = clampTo( y0, currentOutputHeight ) / uAlign * uAlign;
++	uint32_t ux1 = std::min( div_roundup( clampTo( ceilf( x1 ), currentOutputWidth ), uAlign ) * uAlign, currentOutputWidth );
++	uint32_t uy1 = std::min( div_roundup( clampTo( ceilf( y1 ), currentOutputHeight ), uAlign ) * uAlign, currentOutputHeight );
++	return { ux0, uy0, ux1, uy1 };
++}
++
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pPipewireTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride, bool increment, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer )
+ {
+ 	EOTF outputTF = frameInfo->outputEncodingEOTF;
+@@ -4655,14 +4698,28 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
+ 	}
+ 	else
+ 	{
++		const int pixelsPerGroup = 8;
++
++		// A panel-oriented partial image owns its memory, so only the overlays' area and what
++		// was drawn there last time need compositing; the rest stays clear.
++		std::array<uint32_t, 4> rect = { 0u, 0u, currentOutputWidth, currentOutputHeight };
++		if ( partial && !pOutputOverride && g_uPartialOverlayRotation )
++		{
++			const std::array<uint32_t, 4> overlays = partial_overlay_rect( frameInfo, pixelsPerGroup );
++			std::array<uint32_t, 4> &last = g_output.partialOverlayRects[ g_output.nOutImage ];
++			rect = { std::min( overlays[0], last[0] ), std::min( overlays[1], last[1] ),
++			         std::max( overlays[2], last[2] ), std::max( overlays[3], last[3] ) };
++			last = overlays;
++		}
++
+ 		cmdBuffer->bindPipeline( g_device.pipeline(SHADER_TYPE_BLIT, frameInfo->layers.count(), frameInfo->ycbcrMask(), 0u, frameInfo->colorspaceMask(), outputTF ));
+ 		bind_all_layers(cmdBuffer.get(), frameInfo);
+-		cmdBuffer->bindTarget(compositeImage);
+-		cmdBuffer->uploadConstants<BlitPushData_t>(frameInfo, uOutputRotation);
+-
+-		const int pixelsPerGroup = 8;
++		const bool bCropped = rect[0] || rect[1] || rect[2] < currentOutputWidth || rect[3] < currentOutputHeight;
++		cmdBuffer->bindTarget(compositeImage, bCropped);
++		cmdBuffer->uploadConstants<BlitPushData_t>(frameInfo, uOutputRotation, rect[0], rect[1]);
+ 
+-		cmdBuffer->dispatch(div_roundup(currentOutputWidth, pixelsPerGroup), div_roundup(currentOutputHeight, pixelsPerGroup));
++		if ( rect[2] > rect[0] && rect[3] > rect[1] )
++			cmdBuffer->dispatch(div_roundup(rect[2] - rect[0], pixelsPerGroup), div_roundup(rect[3] - rect[1], pixelsPerGroup));
+ 	}
+ 
+ 	if ( pPipewireTexture != nullptr )
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 5213da5..d0893b6 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -610,6 +610,8 @@ struct VulkanOutput_t
+ 	uint32_t nOutImage; // swapchain index in nested mode, or ping/pong between two RTs
+ 	std::vector<gamescope::OwningRc<CVulkanTexture>> outputImages;
+ 	std::vector<gamescope::OwningRc<CVulkanTexture>> outputImagesPartialOverlay;
++	// The logical rect last composited into each panel-oriented partial image; outside it the image is clear.
++	std::array<std::array<uint32_t, 4>, 3> partialOverlayRects;
+ 	gamescope::OwningRc<CVulkanTexture> temporaryHackyBlankImage;
+ 
+ 	uint32_t uOutputFormat = DRM_FORMAT_INVALID;
+@@ -1021,7 +1023,7 @@ public:
+ 	void setTextureSrgb(uint32_t slot, bool srgb);
+ 	void setSamplerNearest(uint32_t slot, bool nearest);
+ 	void setSamplerUnnormalized(uint32_t slot, bool unnormalized);
+-	void bindTarget(gamescope::Rc<CVulkanTexture> target);
++	void bindTarget(gamescope::Rc<CVulkanTexture> target, bool keepContents = false);
+ 	void clearState();
+ 	template<class PushData, class... Args>
+ 	void uploadConstants(Args&&... args);
+@@ -1034,7 +1036,7 @@ public:
+ 
+ 
+ 	void prepareSrcImage(CVulkanTexture *image);
+-	void prepareDestImage(CVulkanTexture *image);
++	void prepareDestImage(CVulkanTexture *image, bool keepContents = false);
+ 	void discardImage(CVulkanTexture *image);
+ 	void markDirty(CVulkanTexture *image);
+ 	void insertBarrier(bool flush = false);
+@@ -1070,6 +1072,7 @@ private:
+ 	std::bitset<VKR_SAMPLER_SLOTS> m_useSrgb;
+ 	std::array<SamplerState, VKR_SAMPLER_SLOTS> m_samplerState;
+ 	CVulkanTexture *m_target;
++	bool m_keepTarget = false;
+ 
+ 	std::array<CVulkanTexture *, VKR_LUT3D_COUNT> m_shaperLut;
+ 	std::array<CVulkanTexture *, VKR_LUT3D_COUNT> m_lut3D;
+diff --git a/src/shaders/blit_push_data.h b/src/shaders/blit_push_data.h
+index f81096b..35cc77a 100644
+--- a/src/shaders/blit_push_data.h
++++ b/src/shaders/blit_push_data.h
+@@ -18,5 +18,6 @@ uniform layers_t {
+     float u_itmTargetNits;
+ 
+     uint u_rotation;
++    uvec2 u_origin;
+ };
+ 
+diff --git a/src/shaders/cs_composite_blit.comp b/src/shaders/cs_composite_blit.comp
+index 4d974dc..4b734ba 100644
+--- a/src/shaders/cs_composite_blit.comp
++++ b/src/shaders/cs_composite_blit.comp
+@@ -20,7 +20,7 @@ vec4 sampleLayer(uint layerIdx, vec2 uv) {
+ }
+ 
+ void main() {
+-    uvec2 coord = uvec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y);
++    uvec2 coord = uvec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y) + u_origin;
+     uvec2 outSize = outputLogicalSize(u_rotation);
+ 
+     if (coord.x >= outSize.x || coord.y >= outSize.y)
+-- 
+2.56.0
+

@@ -1,0 +1,36 @@
+{
+  "PCSX2.ini": {
+    "[EmuCore]": {
+      "EnableNoInterlacingPatches": "true",
+      "EnableThreadPinning": "false"
+    },
+    "[EmuCore/GS]": {
+      "Renderer": "14",
+      "AspectRatio": "4:3",
+      "disable_interlace_offset": "true",
+      "pcrtc_overscan": "true",
+      "LoadTextureReplacements": "true",
+      "PrecacheTextureReplacements": "false",
+      "ExclusiveFullscreenControl": "-1",
+      "OsdScale": "200",
+      "SyncToHostRefreshRate": "true",
+      "UseVSyncForTiming": "true",
+      "CoalesceRenderPasses": "true",
+      "GSBackThreadMode": "0"
+    },
+    "[Logging]": {
+      "EnableFileLogging": "false",
+      "EnableTimestamps": "false"
+    },
+    "[UI]": {
+      "ConfirmShutdown": "false",
+      "StartFullscreen": "true",
+      "SetupWizardIncomplete": "false",
+      "GameListGridView": "true",
+      "FullscreenUIDefaultToGameList": "true",
+      "ShowAdvancedSettings": "true",
+      "StartBigPictureMode": "true",
+      "ShowToolbar": "true"
+    }
+  }
+}

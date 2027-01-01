@@ -42,7 +42,7 @@ diff -rupbN linux.orig/drivers/power/supply/Makefile linux/drivers/power/supply/
 diff -rupbN linux.orig/drivers/power/supply/qcom_fg.c linux/drivers/power/supply/qcom_fg.c
 --- linux.orig/drivers/power/supply/qcom_fg.c	1970-01-01 00:00:00.000000000 +0000
 +++ linux/drivers/power/supply/qcom_fg.c	2025-09-29 13:59:01.326700781 +0000
-@@ -0,0 +1,1366 @@
+@@ -0,0 +1,1369 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Copyright (c) 2020, The Linux Foundation. All rights reserved. */
 +
@@ -966,7 +966,10 @@ diff -rupbN linux.orig/drivers/power/supply/qcom_fg.c linux/drivers/power/supply
 +		ret = chip->ops->get_capacity(chip, &val->intval);
 +		break;
 +	case POWER_SUPPLY_PROP_CURRENT_NOW:
-+		ret = chip->ops->get_current(chip, &val->intval);
++		/* The gauge counts current out of the battery as positive */
++		ret = chip->ops->get_current(chip, &temp);
++		if (!ret)
++			val->intval = -temp;
 +		break;
 +	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 +		ret = chip->ops->get_voltage(chip, &val->intval);
@@ -1746,7 +1749,7 @@ diff -rupbN linux.orig/drivers/power/supply/qcom_pm8150b_charger.c linux/drivers
 +		return rc;
 +	}
 +
-+	*val = (stat & USBIN_PLUGIN_RT_STS_BIT);
++	*val = !!(stat & USBIN_PLUGIN_RT_STS_BIT);
 +	return 0;
 +}
 +
@@ -1772,7 +1775,7 @@ diff -rupbN linux.orig/drivers/power/supply/qcom_pm8150b_charger.c linux/drivers
 +		return rc;
 +	}
 +	if (!(apsd_stat & APSD_DTC_STATUS_DONE_BIT)) {
-+		dev_err(chip->dev, "Apsd not ready");
++		dev_dbg(chip->dev, "Apsd not ready\n");
 +		return -EAGAIN;
 +	}
 +
@@ -1889,7 +1892,7 @@ diff -rupbN linux.orig/drivers/power/supply/qcom_pm8150b_charger.c linux/drivers
 +	if (!usb_online)
 +		return;
 +
-+	for (count = 0; count < 3; count++) {
++	for (count = 0; count < 30; count++) {
 +		dev_dbg(chip->dev, "get charger type retry %d\n", count);
 +		rc = smb5_apsd_get_charger_type(chip, &charger_type);
 +		if (rc != -EAGAIN)

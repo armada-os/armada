@@ -1,0 +1,47 @@
+#!/usr/bin/python3
+"""Tell Gamescope while a Steam side menu is open, where an edge swipe would close it."""
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_steam_ui as steam_ui
+
+SIDE_MENU = """({
+  stores: () => [SteamUIStore.WindowStore.GamepadUIMainWindowInstance.MenuStore],
+  read: () => {
+    const menu = SteamUIStore.WindowStore.GamepadUIMainWindowInstance.MenuStore.GetOpenSideMenu();
+    if (typeof menu !== "number") throw new Error("Steam's side menus changed");
+    return menu ? "open" : "closed";
+  },
+})"""
+
+
+def set_open(is_open):
+    subprocess.run(["/usr/bin/gamescopectl", "steam_side_menu_open", str(int(is_open))], check=True, timeout=5)
+
+
+def main():
+    # An earlier run may have left it set.
+    set_open(False)
+    is_open = False
+    failed = False
+    while True:
+        try:
+            for state in steam_ui.states(steam_ui.pages(), "armadaEdgeSwipes", SIDE_MENU):
+                is_open = state == "open"
+                set_open(is_open)
+                failed = False
+        except Exception as error:
+            # Swipes keep working while Steam can't be asked.
+            if is_open:
+                is_open = False
+                set_open(False)
+            if not failed:
+                failed = True
+                print(f"Edge swipes stay on, will ask Steam again: {error!r}", flush=True)
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

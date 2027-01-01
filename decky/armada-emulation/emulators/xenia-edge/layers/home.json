@@ -1,0 +1,7 @@
+{
+  "xenia-edge.config.toml": {
+    "[Storage]": {
+      "content_root": "{emulation}/data/xenia/content"
+    }
+  }
+}

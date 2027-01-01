@@ -1,0 +1,31 @@
+{
+  "resolution": {
+    "GFX.ini": {
+      "[Settings]": {
+        "InternalResolution": {
+          "1240x1080": {
+            "SM8250": "2",
+            "SM8550": "3"
+          },
+          "1280x960": "2",
+          "1920x1080": {
+            "SM8250": "2",
+            "SM8550": "3"
+          },
+          "2560x1440": {
+            "SM8250": "2",
+            "SM8550": "3",
+            "SM8750": "4"
+          }
+        }
+      }
+    }
+  },
+  "quality": {
+    "GFX.ini": {
+      "[Enhancements]": {
+        "MaxAnisotropy": "4"
+      }
+    }
+  }
+}

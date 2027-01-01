@@ -19,16 +19,18 @@ from armada_control.config import (
 )
 from armada_control.controller import set_controller_type
 from armada_control.power import save_power_config, save_power_profile
-from armada_control.rgb import get_rgb, set_rgb
+from armada_control.rgb import charging_led, get_rgb, set_rgb
 from armada_control.steam import (
     clear_fex_cache,
     clear_shader_cache,
     compat_mapped_appids,
+    compat_mappings,
     delete_game_prefix,
     game_maintenance,
 )
 from armada_control.system import (
     bottom_screen_active,
+    device_env,
     reapply_perf,
     panel_calibration,
     panel_rate,
@@ -38,8 +40,8 @@ from armada_control.system import (
     step_panel,
     restart_game_mode,
     set_bottom_screen_brightness,
+    set_bottom_screen_brightness_sync,
     set_bottom_screen_enabled,
-    set_companion_locked,
     get_sleep_logs_enabled,
     get_sleep_logs_status,
     set_mtp_enabled,
@@ -50,6 +52,7 @@ from armada_control.system import (
     set_sleep_logs_enabled,
     set_ssh_enabled,
     set_swipe_gestures_enabled,
+    update_status,
 )
 from armada_control.tweaks import load_compat_applied, patch_tweaks, save_compat_applied, save_tweaks
 from armada_control.fan_curves import get_state as get_fans_state, save_all as save_fan_curves, save_charging_pwm
@@ -70,6 +73,9 @@ class Plugin:
     async def get_controller_config(self):
         return await asyncio.to_thread(build_controller_config)
 
+    async def get_device_id(self):
+        return await asyncio.to_thread(lambda: device_env().get("ARMADA_DEVICE_ID", ""))
+
     async def get_device_config(self):
         return await asyncio.to_thread(build_device_config)
 
@@ -79,8 +85,14 @@ class Plugin:
     async def get_about_config(self):
         return await asyncio.to_thread(build_about_config)
 
+    async def get_update_status(self):
+        return await asyncio.to_thread(update_status)
+
     async def get_compat_mapped_appids(self, tool):
         return await asyncio.to_thread(compat_mapped_appids, tool)
+
+    async def get_compat_mappings(self):
+        return await asyncio.to_thread(compat_mappings, True)
 
     async def get_game_maintenance(self, appid):
         return await asyncio.to_thread(game_maintenance, appid)
@@ -154,8 +166,8 @@ class Plugin:
     async def set_bottom_screen_brightness(self, brightness):
         return await asyncio.to_thread(set_bottom_screen_brightness, brightness)
 
-    async def set_companion_locked(self, locked):
-        return await asyncio.to_thread(set_companion_locked, locked)
+    async def set_bottom_screen_brightness_sync(self, enabled):
+        return await asyncio.to_thread(set_bottom_screen_brightness_sync, enabled)
 
     async def get_bottom_screen_active(self):
         return await asyncio.to_thread(bottom_screen_active)
@@ -183,6 +195,9 @@ class Plugin:
 
     async def set_controller_type(self, value):
         return await asyncio.to_thread(set_controller_type, value)
+
+    async def charging_led(self, enabled=None, brightness=None):
+        return await asyncio.to_thread(charging_led, enabled, brightness)
 
     async def get_rgb(self):
         return await asyncio.to_thread(get_rgb)

@@ -7,6 +7,7 @@ import {
   getBottomScreenActive,
   getConfig,
   setBottomScreenBrightness as applyBottomScreenBrightness,
+  setBottomScreenBrightnessSync as applyBottomScreenBrightnessSync,
   setBottomScreenEnabled as applyBottomScreenEnabled,
   setDesktopMode as applyDesktopMode,
   setMtpEnabled as applyMtpEnabled,
@@ -16,14 +17,16 @@ import {
 import { ConfigSection } from "../components/ConfigSection";
 import type { ConfigSectionState } from "../hooks/useConfigSection";
 import { hasExperimentalConfig } from "../lib/configSections";
-import { SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
+import { ReadOnlyRow, SectionDescription, SelectEdit, SliderEdit, ToggleRow } from "../components/widgets";
 import { useDebouncedApply } from "../hooks/useDebouncedApply";
 import { t, translateLabel } from "../i18n";
 import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
-import type { AboutConfig, Config } from "../types";
+import { updateMessage } from "../lib/updateWatcher";
+import type { AboutConfig, Config, UpdateStatus } from "../types";
 
 const saveMtpEnabled = createConfigMutation("mtpEnabled", applyMtpEnabled, { read: getConfig });
 const saveBottomScreenEnabled = createConfigMutation("bottomScreenEnabled", applyBottomScreenEnabled, { read: getConfig });
+const saveBottomScreenBrightnessSync = createConfigMutation("bottomScreenBrightnessSync", applyBottomScreenBrightnessSync, { read: getConfig });
 const saveDesktopMode = createConfigMutation("desktopMode", applyDesktopMode, { read: getConfig });
 const saveSshEnabled = createConfigMutation("sshEnabled", applySshEnabled, { read: getConfig });
 const saveSwipeGesturesEnabled = createConfigMutation("swipeGesturesEnabled", applySwipeGesturesEnabled, { read: getConfig, optimistic: false });
@@ -35,8 +38,9 @@ export function SshSetting({ config, setConfig }: {
   return <ToggleRow label={t("settings.enableSsh")} value={config.sshEnabled} onChange={(enabled) => saveSshEnabled(config, setConfig, enabled)} />;
 }
 
-export function Settings({ config, setConfig, state, ssh }: {
+export function Settings({ config, setConfig, state, ssh, update }: {
   config: Config;
+  update: UpdateStatus | null;
   state: ConfigSectionState;
   ssh: ReactNode;
   setConfig: Dispatch<SetStateAction<Config | null>>;
@@ -93,14 +97,17 @@ export function Settings({ config, setConfig, state, ssh }: {
   const setBottomScreenEnabled = (enabled: boolean) => saveBottomScreenEnabled(config, setConfig, enabled, (error) => {
     toaster.toast({ title: t("settings.bottomScreenError"), body: String(error) });
   });
+  const setBottomScreenBrightnessSync = (enabled: boolean) => saveBottomScreenBrightnessSync(config, setConfig, enabled, (error) => {
+    toaster.toast({ title: t("settings.syncBrightnessError"), body: String(error) });
+  });
   const setDesktopMode = (value: string) => saveDesktopMode(config, setConfig, value, (error) => {
     toaster.toast({ title: t("settings.desktopModeError"), body: String(error) });
   });
 
-
   return (
     <>
       <PanelSection title={t("settings.general")}>
+        {update && <ReadOnlyRow label={t("update.title")} description={updateMessage(update)} />}
         {ssh}
         <ConfigSection config={config} state={state} loaded={hasExperimentalConfig} compact>
           {current => <>
@@ -143,6 +150,15 @@ export function Settings({ config, setConfig, state, ssh }: {
             onChange={setBottomScreenEnabled}
           />
           {config.bottomScreenBrightnessSupported && config.bottomScreenActive ? (
+            <ToggleRow
+              bottomSeparator={config.bottomScreenBrightnessSync ? "none" : "standard"}
+              label={t("settings.syncBrightness")}
+              description={t("settings.syncBrightnessDescription")}
+              value={!!config.bottomScreenBrightnessSync}
+              onChange={setBottomScreenBrightnessSync}
+            />
+          ) : null}
+          {config.bottomScreenBrightnessSupported && config.bottomScreenActive && !config.bottomScreenBrightnessSync ? (
             <SliderEdit
               label={t("settings.bottomScreenBrightness")}
               value={config.bottomScreenBrightness ?? 0}

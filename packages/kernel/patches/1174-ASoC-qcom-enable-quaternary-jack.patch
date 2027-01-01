@@ -16,14 +16,18 @@ Add QUATERNARY_MI2S_RX and QUATERNARY_MI2S_TX to the switch so the
 jack is registered with codecs on those DAIs as well.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
-
 ---
+ sound/soc/qcom/common.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/sound/soc/qcom/common.c b/sound/soc/qcom/common.c
+index 5dc954dc1cb2..b7633686913d 100644
 --- a/sound/soc/qcom/common.c
 +++ b/sound/soc/qcom/common.c
-@@ -215,6 +215,8 @@
- 	}
+@@ -418,6 +418,8 @@ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
  
  	switch (cpu_dai->id) {
+ 	case LPI_MI2S_RX_0:
 +	case QUATERNARY_MI2S_RX:
 +	case QUATERNARY_MI2S_TX:
  	case TX_CODEC_DMA_TX_0:

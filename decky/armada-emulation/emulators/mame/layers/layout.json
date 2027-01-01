@@ -1,0 +1,9 @@
+[
+  { "path": "nvram", "by": "setting", "holds": "saves" },
+  { "path": "sta", "by": "setting", "holds": "states" },
+  { "path": "cfg", "by": "setting", "holds": "data" },
+  { "path": "diff", "by": "setting", "holds": "data", "sync": true },
+  { "path": "inp", "by": "setting", "holds": "data" },
+  { "path": "snap", "by": "setting", "holds": "data" },
+  { "path": "hiscore", "by": "setting", "holds": "saves" }
+]

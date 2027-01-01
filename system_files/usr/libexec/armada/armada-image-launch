@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+# "armada-image-launch COMMAND [ARGS...]": runs the command with its AppImage
+# mounted by a helper that ignores Steam's exit signals, so the app keeps its
+# files until it has exited. For programs that start an AppImage themselves
+# (ES-DE, Armcade); armada-game-launch also puts it right before AppRun.
+# ARMADA_APPIMAGE_DIRECT=1 runs the AppImage directly.
+import sys
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_appimage
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: armada-image-launch COMMAND [ARGS...]")
+    armada_appimage.run(sys.argv[1:])

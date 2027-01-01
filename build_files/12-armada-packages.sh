@@ -36,6 +36,8 @@ pkgs=(
     /packages/wpa_supplicant/*.rpm
     # Patched WirePlumber: per-game audio groups get a stereo channel layout.
     /packages/wireplumber/*.rpm
+    # Patched PipeWire: a profile change keeps the volume of the outputs.
+    /packages/pipewire/*.rpm
 
 
     # Boot splash for Armada, runs all the way from initramfs into gamescope
@@ -55,9 +57,14 @@ pkgs=(
     /packages/kwin/kwin-[0-9]*.rpm
     /packages/kwin/kwin-common-[0-9]*.rpm
     /packages/kwin/kwin-libs-[0-9]*.rpm
+    /packages/wheekboard/wheekboard-[0-9]*.aarch64.rpm
+
+    # Patched Plasma Keyboard: 6.8 has no arrow keys and misjudges the size of a
+    # second screen. Rebase packages/plasma-keyboard on Fedora's once 6.9 ships.
+    /packages/plasma-keyboard/*.rpm
 
     # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
-    /packages/powerdevil/powerdevil-*.fc44.armada.*.rpm
+    /packages/powerdevil/powerdevil-*.fc45.armada.*.rpm
 
     # scx_cosmos/scx_lavd for the Armada Control scheduler setting; without the
     # binaries armada-powerd reports the scheduler choice as unavailable.
@@ -70,10 +77,10 @@ pkgs=(
     /packages/umtp-responder/umtp-responder-*.rpm
 
     # Patched Turnip includes the Mesa #14656 VM_BIND fix.
-    /packages/mesa/mesa-*.fc44.armada.*.rpm
+    /packages/mesa/mesa-*.fc45.armada.*.rpm
 
     # Patched mangohud: Adreno GPU load/clock/temp for mainline drm/msm (msm_dpu).
-    /packages/mangohud/mangohud-*.fc44.armada.*.rpm
+    /packages/mangohud/mangohud-*.fc45.armada.*.rpm
 
     # Patched InputPlumber: dpad signed-axis fix
     /packages/inputplumber/inputplumber-*.rpm
@@ -100,8 +107,9 @@ pkgs=(
     /packages/protontricks/protontricks-[0-9]*.rpm
 )
 
-# Fedora's WirePlumber, before the rebuilt one replaces it.
+# Fedora's versions, before the rebuilt ones replace them.
 wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+pw_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
 
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
@@ -113,7 +121,10 @@ for pkg in kwin powerdevil; do
         || { echo "ERROR: $pkg $ver does not match Plasma $plasma_ver; rebase packages/$pkg"; exit 1; }
 done
 
-# A stale rebuilt WirePlumber would replace a newer Fedora one.
+# A stale rebuilt WirePlumber or PipeWire would replace a newer Fedora one.
 wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
 [ "$wp_ver" = "${wp_base}.armada" ] \
     || { echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber"; exit 1; }
+pw_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
+[ "$pw_ver" = "${pw_base}.armada" ] \
+    || { echo "ERROR: pipewire $pw_ver is not Fedora's $pw_base rebuilt; rebase packages/pipewire"; exit 1; }

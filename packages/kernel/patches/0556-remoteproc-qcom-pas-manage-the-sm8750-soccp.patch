@@ -13,10 +13,16 @@ path to DDR at probe and drop the vote only once the D-state register
 named by qcom,soccp-dstate (TCSR, 2 = D0, 4 = D1, 8 = D3) shows D3, at
 handover or when a system suspend is prepared. Without the firmware the
 vote stays: the SoC wakes, without the deeper sleep states.
+
 ---
+ drivers/remoteproc/qcom_q6v5_pas.c | 102 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 102 insertions(+)
+
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index e7dfad27e526..8c8e9a8fbd84 100644
 --- a/drivers/remoteproc/qcom_q6v5_pas.c
 +++ b/drivers/remoteproc/qcom_q6v5_pas.c
-@@ -10,9 +10,11 @@
+@@ -11,9 +11,11 @@
  #include <linux/clk.h>
  #include <linux/delay.h>
  #include <linux/firmware.h>
@@ -28,26 +34,26 @@ vote stays: the SoC wakes, without the deeper sleep states.
  #include <linux/module.h>
  #include <linux/of.h>
  #include <linux/of_address.h>
-@@ -20,6 +22,7 @@
- #include <linux/platform_device.h>
+@@ -23,6 +25,7 @@
  #include <linux/pm_domain.h>
  #include <linux/pm_runtime.h>
+ #include <linux/firmware/qcom/qcom_pas.h>
 +#include <linux/regmap.h>
  #include <linux/firmware/qcom/qcom_scm.h>
  #include <linux/regulator/consumer.h>
  #include <linux/remoteproc.h>
-@@ -61,6 +64,7 @@
- 	bool region_assign_shared;
+@@ -84,6 +87,7 @@ struct qcom_pas_data {
  	int region_assign_vmid;
  	bool early_boot;
+ 	bool needs_tzmem;
 +	bool boot_bus_vote;
  };
  
  struct qcom_pas {
-@@ -118,6 +122,12 @@
+@@ -146,6 +150,12 @@ struct qcom_pas {
+ 	struct qcom_pas_context *dtb_pas_ctx;
  
- 	struct qcom_scm_pas_context *pas_ctx;
- 	struct qcom_scm_pas_context *dtb_pas_ctx;
+ 	struct qmi_tmd_client *tmd_inst;
 +
 +	/* Bus vote for an image the bootloader left running, see boot_bus_vote */
 +	struct icc_path *boot_path;
@@ -57,7 +63,7 @@ vote stays: the SoC wakes, without the deeper sleep states.
  };
  
  static void qcom_pas_segment_dump(struct rproc *rproc,
-@@ -378,10 +388,64 @@
+@@ -416,10 +426,64 @@ static int qcom_pas_start(struct rproc *rproc)
  	return ret;
  }
  
@@ -122,9 +128,9 @@ vote stays: the SoC wakes, without the deeper sleep states.
  	if (pas->px_supply)
  		regulator_disable(pas->px_supply);
  	if (pas->cx_supply)
-@@ -880,6 +944,12 @@
- 		goto unassign_mem;
- 	pas->proxy_pd_count = ret;
+@@ -1003,6 +1067,12 @@ static int qcom_pas_probe(struct platform_device *pdev)
+ 		goto detach_proxy_pds;
+ 	}
  
 +	if (desc->boot_bus_vote) {
 +		ret = qcom_pas_boot_vote(pas);
@@ -135,9 +141,9 @@ vote stays: the SoC wakes, without the deeper sleep states.
  	ret = qcom_q6v5_init(&pas->q6v5, pdev, rproc, desc->crash_reason_smem,
  			     desc->load_state, qcom_pas_handover);
  	if (ret)
-@@ -958,6 +1028,21 @@
- 	device_init_wakeup(pas->dev, false);
- }
+@@ -1094,6 +1164,21 @@ static const struct tmd_name modem_tmd_name[] = {
+ 	{ .name = "modem", .id = QCOM_TMD_MODEM },
+ };
  
 +/* Catches an image that parks itself only after the handover */
 +static int qcom_pas_pm_prepare(struct device *dev)
@@ -157,7 +163,7 @@ vote stays: the SoC wakes, without the deeper sleep states.
  static const struct qcom_pas_data adsp_resource_init = {
  	.crash_reason_smem = 423,
  	.firmware_name = "adsp.mdt",
-@@ -1220,6 +1305,21 @@
+@@ -1368,6 +1453,21 @@ static const struct qcom_pas_data sc8280xp_nsp1_resource = {
  	.ssctl_id = 0x20,
  };
  
@@ -179,7 +185,7 @@ vote stays: the SoC wakes, without the deeper sleep states.
  static const struct qcom_pas_data x1e80100_adsp_resource = {
  	.crash_reason_smem = 423,
  	.firmware_name = "adsp.mdt",
-@@ -1712,6 +1812,7 @@
+@@ -2073,6 +2173,7 @@ static const struct of_device_id qcom_pas_of_match[] = {
  	{ .compatible = "qcom,sm8650-cdsp-pas", .data = &sm8650_cdsp_resource },
  	{ .compatible = "qcom,sm8650-mpss-pas", .data = &sm8650_mpss_resource },
  	{ .compatible = "qcom,sm8750-mpss-pas", .data = &sm8750_mpss_resource },
@@ -187,7 +193,7 @@ vote stays: the SoC wakes, without the deeper sleep states.
  	{ .compatible = "qcom,x1e80100-adsp-pas", .data = &x1e80100_adsp_resource },
  	{ .compatible = "qcom,x1e80100-cdsp-pas", .data = &x1e80100_cdsp_resource },
  	{ },
-@@ -1724,6 +1825,7 @@
+@@ -2085,6 +2186,7 @@ static struct platform_driver qcom_pas_driver = {
  	.driver = {
  		.name = "qcom_q6v5_pas",
  		.of_match_table = qcom_pas_of_match,

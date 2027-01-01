@@ -57,7 +57,7 @@ impl LightingBackend {
 pub enum SerialProtocol {
     /// 11-byte frame used by the AYANEO Pocket MICRO 2.
     Micro2,
-    /// 27-byte frame used by the AYANEO Pocket S2 analogue-stick rings.
+    /// 27-byte frame used by the AYANEO Pocket DMG and Pocket S2.
     PocketS2,
 }
 
@@ -130,7 +130,7 @@ fn serial_frame([red, green, blue]: [u8; 3]) -> [u8; 11] {
     frame
 }
 
-/// The S2 MCU takes a per-channel brightness byte; the scaled colour is sent
+/// The MCU takes a per-channel brightness byte; the scaled colour is sent
 /// at full brightness so saturation and correction stay in one place.
 fn pocket_s2_frame([red, green, blue]: [u8; 3]) -> [u8; 27] {
     let brightness: u8 = if red | green | blue == 0 { 0 } else { 0xFF };

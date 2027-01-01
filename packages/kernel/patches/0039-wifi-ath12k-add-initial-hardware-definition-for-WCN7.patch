@@ -11,13 +11,13 @@ Signed-off-by: Gianni Spadoni <me@gio.blue>
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 ---
  drivers/net/wireless/ath/ath12k/core.h      |  1 +
- drivers/net/wireless/ath/ath12k/wifi7/hal.c |  7 ++
- drivers/net/wireless/ath/ath12k/wifi7/hw.c  | 88 +++++++++++++++++++++
- drivers/net/wireless/ath/ath12k/wifi7/pci.c | 22 ++++++
- 4 files changed, 118 insertions(+)
+ drivers/net/wireless/ath/ath12k/wifi7/hal.c |  7 +++
+ drivers/net/wireless/ath/ath12k/wifi7/hw.c  | 89 +++++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath12k/wifi7/pci.c | 22 +++++++
+ 4 files changed, 119 insertions(+)
 
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
-index 990934ec92fc..6583e0be5f66 100644
+index a1d0a0b9fe67..b6ceac061323 100644
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
 @@ -156,6 +156,7 @@ enum ath12k_hw_rev {
@@ -29,7 +29,7 @@ index 990934ec92fc..6583e0be5f66 100644
  	ATH12K_HW_IPQ5424_HW10,
  };
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/hal.c b/drivers/net/wireless/ath/ath12k/wifi7/hal.c
-index bd1753ca0db6..7dc8c71d3057 100644
+index a0a1902fb491..744ac7b06b62 100644
 --- a/drivers/net/wireless/ath/ath12k/wifi7/hal.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/hal.c
 @@ -43,6 +43,13 @@ static const struct ath12k_hw_version_map ath12k_wifi7_hw_ver_map[] = {
@@ -47,12 +47,12 @@ index bd1753ca0db6..7dc8c71d3057 100644
  		.hal_ops = &hal_qcc2072_ops,
  		.hal_desc_sz = sizeof(struct hal_rx_desc_qcc2072),
 diff --git a/drivers/net/wireless/ath/ath12k/wifi7/hw.c b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
-index df045ddf42da..1eebfbb5f7a7 100644
+index b1c17cc197df..5a07399c1c38 100644
 --- a/drivers/net/wireless/ath/ath12k/wifi7/hw.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
-@@ -709,6 +709,94 @@ static const struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
- 
+@@ -723,6 +723,95 @@ static const struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
  		.host_alloc_ml_id = true,
+ 		.advertise_iface_mac_pool = false,
  	},
 +	{
 +		.name = "wcn7860 hw2.0",
@@ -69,6 +69,7 @@ index df045ddf42da..1eebfbb5f7a7 100644
 +		.max_radios = 2,
 +		.single_pdev_only = true,
 +		.qmi_service_ins_id = ATH12K_QMI_WLFW_SERVICE_INS_ID_V01_WCN7850,
++		.qmi_max_chunk_size = SZ_512K,
 +		.internal_sleep_clock = true,
 +
 +		.hw_ops = &qcc2072_ops,
@@ -192,5 +193,3 @@ index 6c96b52dec13..893474de488d 100644
  	case QCC2072_DEVICE_ID:
  		ab->id.bdf_search = ATH12K_BDF_SEARCH_BUS_AND_BOARD;
  		ab_pci->msi_config = &ath12k_wifi7_msi_config[0];
--- 
-2.43.0
