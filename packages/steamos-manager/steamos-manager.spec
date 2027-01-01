@@ -14,7 +14,7 @@ Summary:        System daemon abstracting Steam's interactions with the OS
 
 License:        MIT
 URL:            %{forgeurl}
-Source0:        https://gitlab.steamos.cloud/api/v4/projects/1288/repository/archive.tar.gz?sha=%{commit}#/%{name}-%{commit}.tar.gz
+Source0:        %{forgeurl}/-/archive/%{commit}/%{name}-%{commit}.tar.gz
 Source1:        platform.toml
 Source2:        sm7750.toml
 Source3:        sm8250.toml
@@ -54,7 +54,7 @@ serve CPU scaling and low-power downloads, and ships Armada's Snapdragon device
 configs in place of upstream's.
 
 %prep
-%autosetup -n %{name}-%{commit}-%{commit} -p1
+%autosetup -n %{name}-%{commit} -p1
 
 %build
 make build
