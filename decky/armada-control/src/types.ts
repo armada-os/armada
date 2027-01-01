@@ -175,6 +175,8 @@ export interface PerfInfo {
   governors: string[];
   schedulers: string[];
   corePresets: DropdownChoice[];
+  flipQueue?: boolean;
+  commitOnCpu?: boolean;
   cpuCount: number;
 }
 

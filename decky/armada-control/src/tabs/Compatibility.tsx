@@ -1195,6 +1195,17 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   ];
   const coreOptions = coreOptionsFor(tweaks.global.cores);
   const gsCoreOptions = coreOptionsFor(tweaks.global.gamescopeCores);
+  const onOff: { data: any; label: string }[] = [{ data: true, label: t("options.on") }, { data: false, label: t("options.off") }];
+  const onOffSelect = (key: string, label: string, description: string) => (
+    <SelectEdit
+      label={label}
+      description={description}
+      value={draft[key] ?? ""}
+      options={editingDefault ? onOff : [{ data: "", label: t("gameSettings.inherit", { value: t(tweaks.global[key] === true ? "options.on" : "options.off") }) }, ...onOff]}
+      disabled={advancedSaving}
+      onChange={(choice) => patchAdvanced({ [key]: choice === "" ? undefined : choice })}
+    />
+  );
   const coresValue = String(draft.cores ?? "");
   const coresIsCustom = customCores || (coresValue !== "" && !presetIds.includes(coresValue));
   const cpuCount = perf?.cpuCount || 8;
@@ -1365,6 +1376,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           onChange={(enabled) => patchAdvanced({ gamescopeVulkanRealtime: enabled })}
         />
       ) : null}
+      {onOffSelect("kernelWorkerCores", t("compatibility.kernelWorkers"), t("compatibility.kernelWorkersDescription"))}
     </>
   );
   const inheritedEnvEntries = Object.entries(globalEnv).filter(([key]) => typeof ownEnv[key] !== "string");
@@ -1462,6 +1474,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
             <ToggleRow key={thunk.module} label={translateLabel(thunk.label)} value={thunks[thunk.module] !== false} disabled={advancedSaving} onChange={(value) => setThunk(thunk.module, value)} />
           ))}
         </DialogControlsSection>
+        {perf?.commitOnCpu ? (
+          <DialogControlsSection>
+            <DialogControlsSectionHeader>{t("compatibility.framePacing")}</DialogControlsSectionHeader>
+            {perf.flipQueue ? onOffSelect("hardwareFlipQueue", t("compatibility.flipQueue"), t("compatibility.flipQueueDescription")) : null}
+            {onOffSelect("sameCoreDisplayCommit", t("compatibility.sameCoreCommit"), t("compatibility.sameCoreCommitDescription"))}
+          </DialogControlsSection>
+        ) : null}
         {reapplyStatus ? <Field label={t("common.status")} description={reapplyStatus} bottomSeparator="none" /> : null}
       </ArmadaDialogBody>
       <ArmadaDialogFooter>

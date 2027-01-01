@@ -1442,3 +1442,29 @@ test("a failed Reset to Default save restores launch options, compatibility and 
   assert.deepEqual(app.compatStates.get("1"), { tool: "preview", priority: 250 });
   assert.equal(app.resolutions.get(1), "960x540");
 });
+
+const pacing = ["compatibility.flipQueue", "compatibility.sameCoreCommit", "compatibility.kernelWorkers"];
+const pacingOn = { hardwareFlipQueue: true, sameCoreDisplayCommit: true, kernelWorkerCores: true };
+
+test("Frame pacing can be turned off for all games or a single one, which names what it inherits", () => {
+  const app = setup({ perf: { governors: [], schedulers: ["eevdf"], cpuCount: 8, corePresets: [], flipQueue: true, commitOnCpu: true },
+    tweaks: { global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, ...pacingOn }, games: { "1": { enabled: true } } } });
+  const select = (label: string) => app.modalControl("SelectEdit", label).props;
+  for (const [appid, inherited] of [[null, []], ["1", [""]]] as const) {
+    if (appid) app.select(appid);
+    else app.openDefault();
+    app.control(appid, "ButtonRow", "compatibility.advancedSettings").props.onClick();
+    app.render();
+    for (const label of pacing) {
+      assert.equal(select(label).value, appid ? "" : true);
+      assert.deepEqual(Array.from(select(label).options, (option: any) => option.data), [...inherited, true, false]);
+      if (appid) assert.equal(select(label).options[0].label, "gameSettings.inherit:options.on");
+      for (const choice of [false, ...inherited]) {
+        select(label).onChange(choice);
+        app.render();
+        assert.equal(select(label).value, choice);
+      }
+    }
+  }
+  app.unmount();
+});

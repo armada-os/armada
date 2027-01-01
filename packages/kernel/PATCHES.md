@@ -151,6 +151,12 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch`
   source: armada
   upstream: local
+- `patches/0114-drm-msm-dpu-queue-the-next-command-mode-frame-while-one-is-sent.patch`
+  source: armada
+  upstream: local
+- `patches/0115-drm-msm-allow-nonblocking-commits-on-the-CPU-that-asked-for-them.patch`
+  source: armada
+  upstream: local
 - `patches/0062-gpu-drm-panel-add-wt0630-panel.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8550/patches/linux/0062-gpu-drm-panel-add-wt0630-panel.patch
   upstream: https://lore.kernel.org/r/20260625-topic-sm8650-ayaneo-pocket-s2-r63419-v8-2-8570e692143e@linaro.org

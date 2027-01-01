@@ -365,6 +365,10 @@ CORE_PRESET_VARS = (
 )
 
 
+CMD_CAN_POST = Path("/sys/module/msm/parameters/cmd_can_post")
+MSM_DISPLAYS = Path("/sys/bus/platform/drivers/msm_dpu")
+
+
 def perf_info(env=None):
     governors = [
         g for g in read_text(
@@ -387,6 +391,8 @@ def perf_info(env=None):
         "governors": governors,
         "schedulers": schedulers,
         "corePresets": presets,
+        "flipQueue": read_text(CMD_CAN_POST) == "Y",
+        "commitOnCpu": any(MSM_DISPLAYS.glob("*.display-controller")),
         "cpuCount": os.cpu_count() or 8,
     }
 

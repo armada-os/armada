@@ -1,13 +1,17 @@
 """Shared performance helpers and armada-control/armada-powerd state contract."""
+import ctypes
 import json
 import os
 import pathlib
 import shlex
+import struct
 import subprocess
 import tempfile
 
 STATE_FILE = pathlib.Path("/run/armada/perf-state.json")
 SESSION_SOCKET = "/run/armada/session.sock"
+# Exists while Xwayland may still be limited to some cores, also after a restart of armada-powerd.
+XWAYLAND_LIMITED = pathlib.Path("/run/armada/xwayland-limited")
 DEVICE_ENV_HELPER = "/usr/libexec/armada/device-env"
 
 CORE_PRESETS = ("all", "big", "prime", "little")
@@ -15,6 +19,12 @@ SCHEDULERS = ("eevdf", "cosmos", "lavd")
 GAMESCOPE_COMMS = ("gamescope", "gamescope-wl")
 NICE_MIN, NICE_MAX = -20, 19
 GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX = -20, 19
+GAMESCOPE_SLICE_NS = 100_000
+KERNEL_SETTINGS = {
+    "hardwareFlipQueue": pathlib.Path("/sys/module/msm/parameters/cmd_posted_start"),
+    "sameCoreDisplayCommit": pathlib.Path("/sys/module/msm/parameters/commit_on_cpu"),
+    "kernelWorkerCores": pathlib.Path("/sys/devices/virtual/workqueue/cpumask"),
+}
 
 def parse_cpulist(text):
     # Order preserved: feeds WINE_CPU_TOPOLOGY (reported CPU i = host list[i]).
@@ -164,6 +174,7 @@ def effective_state(state):
         "gamescopeCores": None,
         "scheduler": "eevdf",
         "schedulerDomain": None,
+        **dict.fromkeys(KERNEL_SETTINGS, False),
     }
     for layer in (state.get("global"), state.get("override")):
         if not isinstance(layer, dict):
@@ -174,19 +185,52 @@ def effective_state(state):
     return values
 
 
-def gamescope_pids():
+def pids_named(names):
     pids = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
         try:
-            with open(f"/proc/{entry}/comm", encoding="utf-8") as f:
+            # The kernel can cut a name inside a character.
+            with open(f"/proc/{entry}/comm", encoding="utf-8", errors="replace") as f:
                 comm = f.read().strip()
         except OSError:
             continue
-        if comm in GAMESCOPE_COMMS:
+        if comm in names:
             pids.append(int(entry))
     return pids
+
+
+def gamescope_pids():
+    return pids_named(GAMESCOPE_COMMS)
+
+
+def xwayland_pids(gamescope_pid):
+    # Xwayland is not always gamescope's child but shares its cgroup.
+    def cgroup(pid):
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    session = cgroup(gamescope_pid)
+    return [pid for pid in pids_named(("Xwayland",)) if cgroup(pid) == session]
+
+
+def set_affinity(pid, cpus):
+    for tid in process_tids(pid):
+        try:
+            os.sched_setaffinity(tid, cpus)
+        except OSError:
+            continue
+
+
+def affinity(tid):
+    try:
+        return os.sched_getaffinity(tid)
+    except OSError:
+        return None
 
 
 def process_tids(pid):
@@ -225,6 +269,26 @@ def _policy(tid):
         return -1
 
 
+def set_nice_and_slice(tid, nice):
+    # A short slice lets a woken thread take over a busy core sooner. Nice only counts inside a cgroup.
+    attr = struct.pack("IIQiIQQQ", 48, os.SCHED_OTHER, 1, nice, 0, GAMESCOPE_SLICE_NS, 0, 0)  # 1: reset on fork
+    if ctypes.CDLL(None, use_errno=True).sched_setattr(tid, attr, 0):
+        raise OSError(ctypes.get_errno(), "sched_setattr")
+
+
+def limit_xwayland(gamescope, mask, limited):
+    if limited:
+        XWAYLAND_LIMITED.touch()
+    elif not XWAYLAND_LIMITED.exists():
+        return
+    pids = [pid for parent in gamescope for pid in xwayland_pids(parent)]
+    for pid in pids:
+        set_affinity(pid, mask)
+    # A thread that started meanwhile can still have the old cores. The next pass gets it.
+    if not limited and all(affinity(tid) in (mask, None) for pid in pids for tid in process_tids(pid)):
+        XWAYLAND_LIMITED.unlink(missing_ok=True)
+
+
 def apply_gamescope(values):
     # RESET_ON_FORK covers negative nice in children but not affinity.
     nice = clamp(values.get("gamescopeNice", 0), GAMESCOPE_NICE_MIN, GAMESCOPE_NICE_MAX)
@@ -233,15 +297,14 @@ def apply_gamescope(values):
     mask = set(cores) & all_cpus if cores else all_cpus
     if not mask:
         mask = all_cpus
-    for pid in gamescope_pids():
+    gamescope = gamescope_pids()
+    for pid in gamescope:
         for tid in process_tids(pid):
             policy = _policy(tid)
             try:
-                if policy in (os.SCHED_OTHER, os.SCHED_BATCH):
-                    if nice < 0 and policy == os.SCHED_OTHER:
-                        os.sched_setscheduler(
-                            tid, os.SCHED_OTHER | os.SCHED_RESET_ON_FORK,
-                            os.sched_param(0))
+                if policy == os.SCHED_OTHER:
+                    set_nice_and_slice(tid, nice)
+                elif policy == os.SCHED_BATCH:
                     os.setpriority(os.PRIO_PROCESS, tid, nice)
                 os.sched_setaffinity(tid, mask)
             except (OSError, PermissionError):
@@ -249,13 +312,11 @@ def apply_gamescope(values):
         if mask != all_cpus:
             for child in child_pids(pid):
                 try:
-                    with open(f"/proc/{child}/comm", encoding="utf-8") as f:
-                        if f.read().strip() in GAMESCOPE_COMMS:
+                    with open(f"/proc/{child}/comm", encoding="utf-8", errors="replace") as f:
+                        if f.read().strip() in (*GAMESCOPE_COMMS, "Xwayland"):
                             continue
                 except OSError:
                     continue
-                for tid in process_tids(child):
-                    try:
-                        os.sched_setaffinity(tid, all_cpus)
-                    except OSError:
-                        continue
+                set_affinity(child, all_cpus)
+    # X11 games wait on Xwayland for every frame.
+    limit_xwayland(gamescope, mask, mask != all_cpus)

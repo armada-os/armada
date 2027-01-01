@@ -895,7 +895,7 @@ class PerfManager:
 
     def gamescope_layer(self, settings):
         clean = armada_perf.sanitize_perf(settings, self.env)
-        layer = {}
+        layer = {key: settings.get(key) is True for key in armada_perf.KERNEL_SETTINGS}
         for key in ("gamescopeNice", "gamescopeCores", "scheduler"):
             if key in clean:
                 layer[key] = clean[key]

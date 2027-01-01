@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gerry Hernandez <gerry@gerryhernandez.com>
+Date: Sun, 27 Dec 2026 02:53:16 -0800
+Subject: [PATCH] drm/msm: allow nonblocking commits on the CPU that asked for
+ them
+
+Nonblocking commits run on system_dfl_wq and so on any CPU. The CPU of
+the compositor is awake when it asks for the commit, but the worker
+nearly always starts on another one while a game runs. That one may have
+to leave deep idle first, which takes up to 1.9 ms on SM8550, or it is
+busy with another task. The frame can then be late.
+
+Let drivers choose the workqueue in drm_atomic_helper_commit(). Add the
+module parameter commit_on_cpu to msm to use system_highpri_wq. Its
+workers stay on the CPU that queued the work and do not wait behind
+normal tasks. Work items can still overlap when one of them sleeps, as
+the commit phases need. The parameter is off by default and other
+drivers are not changed.
+
+On the Retroid Pocket Nova at 120 Hz the longest wait of the worker went
+from 1.70 ms behind another task and about 0.9 ms for a sleeping CPU to
+0.13 ms.
+---
+ drivers/gpu/drm/drm_atomic_helper.c |  4 +++-
+ drivers/gpu/drm/msm/msm_kms.c       | 17 ++++++++++++++++-
+ include/drm/drm_mode_config.h       |  8 ++++++++
+ 3 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/drm_atomic_helper.c b/drivers/gpu/drm/drm_atomic_helper.c
+index 60e6906..481b950 100644
+--- a/drivers/gpu/drm/drm_atomic_helper.c
++++ b/drivers/gpu/drm/drm_atomic_helper.c
+@@ -2309,11 +2309,13 @@ int drm_atomic_helper_commit(struct drm_device *dev,
+ 	 * NOTE: Commit work has multiple phases, first hardware commit, then
+ 	 * cleanup. We want them to overlap, hence need system_dfl_wq to
+ 	 * make sure work items don't artificially stall on each another.
++	 * Drivers can choose another workqueue that allows this.
+ 	 */
+ 
+ 	drm_atomic_commit_get(state);
+ 	if (nonblock)
+-		queue_work(system_dfl_wq, &state->commit_work);
++		queue_work(dev->mode_config.commit_wq ?: system_dfl_wq,
++			   &state->commit_work);
+ 	else
+ 		commit_tail(state, false);
+ 
+diff --git a/drivers/gpu/drm/msm/msm_kms.c b/drivers/gpu/drm/msm/msm_kms.c
+index e5d0ea6..df24cd0 100644
+--- a/drivers/gpu/drm/msm/msm_kms.c
++++ b/drivers/gpu/drm/msm/msm_kms.c
+@@ -21,10 +21,25 @@
+ #include "msm_kms.h"
+ #include "msm_mmu.h"
+ 
++static bool commit_on_cpu;
++module_param(commit_on_cpu, bool, 0644);
++MODULE_PARM_DESC(commit_on_cpu,
++		 "Run nonblocking commits on the CPU that asked for them (default: false)");
++
++static int msm_atomic_commit(struct drm_device *dev,
++			     struct drm_atomic_commit *state, bool nonblock)
++{
++	/* That CPU is awake while others may have to leave deep idle first. */
++	dev->mode_config.commit_wq = READ_ONCE(commit_on_cpu) ?
++				     system_highpri_wq : NULL;
++
++	return drm_atomic_helper_commit(dev, state, nonblock);
++}
++
+ static const struct drm_mode_config_funcs mode_config_funcs = {
+ 	.fb_create = msm_framebuffer_create,
+ 	.atomic_check = msm_atomic_check,
+-	.atomic_commit = drm_atomic_helper_commit,
++	.atomic_commit = msm_atomic_commit,
+ };
+ 
+ static const struct drm_mode_config_helper_funcs mode_config_helper_funcs = {
+diff --git a/include/drm/drm_mode_config.h b/include/drm/drm_mode_config.h
+index 084517b..9851b16 100644
+--- a/include/drm/drm_mode_config.h
++++ b/include/drm/drm_mode_config.h
+@@ -958,6 +958,14 @@ struct drm_mode_config {
+ 	 */
+ 	bool normalize_zpos;
+ 
++	/**
++	 * @commit_wq:
++	 *
++	 * Workqueue for nonblocking commits in drm_atomic_helper_commit(), or
++	 * NULL for system_dfl_wq. Work items must be able to overlap.
++	 */
++	struct workqueue_struct *commit_wq;
++
+ 	/**
+ 	 * @modifiers_property: Plane property to list support modifier/format
+ 	 * combination.
+-- 
+2.56.1
+

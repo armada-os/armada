@@ -48,6 +48,8 @@
 0110b-drm-msm-dpu-give-the-offline-rotator-one-plane-per-crtc.patch
 0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
 0113-drm-msm-dpu-sm8250-plane-igc-and-3d-lut-over-mmio.patch
+0114-drm-msm-dpu-queue-the-next-command-mode-frame-while-one-is-sent.patch
+0115-drm-msm-allow-nonblocking-commits-on-the-CPU-that-asked-for-them.patch
 0064_Mangmi-Air-Y-Pro-panel.patch
 
 # ============== Panel power + backlight ==============

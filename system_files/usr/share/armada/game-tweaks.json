@@ -5,8 +5,11 @@
     "gamescopeCores": null,
     "gamescopeNice": -20,
     "gamescopeVulkanRealtime": true,
+    "hardwareFlipQueue": true,
     "hdr": "game",
+    "kernelWorkerCores": false,
     "nice": 0,
+    "sameCoreDisplayCommit": true,
     "scheduler": null,
     "thunks": {
       "Vulkan": true,

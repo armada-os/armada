@@ -134,6 +134,9 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: https://github.com/ValveSoftware/gamescope/commit/a0e8076aca41f026de26d5f9e56c2eba28d075aa.patch
   notes: Also covers the lease client's early return from patch 0013.
 
+- `patches/0054-vblankmanager-pre-wake-by-the-exit-latency-if-the-residency-does-not-fit.patch`
+  source: armada
+
 - `patches/0057-wlserver-only-take-an-edge-swipe-that-starts-at-the-edge.patch`
   source: armada
   notes: Based on enij90's patch in https://github.com/armada-os/armada/pull/665.

@@ -70,6 +70,7 @@ done
 python3 - "$ROOT" "$WORK" <<'PYEOF'
 import configparser
 import contextlib
+import ctypes
 import importlib.machinery
 import importlib.util
 import io
@@ -78,6 +79,7 @@ import os
 import pathlib
 import selectors
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -163,7 +165,8 @@ factory_tweaks = gt.load()
 factory_global = factory_tweaks["global"]
 check("factory declares every displayed default", set(factory_global) == {
     "hdr", "cores", "fexProfile", "gamescopeCores", "gamescopeNice",
-    "gamescopeVulkanRealtime", "nice", "scheduler", "thunks", "wineTopology",
+    "gamescopeVulkanRealtime", "hardwareFlipQueue",
+    "sameCoreDisplayCommit", "kernelWorkerCores", "nice", "scheduler", "thunks", "wineTopology",
 })
 check("factory HDR is set by game", factory_global["hdr"] == "game")
 check("factory FEX profile loaded", factory_global["fexProfile"] == "default")
@@ -996,6 +999,34 @@ full_mask = sum(1 << c for c in ALL)
 check("irq auto empty = all", power.irq_mask() == full_mask)
 power.system_config = {"irq_cores": "garbage!"}
 check("irq bad falls back to all", power.irq_mask() == full_mask)
+power.kernel_settings = {}
+kernel_files = [pathlib.Path(WORK, name) for name in ap.KERNEL_SETTINGS]
+ap.KERNEL_SETTINGS.update(zip(ap.KERNEL_SETTINGS, kernel_files))
+power.env = ENV
+all_off = dict.fromkeys(ap.KERNEL_SETTINGS, False)
+all_on = dict.fromkeys(ap.KERNEL_SETTINGS, True)
+power.apply_kernel_settings(all_on)
+check("kernel settings skipped without kernel support", not any(f.exists() for f in kernel_files))
+for f in kernel_files:
+    f.write_text("old")
+power.apply_kernel_settings(all_off)
+check("kernel settings stay untouched until turned on", all(f.read_text() == "old" for f in kernel_files))
+with patch.object(powerd.Path, "write_text", side_effect=OSError):
+    power.apply_kernel_settings(all_on)
+# The first row also shows that a failed write is tried again.
+for state, expected in ((all_on, ["Y", "Y", "f8"]), (all_on, ["old"] * 3), (all_off, ["N", "N", f"{full_mask:x}"])):
+    for f in kernel_files:
+        f.write_text("old")
+    power.apply_kernel_settings(state)
+    check(f"kernel settings for {state}", [f.read_text().strip() for f in kernel_files] == expected)
+for before, after in ((["Y", "Y", "f8"], ["N", "N", f"{full_mask:x}"]), (["Y", "Y", "00000000,000000f8"], ["N", "N", f"{full_mask:x}"]),
+                      (["N", "N", "f"], ["N", "N", "f"])):
+    for f, text in zip(kernel_files, before):
+        f.write_text(f"{text}\n")
+    power.kernel_settings = {}
+    power.apply_kernel_settings(all_off)
+    check(f"after a restart, only settings that were on are turned off: {before}",
+          [f.read_text().strip() for f in kernel_files] == after)
 
 factory_parser = configparser.ConfigParser()
 factory_parser.read(factory)
@@ -1327,6 +1358,7 @@ check("auto restores ondemand", gpu_pinned() == ("simple_ondemand", 305000000, 5
 control = load_script("armada-control")
 gt.OVERRIDES_CONFIG = pathlib.Path(os.path.join(WORK, "game-tweaks.json"))
 ap.STATE_FILE = ap.pathlib.Path(os.path.join(WORK, "perf-state.json"))
+ap.XWAYLAND_LIMITED = ap.pathlib.Path(os.path.join(WORK, "xwayland-limited"))
 ap.device_env = lambda: dict(ENV)
 AUTO_HDR_CONTROL = control.armada_auto_hdr.CONTROL
 AUTO_HDR_ENABLE = (AUTO_HDR_CONTROL, "1")
@@ -1420,6 +1452,28 @@ check("no override at startup", "override" not in state)
 
 child = subprocess.Popen(["sleep", "30"])
 try:
+    saved_overrides = gt.OVERRIDES_CONFIG.read_text()
+
+    def kernel_settings():
+        values = ap.effective_state(ap.read_state())
+        return tuple(values[key] for key in ap.KERNEL_SETTINGS)
+
+    for settings, expected in (
+            ({}, (True, True, False)),
+            ({"hardwareFlipQueue": False}, (False, True, False)),
+            ({"sameCoreDisplayCommit": False}, (True, False, False)),
+            ({"kernelWorkerCores": True}, (True, True, True))):
+        gt.OVERRIDES_CONFIG.write_text(json.dumps({"games": {"100": settings}}))
+        manager.game_launched("100", child.pid)
+        check(f"game setting applies: {settings}", kernel_settings() == expected)
+        manager.game_exited()
+        check(f"game setting ends with the game: {settings}", kernel_settings() == (True, True, False))
+        gt.OVERRIDES_CONFIG.write_text(json.dumps({"global": settings}))
+        manager.refresh()
+        check(f"setting applies without a game: {settings}", kernel_settings() == expected)
+    gt.OVERRIDES_CONFIG.write_text(saved_overrides)
+    manager.refresh()
+
     manager.game_launched("620", child.pid)
     state = ap.read_state()
     override = state.get("override", {})
@@ -1763,12 +1817,77 @@ finally:
     powerd.subprocess.Popen = real_popen
     powerd.os.path.exists = real_exists
 
+cut_name = pathlib.Path(WORK, "The Legend of \u00e9.exe")
+cut_name.symlink_to(sys.executable)
+xwayland = subprocess.Popen([str(cut_name), "-c", "import time; time.sleep(30)"])
+try:
+    time.sleep(0.2)
+    comm = pathlib.Path(f"/proc/{xwayland.pid}/comm").read_bytes()
+    check("the fixture has a name cut inside a character", comm == b"The Legend of \xc3\n")
+    check("such a name does not stop the search", xwayland.pid not in ap.gamescope_pids())
+    with patch.object(ap, "pids_named", return_value=[1, os.getpid()]), \
+            patch("builtins.open", lambda path, **_: io.StringIO(str(path).split("/")[2])):
+        check("Xwayland of another session is left alone", ap.xwayland_pids(os.getpid()) == [os.getpid()])
+    with patch.object(ap, "gamescope_pids", return_value=[os.getpid()]), \
+            patch.object(ap, "pids_named", return_value=[xwayland.pid]), \
+            patch.object(ap, "process_tids", lambda pid: [pid] if pid == xwayland.pid else []):
+        os.sched_setaffinity(xwayland.pid, [0])
+        ap.apply_gamescope({})
+        check("Xwayland is left alone without a setting", os.sched_getaffinity(xwayland.pid) == {0})
+        ap.apply_gamescope({"gamescopeCores": [3, 4]})
+        check("Xwayland uses gamescope's cores", os.sched_getaffinity(xwayland.pid) == {3, 4})
+        ap.apply_gamescope({})
+        check("Xwayland gets all cores back", os.sched_getaffinity(xwayland.pid) == set(ALL))
+        os.sched_setaffinity(xwayland.pid, [0])
+        ap.apply_gamescope({})
+        check("Xwayland is left alone again after that", os.sched_getaffinity(xwayland.pid) == {0})
+        # A new thread with the old cores is still there after the first pass.
+        ap.apply_gamescope({"gamescopeCores": [3, 4]})
+        with patch.object(ap, "set_affinity"):
+            ap.apply_gamescope({})
+        check("the first pass does not reach every thread", os.sched_getaffinity(xwayland.pid) == {3, 4})
+        ap.apply_gamescope({})
+        check("the next pass does", os.sched_getaffinity(xwayland.pid) == set(ALL))
+        ap.XWAYLAND_LIMITED.touch()
+        os.sched_setaffinity(xwayland.pid, [3, 4])
+        ap.apply_gamescope({})
+        check("Xwayland gets all cores back after a restart", os.sched_getaffinity(xwayland.pid) == set(ALL))
+
+    with patch.object(ap, "gamescope_pids", return_value=[1]), patch.object(ap, "process_tids", return_value=[]), \
+            patch.object(ap, "child_pids", return_value=[2]), patch.object(ap, "xwayland_pids", return_value=[]), \
+            patch.object(ap, "set_affinity") as widened:
+        for name, expected in (("Xwayland", False), ("steam", True)):
+            with patch("builtins.open", lambda *_, **__: io.StringIO(name)), patch.object(ap, "online_cpus", return_value=ALL):
+                ap.apply_gamescope({"gamescopeCores": [3, 4]})
+            check(f"only other children get all cores: {name}", widened.called is expected)
+
+    if hasattr(ctypes.CDLL(None), "sched_setattr"):  # missing in old glibc versions
+        def scheduling(tid):
+            attr = ctypes.create_string_buffer(48)
+            ctypes.CDLL(None).sched_getattr(tid, attr, 48, 0)
+            return struct.unpack("IIQiIQQQ", attr.raw)
+
+        usual = scheduling(xwayland.pid)
+        with patch.object(ap, "gamescope_pids", return_value=[xwayland.pid]):
+            ap.apply_gamescope({"gamescopeNice": 5})
+        _, policy, flags, nice, _, slice_ns, _, _ = scheduling(xwayland.pid)
+        check("gamescope gets a short time slice that its children do not inherit",
+              (policy, flags, nice, slice_ns) == (os.SCHED_OTHER, 1, 5, 100_000) and usual[5] > slice_ns)
+finally:
+    xwayland.kill()
+    xwayland.wait()
+
 # --- armada-powerd: perf_tick never leaks (it runs inside the fan loop) -----
 tick = powerd.ArmadaPower.__new__(powerd.ArmadaPower)
 tick.scx_child = None
 tick.scx_spec = None
 tick.scx_failed = None
 tick.scx_warned = set()
+tick.kernel_settings = {}
+tick.env = ENV
+ap.write_state({"global": all_on})
+tick.perf_tick()
+check("perf_tick applies kernel settings", [f.read_text().strip() for f in kernel_files] == ["Y", "Y", "f8"])
 with ap.STATE_FILE.open("w") as f:
     f.write("{ not json")
 tick.perf_tick()  # corrupt state file: read_state -> {}
