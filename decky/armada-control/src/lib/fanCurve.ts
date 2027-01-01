@@ -54,16 +54,20 @@ export function slugifyCurveName(value: string): string {
 }
 
 export function restoreFanStopPoints(points: CurvePoint[]): CurvePoint[] {
-  const speed = points.find((point) => point.pwm > 0)?.pwm || DEFAULT_POINT.pwm;
-  return points.map((point) => ({ ...point, pwm: point.pwm || speed }));
+  const firstRunning = points.findIndex((point) => point.pwm > 0);
+  if (firstRunning === 0) return points;
+  const speed = points[firstRunning]?.pwm ?? DEFAULT_POINT.pwm;
+  return points.map((point, i) => firstRunning === -1 || i < firstRunning ? { ...point, pwm: speed } : point);
 }
 
-export function buildFanStopPoints(temp: number, points: CurvePoint[]): CurvePoint[] {
+export function buildFanStopPoints(temp: number, points: CurvePoint[]) {
   const stop = Math.max(CURVE_TEMP_MIN, Math.min(CURVE_TEMP_MAX - 1, Math.round(temp)));
-  const below = points.filter((point) => point.temp < stop).map((point) => ({ ...point, pwm: 0 }));
-  const above = points.filter((point) => point.temp > stop);
+  const below = points.filter((point) => point.temp < stop).map((point) => ({ temp: point.temp, pwm: 0, speeds: [point.pwm] }));
+  // The stop point can replace several points at the same temperature, or none.
+  const speeds = points.filter((point) => point.temp === stop).map((point) => point.pwm);
+  const above = points.filter((point) => point.temp > stop).map((point) => ({ ...point, speeds: [point.pwm] }));
   if (!above.length) {
-    above.push({ temp: Math.min(stop + 20, CURVE_TEMP_MAX), pwm: points[points.length - 1]?.pwm || DEFAULT_POINT.pwm });
+    above.push({ temp: Math.min(stop + 20, CURVE_TEMP_MAX), pwm: points[points.length - 1]?.pwm || DEFAULT_POINT.pwm, speeds: [] });
   }
-  return [...below, { temp: stop, pwm: 0 }, ...above];
+  return [...below, { temp: stop, pwm: 0, speeds }, ...above];
 }
