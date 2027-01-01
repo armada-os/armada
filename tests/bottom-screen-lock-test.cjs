@@ -4,8 +4,9 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../system_files/usr/libexec/armada/bottom-screen-lock"), "utf8");
-const nextState = source.match(/NEXT_STATE = """([\s\S]*?)"""/)[1];
+const system = (file) => fs.readFileSync(path.join(__dirname, "../system_files/usr", file), "utf8");
+const nextState = system("lib/armada/armada_steam_ui.py").match(/NEXT_STATE = """([\s\S]*?)"""/)[1];
+const lock = system("libexec/armada/bottom-screen-lock").match(/LOCK = """([\s\S]*?)"""/)[1];
 const LOCK_ON = { bLockOnWake: true };
 
 function steam(settings) {
@@ -24,7 +25,7 @@ function steam(settings) {
   const app = store({ ready: false, GetServicesInitialized() { return this.ready; } });
   const context = vm.createContext({ securitystore: security, SuspendResumeStore: suspend, App: app });
   context.window = context;
-  return { context, security, suspend, app, next: (state) => vm.runInContext(`${nextState}(${JSON.stringify(state)})`, context) };
+  return { context, security, suspend, app, next: (state) => vm.runInContext(`${nextState}(${lock}, ${JSON.stringify(state)})`, context) };
 }
 
 test("the setting alone decides whether the lock is in use", async () => {

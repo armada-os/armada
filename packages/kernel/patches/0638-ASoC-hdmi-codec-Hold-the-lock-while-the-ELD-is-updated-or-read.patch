@@ -1,0 +1,92 @@
+From 4fdb265083992c80e44393158462cbcc958367a5 Mon Sep 17 00:00:00 2001
+From: Lin Tzu Yang <rongh7426@gmail.com>
+Date: Mon, 30 Nov 2026 11:48:00 +0800
+Subject: [PATCH] ASoC: hdmi-codec: Hold the lock while the ELD is updated or
+ read
+
+plugged_cb() rewrites hcp->eld and hcp->eld_parsed without taking
+hcp->lock, while the ELD control, the ELD proc file and hw_params read
+them without it too. Only startup() takes the lock. A reader that runs
+during a hotplug can see a half-copied or half-cleared ELD.
+
+On a Raspberry Pi 5 (vc4) I toggled the connector between forced off
+and on while reading the ELD control in a loop. In 120 seconds 3 of
+about 266 million reads returned an ELD that was neither the monitor's
+nor all zero: the header copied and the rest still zero, or the first
+16 bytes cleared and the monitor name still there.
+
+Take hcp->lock around the ELD update in plugged_cb() and around the
+readers. None of the drivers that call plugged_cb() take a lock that
+startup() also takes under hcp->lock, so this adds no lock inversion.
+
+With this patch the same test gave no torn reads in about 255 million
+reads, and repeated playback during hotplug still worked with no hung
+tasks. Tested as an out-of-tree module on 6.18.39.
+
+The problem was found by the sashiko review bot, and the patch was
+written with the help of an AI coding assistant (Claude). I reproduced
+it, tested it on hardware and reviewed the change.
+
+Fixes: 25ce4f2b3593 ("ASoC: hdmi-codec: Get ELD in before reporting plugged event")
+Fixes: 0ecd24a6d8b2 ("ASoC: hdmi-codec: dump ELD through procfs")
+Signed-off-by: Lin Tzu Yang <rongh7426@gmail.com>
+Link: https://patch.msgid.link/20261130034800.824934-3-rongh7426@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/codecs/hdmi-codec.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/codecs/hdmi-codec.c b/sound/soc/codecs/hdmi-codec.c
+index 7946f610a..d3bbca231 100644
+--- a/sound/soc/codecs/hdmi-codec.c
++++ b/sound/soc/codecs/hdmi-codec.c
+@@ -318,6 +318,7 @@ static int hdmi_eld_ctl_get(struct snd_kcontrol *kcontrol,
+ 	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+ 	struct hdmi_codec_priv *hcp = snd_soc_component_get_drvdata(component);
+ 
++	guard(mutex)(&hcp->lock);
+ 	memcpy(ucontrol->value.bytes.data, hcp->eld, sizeof(hcp->eld));
+ 
+ 	return 0;
+@@ -526,7 +527,8 @@ static int hdmi_codec_fill_codec_params(struct snd_soc_dai *dai,
+ 
+ 	if (pcm_audio) {
+ 		/* Select a channel allocation that matches with ELD and pcm channels */
+-		idx = hdmi_codec_get_ch_alloc_table_idx(hcp, channels);
++		scoped_guard(mutex, &hcp->lock)
++			idx = hdmi_codec_get_ch_alloc_table_idx(hcp, channels);
+ 
+ 		if (idx < 0) {
+ 			dev_err(dai->dev, "Not able to map channels to speakers (%d)\n",
+@@ -841,6 +843,7 @@ static void print_eld_info(struct snd_info_entry *entry,
+ {
+ 	struct hdmi_codec_priv *hcp = entry->private_data;
+ 
++	guard(mutex)(&hcp->lock);
+ 	snd_print_eld_info(&hcp->eld_parsed, buffer);
+ }
+ 
+@@ -960,6 +963,7 @@ static void plugged_cb(struct device *dev, bool plugged)
+ 
+ 	if (plugged) {
+ 		if (hcp->hcd.ops->get_eld) {
++			guard(mutex)(&hcp->lock);
+ 			hcp->hcd.ops->get_eld(dev->parent, hcp->hcd.data,
+ 					    hcp->eld, sizeof(hcp->eld));
+ 			ret = snd_parse_eld(dev, &hcp->eld_parsed,
+@@ -971,8 +975,10 @@ static void plugged_cb(struct device *dev, bool plugged)
+ 		}
+ 		hdmi_codec_jack_report(hcp, SND_JACK_AVOUT);
+ 	} else {
+-		memset(hcp->eld, 0, sizeof(hcp->eld));
+-		memset(&hcp->eld_parsed, 0, sizeof(hcp->eld_parsed));
++		scoped_guard(mutex, &hcp->lock) {
++			memset(hcp->eld, 0, sizeof(hcp->eld));
++			memset(&hcp->eld_parsed, 0, sizeof(hcp->eld_parsed));
++		}
+ 		hdmi_codec_jack_report(hcp, 0);
+ 	}
+ }
+-- 
+2.56.1
+

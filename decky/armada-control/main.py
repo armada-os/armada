@@ -19,7 +19,7 @@ from armada_control.config import (
 )
 from armada_control.controller import set_controller_type
 from armada_control.power import save_power_config, save_power_profile
-from armada_control.rgb import get_rgb, set_rgb
+from armada_control.rgb import charging_led, get_rgb, set_rgb
 from armada_control.steam import (
     clear_fex_cache,
     clear_shader_cache,
@@ -199,6 +199,9 @@ class Plugin:
 
     async def set_controller_type(self, value):
         return await asyncio.to_thread(set_controller_type, value)
+
+    async def charging_led(self, enabled=None, brightness=None):
+        return await asyncio.to_thread(charging_led, enabled, brightness)
 
     async def get_rgb(self):
         return await asyncio.to_thread(get_rgb)

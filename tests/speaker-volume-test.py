@@ -1,8 +1,10 @@
-"""One rule for every speaker.
+"""One rule for every speaker, and one for every WCD93xx headphone jack.
 
 The profile writes one fixed gain when the speaker is enabled, the same for
 every board with the same amplifier. The kernel limits equal it, the volume is
 software and one filter makes every WSA speaker louder.
+
+Headphones get a fixed level of 0 dB the same way, from one file.
 """
 
 import hashlib
@@ -113,8 +115,25 @@ LIMITS = {
         "SpkrLeft PA Volume": 17,
         "SpkrRight PA Volume": 17,
     },
-    "sm8250.c": {},
+    "sm8250.c": {
+        "RX_RX0 Digital Volume": 84,
+        "RX_RX1 Digital Volume": 84,
+    },
 }
+
+# Each headphone jack on a WCD938x or WCD939x codec uses this file last.
+HEADPHONE_FILE = "/Armada/headphones-wcd93xx.conf"
+# Every value in the file. Where there are two, the first is the exception.
+HEADPHONE_LEVEL = {
+    "HPHL Volume": [20],
+    "HPHR Volume": [20],
+    "RX_RX0 Digital Volume": [66, 84],
+    "RX_RX1 Digital Volume": [66, 84],
+    "HPHL_COMP Switch": [1, 0],
+    "HPHR_COMP Switch": [1, 0],
+}
+HEADPHONE_EXCEPTIONS = ["^MANGMI Pocket Max$", "^KONKR"]
+HEADPHONE_CODEC = re.compile(r'compatible = "qcom,wcd93[89]\d-codec"')
 
 # Our levels rely on the upstream amplifier drivers.
 AMPLIFIER_DRIVERS = ("sound/soc/codecs/wsa881x.c", "sound/soc/codecs/wsa884x.c")
@@ -134,6 +153,7 @@ INCLUDE = re.compile(r'^[ \t]*Include\.[\w-]+\.File[ \t]+"([^"]+)"[ \t]*$', re.M
 CSET = re.compile(r"cset\s+\"name='([^']+)'\s+([^\"]+)\"")
 HARDWARE_VOLUME = re.compile(r"Playback(MixerElem|MasterElem|Volume|Switch)\b")
 SPEAKER = re.compile(r'SectionDevice\."Speaker[^"]*"\s*\{')
+HEADPHONES = re.compile(r'SectionDevice\."Headphones"\s*\{')
 
 
 def block(text, opening):
@@ -183,12 +203,12 @@ def amplifiers(source):
     return found
 
 
-def ucm_source(path):
-    """A profile file with our own includes in place."""
+def ucm_source(path, keep=None):
+    """A profile file with the includes from this repository in place, except one to keep."""
 
     def include(match):
         target = UCM / match[1].lstrip("/")
-        return ucm_source(target) if target.exists() else match[0]
+        return ucm_source(target, keep) if match[1] != keep and target.exists() else match[0]
 
     return INCLUDE.sub(include, config(path))
 
@@ -304,6 +324,36 @@ class SpeakerVolumeTest(unittest.TestCase):
                     stray = [pair for pair in CSET.findall(text) if pair[0] in expected]
                     self.assertEqual(stray, [], "a gain is written outside the speaker")
                 self.assertEqual(written, expected)
+
+    def test_every_headphone_jack_follows_the_rule(self):
+        kernel_limits = limits()
+        level = config(UCM / HEADPHONE_FILE.lstrip("/"))
+        written = {}
+        for name, value in CSET.findall(level):
+            written.setdefault(name, []).append(int(value))
+        self.assertEqual(written, HEADPHONE_LEVEL)
+        self.assertEqual(re.findall(r'Regex "([^"]+)"', level), HEADPHONE_EXCEPTIONS)
+        for board in sorted(self.dts.glob("*.dts")):
+            source = dts_source(board)
+            if not HEADPHONE_CODEC.search(source):
+                continue
+            with self.subTest(board=board.stem):
+                driver = "sm8250.c" if "qcom,sm8250-sndcard" in source else "sc8280xp.c"
+                for name, values in HEADPHONE_LEVEL.items():
+                    if name.endswith("Volume"):
+                        self.assertEqual(kernel_limits[driver].get(name), values[-1], "the kernel limit is the level")
+                _, files = profile(source)
+                jacks = []
+                for path in files:
+                    text = ucm_source(path, keep=HEADPHONE_FILE)
+                    self.assertFalse({name for name, _ in CSET.findall(text)} & HEADPHONE_LEVEL.keys())
+                    jacks += blocks(text, HEADPHONES)
+                self.assertEqual(len(jacks), 1)
+                self.assertIsNone(HARDWARE_VOLUME.search(jacks[0]), "the headphone volume is software")
+                self.assertNotIn("Include", INCLUDE.sub("", jacks[0]), "one include form")
+                # alsa-lib adds what an If block includes after everything else.
+                for part in blocks(jacks[0], r"\b(?:True|False)\s*\{") or jacks:
+                    self.assertEqual(INCLUDE.findall(part)[-1], HEADPHONE_FILE)
 
     def test_the_loudness_filter_finds_every_wsa_speaker(self):
         # It matches the name PipeWire builds from the verb and the device.

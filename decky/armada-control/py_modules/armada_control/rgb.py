@@ -8,6 +8,15 @@ def rgb_supported():
         return False
 
 
+def charging_led(enabled=None, brightness=None):
+    options = {}
+    if enabled is not None:
+        options["enabled"] = enabled
+    if brightness is not None:
+        options["brightness"] = brightness
+    return call("charging_led", **options)
+
+
 def get_rgb():
     return call("get_rgb")
 
