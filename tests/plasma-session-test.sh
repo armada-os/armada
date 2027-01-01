@@ -52,6 +52,7 @@ for patch in "$ROOT"/packages/plasma-mobile/patches/*.patch; do
 done
 # Every Plasma session without a wallpaper of its own shows Armada's.
 [[ -f "$ROOT/system_files/usr/share/wallpapers/Armada/metadata.json" ]]
+compgen -G "$ROOT/system_files/usr/share/wallpapers/Armada/contents/images/*x*.png" >/dev/null
 grep -Fxq 'ln -sfn Armada /usr/share/wallpapers/Default' "$ROOT/build_files/40-vendor-system-files.sh"
 # Home screens from earlier releases get the dock of new ones.
 new_dock="$ROOT/system_files/usr/share/plasma/look-and-feel/org.fedoraproject.fedora.mobile/contents/plasmoidsetupscripts/org.kde.plasma.mobile.homescreen.folio.js"

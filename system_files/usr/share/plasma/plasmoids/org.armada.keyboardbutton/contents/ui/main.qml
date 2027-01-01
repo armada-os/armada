@@ -33,8 +33,23 @@ PlasmoidItem {
 
     preferredRepresentation: fullRepresentation
     fullRepresentation: Kirigami.Icon {
+        activeFocusOnTab: true
         source: Plasmoid.icon
         active: mouseArea.containsMouse
+
+        Keys.onPressed: event => {
+            switch (event.key) {
+            case Qt.Key_Space:
+            case Qt.Key_Enter:
+            case Qt.Key_Return:
+            case Qt.Key_Select:
+                Plasmoid.activated();
+                break;
+            }
+        }
+        Accessible.name: Plasmoid.title
+        Accessible.description: root.toolTipSubText
+        Accessible.role: Accessible.Button
 
         MouseArea {
             id: mouseArea

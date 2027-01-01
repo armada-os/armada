@@ -18,8 +18,7 @@ RestartMaxDelaySec=30
 TimeoutStopSec=10
 # Steam starts at the same time and reads first.
 IOWeight=1
-# systemd's weight for background work: a busy app here costs the game little,
-# and the desktop still answers touches while a game uses every core.
+# systemd's weight for background work; idle starves the keyboard during games.
 CPUWeight=30
 
 [Install]
