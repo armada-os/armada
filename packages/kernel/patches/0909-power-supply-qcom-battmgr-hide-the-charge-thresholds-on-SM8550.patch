@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 00:51:32 -0500
+Subject: [PATCH] power: supply: qcom_battmgr: hide the charge thresholds on
+ SM8550
+
+The charger firmware of SM8550 has no charge limit. A write to
+charge_control_end_threshold either times out or is acknowledged and
+then ignored, and the battery charges to 100% in both cases. Desktops
+still offer a charge limit, because the attribute exists.
+
+Leave both thresholds out of the battery on SM8550 machines. Later SoCs
+that share the driver variant keep them.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/power/supply/qcom_battmgr.c | 25 ++++++++++++++++++++-----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index 7a33195..b341224 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -9,6 +9,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
++#include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+@@ -951,10 +952,11 @@ static const enum power_supply_property sm8550_bat_props[] = {
+ 	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
+ 	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
+ 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
+-	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
+-	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
++	/* Last, for sm8550_no_limit_bat_psy_desc */
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
+ };
+ 
+ static const struct power_supply_desc sm8550_bat_psy_desc = {
+@@ -967,6 +969,17 @@ static const struct power_supply_desc sm8550_bat_psy_desc = {
+ 	.property_is_writeable = qcom_battmgr_bat_is_writeable,
+ };
+ 
++/* SM8550 charger firmware ignores the two charge control thresholds */
++static const struct power_supply_desc sm8550_no_limit_bat_psy_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = sm8550_bat_props,
++	.num_properties = ARRAY_SIZE(sm8550_bat_props) - 2,
++	.get_property = qcom_battmgr_bat_get_property,
++	.set_property = qcom_battmgr_bat_set_property,
++	.property_is_writeable = qcom_battmgr_bat_is_writeable,
++};
++
+ static int qcom_battmgr_ac_get_property(struct power_supply *psy,
+ 					enum power_supply_property psp,
+ 					union power_supply_propval *val)
+@@ -1781,10 +1794,12 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 		 */
+ 		battmgr->unit = QCOM_BATTMGR_UNIT_mAh;
+ 
+-		if (battmgr->variant == QCOM_BATTMGR_SM8550)
+-			psy_desc = &sm8550_bat_psy_desc;
+-		else
++		if (battmgr->variant != QCOM_BATTMGR_SM8550)
+ 			psy_desc = &sm8350_bat_psy_desc;
++		else if (of_machine_is_compatible("qcom,sm8550"))
++			psy_desc = &sm8550_no_limit_bat_psy_desc;
++		else
++			psy_desc = &sm8550_bat_psy_desc;
+ 
+ 		battmgr->bat_psy = devm_power_supply_register(dev, psy_desc, &psy_cfg);
+ 		if (IS_ERR(battmgr->bat_psy))

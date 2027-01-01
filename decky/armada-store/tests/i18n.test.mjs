@@ -145,9 +145,9 @@ overrideGlobals(
 assert.equal(translate("en", "common.loading"), "Loading");
 assert.equal(translate("zh-CN", "common.failed"), "操作失败");
 assert.equal(translate("zh-CN", "jobs.resolving"), "正在查找版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak Version");
 assert.equal(translate("zh-CN", "actions.replaceVersion", { kind: "Flatpak" }), "替换 Flatpak 版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 Version");
 // The Android pager label interpolates the page number in both locales, including zero.
 assert.equal(translate("en", "android.page", { page: 0 }), "Page 0");
 assert.equal(translate("zh-CN", "android.page", { page: 1 }), "第 1 页");

@@ -13,7 +13,7 @@ const seeds: Record<string, any> = {
   getExperimentalConfig: Object.fromEntries(configSections.experimentalConfigFields.map((field) => [field, false])),
   getAboutConfig: { osVersion: "OS", ablVersion: "ABL", sshEnabled: false },
   getRgb: { enabled: false }, getFansState: { fanCurves: {}, profiles: {} },
-  installedGames: [],
+  getUpdateStatus: null, installedGames: [],
   getSleepLogsStatus: { enabled: false, directory: "/logs" }, getProtonTools: [],
 };
 
@@ -107,7 +107,7 @@ test("all tab payloads warm together without waiting for the first Game Settings
   assert.equal(app.timers.size, 0);
   app.select("Settings");
   assert.equal(app.state.logs.loading, false);
-  assert.equal(app.timers.size, 1);
+  assert.equal(app.timers.size, 2);
   app.resolve("getProtonTools");
   await app.settle();
   app.select("Compatibility");
@@ -162,5 +162,19 @@ test("an open game picker refreshes when another title appears", async () => {
   app.resolve("installedGames", 1, [{ appid: "1", name: "New title" }]);
   await app.settle();
   assert.equal(app.state.library.value[0].appid, "1");
+  app.unmount();
+});
+
+test("opening Settings reads the update status again", async () => {
+  const app = setup();
+  await app.open();
+  app.resolve("getUpdateStatus");
+  await app.settle();
+  assert.equal(app.state.update.value, null);
+  app.select("Settings");
+  assert.equal(app.requests.get("getUpdateStatus")!.length, 2);
+  app.resolve("getUpdateStatus", 1, { result: "no_space" });
+  await app.settle();
+  assert.equal(app.state.update.value.result, "no_space");
   app.unmount();
 });

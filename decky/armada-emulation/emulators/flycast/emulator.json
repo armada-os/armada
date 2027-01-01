@@ -1,0 +1,46 @@
+{
+  "id": "flycast",
+  "name": "Flycast",
+  "system": "Sega Dreamcast",
+  "shortSystem": "Sega Dreamcast",
+  "summary": "Sega Dreamcast",
+  "icon": "https://dl.flathub.org/media/org/flycast/Flycast/bee247a9effec8fe563f3abb8a888af4/icons/128x128/org.flycast.Flycast.png",
+  "apps": [
+    {
+      "install": {
+        "type": "flatpak",
+        "ref": "org.flycast.Flycast"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/flycast/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/flycast/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/flycast/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/flycast/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/flycast/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "FLYCAST"
+  },
+  "backup": [
+    ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "v2.7"
+  },
+  "configType": "cfg",
+  "home": {
+    "roms": ["atomiswave", "dreamcast", "naomi"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".var/app/org.flycast.Flycast/data/flycast",
+      "primary": true,
+      "config": ".var/app/org.flycast.Flycast/config/flycast/emu.cfg",
+      "controls": ".var/app/org.flycast.Flycast/config/flycast/mappings/*.cfg"
+    }
+  }
+}

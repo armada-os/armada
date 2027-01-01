@@ -1,0 +1,16 @@
+{
+  "qt-config.ini": {
+    "[Data%20Storage]": {
+      "use_custom_storage": "true",
+      "nand_directory": "{emulation}/data/azahar/nand/",
+      "sdmc_directory": "{emulation}/data/azahar/sdmc/"
+    },
+    "[UI]": {
+      "Paths\\gamedirs\\3\\deep_scan": "false",
+      "Paths\\gamedirs\\3\\expanded": "true",
+      "Paths\\gamedirs\\3\\path": "{emulation}/roms/n3ds",
+      "Paths\\gamedirs\\size": "3",
+      "Paths\\romsPath": "{emulation}/roms/n3ds"
+    }
+  }
+}

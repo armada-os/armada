@@ -1,0 +1,51 @@
+{
+  "id": "ymir",
+  "name": "Ymir",
+  "system": "Sega Saturn",
+  "shortSystem": "Sega Saturn",
+  "summary": "Sega Saturn",
+  "icon": "https://dl.flathub.org/media/io/github/strikerx3.ymir/436dc7a579f0d1fa0060245e6770bd81/icons/128x128/io.github.strikerx3.ymir.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "flatpak",
+        "ref": "io.github.strikerx3.ymir"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/ymir/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/ymir/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/ymir/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/ymir/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/ymir/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "YMIR"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "0.4.1"
+  },
+  "configType": "toml",
+  "home": {
+    "roms": ["saturn"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/StrikerX3/Ymir",
+      "config": ".local/share/StrikerX3/Ymir/Ymir.toml"
+    },
+    "flatpak": {
+      "data": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir",
+      "primary": true,
+      "config": ".var/app/io.github.strikerx3.ymir/data/StrikerX3/Ymir/Ymir.toml"
+    },
+    "portable": {
+      "data": "Applications/Ymir",
+      "config": "Applications/Ymir/Ymir.toml"
+    }
+  }
+}

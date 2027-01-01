@@ -42,7 +42,29 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		};
  	};
  
-@@ -1019,9 +1035,7 @@
+@@ -246,8 +262,10 @@
+ 				"AMIC5", "MIC BIAS4",
+ 				"TX SWR_INPUT0", "ADC1_OUTPUT",
+ 				"TX SWR_INPUT1", "ADC2_OUTPUT",
+-				"TX SWR_INPUT7", "DMIC1_OUTPUT",
+-				"TX SWR_INPUT8", "DMIC2_OUTPUT";
++				"DMIC1", "Internal Mic",
++				"DMIC1", "MIC BIAS1",
++				"TX SWR_INPUT4", "DMIC1_OUTPUT";
++		widgets = "Microphone", "Internal Mic";
+ 
+ 		wcd-playback-dai-link {
+ 			link-name = "WCD Playback";
+@@ -271,7 +289,7 @@
+ 			link-name = "WCD Capture";
+ 			codec {
+ 				sound-dai = <&wcd939x 1>,
+-					    <&swr2 0>,
++					    <&swr2 1>,
+ 					    <&lpass_txmacro 0>;
+ 			};
+ 
+@@ -1019,9 +1037,7 @@
  		regulator-min-microvolt = <5000000>;
  		regulator-max-microvolt = <5000000>;
  		reset-gpios = <&tlmm 59 GPIO_ACTIVE_HIGH>,
@@ -53,7 +75,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		status = "okay";
  	};
  
-@@ -1029,6 +1043,13 @@
+@@ -1029,6 +1045,13 @@
  	sy7758_bl: sy7758@2e {
  		reg = <0x2e>;
  		compatible = "silergy,sy7758";
@@ -67,7 +89,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  		status = "okay";
  	};
  };
-@@ -1093,7 +1114,6 @@
+@@ -1093,7 +1116,6 @@
  };
  
  &pcieport0 {
@@ -75,7 +97,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1127,7 +1147,6 @@
+@@ -1127,7 +1149,6 @@
  };
  
  &pcie1_port0 {
@@ -83,7 +105,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	reset-gpios = <&tlmm 97 GPIO_ACTIVE_LOW>;
  
  	/* Renesas μPD720201 PCIe USB3.0 HOST CONTROLLER */
-@@ -1265,12 +1284,19 @@
+@@ -1265,12 +1286,19 @@
  	};
  };
  
@@ -105,7 +127,7 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  &remoteproc_adsp {
  	firmware-name = "qcom/sm8650/ayaneo/ps2/adsp.mbn",
  			"qcom/sm8650/ayaneo/ps2/adsp_dtb.mbn";
-@@ -1452,13 +1478,27 @@
+@@ -1452,13 +1480,27 @@
  	};
  
  	panel_pwr_active: panel-pwr-active-state {
@@ -134,7 +156,15 @@ Subject: [PATCH] arm64: dts: qcom: sm8650-ayaneo: wire the upstream SY7758 drive
  	disp0_reset_n_active: disp0-reset-n-active-state {
  		pins = "gpio133";
  		function = "gpio";
-@@ -1659,3 +1699,25 @@
+@@ -1628,6 +1670,7 @@
+ &usb_1 {
+ 	dr_mode = "otg";
+ 	usb-role-switch;
++	mode-switch;
+ 
+ 	status = "okay";
+ };
+@@ -1659,3 +1702,25 @@
  &xo_board {
  	clock-frequency = <76800000>;
  };

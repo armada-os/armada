@@ -1,0 +1,28 @@
+{
+  "resolution": {
+    "config.yml": {
+      "": {
+        "resolution-multiplier": {
+          "1240x1080": "2",
+          "1280x960": "2",
+          "1920x1080": "2",
+          "2560x1440": {
+            "SM8250": "2",
+            "SM8550": "3"
+          }
+        }
+      }
+    }
+  },
+  "quality": {
+    "config.yml": {
+      "": {
+        "anisotropic-filtering": "16",
+        "screen-filter": {
+          "SM8250": "Bilinear",
+          "SM8550": "Bicubic"
+        }
+      }
+    }
+  }
+}

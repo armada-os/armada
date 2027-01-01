@@ -1,0 +1,2 @@
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="rgb:charging", RUN+="/usr/bin/armada-rgb restore-charging-led"
+ACTION=="change", SUBSYSTEM=="leds", KERNEL=="rgb:charging", ENV{TRIGGER}=="battery-charging-orange-full-green", RUN+="/usr/bin/armada-rgb restore-charging-led"

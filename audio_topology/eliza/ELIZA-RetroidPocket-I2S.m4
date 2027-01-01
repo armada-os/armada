@@ -6,6 +6,7 @@
 #   MultiMedia2 playback -> Quaternary MI2S RX (ES8326 headphone, SD0)
 #   MultiMedia3 capture  <- Quaternary MI2S TX (ES8326 mic / jack, SD1)
 #   MultiMedia4 capture  <- VA_CODEC_DMA_TX_0  (on-board DMIC via LPASS VA macro)
+#   MultiMedia5 playback -> DISPLAY_PORT_RX_0  (display over USB-C)
 #
 include(`audioreach/audioreach.m4')
 include(`audioreach/stream-subgraph.m4')
@@ -32,6 +33,10 @@ dnl Capture MultiMedia4 (on-board DMIC via VA macro)
 STREAM_SG_PCM_ADD(audioreach/subgraph-stream-capture.m4, FRONTEND_DAI_MULTIMEDIA4,
 	`S16_LE', 48000, 48000, 1, 2,
 	0x00004011, 0x00004011, 0x00006100, `110000')
+dnl Playback MultiMedia5 (display over USB-C)
+STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback.m4, FRONTEND_DAI_MULTIMEDIA5,
+	`S16_LE', 48000, 48000, 2, 2,
+	0x00004013, 0x00004013, 0x00006140, `110000')
 #
 # Device SubGraphs
 #
@@ -55,14 +60,21 @@ DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture.m4, `VA_CODEC_DMA_TX_
 	`S16_LE', 48000, 48000, 1, 2,
 	LPAIF_INTF_TYPE_VA, CODEC_INTF_IDX_TX0, 0, DATA_FORMAT_FIXED_POINT,
 	0x00004012, 0x00004012, 0x00006120)
+dnl DISPLAY_PORT_RX_0 (display over USB-C)
+DEVICE_SG_ADD(audioreach/subgraph-device-display-port-playback.m4, `DISPLAY_PORT_RX_0', DISPLAY_PORT_RX_0,
+	`S16_LE', 48000, 48000, 2, 2,
+	0, 0, 0, DATA_FORMAT_FIXED_POINT,
+	0x00004014, 0x00004014, 0x00006160, `DISPLAY_PORT_RX_0')
 #
 # Mixers / Routes
 #
 STREAM_DEVICE_PLAYBACK_MIXER(PRIMARY_MI2S_RX, ``PRIMARY_MI2S_RX'', ``MultiMedia1'')
 STREAM_DEVICE_PLAYBACK_MIXER(QUATERNARY_MI2S_RX, ``QUATERNARY_MI2S_RX'', ``MultiMedia2'')
+STREAM_DEVICE_PLAYBACK_MIXER(DISPLAY_PORT_RX_0, ``DISPLAY_PORT_RX_0'', ``MultiMedia5'')
 dnl
 STREAM_DEVICE_PLAYBACK_ROUTE(PRIMARY_MI2S_RX, ``PRIMARY_MI2S_RX Audio Mixer'', ``MultiMedia1, stream0.logger1'')
 STREAM_DEVICE_PLAYBACK_ROUTE(QUATERNARY_MI2S_RX, ``QUATERNARY_MI2S_RX Audio Mixer'', ``MultiMedia2, stream1.logger1'')
+STREAM_DEVICE_PLAYBACK_ROUTE(DISPLAY_PORT_RX_0, ``DISPLAY_PORT_RX_0 Audio Mixer'', ``MultiMedia5, stream4.logger1'')
 dnl
 STREAM_DEVICE_CAPTURE_MIXER(FRONTEND_DAI_MULTIMEDIA3, ``QUATERNARY_MI2S_TX'')
 STREAM_DEVICE_CAPTURE_ROUTE(FRONTEND_DAI_MULTIMEDIA3, ``MultiMedia3 Mixer'', ``QUATERNARY_MI2S_TX, device23.logger1'')

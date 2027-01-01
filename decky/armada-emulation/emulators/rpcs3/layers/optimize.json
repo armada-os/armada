@@ -1,0 +1,37 @@
+{
+  "resolution": {
+    "config.yml": {
+      "Video": {
+        "Resolution Scale": {
+          "SM8250": "100",
+          "SM8750": "150"
+        }
+      }
+    }
+  },
+  "quality": {
+    "config.yml": {
+      "Video": {
+        "Output Scaling Mode": {
+          "SM8250": "FidelityFX Super Resolution",
+          "SM8750": "Bilinear"
+        },
+        "Shader Precision": {
+          "SM8250": "High",
+          "SM8750": "Ultra"
+        },
+        "Anisotropic Filter Override": "16"
+      },
+      "Vulkan": {
+        "Asynchronous Texture Streaming": "true"
+      }
+    }
+  },
+  "latency": {
+    "config.yml": {
+      "Audio": {
+        "Desired Audio Buffer Duration": "16"
+      }
+    }
+  }
+}

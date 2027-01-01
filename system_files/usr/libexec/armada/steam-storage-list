@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+"""List only the drives in Steam's storage settings that Armada can format."""
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_steam_ui as steam_ui
+
+# Steam offers every drive without a library at its first mount point for formatting, and
+# asks only once if storage is ready. Needed while format-device.sh refuses drives Steam offers.
+HIDE_DRIVES = """(async () => {
+  window.armadaStorageListStop?.();
+  const cache = g_ClanStore.m_queryClient.getQueryCache();
+
+  // The same drives as format-device.sh: SD cards that don't hold the system.
+  const hideOthers = (state) => {
+    const drives = (test) => new Set(state.block_devices.filter(test).map((device) => device.drive_id));
+    const cards = drives((device) => device.path.startsWith("/dev/mmcblk"));
+    const system = drives((device) => device.mount_paths.includes("/sysroot"));
+    const hidden = (drive) => !cards.has(drive) || system.has(drive);
+    const listed = state.drives.some((drive) => hidden(drive.id) && drive.is_formattable)
+      || state.block_devices.some((device) => hidden(device.drive_id) && !device.has_steam_library);
+    if (!listed) return state;
+    return {
+      ...state,
+      drives: state.drives.map((drive) => (hidden(drive.id) ? { ...drive, is_formattable: false } : drive)),
+      block_devices: state.block_devices.map((device) => (hidden(device.drive_id) ? { ...device, has_steam_library: true } : device)),
+    };
+  };
+
+  const update = (query) => {
+    const [service, name] = query.queryKey;
+    const { data, isInvalidated } = query.state;
+    if (service !== "SystemStorageService" || data === undefined) return;
+    if (name === "IsServiceAvailable" && !data && !isInvalidated) query.invalidate();
+    const listed = name === "State" ? hideOthers(data) : data;
+    if (listed !== data) query.setData(listed);
+  };
+  const failed = Promise.withResolvers();
+  const tryUpdate = (query) => {
+    try {
+      update(query);
+    } catch (error) {
+      failed.reject(error);
+    }
+  };
+  const stop = cache.subscribe(({ query }) => tryUpdate(query));
+  window.armadaStorageListStop = stop;
+  cache.getAll().forEach(tryUpdate);
+  try {
+    await failed.promise;
+  } finally {
+    stop();
+  }
+})()"""
+
+
+def main():
+    logged = None
+    while True:
+        try:
+            with steam_ui.Connection(steam_ui.pages(), "armadaStorageList") as steam:
+                steam.ask(HIDE_DRIVES)
+        except Exception as error:
+            # Steam is still starting, was closed or has changed.
+            if repr(error) != logged:
+                logged = repr(error)
+                print(f"Steam lists every drive, will ask again: {logged}", flush=True)
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

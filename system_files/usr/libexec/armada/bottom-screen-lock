@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Lock the bottom screen with Steam, whose own lock screen covers only the top one."""
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_steam_ui as steam_ui
+
+# Exists while Steam locks on start and wake, for when Steam can't be asked.
+LOCK_IN_USE = Path.home() / ".local/state/armada/steam-lock"
+
+# "starting" holds because Steam shows its start lock only after loading its settings.
+LOCK = """({
+  stores: () => [securitystore, SuspendResumeStore, App],
+  read: (state) => {
+    const inUse = securitystore.GetSettings().bLockOnWake;
+    const suspending = SuspendResumeStore.suspending;
+    if (typeof inUse !== "boolean" || typeof suspending !== "boolean") throw new Error("Steam's lock settings changed");
+    if (securitystore.IsLockScreenActive()) return inUse ? "locked" : "prompt";
+    if (!inUse) return "lock off";
+    if (suspending) return "locked";
+    if ((!state || state === "starting") && !App.GetServicesInitialized()) return "starting";
+    return "unlocked";
+  },
+})"""
+
+
+def set_locked(locked):
+    subprocess.run(
+        ["/usr/bin/xprop", "-root", "-f", "GAMESCOPE_COMPANION_LOCKED", "32c",
+         "-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked))],
+        check=True,
+    )
+
+
+def remember(in_use):
+    try:
+        if in_use:
+            LOCK_IN_USE.parent.mkdir(parents=True, exist_ok=True)
+            LOCK_IN_USE.touch()
+        else:
+            LOCK_IN_USE.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"Could not remember whether Steam's lock is in use: {error}", flush=True)
+
+
+def main():
+    in_use = LOCK_IN_USE.exists()
+    set_locked(in_use)
+    locked = in_use
+    was_read = False
+    last_message = None
+    while True:
+        shown = False
+        try:
+            pages = steam_ui.pages()
+            # Steam opens its windows only after creating its stores.
+            shown = sum(page["type"] == "page" for page in pages) > 1
+            for state in steam_ui.states(pages, "armadaBottomScreenLock", LOCK):
+                was_read = True
+                locked = state not in ("unlocked", "lock off")
+                set_locked(locked)
+                if in_use != (state not in ("lock off", "prompt")):
+                    in_use = not in_use
+                    remember(in_use)
+                last_message = None
+                print(f"Steam: {state}", flush=True)
+        except Exception as error:
+            # After one successful read, a missing store only means a reload.
+            unreadable = shown and not was_read and not isinstance(error, steam_ui.NotReady)
+            if locked != (in_use and not unreadable):
+                locked = not locked
+                set_locked(locked)
+            message = "Steam's lock can't be read, bottom screen left open" if unreadable else "Will ask Steam again"
+            if message != last_message:
+                last_message = message
+                print(f"{message}: {error!r}", flush=True)
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

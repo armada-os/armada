@@ -873,6 +873,15 @@ check("device-env explicit-empty override honored",
 pocket_ds = run_device_env("AYANEO Pocket DS")
 check("device-env Pocket DS enables sync suspend",
       pocket_ds.get("ARMADA_SYNC_SUSPEND") == "1")
+for size, models in {
+    "206x116": ("AYN Odin 2 Portal", "AYN Odin 2 Portal V2 Display", "AYN Odin 3 Portal",
+                "AYANEO Pocket EVO", "AYANEO Pocket DS", "MANGMI Pocket Max"),
+    "186x105": ("AYANEO Pocket S2",),
+    "177x100": ("AYN Thor Lite", "AYANEO Pocket S 1K", "AYANEO Pocket S 2K", "AYANEO Pocket ACE"),
+}.items():
+    for model in models:
+        check(f"device-env {model} Steam UI size",
+              run_device_env(model).get("ARMADA_GAMESCOPE_FAKE_OUTPUT_MM") == size)
 pocket5 = run_device_env("Retroid Pocket 5")
 check("device-env SM8250 Proton defaults",
       pocket5.get("ARMADA_PROTON_DEFAULTS") ==

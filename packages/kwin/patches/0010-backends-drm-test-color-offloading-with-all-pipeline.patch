@@ -1,0 +1,63 @@
+From 7a19ba3b435c7c08cae82d163acb8422005c7021 Mon Sep 17 00:00:00 2001
+From: Mingyang Li <tslmy@outlook.com>
+Date: Wed, 25 Nov 2026 23:33:53 -0800
+Subject: [PATCH] backends/drm: test color offloading with all pipelines
+
+DrmOutput::tryKmsColorOffloading() tests the CRTC color pipeline with only
+its own pipeline, against the current kernel state rather than the other
+outputs' pending state. Where hardware for CTM and GAMMA_LUT is shared
+between CRTCs, that test can pass although the hardware is about to go to
+another output: during a modeset of several outputs, or when the color of
+several outputs changes one after another (night light), each committed
+separately. The later commit then fails.
+
+On msm/dpu (SM8550 with two DSI panels and DisplayPort), a CRTC with CTM or
+GAMMA_LUT needs layer mixers that have a DSPP, and only four of the six do.
+When DisplayPort and another output are enabled in the same modeset, the
+DisplayPort test sees a DSPP mixer that the modeset gives to the other output,
+so it passes; the modeset then fails with ENAVAIL ("Modeset failed: No XENIX
+semaphores available") about 30 times a second, and neither output lights up.
+
+Always test the color pipeline together with all pipelines, so that the
+fallback to shader-based color is taken instead.
+---
+ src/backends/drm/drm_output.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index b1fde0d0c85..ceb662c0420 100644
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -793,8 +793,19 @@ void DrmOutput::tryKmsColorOffloading(State &next)
+             colorPipeline.add1DLUT(iccProfile->vcgt(), ColorspaceType::NonLinearRGB);
+         }
+     }
++    // Test the color pipeline together with the pending state of all outputs.
++    // Hardware for CTM and GAMMA_LUT can be shared between CRTCs (on msm, only
++    // some mixers have a DSPP), so a test of this pipeline alone can pass
++    // although a pending modeset or another output's color change takes that
++    // hardware, and the later commit then fails.
++    QList<DrmPipeline *> testPipelines;
++    for (DrmOutput *output : m_gpu->drmOutputs()) {
++        if (!output->lease()) {
++            testPipelines.push_back(output->pipeline());
++        }
++    }
+     m_pipeline->setCrtcColorPipeline(colorPipeline);
+-    if (DrmPipeline::commitPipelines({m_pipeline}, m_gpu, DrmPipeline::CommitMode::Test)) {
++    if (DrmPipeline::commitPipelines(testPipelines, m_gpu, DrmPipeline::CommitMode::Test)) {
+         m_pipeline->applyPendingChanges();
+         next.layerBlendingColor = next.blendingColor;
+         m_needsShadowBuffer = false;
+@@ -807,7 +818,7 @@ void DrmOutput::tryKmsColorOffloading(State &next)
+         ColorPipeline simplerPipeline(ValueRange{0, 1}, ColorspaceType::NonLinearRGB);
+         simplerPipeline.addMatrix(next.blendingColor->toOther(*encoding, RenderingIntent::AbsoluteColorimetricNoAdaptation), colorPipeline.currentOutputRange(), ColorspaceType::NonLinearRGB);
+         m_pipeline->setCrtcColorPipeline(simplerPipeline);
+-        if (DrmPipeline::commitPipelines({m_pipeline}, m_gpu, DrmPipeline::CommitMode::Test)) {
++        if (DrmPipeline::commitPipelines(testPipelines, m_gpu, DrmPipeline::CommitMode::Test)) {
+             m_pipeline->applyPendingChanges();
+             next.layerBlendingColor = next.blendingColor;
+             m_needsShadowBuffer = false;
+-- 
+GitLab
+

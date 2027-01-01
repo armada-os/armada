@@ -70,6 +70,8 @@ for dir in "${stale[@]}"; do
 done
 sync
 rm -rf "${stale[@]}"
+# After a power cut, a deleted directory must not point at new files' data.
+sync
 
 sources=() targets=()
 needed=$((4 * 1024 * 1024))

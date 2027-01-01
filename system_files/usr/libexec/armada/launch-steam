@@ -1,8 +1,19 @@
 #!/usr/bin/bash
 set -euo pipefail
 
-steam_args=()
+# Steam exits with 42 to be started again. Valve's steam.sh does that, but
+# only for the x86 client. Game Mode restarts its whole session instead.
 if [[ ${1:-} == "--desktop" ]]; then
+    status=42
+    while ((status == 42)); do
+        status=0
+        "$0" --desktop-once "${@:2}" || status=$?
+    done
+    exit "${status}"
+fi
+
+steam_args=()
+if [[ ${1:-} == "--desktop-once" ]]; then
     shift
     steam_args=(-steamdeck)
 elif [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then

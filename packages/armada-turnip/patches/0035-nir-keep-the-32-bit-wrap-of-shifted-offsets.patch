@@ -1,0 +1,118 @@
+From 975de8c4bc1454462ac5e9543b8c8ee5e95ba2e3 Mon Sep 17 00:00:00 2001
+From: Raxcoms <mpaulo968@gmail.com>
+Date: Mon, 28 Dec 2026 12:12:23 +0000
+Subject: [PATCH] nir/lower_explicit_io: Keep the 32-bit wrap of shifted
+ offsets
+
+D3D12 shaders address raw buffers with 32-bit byte offsets, so an offset
+of (max - 1 - x) * 8 becomes the array index (0x1fffffff - x) + max in
+SPIR-V. That works as long as the byte offset is calculated in 32 bits,
+where the constant wraps around to -8.
+
+With offset_shift the offset is kept in larger units and doesn't wrap at
+the same point. On ir3 the constant above became 0x3ffffffe dwords, which
+put the access out of bounds, so it was dropped.
+
+Unreal Engine 5 fills the end of the Nanite visible cluster list this way,
+so every hardware rasterized cluster was lost and large parts of the scene
+were missing in Stupid Never Dies.
+
+Sign-extend the constants in the array index from the bits that are left
+after applying the stride. The byte address stays the same and the number
+of instructions doesn't change.
+---
+ src/compiler/nir/nir_lower_explicit_io.c | 71 ++++++++++++++++++++++++
+ 1 file changed, 71 insertions(+)
+
+diff --git a/src/compiler/nir/nir_lower_explicit_io.c b/src/compiler/nir/nir_lower_explicit_io.c
+index cacd73889c1..acdd6e0136f 100644
+--- a/src/compiler/nir/nir_lower_explicit_io.c
++++ b/src/compiler/nir/nir_lower_explicit_io.c
+@@ -1180,6 +1180,70 @@ build_explicit_io_atomic(nir_builder *b, nir_intrinsic_instr *intrin,
+    }
+ }
+ 
++/* index + 0x1fffffff with a stride of 8 means index - 1 once the byte offset
++ * wraps at 32 bits. Shifted offsets don't wrap there, so sign-extend constants
++ * from the low `bits` bits, which are the only ones the byte offset depends on.
++ *
++ * Returns NULL if there is nothing to change.
++ */
++static nir_def *
++sign_extend_index_constants(nir_builder *b, nir_scalar index, unsigned bits,
++                            unsigned depth)
++{
++   index = nir_scalar_chase_movs(index);
++
++   if (nir_scalar_is_const(index)) {
++      int32_t value = nir_scalar_as_int(index);
++      int32_t extended = util_mask_sign_extend(value, bits);
++      return extended != value ? nir_imm_int(b, extended) : NULL;
++   }
++
++   if (depth == 0 || !nir_scalar_is_alu(index))
++      return NULL;
++
++   nir_op op = nir_scalar_alu_op(index);
++   unsigned first_src = 0, num_srcs = nir_op_infos[op].num_inputs;
++
++   switch (op) {
++   case nir_op_iadd:
++   case nir_op_isub:
++   case nir_op_ineg:
++      break;
++   case nir_op_bcsel:
++      first_src = 1;
++      break;
++   case nir_op_ishl: {
++      nir_scalar shift = nir_scalar_chase_alu_src(index, 1);
++      if (!nir_scalar_is_const(shift) || nir_scalar_as_uint(shift) >= bits)
++         return NULL;
++      bits -= nir_scalar_as_uint(shift);
++      num_srcs = 1;
++      break;
++   }
++   default:
++      return NULL;
++   }
++
++   nir_def *srcs[3] = { NULL };
++   bool progress = false;
++
++   for (unsigned i = first_src; i < num_srcs; i++) {
++      srcs[i] = sign_extend_index_constants(
++         b, nir_scalar_chase_alu_src(index, i), bits, depth - 1);
++      progress |= srcs[i] != NULL;
++   }
++
++   if (!progress)
++      return NULL;
++
++   for (unsigned i = 0; i < nir_op_infos[op].num_inputs; i++) {
++      if (!srcs[i])
++         srcs[i] = nir_mov_scalar(b, nir_scalar_chase_alu_src(index, i));
++   }
++
++   return nir_build_alu(b, op, srcs[0], srcs[1], srcs[2], NULL);
++}
++
+ /* The resulting address will be right-shifted by `shift` and any bits that
+  * got shifted-out by that will be put in `leftover`. So the final byte
+  * address will be: (ret << shift) + *leftover.
+@@ -1201,6 +1265,13 @@ explicit_io_offset_from_deref(nir_builder *b, nir_deref_instr *deref,
+       nir_def *index = deref->arr.index.ssa;
+       nir_def *offset;
+ 
++      if (shift > 0 && offset_bit_size == 32 && index->bit_size == 32) {
++         nir_def *extended = sign_extend_index_constants(
++            b, nir_get_scalar(index, 0), 33 - ffs(stride), 8);
++         if (extended)
++            index = extended;
++      }
++
+       unsigned max_stride_shift = ffs(stride) - 1;
+       unsigned stride_shift = MIN2(shift, max_stride_shift);
+ 
+-- 
+2.98.0
+

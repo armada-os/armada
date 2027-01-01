@@ -15,19 +15,21 @@ import {
 } from "./lib/steamCompat";
 import { factoryDefaultTransition } from "./lib/protonPolicy";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
-import { registerLockWatcher } from "./lib/lockWatcher";
+import { registerUpdateWatcher } from "./lib/updateWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
 import { registerCommunityLayouts } from "./lib/communityLayouts";
 import { registerGameSettingsShortcut } from "./lib/gameSettingsShortcut";
 import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
+import { registerDeviceDrawings } from "./glyphs/register";
 
 export default definePlugin(() => {
   let unregisterLibraryWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
-  const unregisterLockWatcher = registerLockWatcher();
+  const unregisterUpdateWatcher = registerUpdateWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterCommunityLayouts = registerCommunityLayouts();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
+  const unregisterDeviceDrawings = registerDeviceDrawings();
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -124,10 +126,11 @@ export default definePlugin(() => {
       decky?.removeEventListener?.("loader/import_plugin", onPluginLoaded);
       unregisterLibraryWatcher();
       unregisterProfileLocalization();
-      unregisterLockWatcher();
+      unregisterUpdateWatcher();
       unregisterLowPowerDownloadEntry();
       unregisterCommunityLayouts();
       unregisterGameSettingsShortcut();
+      unregisterDeviceDrawings();
     },
     icon: (
       <svg

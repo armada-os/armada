@@ -1,0 +1,50 @@
+{
+  "id": "osprey",
+  "name": "Osprey",
+  "system": "Sample System",
+  "summary": "A sample emulator for tests",
+  "icon": "https://example.invalid/osprey.png",
+  "esde": {
+    "emulator": "OSPREY",
+    "commands": {
+      "n64": {
+        "Osprey (Standalone)": "%EMULATOR_OSPREY% %ROM%"
+      }
+    },
+    "findRules": {
+      "staticpath": [
+        "~/Applications/osprey*.AppImage",
+        "~/Applications/Osprey*.AppImage"
+      ]
+    }
+  },
+  "backup": [
+    ".config/Osprey/Config/profiles/**/*"
+  ],
+  "stock": {
+    "captured": "2026-12-19",
+    "device": "test",
+    "version": "1.0"
+  },
+  "configType": "json",
+  "home": {
+    "roms": [
+      "osprey"
+    ]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".config/Osprey",
+      "primary": true,
+      "config": ".config/Osprey/Config.json",
+      "controls": ".config/Osprey/profiles/**/*",
+      "saves": ".config/Osprey/bis/user/save"
+    },
+    "flatpak": {
+      "data": ".var/app/org.example.Osprey/config/Osprey",
+      "config": ".var/app/org.example.Osprey/config/Osprey/Config.json",
+      "controls": ".var/app/org.example.Osprey/config/Osprey/profiles/**/*",
+      "saves": ".var/app/org.example.Osprey/config/Osprey/bis/user/save"
+    }
+  }
+}

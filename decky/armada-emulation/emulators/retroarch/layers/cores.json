@@ -1,0 +1,1021 @@
+{
+  "shaders": {
+    "sharp-shimmerless": {
+      "reference": "../../shaders/shaders_slang/pixel-art-scaling/sharp-shimmerless.slangp"
+    },
+    "sharp-shimmerless-2": {
+      "reference": "../../shaders/shaders_slang/pixel-art-scaling/sharp-shimmerless-2-gamma-modern-hq.slangp",
+      "GAMMA_MODE": "1.000000",
+      "GAMMA_OUT": "2.000000"
+    },
+    "gbc-color": {
+      "shaders": "3",
+      "feedback_pass": "0",
+      "shader0": "../../shaders/shaders_slang/misc/shaders/image-adjustment.slang",
+      "alias0": "",
+      "wrap_mode0": "clamp_to_border",
+      "mipmap_input0": "false",
+      "float_framebuffer0": "false",
+      "srgb_framebuffer0": "false",
+      "scale_type_x0": "source",
+      "scale_x0": "1.000000",
+      "scale_type_y0": "source",
+      "scale_y0": "1.000000",
+      "shader1": "../../shaders/shaders_slang/pixel-art-scaling/shaders/sharp-shimmerless-2-linearize.slang",
+      "alias1": "",
+      "wrap_mode1": "clamp_to_border",
+      "mipmap_input1": "false",
+      "filter_linear1": "false",
+      "float_framebuffer1": "true",
+      "srgb_framebuffer1": "false",
+      "scale_type_x1": "source",
+      "scale_x1": "1.000000",
+      "scale_type_y1": "source",
+      "scale_y1": "1.000000",
+      "shader2": "../../shaders/shaders_slang/pixel-art-scaling/shaders/sharp-shimmerless-2-core.slang",
+      "alias2": "",
+      "wrap_mode2": "clamp_to_border",
+      "mipmap_input2": "false",
+      "filter_linear2": "true",
+      "float_framebuffer2": "false",
+      "srgb_framebuffer2": "false",
+      "ia_target_gamma": "2.400000",
+      "ia_saturation": "0.900000",
+      "GAMMA_MODE": "1.000000",
+      "FILTER_MODE": "1.000000",
+      "GAMMA_OUT": "2.000000"
+    },
+    "gamegear-color": {
+      "shaders": "3",
+      "feedback_pass": "0",
+      "shader0": "../../shaders/shaders_slang/misc/shaders/image-adjustment.slang",
+      "alias0": "",
+      "wrap_mode0": "clamp_to_border",
+      "mipmap_input0": "false",
+      "float_framebuffer0": "false",
+      "srgb_framebuffer0": "false",
+      "scale_type_x0": "source",
+      "scale_x0": "1.000000",
+      "scale_type_y0": "source",
+      "scale_y0": "1.000000",
+      "shader1": "../../shaders/shaders_slang/pixel-art-scaling/shaders/sharp-shimmerless-2-linearize.slang",
+      "alias1": "",
+      "wrap_mode1": "clamp_to_border",
+      "mipmap_input1": "false",
+      "filter_linear1": "false",
+      "float_framebuffer1": "true",
+      "srgb_framebuffer1": "false",
+      "scale_type_x1": "source",
+      "scale_x1": "1.000000",
+      "scale_type_y1": "source",
+      "scale_y1": "1.000000",
+      "shader2": "../../shaders/shaders_slang/pixel-art-scaling/shaders/sharp-shimmerless-2-core.slang",
+      "alias2": "",
+      "wrap_mode2": "clamp_to_border",
+      "mipmap_input2": "false",
+      "filter_linear2": "true",
+      "float_framebuffer2": "false",
+      "srgb_framebuffer2": "false",
+      "ia_saturation": "0.900000",
+      "GAMMA_MODE": "1.000000",
+      "FILTER_MODE": "1.000000",
+      "GAMMA_OUT": "2.000000"
+    },
+    "bicubic-rcas": {
+      "shaders": "3",
+      "feedback_pass": "0",
+      "shader0": "../../shaders/shaders_slang/interpolation/shaders/bicubic/bicubic-y.slang",
+      "alias0": "",
+      "wrap_mode0": "clamp_to_edge",
+      "mipmap_input0": "false",
+      "filter_linear0": "false",
+      "float_framebuffer0": "false",
+      "srgb_framebuffer0": "true",
+      "scale_type_x0": "source",
+      "scale_x0": "1.000000",
+      "scale_type_y0": "viewport",
+      "scale_y0": "1.000000",
+      "shader1": "../../shaders/shaders_slang/interpolation/shaders/bicubic/bicubic-x.slang",
+      "alias1": "",
+      "wrap_mode1": "clamp_to_edge",
+      "mipmap_input1": "false",
+      "filter_linear1": "false",
+      "float_framebuffer1": "false",
+      "srgb_framebuffer1": "false",
+      "scale_type_x1": "viewport",
+      "scale_x1": "1.000000",
+      "scale_type_y1": "viewport",
+      "scale_y1": "1.000000",
+      "shader2": "../../shaders/shaders_slang/sharpen/shaders/rcas.slang",
+      "alias2": "",
+      "wrap_mode2": "clamp_to_border",
+      "mipmap_input2": "false",
+      "filter_linear2": "false",
+      "float_framebuffer2": "false",
+      "srgb_framebuffer2": "false",
+      "scale_type_x2": "source",
+      "scale_x2": "1.000000",
+      "scale_type_y2": "source",
+      "scale_y2": "1.000000",
+      "BI_NONONO": "1.000000",
+      "B_LINEAR_GAMMA": "1.000000",
+      "B_ANTI_RINGING": "1.000000",
+      "RCAS_SETTINGS": "1.000000"
+    }
+  },
+  "profiles": {
+    "aspect-fit": {
+      "keys": {
+        "video_scale_integer": "false"
+      },
+      "shader": "sharp-shimmerless-2"
+    },
+    "aspect-fit-par": {
+      "keys": {
+        "aspect_ratio_index": "21",
+        "video_scale_integer": "false"
+      },
+      "shader": "sharp-shimmerless-2"
+    },
+    "aspect-fit-4-3": {
+      "keys": {
+        "aspect_ratio_index": "0",
+        "video_scale_integer": "false"
+      },
+      "shader": "sharp-shimmerless-2"
+    },
+    "integer": {
+      "keys": {
+        "video_scale_integer": "true",
+        "video_scale_integer_scaling": "0"
+      }
+    },
+    "integer-par": {
+      "keys": {
+        "aspect_ratio_index": "21",
+        "video_scale_integer": "true",
+        "video_scale_integer_scaling": "0"
+      }
+    },
+    "integer-overscale": {
+      "keys": {
+        "video_scale_integer": "true",
+        "video_scale_integer_scaling": "1"
+      }
+    },
+    "integer-height": {
+      "keys": {
+        "video_scale_integer": "true",
+        "video_scale_integer_axis": "1",
+        "video_scale_integer_scaling": "0"
+      },
+      "shader": "sharp-shimmerless-2"
+    }
+  },
+  "cores": {
+    "Beetle Lynx": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      }
+    },
+    "Beetle NeoPop": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": {
+        "1240x1080": "sharp-shimmerless-2",
+        "1280x960": "sharp-shimmerless-2",
+        "1920x1080": null,
+        "2560x1440": null
+      }
+    },
+    "Beetle PCE": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Beetle PCE Fast": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Beetle PSX": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Beetle Saturn": {
+      "profile": {
+        "1240x1080": "integer-overscale",
+        "1280x960": "integer-overscale",
+        "1920x1080": "integer-overscale",
+        "2560x1440": "integer-overscale"
+      }
+    },
+    "Beetle SuperGrafx": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Beetle WonderSwan": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": {
+        "1240x1080": "sharp-shimmerless-2",
+        "1280x960": "sharp-shimmerless-2",
+        "1920x1080": null,
+        "2560x1440": null
+      }
+    },
+    "BlastEm": {
+      "profile": {
+        "1240x1080": "aspect-fit-par",
+        "1280x960": "aspect-fit-par",
+        "1920x1080": "aspect-fit-par",
+        "2560x1440": "aspect-fit-par"
+      }
+    },
+    "blueMSX": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "bsnes": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Cemu": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "shader": null
+    },
+    "FinalBurn Neo": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "shader": "sharp-shimmerless-2"
+    },
+    "Flycast": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      }
+    },
+    "Gambatte": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": "gbc-color",
+      "folders": {
+        "gbc": {
+          "shader": "gbc-color"
+        }
+      }
+    },
+    "Gearboy": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": "gamegear-color"
+    },
+    "Geargrafx": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Gearlynx": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": null
+    },
+    "Gearsystem": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "shader": null,
+      "folders": {
+        "gamegear": {
+          "profile": {
+            "1240x1080": "aspect-fit-par",
+            "1280x960": "aspect-fit-par",
+            "1920x1080": "integer-par",
+            "2560x1440": "integer-par"
+          },
+          "shader": "gamegear-color"
+        },
+        "mastersystem": {
+          "profile": {
+            "1240x1080": "aspect-fit",
+            "1280x960": "aspect-fit",
+            "1920x1080": "aspect-fit",
+            "2560x1440": "aspect-fit"
+          }
+        }
+      }
+    },
+    "Genesis Plus GX": {
+      "profile": {
+        "1240x1080": "integer-height",
+        "1280x960": "integer-height",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "folders": {
+        "gamegear": {
+          "profile": {
+            "1240x1080": "aspect-fit-par",
+            "1280x960": "aspect-fit-par",
+            "1920x1080": "integer-par",
+            "2560x1440": "integer-par"
+          },
+          "shader": "gamegear-color"
+        }
+      }
+    },
+    "Geolith": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "hakuX-lr": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "shader": {
+        "1240x1080": null,
+        "1280x960": "bicubic-rcas",
+        "1920x1080": null,
+        "2560x1440": null
+      }
+    },
+    "Handy": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": null
+    },
+    "MAME": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "shader": "sharp-shimmerless-2"
+    },
+    "melonDS DS": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Mesen": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "mGBA": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Mupen64Plus-Next": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      },
+      "keys": {
+        "video_driver": "glcore",
+        "video_swap_interval": "1"
+      }
+    },
+    "NeoCD": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "keys": {
+        "video_font_enable": "false"
+      }
+    },
+    "PicoDrive": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "PPSSPP": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "integer",
+        "2560x1440": "integer"
+      }
+    },
+    "SMS Plus GX": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "shader": null,
+      "folders": {
+        "gamegear": {
+          "profile": {
+            "1240x1080": "aspect-fit-par",
+            "1280x960": "aspect-fit-par",
+            "1920x1080": "integer-par",
+            "2560x1440": "integer-par"
+          },
+          "shader": "gamegear-color"
+        },
+        "mastersystem": {
+          "profile": {
+            "1240x1080": "aspect-fit-4-3",
+            "1280x960": "aspect-fit-4-3",
+            "1920x1080": "aspect-fit",
+            "2560x1440": "aspect-fit"
+          }
+        }
+      }
+    },
+    "Snes9x": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "Stella": {
+      "profile": {
+        "1240x1080": "integer-overscale",
+        "1280x960": "integer-overscale",
+        "1920x1080": "integer-overscale",
+        "2560x1440": "integer-overscale"
+      },
+      "shader": "sharp-shimmerless-2",
+      "keys": {
+        "video_viewport_bias_x": "0.750000",
+        "video_viewport_bias_y": "0.400000"
+      }
+    },
+    "SwanStation": {
+      "profile": {
+        "1240x1080": "integer",
+        "1280x960": "integer",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      }
+    },
+    "YabaSanshiro": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "aspect-fit",
+        "2560x1440": "aspect-fit"
+      },
+      "keys": {
+        "video_driver": "glcore",
+        "video_swap_interval": "1"
+      }
+    },
+    "Yabause": {
+      "profile": {
+        "1240x1080": "aspect-fit",
+        "1280x960": "aspect-fit",
+        "1920x1080": "integer-overscale",
+        "2560x1440": "integer-overscale"
+      },
+      "shader": "sharp-shimmerless-2"
+    }
+  },
+  "options": {
+    "config/Beetle Lynx/Beetle Lynx.opt": {
+      "": {
+        "lynx_force_60hz": "enabled",
+        "lynx_pix_format": "32"
+      }
+    },
+    "config/Beetle PCE Fast/Beetle PCE Fast.opt": {
+      "": {
+        "pce_fast_initial_scanline": "11",
+        "pce_fast_last_scanline": "235",
+        "pce_fast_nospritelimit": "enabled"
+      }
+    },
+    "config/Beetle PCE/Beetle PCE.opt": {
+      "": {
+        "pce_aspect_ratio": {
+          "1240x1080": "auto",
+          "1280x960": "auto",
+          "1920x1080": "6:5",
+          "2560x1440": "6:5"
+        },
+        "pce_initial_scanline": "11",
+        "pce_last_scanline": {
+          "1240x1080": "235",
+          "1280x960": "235",
+          "1920x1080": "234",
+          "2560x1440": "234"
+        },
+        "pce_nospritelimit": "enabled",
+        "pce_palette": "Composite"
+      }
+    },
+    "config/Beetle PSX/Beetle PSX.opt": {
+      "": {
+        "beetle_psx_aspect_ratio": {
+          "1240x1080": "4:3",
+          "1280x960": "4:3",
+          "1920x1080": "corrected",
+          "2560x1440": "corrected"
+        },
+        "beetle_psx_dither_mode": {
+          "1240x1080": "internal resolution",
+          "1280x960": "internal resolution",
+          "1920x1080": "1x(native)",
+          "2560x1440": "1x(native)"
+        },
+        "beetle_psx_internal_resolution": "4x",
+        "beetle_psx_pgxp_mode": "memory only",
+        "beetle_psx_pgxp_texture": "enabled",
+        "beetle_psx_skip_bios": "enabled"
+      }
+    },
+    "config/Beetle Saturn/Beetle Saturn.opt": {
+      "": {
+        "beetle_saturn_mesh_transparency": "enabled"
+      }
+    },
+    "config/Beetle SuperGrafx/Beetle SuperGrafx.opt": {
+      "": {
+        "sgx_aspect_ratio": {
+          "1240x1080": "4:3",
+          "1280x960": "4:3",
+          "1920x1080": "auto",
+          "2560x1440": "auto"
+        },
+        "sgx_initial_scanline": "11",
+        "sgx_last_scanline": {
+          "1240x1080": "235",
+          "1280x960": "235",
+          "1920x1080": "242",
+          "2560x1440": "242"
+        },
+        "sgx_nospritelimit": {
+          "1240x1080": "enabled",
+          "1280x960": "enabled",
+          "1920x1080": "disabled",
+          "2560x1440": "disabled"
+        }
+      }
+    },
+    "config/Beetle WonderSwan/Beetle WonderSwan.opt": {
+      "": {
+        "wswan_gfx_colors": "24bit",
+        "wswan_sex": "male"
+      }
+    },
+    "config/blueMSX/blueMSX.opt": {
+      "": {
+        "bluemsx_nospritelimits": "ON",
+        "bluemsx_overscan": "enabled"
+      }
+    },
+    "config/bsnes/bsnes.opt": {
+      "": {
+        "bsnes_ppu_no_sprite_limit": "ON",
+        "bsnes_run_ahead_frames": "1",
+        "bsnes_video_gamma": {
+          "1240x1080": "100",
+          "1280x960": "100",
+          "1920x1080": "150",
+          "2560x1440": "150"
+        }
+      }
+    },
+    "config/Cemu/Cemu.opt": {
+      "": {
+        "cemu_audio_thread": "enabled",
+        "cemu_next_screen_layout_button": "Select + R3"
+      }
+    },
+    "config/FinalBurn Neo/FinalBurn Neo.opt": {
+      "": {
+        "fbneo-force-60hz": "enabled",
+        "fbneo-neogeo-mode": "UNIBIOS",
+        "fbneo-resolution": {
+          "1240x1080": "1280x960",
+          "1280x960": "1280x960",
+          "1920x1080": "1440x1080",
+          "2560x1440": "1440x1080"
+        }
+      }
+    },
+    "config/Flycast/Flycast.opt": {
+      "": {
+        "reicast_analog_stick_deadzone": "0%",
+        "reicast_anisotropic_filtering": "16",
+        "reicast_cable_type": "VGA",
+        "reicast_custom_textures": "enabled",
+        "reicast_delay_frame_swapping": "disabled",
+        "reicast_detect_vsync_swap_interval": "enabled",
+        "reicast_internal_resolution": {
+          "1240x1080": "1280x960",
+          "1280x960": "1280x960",
+          "1920x1080": "1440x1080",
+          "2560x1440": "1440x1080"
+        },
+        "reicast_native_depth_interpolation": "enabled",
+        "reicast_oit_abuffer_size": {
+          "1240x1080": "1GB",
+          "1280x960": "1GB",
+          "1920x1080": "512MB",
+          "2560x1440": "512MB"
+        },
+        "reicast_oit_layers": {
+          "1240x1080": "128",
+          "1280x960": "128",
+          "1920x1080": "32",
+          "2560x1440": "32"
+        },
+        "reicast_per_content_vmus": "VMU A1",
+        "reicast_pvr2_filtering": "enabled"
+      }
+    },
+    "config/Gambatte/Gambatte.opt": {
+      "": {
+        "gambatte_gbc_color_correction": "disabled",
+        "gambatte_gbc_color_correction_mode": "fast"
+      }
+    },
+    "config/Gearboy/Gearboy.opt": {
+      "": {
+        "gearboy_no_sprite_limit": "Enabled"
+      }
+    },
+    "config/Geargrafx/Geargrafx.opt": {
+      "": {
+        "geargrafx_aspect_ratio": "4:3 DAR",
+        "geargrafx_deterministic_netplay": "Enabled",
+        "geargrafx_no_sprite_limit": "Enabled",
+        "geargrafx_overscan": {
+          "1240x1080": "Auto",
+          "1280x960": "Auto",
+          "1920x1080": "Enabled",
+          "2560x1440": "Enabled"
+        },
+        "geargrafx_palette": "Turboxray",
+        "geargrafx_scanline_count": {
+          "1240x1080": "240p",
+          "1280x960": "240p",
+          "1920x1080": "224p",
+          "2560x1440": "224p"
+        },
+        "geargrafx_scanline_end": {
+          "1240x1080": "241",
+          "1280x960": "241",
+          "1920x1080": "239",
+          "2560x1440": "239"
+        },
+        "geargrafx_scanline_start": {
+          "1240x1080": "3",
+          "1280x960": "3",
+          "1920x1080": "16",
+          "2560x1440": "16"
+        }
+      }
+    },
+    "config/Gearlynx/Gearlynx.opt": {
+      "": {
+        "gearlynx_select_rotation": "Enabled"
+      }
+    },
+    "config/Gearsystem/Gearsystem.opt": {
+      "": {
+        "gearsystem_hide_left_bar": "Auto",
+        "gearsystem_no_sprite_limit": "Enabled"
+      }
+    },
+    "config/Gearsystem/mastersystem.opt": {
+      "": {
+        "gearsystem_aspect_ratio": "4:3 DAR",
+        "gearsystem_hide_left_bar": "Auto",
+        "gearsystem_no_sprite_limit": "Enabled"
+      }
+    },
+    "config/Genesis Plus GX/Genesis Plus GX.opt": {
+      "": {
+        "genesis_plus_gx_no_sprite_limit": "enabled"
+      }
+    },
+    "config/Genesis Plus GX/mastersystem.opt": {
+      "": {
+        "genesis_plus_gx_left_border": "left border",
+        "genesis_plus_gx_no_sprite_limit": "enabled"
+      }
+    },
+    "config/Geolith/Geolith.opt": {
+      "": {
+        "geolith_sprlimit": "381"
+      }
+    },
+    "config/hakuX-lr/hakuX-lr.opt": {
+      "": {
+        "hakux_accuracy_level": "high",
+        "hakux_network": "disabled",
+        "hakux_render_scale": {
+          "1240x1080": "2",
+          "1280x960": "2",
+          "1920x1080": "3",
+          "2560x1440": "3"
+        },
+        "hakux_screen_format": {
+          "1240x1080": "normal",
+          "1280x960": "normal",
+          "1920x1080": "widescreen",
+          "2560x1440": "widescreen"
+        },
+        "hakux_video_720p": {
+          "1240x1080": "disabled",
+          "1280x960": "disabled",
+          "1920x1080": "enabled",
+          "2560x1440": "enabled"
+        }
+      }
+    },
+    "config/Handy/Handy.opt": {
+      "": {
+        "handy_gfx_colors": "24bit"
+      }
+    },
+    "config/MAME/MAME.opt": {
+      "": {
+        "mame_alternate_renderer": "enabled",
+        "mame_altres": {
+          "1240x1080": "1280x960",
+          "1280x960": "1280x960",
+          "1920x1080": "1440x1080",
+          "2560x1440": "1440x1080"
+        }
+      }
+    },
+    "config/melonDS DS/melonDS DS.opt": {
+      "": {
+        "melonds_console_mode": "ds",
+        "melonds_number_of_screen_layouts": {
+          "1240x1080": "3",
+          "1280x960": "3",
+          "1920x1080": "5",
+          "2560x1440": "5"
+        },
+        "melonds_screen_layout1": {
+          "1240x1080": "bottom",
+          "1280x960": "bottom",
+          "1920x1080": "top-bottom",
+          "2560x1440": "top-bottom"
+        },
+        "melonds_screen_layout2": {
+          "1240x1080": "top",
+          "1280x960": "top",
+          "1920x1080": "largescreen-top",
+          "2560x1440": "largescreen-top"
+        },
+        "melonds_screen_layout3": {
+          "1240x1080": "top-bottom",
+          "1280x960": "top-bottom",
+          "1920x1080": "largescreen-bottom",
+          "2560x1440": "largescreen-bottom"
+        },
+        "melonds_screen_layout4": "hybrid-top",
+        "melonds_screen_layout5": "hybrid-bottom",
+        "melonds_show_camera_state": "disabled",
+        "melonds_show_current_layout": "disabled",
+        "melonds_show_lid_state": "disabled",
+        "melonds_show_mic_state": "disabled",
+        "melonds_show_sensor_reading": "disabled"
+      }
+    },
+    "config/Mesen/Mesen.opt": {
+      "": {
+        "mesen_nospritelimit": "enabled",
+        "mesen_palette": "Wavebeam (by nakedarthur)"
+      }
+    },
+    "config/Mupen64Plus-Next/Mupen64Plus-Next.opt": {
+      "": {
+        "mupen64plus-169screensize": "1920x1080",
+        "mupen64plus-43screensize": "1440x1080",
+        "mupen64plus-BilinearMode": "3point",
+        "mupen64plus-EnableCopyDepthToRDRAM": "FromMem",
+        "mupen64plus-EnableEnhancedTextureStorage": "True",
+        "mupen64plus-EnableHWLighting": "True",
+        "mupen64plus-EnableN64DepthCompare": "Compatible",
+        "mupen64plus-parallel-rdp-native-texture-lod": {
+          "1240x1080": "True",
+          "1280x960": "True",
+          "1920x1080": "False",
+          "2560x1440": "False"
+        },
+        "mupen64plus-parallel-rdp-upscaling": {
+          "1240x1080": "4x",
+          "1280x960": "4x",
+          "1920x1080": "1x",
+          "2560x1440": "1x"
+        },
+        "mupen64plus-rdp-plugin": {
+          "1240x1080": "parallel",
+          "1280x960": "parallel",
+          "1920x1080": "gliden64",
+          "2560x1440": "gliden64"
+        },
+        "mupen64plus-rsp-plugin": "parallel",
+        "mupen64plus-txHiresEnable": "True",
+        "mupen64plus-txHiresFullAlphaChannel": "True"
+      }
+    },
+    "config/NeoCD/NeoCD.opt": {
+      "": {
+        "neocd_bios": "front-sp1.bin (Front Loader)",
+        "neocd_cdspeedhack": "On",
+        "neocd_per_content_saves": "On",
+        "neocd_region": "USA"
+      }
+    },
+    "config/PicoDrive/PicoDrive.opt": {
+      "": {
+        "picodrive_aspect": {
+          "1240x1080": "4/3",
+          "1280x960": "4/3",
+          "1920x1080": "PAR",
+          "2560x1440": "PAR"
+        },
+        "picodrive_sprlim": "enabled"
+      }
+    },
+    "config/PPSSPP/PPSSPP.opt": {
+      "": {
+        "ppsspp_backend": "vulkan",
+        "ppsspp_depth_raster": "auto",
+        "ppsspp_detect_vsync_swap_interval": "enabled",
+        "ppsspp_force_lag_sync": "enabled",
+        "ppsspp_frame_duplication": "disabled",
+        "ppsspp_internal_resolution": {
+          "1240x1080": "1440x816",
+          "1280x960": "1440x816",
+          "1920x1080": "1920x1088",
+          "2560x1440": "1920x1088"
+        },
+        "ppsspp_io_timing_method": "Host",
+        "ppsspp_locked_cpu_speed": "333MHz",
+        "ppsspp_smart_2d_texture_filtering": "enabled",
+        "ppsspp_texture_deposterize": "enabled",
+        "ppsspp_texture_filtering": "Auto max quality",
+        "ppsspp_texture_replacement": "enabled",
+        "ppsspp_texture_scaling_level": "2x",
+        "ppsspp_texture_scaling_type": "hybrid_bicubic"
+      }
+    },
+    "config/SMS Plus GX/SMS Plus GX.opt": {
+      "": {
+        "smsplus_hide_left_border": "enabled"
+      }
+    },
+    "config/Snes9x/Snes9x.opt": {
+      "": {
+        "snes9x_aspect": "auto",
+        "snes9x_overscan": "auto",
+        "snes9x_reduce_sprite_flicker": "enabled"
+      }
+    },
+    "config/Stella/Stella.opt": {
+      "": {
+        "stella_detect_pal60": {
+          "1240x1080": "enabled",
+          "1280x960": "enabled",
+          "1920x1080": "disabled",
+          "2560x1440": "disabled"
+        }
+      }
+    },
+    "config/SwanStation/SwanStation.opt": {
+      "": {
+        "swanstation_CDROM_LoadImagePatches": "true",
+        "swanstation_Display_Force4_3For24Bit": "true",
+        "swanstation_GPU_ChromaSmoothing24Bit": "true",
+        "swanstation_GPU_PGXPEnable": "true",
+        "swanstation_GPU_PGXPVertexCache": "true",
+        "swanstation_GPU_ResolutionScale": {
+          "1240x1080": "4",
+          "1280x960": "4",
+          "1920x1080": "5",
+          "2560x1440": "5"
+        },
+        "swanstation_GPU_TrueColor": "true"
+      }
+    },
+    "config/YabaSanshiro/YabaSanshiro.opt": {
+      "": {
+        "yabasanshiro_frameskip": "disabled",
+        "yabasanshiro_polygon_mode": "gpu_tesselation",
+        "yabasanshiro_rbg_resolution_mode": {
+          "1240x1080": "2x",
+          "1280x960": "2x",
+          "1920x1080": "original",
+          "2560x1440": "original"
+        },
+        "yabasanshiro_rbg_use_compute_shader": {
+          "1240x1080": "enabled",
+          "1280x960": "enabled",
+          "1920x1080": "disabled",
+          "2560x1440": "disabled"
+        },
+        "yabasanshiro_resolution_mode": {
+          "1240x1080": "2x",
+          "1280x960": "2x",
+          "1920x1080": "original",
+          "2560x1440": "original"
+        }
+      }
+    }
+  }
+}

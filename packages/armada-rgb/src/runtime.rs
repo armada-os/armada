@@ -54,19 +54,27 @@ enum ProfileSerialProtocol {
     PocketS2,
 }
 
-pub(crate) fn from_env() -> (PathBuf, LightingBackend) {
-    let config_path: PathBuf = env::var_os("ARMADA_RGB_CONFIG_PATH")
+pub(crate) fn sysfs_root() -> PathBuf {
+    env::var_os("ARMADA_RGB_SYSFS_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| CONFIG_PATH.into());
+        .unwrap_or_else(|| SYSFS_ROOT.into())
+}
+
+pub(crate) fn config_path() -> PathBuf {
+    env::var_os("ARMADA_RGB_CONFIG_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| CONFIG_PATH.into())
+}
+
+pub(crate) fn from_env() -> (PathBuf, LightingBackend) {
+    let config_path = config_path();
     let model_path: PathBuf = env::var_os("ARMADA_RGB_MODEL_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| MODEL_PATH.into());
     let profiles_path: PathBuf = env::var_os("ARMADA_RGB_PROFILES_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| PROFILES_PATH.into());
-    let sysfs_root: PathBuf = env::var_os("ARMADA_RGB_SYSFS_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| SYSFS_ROOT.into());
+    let sysfs_root: PathBuf = sysfs_root();
     let dev_root: PathBuf = env::var_os("ARMADA_RGB_DEV_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| DEV_ROOT.into());
@@ -162,6 +170,7 @@ mod tests {
     fn packaged_profiles_cover_current_devices() {
         let catalog: ProfileCatalog = parse_catalog(include_str!("../profiles.json")).unwrap();
         for model in [
+            "AYANEO Pocket DMG",
             "AYANEO Pocket MICRO 2",
             "AYANEO Pocket S2",
             "AYN Odin 2",

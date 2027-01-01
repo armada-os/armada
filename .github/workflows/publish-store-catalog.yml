@@ -7,8 +7,11 @@ on:
       - main
     paths:
       - decky/armada-store/catalog-v*.json
+      - decky/armada-store/icons/**
+      - decky/armada-store/art/**
       # Checked with it, so a problem fails the commit that made it.
       - decky/armada-emulation/catalog.json
+      - decky/armada-emulation/emulators/*/emulator.json
   workflow_dispatch:
 
 permissions:
@@ -61,8 +64,15 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
           set -euo pipefail
-          # Icons first and never deleted: a catalog only names icons already
-          # up, and cached catalogs keep naming old ones.
+          # Icons and art first and never deleted: a catalog only names files
+          # already up, and cached catalogs keep naming old ones.
+          for type in png:image/png jpg:image/jpeg; do
+            aws s3 cp decky/armada-store/art "s3://${R2_BUCKET}/store/art" --recursive \
+              --exclude "*" --include "*.${type%%:*}" \
+              --endpoint-url "${R2_ENDPOINT_URL}" \
+              --content-type "${type#*:}" --cache-control "public, max-age=300" \
+              --only-show-errors
+          done
           for icon in decky/armada-store/icons/*.svg; do
             aws s3 cp "${icon}" "s3://${R2_BUCKET}/store/icons/${icon##*/}" \
               --endpoint-url "${R2_ENDPOINT_URL}" \
