@@ -425,4 +425,4 @@
 1328-arm64-dts-qcom-sm8750-Add-the-display-RSC-registers.patch
 1329-usb-typec-mux-wcd939x-Enter-standby-in-system-suspen.patch
 1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch
-1331-Input-edt-ft5x06-wake-up-with-a-double-tap-while-the.patch
+1331-Input-edt-ft5x06-wake-the-system-with-a-double-tap.patch

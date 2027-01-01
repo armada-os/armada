@@ -1552,7 +1552,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/AYNTechnologies/linux/commit/d768da36f87377eca621ee01a56c17ccbe441903
   upstream: unknown
   notes: Only the Peripheral subsystem setup is taken, applied to the WCN7860 chip type from 0045 instead of a new Peach type; the device trees keep their compatibles, and the pre-shutdown command is skipped, because it keeps the audio DSP awake while Bluetooth is off.
-- `patches/1331-Input-edt-ft5x06-wake-up-with-a-double-tap-while-the.patch`
+- `patches/1331-Input-edt-ft5x06-wake-the-system-with-a-double-tap.patch`
   source: https://github.com/AYNTechnologies/linux/commit/c7146d9278aaaf2882cf858dacc05dcbcfae89c3
   upstream: unknown
-  notes: The double tap is only looked for while the touchscreen may wake the system, so power/wakeup switches the whole feature, the wakeup key is registered before the interrupt, and only the double tap is enabled, because any enabled gesture wakes the system.
+  notes: The controller only looks for a double tap during system suspend instead of whenever the panel is off, because KWin needs the touches to turn the panel back on, and only the double tap is enabled, because any enabled gesture wakes the system.
