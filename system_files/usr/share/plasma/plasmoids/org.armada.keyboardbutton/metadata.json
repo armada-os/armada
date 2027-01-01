@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Category": "Accessibility",
+        "Description": "Opens and hides the on-screen keyboard",
+        "EnabledByDefault": true,
+        "Icon": "input-keyboard-virtual",
+        "Id": "org.armada.keyboardbutton",
+        "License": "GPL-2.0-or-later",
+        "Name": "On-Screen Keyboard"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationAreaCategory": "SystemServices"
+}
