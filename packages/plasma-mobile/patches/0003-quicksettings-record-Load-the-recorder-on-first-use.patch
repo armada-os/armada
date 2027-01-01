@@ -10,8 +10,8 @@ for a tile that is rarely tapped.
 Show a stand-in tile and load the recorder with the first tap.
 ---
  .../record/package/contents/ui/Recorder.qml   | 49 +++++++++++++++++++
- .../record/package/contents/ui/main.qml       | 48 ++++++------------
- 2 files changed, 63 insertions(+), 34 deletions(-)
+ .../record/package/contents/ui/main.qml       | 47 +++++------------
+ 2 files changed, 62 insertions(+), 34 deletions(-)
  create mode 100644 quicksettings/record/package/contents/ui/Recorder.qml
 
 diff --git a/quicksettings/record/package/contents/ui/Recorder.qml b/quicksettings/record/package/contents/ui/Recorder.qml
@@ -73,12 +73,11 @@ diff --git a/quicksettings/record/package/contents/ui/main.qml b/quicksettings/r
 index 041568e..5f2a2c2 100644
 --- a/quicksettings/record/package/contents/ui/main.qml
 +++ b/quicksettings/record/package/contents/ui/main.qml
-@@ -1,49 +1,29 @@
+@@ -1,49 +1,28 @@
  // SPDX-FileCopyrightText: 2022-2025 Devin Lin <devin@kde.org>
  // SPDX-License-Identifier: LGPL-2.0-or-later
  
-+// Stands in for the recorder until the tile is first used. Recorder.qml loads FFmpeg
-+// and over 250 libraries into the shell.
++// Recorder.qml loads FFmpeg and over 250 more libraries into the shell.
 +
  import QtQuick
 -import QtQuick.Window

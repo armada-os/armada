@@ -245,7 +245,6 @@ grep -Fxq 'ExecStart=/usr/bin/armada-run-bottom -- /usr/libexec/armada/armada-pl
 grep -Fxq 'Restart=always' "$BOTTOM_SERVICE"
 grep -Fxq 'IOWeight=1' "$BOTTOM_SERVICE"
 grep -Fxq 'CPUWeight=30' "$BOTTOM_SERVICE"
-# On by default, and a no-op on devices without a second screen.
 grep -Fxq 'ExecCondition=/usr/libexec/armada/bottom-gamescope --supported' "$BOTTOM_SERVICE"
 grep -Fxq 'systemctl --global enable armada-bottom-screen.service' "$ROOT/build_files/40-vendor-system-files.sh"
 grep -Fxq 'ExecStartPre=/usr/bin/touch %t/armada-bottom-screen-active' "$BOTTOM_SERVICE"

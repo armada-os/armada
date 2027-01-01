@@ -9,12 +9,11 @@ PlasmoidItem {
     id: root
 
     readonly property var keyboard: Keyboards.KWinVirtualKeyboard
-    // KDE's own tray icon stops opening the keyboard once it is set to never open by itself.
-    // It still shows to hide a keyboard that is open over an app without text input support.
+    // In this mode KDE's icon opens settings; it only covers hiding over apps without text input.
     readonly property bool needed: keyboard.available
         && keyboard.mode === Keyboards.KWinVirtualKeyboard.Never
         && (!keyboard.visible || keyboard.activeClientSupportsTextInput)
-    // The menu is the one of KDE's icon, spelled as in its catalog so that its translations apply.
+    // The menu strings must match KDE's catalog to be translated.
     readonly property string kdeCatalog: "plasma_applet_org.kde.plasma.manageinputmethod"
 
     Plasmoid.icon: keyboard.visible ? "input-keyboard-virtual-hide-symbolic" : "input-keyboard-virtual-show-symbolic"

@@ -1,5 +1,4 @@
-// Plasma runs this once per user. It gives home screens from earlier releases
-// the dock that new ones get from org.kde.plasma.mobile.homescreen.folio.js.
+// Plasma runs each script in this folder once per user.
 const oldDefault = [
     "org.mozilla.firefox.desktop",
     "io.github.kolunmi.Bazaar.desktop",
@@ -18,16 +17,13 @@ const homeScreens = desktops().filter(desktop => desktop.type === "org.kde.plasm
 for (const homeScreen of homeScreens) {
     homeScreen.currentConfigGroup = ["Folio"];
 
-    // On was the default, and changing any other option saved it as well
+    // A saved "true" is not a choice: changing any other option saves it too.
     homeScreen.writeConfig("showFavoritesBarBackground", false);
 
-    // Only a dock that was never changed
     let apps = [];
     try {
         apps = JSON.parse(homeScreen.readConfig("favorites", "[]")).map(app => app.storageId);
-    } catch (error) {
-        print("Unreadable dock: " + error);
-    }
+    } catch (error) {}
     if (apps.join() === oldDefault.join()) {
         homeScreen.writeConfig("favorites",
             JSON.stringify(newDefault.map(app => ({storageId: app, type: "application"}))));

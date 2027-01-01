@@ -456,7 +456,6 @@ def action_set_desktop_mouse_enabled(request):
     enabled = request.get("enabled")
     if not isinstance(enabled, bool):
         raise ValueError("invalid desktop mouse enabled state")
-    # KWin reads this when a Plasma session starts.
     run(session_user_command(
         "/usr/bin/kwriteconfig6", *KWIN_CONTROLLER_MOUSE, "--type", "bool", str(enabled).lower(),
     ), timeout=5)
@@ -702,7 +701,7 @@ def action_set_bottom_screen_enabled(request):
     if enabled and not bottom_screen_supported():
         raise RuntimeError("bottom screen is not supported on this device")
 
-    # The image enables the service for every user, so turning it off takes a mask.
+    # Disabling for one user has no effect on a globally enabled service.
     if enabled:
         session_systemctl("unmask", BOTTOM_SCREEN_SERVICE)
         start_bottom_screen()

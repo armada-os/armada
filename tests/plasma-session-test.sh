@@ -44,17 +44,14 @@ keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam\n\n[Plugins]\ngamecontrollerEnabled=true' ]]
 
 [[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[General]\nalwaysShowKeyboardToggleOnNavigationPanel=true\n\n[InitialStart]\nwizardRun=true' ]]
-# Fedora's Plasma Mobile needs two taps on that button while a text field has the focus.
 grep -Fq /packages/plasma-mobile/ "$ROOT/build_files/12-armada-packages.sh"
 for patch in "$ROOT"/packages/plasma-mobile/patches/*.patch; do
     grep -Fq ": ${patch##*/}\"" "$ROOT/packages/plasma-mobile/build.sh"
     grep -Fq "\`patches/${patch##*/}\`" "$ROOT/packages/plasma-mobile/PATCHES.md"
 done
-# Every Plasma session without a wallpaper of its own shows Armada's.
 [[ -f "$ROOT/system_files/usr/share/wallpapers/Armada/metadata.json" ]]
 compgen -G "$ROOT/system_files/usr/share/wallpapers/Armada/contents/images/*x*.png" >/dev/null
 grep -Fxq 'ln -sfn Armada /usr/share/wallpapers/Default' "$ROOT/build_files/40-vendor-system-files.sh"
-# Home screens from earlier releases get the dock of new ones.
 new_dock="$ROOT/system_files/usr/share/plasma/look-and-feel/org.fedoraproject.fedora.mobile/contents/plasmoidsetupscripts/org.kde.plasma.mobile.homescreen.folio.js"
 old_dock="$ROOT/system_files/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/updates/armada-dock.js"
 grep -Fq 'applet.writeConfig("showFavoritesBarBackground", false);' "$new_dock"

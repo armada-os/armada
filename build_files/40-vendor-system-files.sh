@@ -79,7 +79,7 @@ sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/arma
 # Terminal-only tools, and a keyboard that is chosen in System Settings
 sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop,wheekboard-uinput}.desktop
 
-# Fedora's Plasma themes name "Default" or "Fedora" (a link to Default) as their wallpaper.
+# Fedora's Plasma themes name "Default" as their wallpaper.
 test -L /usr/share/wallpapers/Default
 ln -sfn Armada /usr/share/wallpapers/Default
 
@@ -119,7 +119,6 @@ systemctl --global enable steamos-manager-session-cleanup.service
 systemctl --global enable armada-steam-default-session.service
 systemctl --global enable armada-steam-charging-eta.service
 systemctl --global enable armada-steam-file-picker.service
-# On by default; Armada Control's switch masks it for the user.
 systemctl --global enable armada-bottom-screen.service
 systemctl enable armada-bootimg-sync.service
 systemctl enable armada-esp-rename.service

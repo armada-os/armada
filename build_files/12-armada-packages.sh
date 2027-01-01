@@ -66,9 +66,7 @@ pkgs=(
     # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
     /packages/powerdevil/powerdevil-*.fc45.armada.*.rpm
 
-    # Patched Plasma Mobile: its keyboard button takes two taps while a text field has
-    # the focus, its task switcher does not load with Qt 6.12 (fixed in 6.8.5), and its
-    # screen recorder loads FFmpeg into the shell at start.
+    # Patched Plasma Mobile: until 6.8.5 its task switcher does not load with Qt 6.12.
     /packages/plasma-mobile/*.rpm
 
     # scx_cosmos/scx_lavd for the Armada Control scheduler setting; without the
@@ -118,8 +116,7 @@ pw_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
 
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
-# A stale rebuilt package downgrades part of Plasma; with kwin or powerdevil, KWin
-# fails to start.
+# A stale rebuilt package downgrades part of Plasma, which can keep KWin from starting.
 plasma_ver=$(rpm -q --qf '%{VERSION}' kglobalacceld)
 for pkg in kwin powerdevil plasma-mobile; do
     ver=$(rpm -q --qf '%{VERSION}' "$pkg")

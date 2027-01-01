@@ -14,9 +14,9 @@ focus. After the keyboard was hidden, take a commit as a request for it
 only when something was pressed since then. A tap on the text field
 still opens it again.
 ---
- src/inputmethod.cpp | 8 ++++++++
+ src/inputmethod.cpp | 7 +++++++
  src/inputmethod.h   | 2 ++
- 2 files changed, 10 insertions(+)
+ 2 files changed, 9 insertions(+)
 
 diff --git a/src/inputmethod.cpp b/src/inputmethod.cpp
 index c24d803..687535a 100644
@@ -32,12 +32,11 @@ index c24d803..687535a 100644
      Q_EMIT visibleChanged();
  }
  
-@@ -1037,6 +1040,11 @@ void InputMethod::forceActivate()
+@@ -1037,6 +1040,10 @@ void InputMethod::forceActivate()
  
  void InputMethod::textInputInterfaceV3EnableRequested()
  {
-+    // Clients also commit when they resize after the panel was hidden, which is no request for it.
-+    // Checked before refreshActive(), which makes the input method show the panel again.
++    // Clients also commit when they resize after the panel was hidden; refreshActive() shows it again.
 +    if (!m_visible && input()->lastInteractionSerial() == m_hideInteractionSerial) {
 +        return;
 +    }

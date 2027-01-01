@@ -119,7 +119,6 @@ assert control.BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text() == "40\n"
 control.restore_bottom_screen_brightness()
 assert (secondary_backlight / "brightness").read_text() == "255\n"
 
-# The mouse switch edits kwinrc as the session user, from the plugin through the daemon.
 sys.path.insert(0, str(root / "decky/armada-control/py_modules"))
 from armada_control import controller as plugin_controller
 
@@ -156,7 +155,6 @@ with mock.patch.object(control, "session_user_command", lambda *command: ["as-us
     read = ["as-user", "/usr/bin/kreadconfig6", *key]
     write = ["as-user", "/usr/bin/kwriteconfig6", *key, "--type", "bool"]
     assert kconfig_calls == [[*write, "false"], read, read, [*write, "true"], read]
-    # KWin leaves the plugin off without the key.
     del kwinrc["gamecontrollerEnabled"]
     assert control.desktop_mouse_enabled() is False
 
