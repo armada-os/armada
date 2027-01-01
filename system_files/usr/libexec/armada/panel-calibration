@@ -34,6 +34,9 @@ VBLANK_SECONDARY = 0x20000000
 # The panel's own rate wanders ~0.03 Hz over seconds, so longer samples barely help.
 MEASURE_S = 1.0
 PROBE_STEP = 20
+# Seconds until a panel shows its rate. The Pocket Nova needs about one, and
+# only moves while the picture does.
+SETTLE_S = {"RETROIDPOCKET_RPNOVA_PANEL": 2.0}
 # Land between 0.01% and 0.08% above nominal: below nominal drops frames, and
 # the ICNA3520 turns the picture gray past ~0.11% (120.13 Hz).
 MARGIN = 0.0001
@@ -55,6 +58,10 @@ def panel_id(ctrl):
     except OSError:
         compatible = "unknown"
     return "".join(c if c.isalnum() else "_" for c in compatible).upper()
+
+
+def settle(ctrl):
+    time.sleep(SETTLE_S.get(panel_id(ctrl), 0))
 
 
 def read_config():
@@ -193,9 +200,11 @@ def probe_panel(fd, ctrl, attr, pipe, before):
         except OSError:
             continue
         try:
+            settle(ctrl)
             after = measure(fd, pipe)
         finally:
             write_attr(ctrl, attr, base)
+        settle(ctrl)
         if abs(after - before) < MIN_SHIFT_HZ:
             return None
         # A mode switch during the probe also moves the rate; it does not come back.
@@ -218,6 +227,7 @@ def converge(fd, ctrl, attr, pipe, value, faster, target, ceiling, nominal):
                 return best
             value -= faster
             continue
+        settle(ctrl)
         rate = measure(fd, pipe)
         if rate < target:
             if rate >= nominal:
@@ -249,6 +259,7 @@ def calibrate_pipe(fd, ctrl, connector_id):
     pipe = panel_pipe(fd, connector_id)
     if pipe is None:
         return "The display is off."
+    settle(ctrl)
     first = measure(fd, pipe)
     rate = measure(fd, pipe)
     # Right after boot the compositor is still taking over the display.
@@ -298,7 +309,8 @@ def current_rate():
         os.close(fd)
 
 
-def report_rate():
+def report_rate(ctrl):
+    settle(ctrl)
     hz = current_rate()
     print(json.dumps({"hz": round(hz, 2) if hz else None, "attr": mode_of(hz)[0] if hz else None}))
 
@@ -356,6 +368,7 @@ def step(ctrl, attr, direction):
         write_attr(ctrl, attr, new)
     except OSError:
         new, limit = value, "range"
+    settle(ctrl)
     hz = current_rate()
     print(json.dumps({"value": new, "hz": round(hz, 2) if hz else None, "limit": limit}))
 
@@ -406,7 +419,7 @@ def main(argv):
     if mode == "status":
         status(ctrl, values)
     elif mode == "rate":
-        report_rate()
+        report_rate(ctrl)
     elif mode == "apply":
         apply(ctrl, values)
     elif mode == "step":

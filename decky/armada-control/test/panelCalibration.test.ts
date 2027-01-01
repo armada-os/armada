@@ -19,7 +19,7 @@ function setup() {
   const components = (names: string[]) => Object.fromEntries(names.map((name) => [name, name]));
   const exports = loadModule("components/PanelCalibration.tsx", (id: string) => {
     if (id === "@decky/api") return { toaster: { toast: (error: any) => errors.push(error) } };
-    if (id === "@decky/ui") return components(["DialogBody", "DialogButton", "DialogButtonPrimary", "DialogControlsSection", "Focusable"]);
+    if (id === "@decky/ui") return components(["DialogBody", "DialogButton", "DialogButtonPrimary", "DialogControlsSection", "Focusable", "Spinner"]);
     if (id === "./ArmadaModalRoot") return components(["ArmadaModalRoot", "ArmadaDialogBody", "ArmadaDialogHeader", "ArmadaDialogFooter"]);
     if (id === "./widgets") return components(["ButtonRow", "CompactButton", "ReadOnlyRow"]);
     if (id === "./modalFocusView") return { showArmadaModal: (view: any) => { modal = view; } };

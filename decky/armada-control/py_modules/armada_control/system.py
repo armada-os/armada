@@ -170,11 +170,11 @@ def panel_calibration():
 
 
 def panel_rate():
-    return panel_tool("rate")
+    return panel_tool("rate", timeout=10)
 
 
 def step_panel(attr, direction):
-    return panel_tool("step", attr, direction)
+    return panel_tool("step", attr, direction, timeout=10)
 
 
 def set_panel(attr, value):
@@ -187,7 +187,7 @@ def save_panel(attr):
 
 
 def calibrate_panel():
-    # A run is about a dozen 1 s readings at worst.
+    # A run is about a dozen 1 s readings at worst, each up to 2 s after a change.
     return panel_tool("calibrate", timeout=60)
 
 

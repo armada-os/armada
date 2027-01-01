@@ -1,0 +1,263 @@
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 08:50:00 -0600
+Subject: [PATCH] drm/panel: il97680a: allow calibrating the Nova's refresh rate
+
+Expose frame_len_120 and frame_len_60 on the DSI device, as the ICNA35xx
+and VTDR6130 drivers do, so Armada's panel calibration works on the
+Pocket Nova.
+
+This panel has no frame length to set. Its rate follows the measuring
+window and the target count of the oscillator tracking, and changing one
+of them alone moves it too far. Take the value as their ratio and look up
+the closest pair. A lower value is faster, as with a real frame length.
+
+One step is about 0.03 Hz at 120 Hz and half that at 60 Hz, though not
+even: 0 to 0.09 Hz on the Nova this was measured on. Its counts include 2
+extra ones at 120 Hz and 1 at 60 Hz. The range is what was tried there,
+118.4 to 121.1 Hz and half of that.
+
+A write while the mode is active applies at once. The panel takes about a
+second to get to the new rate, and only moves while frames are sent.
+---
+ drivers/gpu/drm/panel/panel-ilitek-il97680a.c | 164 ++++++++++++++++++++++++--
+ 1 file changed, 157 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
+index 1fc5ef3a379bf215bbd17d4979d9b3ef479d7da4..47780d10fa7c1ecaf3c2af23edd533ef79574447 100644
+--- a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
++++ b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
+@@ -41,13 +41,30 @@ struct il97680a {
+ 	bool powered;
+ 	bool prepared;
+ 	bool enabled;
++
++	/* Index into il97680a_retroid_modes, set while enabled */
++	unsigned int mode;
++	u16 frame_len[2];
+ };
+ 
+ struct il97680a_osc {
++	/*
++	 * The rate follows window / (target - extra). The frame length is the
++	 * inverse of that in steps of 1 / scale, about 0.03 Hz at 120 Hz and
++	 * half that at 60 Hz.
++	 */
++	u16 frame_len;
++	u16 scale;
++	u8 extra;
++	/* Measured for the default frame length */
+ 	u16 target;	/* lower is faster, depends on the link clock */
+ 	u8 window;
+ };
+ 
++/* Measured limits, about 118.4 to 121.1 Hz and half of that */
++#define IL97680A_FRAME_LEN_MIN	3632
++#define IL97680A_FRAME_LEN_MAX	3720
++
+ struct il97680a_desc {
+ 	const struct regulator_bulk_data *supplies;
+ 	unsigned int num_supplies;
+@@ -157,8 +174,10 @@ static int il97680a_init_sequence(struct il97680a *pinfo, unsigned int mode)
+ 
+ /* Same order as il97680a_retroid_modes */
+ static const struct il97680a_osc il97680a_rpnova_osc[] = {
+-	{ .target = 918, .window = 250 },	/* 120.07 Hz */
+-	{ .target = 455, .window = 248 },	/* 60.02 Hz */
++	/* 120.07 Hz */
++	{ .frame_len = 3664, .scale = 1000, .extra = 2, .target = 918, .window = 250 },
++	/* 60.02 Hz */
++	{ .frame_len = 3661, .scale = 2000, .extra = 1, .target = 455, .window = 248 },
+ };
+ static_assert(ARRAY_SIZE(il97680a_rpnova_osc) == ARRAY_SIZE(il97680a_retroid_modes));
+ 
+@@ -234,16 +253,45 @@ static int il97680a_prepare(struct drm_panel *panel)
+ 	return 0;
+ }
+ 
++/* Find the target and window closest to a frame length. */
++static void il97680a_osc_pair(const struct il97680a_osc *osc, u16 frame_len,
++			      u16 *target, u8 *window)
++{
++	unsigned int best = UINT_MAX;
++	unsigned int w;
++
++	*target = osc->target;
++	*window = osc->window;
++	if (frame_len == osc->frame_len)
++		return;
++
++	for (w = 200; w <= 255; w++) {
++		unsigned int t = DIV_ROUND_CLOSEST(frame_len * w, osc->scale);
++		unsigned int err = abs_diff(t * osc->scale, frame_len * w) * 1000 / w;
++
++		if (err < best) {
++			best = err;
++			*target = t + osc->extra;
++			*window = w;
++		}
++	}
++}
++
+ /* Lock the panel's oscillator to the DSI link clock. Needs page 0x22. */
+-static void il97680a_track_osc(struct mipi_dsi_multi_context *dsi_ctx,
+-			       const struct il97680a_osc *osc)
++static void il97680a_track_osc(struct il97680a *pinfo,
++			       struct mipi_dsi_multi_context *dsi_ctx)
+ {
++	u16 target;
++	u8 window;
+ 	u8 reg;
+ 
++	il97680a_osc_pair(&pinfo->desc->osc[pinfo->mode],
++			  pinfo->frame_len[pinfo->mode], &target, &window);
++
+ 	for (reg = 0xd8; reg <= 0xdb; reg++) {
+ 		/* The fourth byte is the tolerance */
+-		const u8 cmd[] = { reg, osc->target >> 8, osc->target & 0xff,
+-				   0x00, 0x10, osc->window, 0x12, 0x12 };
++		const u8 cmd[] = { reg, target >> 8, target & 0xff,
++				   0x00, 0x10, window, 0x12, 0x12 };
+ 
+ 		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, cmd, sizeof(cmd));
+ 	}
+@@ -270,6 +318,7 @@ static int il97680a_enable(struct drm_panel *panel)
+ 	mode = il97680a_get_current_mode(pinfo);
+ 	if (mode < 0)
+ 		return mode;
++	pinfo->mode = mode;
+ 
+ 	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+ 	mipi_dsi_msleep(&dsi_ctx, 50);
+@@ -277,7 +326,7 @@ static int il97680a_enable(struct drm_panel *panel)
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x22);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe1, 0x01);
+ 	if (pinfo->desc->osc && READ_ONCE(osc_tracking))
+-		il97680a_track_osc(&dsi_ctx, &pinfo->desc->osc[mode]);
++		il97680a_track_osc(pinfo, &dsi_ctx);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
+ 
+ 	if (!dsi_ctx.accum_err)
+@@ -404,6 +453,102 @@ il97680a_create_backlight(struct il97680a *pinfo)
+ 					      &il97680a_bl_ops, &props);
+ }
+ 
++static ssize_t il97680a_frame_len_show(struct device *dev, unsigned int mode,
++				       char *buf)
++{
++	struct il97680a *pinfo = dev_get_drvdata(dev);
++
++	guard(mutex)(&pinfo->lock);
++
++	return sysfs_emit(buf, "%u\n", pinfo->frame_len[mode]);
++}
++
++static ssize_t il97680a_frame_len_store(struct device *dev, unsigned int mode,
++					const char *buf, size_t count)
++{
++	struct il97680a *pinfo = dev_get_drvdata(dev);
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
++	u16 val, old;
++	int ret;
++
++	ret = kstrtou16(buf, 0, &val);
++	if (ret)
++		return ret;
++
++	if (val < IL97680A_FRAME_LEN_MIN || val > IL97680A_FRAME_LEN_MAX)
++		return -EINVAL;
++
++	guard(mutex)(&pinfo->lock);
++
++	old = pinfo->frame_len[mode];
++	pinfo->frame_len[mode] = val;
++	if (!pinfo->enabled || pinfo->mode != mode || !READ_ONCE(osc_tracking))
++		return count;
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x22);
++	il97680a_track_osc(pinfo, &dsi_ctx);
++	ret = dsi_ctx.accum_err;
++	/* Later DCS commands assume page 0, so restore it even after a failure. */
++	dsi_ctx.accum_err = 0;
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++
++	ret = ret ?: dsi_ctx.accum_err;
++	if (ret) {
++		pinfo->frame_len[mode] = old;
++		return ret;
++	}
++
++	return count;
++}
++
++static ssize_t frame_len_120_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	return il97680a_frame_len_show(dev, 0, buf);
++}
++
++static ssize_t frame_len_120_store(struct device *dev,
++				   struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	return il97680a_frame_len_store(dev, 0, buf, count);
++}
++static DEVICE_ATTR_RW(frame_len_120);
++
++static ssize_t frame_len_60_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	return il97680a_frame_len_show(dev, 1, buf);
++}
++
++static ssize_t frame_len_60_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	return il97680a_frame_len_store(dev, 1, buf, count);
++}
++static DEVICE_ATTR_RW(frame_len_60);
++
++static struct attribute *il97680a_attrs[] = {
++	&dev_attr_frame_len_120.attr,
++	&dev_attr_frame_len_60.attr,
++	NULL
++};
++
++static umode_t il97680a_attr_is_visible(struct kobject *kobj,
++					struct attribute *attr, int n)
++{
++	struct il97680a *pinfo = dev_get_drvdata(kobj_to_dev(kobj));
++
++	return pinfo->desc->osc ? attr->mode : 0;
++}
++
++static const struct attribute_group il97680a_group = {
++	.attrs = il97680a_attrs,
++	.is_visible = il97680a_attr_is_visible,
++};
++__ATTRIBUTE_GROUPS(il97680a);
++
+ static int il97680a_probe(struct mipi_dsi_device *dsi)
+ {
+ 	struct device *dev = &dsi->dev;
+@@ -435,6 +580,10 @@ static int il97680a_probe(struct mipi_dsi_device *dsi)
+ 				     "Failed to get reset-gpios\n");
+ 
+ 	pinfo->dsi = dsi;
++	if (pinfo->desc->osc) {
++		pinfo->frame_len[0] = pinfo->desc->osc[0].frame_len;
++		pinfo->frame_len[1] = pinfo->desc->osc[1].frame_len;
++	}
+ 	mipi_dsi_set_drvdata(dsi, pinfo);
+ 
+ 	ret = drm_of_get_panel_orientation(dev->of_node, &pinfo->orientation);
+@@ -471,6 +620,7 @@ static struct mipi_dsi_driver il97680a_driver = {
+ 	.driver = {
+ 		.name = "panel-ilitek-il97680a",
+ 		.of_match_table = il97680a_of_match,
++		.dev_groups = il97680a_groups,
+ 	},
+ };
+ module_mipi_dsi_driver(il97680a_driver);
+-- 
+2.56.1

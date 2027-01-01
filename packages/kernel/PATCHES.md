@@ -124,6 +124,12 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0105a-drm-panel-retroid-il97680a.patch`
   source: https://github.com/JPyke3/linux/commit/c102403bfcfe545d34e7124630f60e56d090753b
   upstream: not submitted
+- `patches/0105b-drm-panel-il97680a-lock-the-nova-refresh-rate.patch`
+  source: armada
+  upstream: local
+- `patches/0105c-drm-panel-il97680a-calibrate-the-nova-refresh-rate.patch`
+  source: armada
+  upstream: local
 - `patches/0108-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch`
   source: https://github.com/portare-ch/portareos/blob/be06100b6d127692ed99401d23980fc04888ae01/projects/PortareOS/devices/SM8550/patches/linux/1098-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch
   upstream: unknown

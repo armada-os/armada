@@ -34,6 +34,26 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(value, 111)
 
 
+class SettleTest(unittest.TestCase):
+    def settled(self, compatible):
+        slept = []
+        saved = calibration.time.sleep
+        with tempfile.TemporaryDirectory() as directory:
+            node = Path(directory) / "of_node"
+            node.mkdir()
+            (node / "compatible").write_bytes(compatible)
+            calibration.time.sleep = slept.append
+            try:
+                calibration.settle(directory)
+            finally:
+                calibration.time.sleep = saved
+        return slept[0]
+
+    def test_only_the_nova_needs_time(self):
+        self.assertGreater(self.settled(b"retroidpocket,rpnova-panel\0"), 0)
+        self.assertEqual(self.settled(b"chipone,icna3512\0"), 0)
+
+
 class ConfigTest(unittest.TestCase):
     def test_round_trip_ignores_other_lines(self):
         with tempfile.TemporaryDirectory() as directory:
