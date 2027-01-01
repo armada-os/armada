@@ -9,8 +9,8 @@ Subject: [PATCH] arm64: dts: qcom: pockets2k: wire the SY7758 enable GPIO and pi
  
 +/* Later AYANEO builds can pick the Pocket DS battery profile for a 60K battery ID. */
 +&remoteproc_adsp {
-+	firmware-name = "qcom/sm8550/ayaneo/pockets/adsp.mdt",
-+			"qcom/sm8550/ayaneo/pockets/adsp_dtb.mdt";
++	firmware-name = "qcom/sm8550/ayaneo/pockets/adsp.mbn",
++			"qcom/sm8550/ayaneo/pockets/adsp_dtb.mbn";
 +};
 +
  &tlmm {
