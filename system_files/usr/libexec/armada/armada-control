@@ -33,6 +33,21 @@ CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5"}
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+DEVICE_TREE = Path("/sys/firmware/devicetree/base")
+INPUT_CLASS = Path("/sys/class/input")
+NATIVE_GAMEPAD_PHYS = "rsinput-gamepad/input0"
+RSINPUT_PARAMETERS = Path("/sys/module/rsinput/parameters")
+PADDLE_GRIPS = RSINPUT_PARAMETERS / "paddle_grips"
+PADDLES_CONFIG = Path("/etc/armada/paddles.conf")
+DEFAULT_PADDLES = {"left": "a", "right": "b"}
+# evdev codes as SDL reads them with xbox_face_codes=1.
+PADDLE_BUTTONS = {
+    "a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137,
+    "select": 0x13A, "start": 0x13B, "guide": 0x13C, "l3": 0x13D, "r3": 0x13E,
+    "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223,
+}
+# The Xbox bit of EnableConfiguratorSupport, the controller types Steam Input handles for a game.
+STEAM_INPUT_XBOX = 2
 SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
@@ -595,6 +610,11 @@ def action_get_gyro(request):
     }
 
 
+def native_gamepad():
+    """Whether rsinput provides the whole gamepad on this board, without InputPlumber."""
+    return any(DEVICE_TREE.glob("soc@0/*/*/gamepad/native-gamepad"))
+
+
 def write_gyro_conf(**changes):
     if not action_get_gyro({})["supported"]:
         raise RuntimeError("this device has no gyro support")
@@ -604,9 +624,10 @@ def write_gyro_conf(**changes):
         previous = None
     values = {**gyro_conf(), **changes}
     atomic_write(GYRO_CONFIG, "".join(f"{key}={values[key]}\n" for key in GYRO_KEYS if values.get(key) is not None))
-    # InputPlumber reads the gyro settings when it starts.
+    # Both read the gyro settings when they start.
+    service = "armada-gamepad-motion" if native_gamepad() else "inputplumber"
     try:
-        run(["/usr/bin/systemctl", "restart", "inputplumber"])
+        run(["/usr/bin/systemctl", "restart", service])
     except Exception:
         if previous is None:
             GYRO_CONFIG.unlink(missing_ok=True)
@@ -827,9 +848,23 @@ def unit_active(unit):
     return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False, timeout=2).returncode == 0
 
 
+def reconnect_native_gamepad():
+    """Readers take the axis ranges when they open the gamepad, and reopen it on these events."""
+    for event in INPUT_CLASS.glob("event*"):
+        try:
+            phys = (event / "device/phys").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if phys == NATIVE_GAMEPAD_PHYS:
+            for action in ("remove", "add"):
+                run(["/usr/bin/udevadm", "trigger", "--settle", f"--action={action}", str(event)], timeout=10)
+
+
 def action_reload_input_ranges(_request):
+    if native_gamepad():
+        reconnect_native_gamepad()
     # InputPlumber reads evdev ranges only when it opens the controller.
-    if unit_active("inputplumber.service"):
+    elif unit_active("inputplumber.service"):
         run(["/usr/bin/systemctl", "restart", "inputplumber.service"], timeout=10)
         # Joins the start job the restart queued, so this returns once the controller type is applied.
         run(["/usr/bin/systemctl", "start", "armada-controller-type.service"], timeout=15)
@@ -865,6 +900,75 @@ def action_write_config(request):
     return {"ok": True}
 
 
+def steam_input_on(pid):
+    """Whether Steam Input handles the native gamepad for the game, from the environment Steam gave it."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return False
+    match = re.search(rb"(?:^|\0)EnableConfiguratorSupport=(\d+)", environ)
+    return bool(match and int(match[1]) & STEAM_INPUT_XBOX)
+
+
+def set_paddle_grips(on):
+    """Back buttons for Steam Input to remap, or the buttons the paddles copy."""
+    if PADDLE_GRIPS.exists():
+        PADDLE_GRIPS.write_text("1" if on else "0", encoding="ascii")
+
+
+def paddles_supported():
+    return native_gamepad() and any(DEVICE_TREE.glob("soc@0/*/*/gamepad/back-paddles"))
+
+
+def load_paddles():
+    paddles = dict(DEFAULT_PADDLES)
+    try:
+        lines = PADDLES_CONFIG.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return paddles
+    for line in lines:
+        side, sep, button = line.partition("=")
+        if sep and side.strip() in paddles and button.strip() in PADDLE_BUTTONS:
+            paddles[side.strip()] = button.strip()
+    return paddles
+
+
+def apply_paddles(paddles):
+    """The buttons the paddles send while Steam Input is off for the game."""
+    for side in ("left", "right"):
+        (RSINPUT_PARAMETERS / f"paddle_{side}").write_text(str(PADDLE_BUTTONS[paddles[side]]), encoding="ascii")
+
+
+def restore_paddles():
+    """rsinput loads with A and B on the paddles."""
+    if not paddles_supported():
+        return
+    try:
+        apply_paddles(load_paddles())
+    except OSError as exc:
+        print(f"armada-control: paddle buttons not applied: {exc}", file=sys.stderr)
+
+
+def action_get_paddles(_request):
+    return {"supported": paddles_supported(), **load_paddles()}
+
+
+def action_set_paddles(request):
+    paddles = {side: request.get(side) for side in DEFAULT_PADDLES}
+    if any(button not in PADDLE_BUTTONS for button in paddles.values()):
+        raise ValueError("invalid paddle button")
+    if not paddles_supported():
+        raise RuntimeError("this device has no back paddles on the native gamepad")
+    # Applied before saving, so a driver that refuses them leaves the saved choice as it was.
+    try:
+        apply_paddles(paddles)
+        atomic_write(PADDLES_CONFIG, f"left={paddles['left']}\nright={paddles['right']}\n")
+    except OSError:
+        restore_paddles()
+        raise
+    return action_get_paddles({})
+
+
 class PerfManager:
     """Owns the perf state file: global defaults, the per-game override,
     and the pidfd that restores defaults on game exit."""
@@ -887,6 +991,7 @@ class PerfManager:
                 and self.arm_pidfd(override["pid"])):
             self.refresh(keep_override=True)
         else:
+            set_paddle_grips(False)
             self.refresh()
         self.retry_auto_hdr()
 
@@ -974,6 +1079,7 @@ class PerfManager:
         if self.auto_hdr.active is not False:
             self.auto_hdr.clear()
         self.disarm_pidfd()
+        set_paddle_grips(False)
         self.refresh()
 
     def steam_session_pid(self, pid, appid):
@@ -1019,7 +1125,9 @@ class PerfManager:
         override = self.gamescope_layer(merged)
         override.update({"appid": appid, "pid": session_pid})
         state = armada_perf.read_state()
-        if self.arm_pidfd(session_pid):
+        tracked = self.arm_pidfd(session_pid)
+        set_paddle_grips(tracked and steam_input_on(pid))
+        if tracked:
             if self.auto_hdr_requested(merged):
                 override["autoHdr"] = True
             state["override"] = override
@@ -1077,6 +1185,8 @@ ACTIONS = {
     "get_gyro": action_get_gyro,
     "set_gyro_enabled": action_set_gyro_enabled,
     "set_gyro_orientation": action_set_gyro_orientation,
+    "get_paddles": action_get_paddles,
+    "set_paddles": action_set_paddles,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
     "get_device_env": action_get_device_env,
@@ -1173,6 +1283,7 @@ def main():
     SOCKET.parent.mkdir(parents=True, exist_ok=True)
     selector = selectors.DefaultSelector()
     PERF = PerfManager(selector)
+    restore_paddles()
     bottom_screen_backlight = secondary_backlight()
     restore_bottom_screen_brightness(bottom_screen_backlight)
     # Root-only socket; config rendering still belongs to the plugin client.

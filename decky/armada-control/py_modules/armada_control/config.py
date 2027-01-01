@@ -12,6 +12,7 @@ from .system import (
     gyro_state,
     mtp_enabled,
     os_version,
+    paddles_state,
     perf_info,
     panel_calibration,
     desktop_mode,
@@ -72,6 +73,7 @@ def build_controller_config(env=None):
     return {
         "controllerType": controller_type(),
         "gyro": gyro_state(),
+        "paddles": paddles_state(),
         **calibration_metadata(),
         "controllerTypes": [
             {"data": key, "label": CONTROLLER_TYPES[key]} for key in inputplumber_targets(env)

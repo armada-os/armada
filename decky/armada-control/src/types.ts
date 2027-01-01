@@ -135,6 +135,7 @@ export interface CalibrationState {
   hasCalibration?: boolean;
   params?: Record<string, number>;
   progress?: CalibrationProgress;
+  navigation?: string[];
 }
 
 export type GyroOrientation = "default" | "pitch-roll" | "pitch-yaw" | "roll-yaw" | "custom";
@@ -238,6 +239,7 @@ export interface ExperimentalConfig {
 
 export interface ControllerConfig {
   gyro: { supported: boolean; enabled: boolean; orientation: GyroOrientation };
+  paddles: { supported: boolean; left: string; right: string };
   controllerType: string;
   controllerTypes: DropdownChoice[];
   calibratedAt: string | null;

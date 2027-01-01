@@ -3,7 +3,7 @@ import test from "node:test";
 import { elements } from "./helpers/elements.ts";
 import { loadModule } from "./helpers/loadModule.ts";
 import { configChanges } from "../src/lib/configPatch.ts";
-import { createConfigMutation, markConfigFieldChange, readAfterPendingConfigMutations, recordConfigFieldRead } from "../src/lib/configMutation.ts";
+import { configFieldSaving, createConfigMutation, markConfigFieldChange, readAfterPendingConfigMutations, recordConfigFieldRead } from "../src/lib/configMutation.ts";
 
 function owner(controllerType = "deck-uhid") {
   let config: any = { controllerType, sshEnabled: false };
@@ -97,27 +97,57 @@ test("targeted patches retain inheritance masks and safely delete custom environ
   assert.deepEqual(configChanges(after, { global: {}, games: {} }), [{ path: ["games", "7"], remove: true }]);
 });
 
-test("loaded Controller state distinguishes calibration dates and gates gyro controls", async () => {
+test("loaded Controller state distinguishes calibration dates and gates gyro and paddle controls", async () => {
   const orientations: string[] = [];
+  const paddles: any[] = [];
   const { Controller } = loadModule("tabs/Controller.tsx", {
     "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
-    react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
-    "../backend": { setGyroOrientation: async (value: string) => { orientations.push(value); return value; } }, "../components/Calibration": {},
+    react: { useState: () => [0, () => {}] },
+    "../backend": {
+      setGyroOrientation: async (value: string) => { orientations.push(value); return value; },
+      setPaddles: async (value: any) => { paddles.push(value); return value; },
+    }, "../components/Calibration": {},
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
-    "../lib/configMutation": { createConfigMutation, markConfigFieldChange },
+    "../lib/configMutation": { configFieldSaving, createConfigMutation, markConfigFieldChange },
   });
   for (const [hasCalibration, calibratedAt, gyroSupported, expected] of [
     [false, null, true, "common.never"], [true, null, false, "common.unknown"], [true, "2026-10-26T12:00:00Z", true, "Oct 26, 2026"],
   ]) {
-    const rows = elements(Controller({ config: { hasCalibration, calibratedAt, gyro: { supported: gyroSupported } }, setConfig: () => {} }));
+    const rows = elements(Controller({ config: { hasCalibration, calibratedAt, gyro: { supported: gyroSupported }, paddles: { supported: false } }, setConfig: () => {} }));
     assert.equal(rows.find(row => row.type === "ReadOnly").props.description, expected);
     assert.equal(rows.some(row => row.props?.label === "settings.enableGyro"), gyroSupported);
     assert.equal(rows.some(row => row.props?.label === "settings.gyroOrientation"), false);
+    assert.equal(rows.some(row => row.props?.label === "controller.paddleLeft"), false);
   }
-  const rows = elements(Controller({ config: { gyro: { supported: true, enabled: true, orientation: "custom" } }, setConfig: () => {} }));
+  const rows = elements(Controller({ config: { gyro: { supported: true, enabled: true, orientation: "custom" }, paddles: { supported: false } }, setConfig: () => {} }));
   const orientation = rows.find(row => row.props?.label === "settings.gyroOrientation");
   assert.deepEqual(Array.from(orientation.props.options, (option: any) => option.data), ["default", "pitch-roll", "pitch-yaw", "roll-yaw", "custom"]);
   await orientation.props.onChange("pitch-roll");
   assert.deepEqual(orientations, ["pitch-roll"]);
+
+  const app = owner();
+  app.replace({ gyro: { supported: false }, paddles: { supported: true, left: "a", right: "b" } });
+  const paddleRows = elements(Controller({ config: app.config, setConfig: app.set }));
+  const left = paddleRows.find(row => row.props?.label === "controller.paddleLeft");
+  const right = paddleRows.find(row => row.props?.label === "controller.paddleRight");
+  assert.equal(left.props.value, "a");
+  assert.equal(right.props.value, "b");
+  assert.deepEqual(Array.from(left.props.options, (option: any) => option.data),
+    ["a", "b", "x", "y", "lb", "rb", "select", "start", "guide", "l3", "r3", "up", "down", "left", "right"]);
+  await right.props.onChange("lb");
+  assert.deepEqual(paddles.map((value) => ({ ...value })), [{ supported: true, left: "a", right: "lb" }]);
+  assert.deepEqual({ ...app.config.paddles }, { supported: true, left: "a", right: "lb" });
+  // Both rows still hold the old config; the second save would put the first side back.
+  await Promise.all([left.props.onChange("x"), right.props.onChange("y")]);
+  assert.deepEqual(paddles.slice(1).map((value) => ({ ...value })), [{ supported: true, left: "x", right: "b" }]);
+
+  // A tab opened again while a save runs shows the old values and waits for the save as well.
+  const paddleRow = (side: string) => elements(Controller({ config: app.config, setConfig: app.set })).find(row => row.props?.label === `controller.paddle${side}`);
+  const saving = paddleRow("Left").props.onChange("a");
+  assert.equal(paddleRow("Right").props.disabled, true);
+  await paddleRow("Right").props.onChange("y");
+  await saving;
+  assert.deepEqual(paddles.slice(2).map((value) => ({ ...value })), [{ supported: true, left: "a", right: "b" }]);
+  assert.equal(paddleRow("Right").props.disabled, false);
 });

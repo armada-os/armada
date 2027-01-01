@@ -13,7 +13,8 @@ import {
   saveCalibration,
   startCalibrationRecording,
 } from "../backend";
-import { normalizedValue, triggerPercent } from "../lib/calibration";
+import { adjacentButton, navigationPresses, normalizedValue, triggerPercent } from "../lib/calibration";
+import { footerSelector, modalSelector } from "../lib/modalScroll";
 import { t } from "../i18n";
 import { ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "./ArmadaModalRoot";
 import { SupportingText } from "./widgets";
@@ -103,9 +104,18 @@ function CalibrationModal({ closeModal, onChanged }: {
   const [state, setState] = useState<CalibrationState | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const sessionToken = useRef(`${Date.now()}-${Math.random()}`);
+  const sessionStarted = useRef<Promise<unknown>>(Promise.resolve());
+  // An end that overtook the start would leave the gamepad held.
+  const endSession = async () => {
+    await sessionStarted.current;
+    await endCalibrationSession(sessionToken.current).catch(() => {});
+  };
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const busyRef = useRef(false);
+  const grid = useRef<HTMLDivElement>(null);
+  const heldButtons = useRef<string[] | null>(null);
+  const navigate = useRef<(presses: string[]) => void>(() => {});
   const canApply = !!state?.canApply;
   const progress = phase === "recording" ? state?.progress : undefined;
   useEffect(() => {
@@ -118,6 +128,12 @@ function CalibrationModal({ closeModal, onChanged }: {
         const next = await getControllerState();
         if (cancelled) return;
         setState(next);
+        const held = next.navigation;
+        if (held) {
+          // A button already held when the dialog opens is not a press.
+          navigate.current(navigationPresses(heldButtons.current ?? held, held));
+          heldButtons.current = held;
+        }
       } catch (error) {
         if (!cancelled) setState({ supported: false, reason: String(error), controls: {} } as CalibrationState);
       } finally {
@@ -135,10 +151,9 @@ function CalibrationModal({ closeModal, onChanged }: {
   // Intercept input for the whole modal so stick/trigger movement (during, after,
   // or just viewing calibration) doesn't leak to Steam behind it.
   useEffect(() => {
-    const token = sessionToken.current;
-    beginCalibrationSession(token).catch(() => {});
+    sessionStarted.current = beginCalibrationSession(sessionToken.current).catch(() => {});
     return () => {
-      endCalibrationSession(token).catch(() => {});
+      endSession();
     };
   }, []);
 
@@ -156,9 +171,9 @@ function CalibrationModal({ closeModal, onChanged }: {
   };
   const close = () =>
     exclusive(async () => {
-      // Ending the session restarts InputPlumber after a change; stay open until the controller is back.
+      // Ending the session reconnects the controller after a change; stay open until the controller is back.
       setClosing(true);
-      await endCalibrationSession(sessionToken.current).catch(() => {});
+      await endSession();
       closeModal?.();
     });
   const start = () =>
@@ -193,6 +208,20 @@ function CalibrationModal({ closeModal, onChanged }: {
       }
     });
 
+  // While the backend holds the gamepad, its D-pad, A and B reach the footer buttons here.
+  navigate.current = (presses) => {
+    const footer = grid.current?.closest(modalSelector)?.querySelector(footerSelector);
+    if (!footer) return;
+    const buttons = ([...footer.children] as HTMLElement[]).filter((button) => !button.matches(":disabled"));
+    const focused = footer.ownerDocument.activeElement as HTMLElement | null;
+    const active = buttons.find((button) => button.contains(focused)) || null;
+    for (const press of presses) {
+      if (press === "b") close();
+      else if (press === "a") { if (active) focused?.click(); }
+      else adjacentButton(buttons, active, press === "left" ? -1 : 1)?.focus();
+    }
+  };
+
   const instructions = !state
     ? t("calibration.checking")
     : !canApply
@@ -205,7 +234,7 @@ function CalibrationModal({ closeModal, onChanged }: {
     <ArmadaModalRoot bAllowFullSize onCancel={close}>
       <ArmadaDialogHeader>{t("controller.calibrationTitle")}</ArmadaDialogHeader>
       <ArmadaDialogBody>
-        <div className="armada-calibration-grid">
+        <div className="armada-calibration-grid" ref={grid}>
           <StickPlot title={t("calibration.leftStick")} xName="left_x" yName="left_y" state={state} progress={progress?.left_stick} />
           <StickPlot title={t("calibration.rightStick")} xName="right_x" yName="right_y" state={state} progress={progress?.right_stick} />
         </div>
