@@ -46,9 +46,9 @@ source_devices:
       imu:
         # ICM-4x6xx orientation
         mount_matrix:
-          x: [0, -1, 0]
+          x: [0, 1, 0]
           y: [0, 0, 1]
-          z: [-1, 0, 0]
+          z: [1, 0, 0]
         gyro_auto_calibration: true
 
 # Optional configuration for the composite device
