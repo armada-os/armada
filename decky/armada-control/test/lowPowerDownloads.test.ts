@@ -84,6 +84,44 @@ test("download writes retain the latest intent across subscribers and permit ret
   stop();
 });
 
+test("sleep offers to continue active local transfers and respects pause and battery limits", () => {
+  const calls: string[] = [];
+  const store = {
+    InitiateSleep: () => { calls.push("sleep"); },
+    SetShowConfirmSleepModal: (show: boolean) => { assert.equal(show, true); calls.push("prompt"); },
+  };
+  const local = { update_state: "Downloading", paused: false };
+  const overview = new Map([["0", local], ["42", { ...local }]]);
+  const battery = { bHasBattery: true, eACState: 2, flLevel: 0.2 };
+  const api = loadModule("lib/lowPowerDownloads.ts", {}, { window: {
+    SuspendResumeStore: store,
+    downloadsStore: { m_DownloadOverview: overview },
+    settingsStore: { GetClientSetting: () => [true] },
+    SystemPowerStore: { batteryState: battery },
+    clearInterval() {},
+  } });
+  const stop = api.registerLowPowerDownloadEntry();
+  for (const state of ["Downloading", "Updating", "Preloading", "Transferring"]) {
+    local.update_state = state;
+    store.InitiateSleep();
+    assert.equal(calls.pop(), "prompt", state);
+  }
+  local.paused = true;
+  store.InitiateSleep();
+  assert.equal(calls.pop(), "sleep", "paused transfer");
+  local.paused = false;
+  battery.eACState = 1;
+  store.InitiateSleep();
+  assert.equal(calls.pop(), "sleep", "battery at 20%");
+  battery.flLevel = 0.8;
+  local.update_state = "Verifying";
+  store.InitiateSleep();
+  assert.equal(calls.pop(), "sleep", "verification");
+  overview.delete("0");
+  store.InitiateSleep();
+  assert.equal(calls.pop(), "sleep", "remote download only");
+  stop();
+});
 
 test("cleanup preserves a sleep handler installed by another plugin", () => {
   const calls: string[] = [];
