@@ -15,11 +15,12 @@ Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
 [armada: only look for the double tap when the touchscreen may wake the
 system, so that the setting can be switched from userspace; register the
-wakeup key before the interrupt]
+wakeup key before the interrupt; only enable the double tap, as every
+enabled gesture wakes the system]
 ---
  drivers/input/touchscreen/Kconfig      |   1 +
- drivers/input/touchscreen/edt-ft5x06.c | 146 ++++++++++++++++++++++++-
- 2 files changed, 146 insertions(+), 1 deletion(-)
+ drivers/input/touchscreen/edt-ft5x06.c | 148 ++++++++++++++++++++++++-
+ 2 files changed, 148 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
 index f14c6cf31..8b1d6a215 100644
@@ -34,7 +35,7 @@ index f14c6cf31..8b1d6a215 100644
  	help
  	  Say Y here if you have an EDT "Polytouch" touchscreen based
 diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
-index 5c277ef96..5fb305773 100644
+index 5c277ef96..9896d748e 100644
 --- a/drivers/input/touchscreen/edt-ft5x06.c
 +++ b/drivers/input/touchscreen/edt-ft5x06.c
 @@ -35,6 +35,8 @@
@@ -46,19 +47,20 @@ index 5c277ef96..5fb305773 100644
  #define WORK_REGISTER_THRESHOLD		0x00
  #define WORK_REGISTER_REPORT_RATE	0x08
  #define WORK_REGISTER_GAIN		0x30
-@@ -64,6 +66,11 @@
+@@ -64,6 +66,12 @@
  #define FACTORY_REGISTER_OPMODE		0x01
  #define PMOD_REGISTER_OPMODE		0xa5
  
 +#define GESTURE_REGISTER_ENABLE		0xd0
 +#define GESTURE_REGISTER_MASK		0xd1
 +#define GESTURE_REGISTER_ID		0xd3
++#define GESTURE_MASK_DOUBLE_TAP		0x10
 +#define GESTURE_DOUBLE_TAP		0x24
 +
  #define TOUCH_EVENT_DOWN		0x00
  #define TOUCH_EVENT_UP			0x01
  #define TOUCH_EVENT_ON			0x02
-@@ -109,6 +116,8 @@ struct edt_reg_addr {
+@@ -109,6 +117,8 @@ struct edt_reg_addr {
  struct edt_ft5x06_ts_data {
  	struct i2c_client *client;
  	struct input_dev *input;
@@ -67,7 +69,7 @@ index 5c277ef96..5fb305773 100644
  	struct touchscreen_properties prop;
  	u16 num_x;
  	u16 num_y;
-@@ -127,6 +136,9 @@ struct edt_ft5x06_ts_data {
+@@ -127,6 +137,9 @@ struct edt_ft5x06_ts_data {
  
  	struct mutex mutex;
  	bool factory_mode;
@@ -77,7 +79,7 @@ index 5c277ef96..5fb305773 100644
  	enum edt_pmode suspend_mode;
  	int threshold;
  	int gain;
-@@ -328,6 +340,20 @@ static int edt_bulk_read(struct regmap *map,
+@@ -328,6 +341,20 @@ static int edt_bulk_read(struct regmap *map,
  	return 0;
  }
  
@@ -98,7 +100,7 @@ index 5c277ef96..5fb305773 100644
  static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
  {
  	struct edt_ft5x06_ts_data *tsdata = dev_id;
-@@ -336,6 +362,11 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+@@ -336,6 +363,11 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
  	int i, type, x, y, id;
  	int error;
  
@@ -110,7 +112,7 @@ index 5c277ef96..5fb305773 100644
  	memset(rdbuf, 0, sizeof(rdbuf));
  	if(tsdata->no_regmap_bulk_read) {
  		error = edt_bulk_read(tsdata->regmap, tsdata->tdata_cmd, rdbuf,
-@@ -1154,6 +1185,93 @@ static void edt_ft5x06_disable_regulators(void *arg)
+@@ -1154,6 +1186,94 @@ static void edt_ft5x06_disable_regulators(void *arg)
  	regulator_disable(data->iovcc);
  }
  
@@ -118,7 +120,8 @@ index 5c277ef96..5fb305773 100644
 +{
 +	int error;
 +
-+	error = regmap_write(tsdata->regmap, GESTURE_REGISTER_MASK, 0xff);
++	error = regmap_write(tsdata->regmap, GESTURE_REGISTER_MASK,
++			     GESTURE_MASK_DOUBLE_TAP);
 +	if (error)
 +		return error;
 +
@@ -204,7 +207,7 @@ index 5c277ef96..5fb305773 100644
  static int edt_ft5x06_ts_probe(struct i2c_client *client)
  {
  	const struct i2c_device_id *id = i2c_client_get_device_id(client);
-@@ -1360,6 +1478,13 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+@@ -1360,6 +1480,13 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
  		return error;
  	}
  
@@ -218,7 +221,7 @@ index 5c277ef96..5fb305773 100644
  	irq_flags = irq_get_trigger_type(client->irq);
  	if (irq_flags == IRQF_TRIGGER_NONE)
  		irq_flags = IRQF_TRIGGER_FALLING;
-@@ -1377,6 +1502,12 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+@@ -1377,6 +1504,12 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
  	if (error)
  		return error;
  
@@ -231,7 +234,7 @@ index 5c277ef96..5fb305773 100644
  	edt_ft5x06_ts_prepare_debugfs(tsdata);
  
  	dev_dbg(&client->dev,
-@@ -1402,12 +1533,19 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
+@@ -1402,12 +1535,19 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
  	struct gpio_desc *reset_gpio = tsdata->reset_gpio;
  	int ret;
  
@@ -252,7 +255,7 @@ index 5c277ef96..5fb305773 100644
  	/* Enter hibernate mode. */
  	ret = regmap_write(tsdata->regmap, PMOD_REGISTER_OPMODE,
  			   PMOD_REGISTER_HIBERNATE);
-@@ -1450,6 +1588,8 @@ static int edt_ft5x06_ts_resume(struct device *dev)
+@@ -1450,6 +1590,8 @@ static int edt_ft5x06_ts_resume(struct device *dev)
  	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
  		return 0;
  
@@ -261,7 +264,7 @@ index 5c277ef96..5fb305773 100644
  	if (tsdata->suspend_mode == EDT_PMODE_POWEROFF) {
  		struct gpio_desc *reset_gpio = tsdata->reset_gpio;
  
-@@ -1497,6 +1637,10 @@ static int edt_ft5x06_ts_resume(struct device *dev)
+@@ -1497,6 +1639,10 @@ static int edt_ft5x06_ts_resume(struct device *dev)
  		gpiod_set_value_cansleep(wake_gpio, 1);
  	}
  

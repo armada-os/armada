@@ -12,7 +12,6 @@ if grep -Eqs '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${co
 fi
 
 for attr in "${devices}"/*/power/wakeup; do
-    # Empty for a touchscreen that is no wakeup source
-    [[ -n "$(cat "${attr}" 2>/dev/null)" ]] || continue
+    [[ -e "${attr}" ]] || continue
     echo "${state}" > "${attr}"
 done

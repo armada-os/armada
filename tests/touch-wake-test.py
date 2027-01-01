@@ -51,14 +51,14 @@ class TouchWakeTest(unittest.TestCase):
         subprocess.run([str(TOOL)], env=self.env, check=True)
 
     def test_a_touchscreen_that_cannot_wake_is_not_supported(self):
-        attr = self.device("4-0038", "")
+        (self.devices / "4-0038/power").mkdir(parents=True)
         self.assertEqual(control.action_get_touch_wake({}), {"supported": False, "enabled": False})
         with self.assertRaises(RuntimeError):
             control.action_set_touch_wake_enabled({"enabled": True})
         self.assertFalse(self.config.exists())
         self.config.write_text("enabled=1\n", encoding="utf-8")
         self.apply()
-        self.assertEqual(attr.read_text(encoding="utf-8"), "")
+        self.assertFalse((self.devices / "4-0038/power/wakeup").exists())
 
     def test_off_until_enabled(self):
         attr = self.device("4-0038", "enabled\n")

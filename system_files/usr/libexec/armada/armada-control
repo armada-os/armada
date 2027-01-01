@@ -561,12 +561,9 @@ def touch_wake_states():
     states = []
     for attr in TOUCH_WAKE_DEVICES.glob("*/power/wakeup"):
         try:
-            state = attr.read_text(encoding="utf-8").strip()
+            states.append(attr.read_text(encoding="utf-8").strip())
         except OSError:
             continue
-        # Empty for a touchscreen that is no wakeup source
-        if state:
-            states.append(state)
     return states
 
 

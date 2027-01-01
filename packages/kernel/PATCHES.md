@@ -1555,4 +1555,4 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1331-Input-edt-ft5x06-wake-up-with-a-double-tap-while-the.patch`
   source: https://github.com/AYNTechnologies/linux/commit/c7146d9278aaaf2882cf858dacc05dcbcfae89c3
   upstream: unknown
-  notes: The double tap is only looked for while the touchscreen may wake the system, so power/wakeup switches the whole feature, and the wakeup key is registered before the interrupt.
+  notes: The double tap is only looked for while the touchscreen may wake the system, so power/wakeup switches the whole feature, the wakeup key is registered before the interrupt, and only the double tap is enabled, because any enabled gesture wakes the system.
