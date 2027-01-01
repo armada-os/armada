@@ -10,6 +10,13 @@ mkdir -p out
 source /etc/os-release
 
 dnf install -y --nogpgcheck --repofrompath "terra,https://repos.fyralabs.com/terra${VERSION_ID}" terra-release
+# terra-gpg-keys 45-4 moved the keys, but terra-release 45-6 still reads them here.
+# Remove once terra-release uses /usr/share/pki/rpm-gpg.
+terra_key="RPM-GPG-KEY-terra${VERSION_ID}"
+if [[ ! -e "/etc/pki/rpm-gpg/${terra_key}" ]]; then
+    ln -s "/usr/share/pki/rpm-gpg/${terra_key}" "/etc/pki/rpm-gpg/${terra_key}"
+fi
+
 dnf -y install --skip-unavailable \
     anda anda-srpm-macros mold
 
