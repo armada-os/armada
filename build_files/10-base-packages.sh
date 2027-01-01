@@ -86,6 +86,9 @@ pkgs=(
     squashfuse
 
     # Steam extras - see 12-armada-packages.sh for the main package
+    ibus
+    ibus-pinyin
+    pyzy-db-android
     steam-devices
     steam-notif-daemon
 )
