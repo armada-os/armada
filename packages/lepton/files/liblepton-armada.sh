@@ -224,6 +224,8 @@ strings, package, activity, launchers = [], "", None, []
 offset = 8
 while offset < len(data):
     kind, header, size = struct.unpack_from("<HHI", data, offset)
+    if size < 8:
+        raise ValueError("chunk smaller than its header")
     if kind == 0x0001:
         count, _, flags, start = struct.unpack_from("<IIII", data, offset + 8)
         for index in range(count):

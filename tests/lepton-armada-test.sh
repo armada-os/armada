@@ -233,7 +233,18 @@ with zipfile.ZipFile(sys.argv[1], "w") as apk:
     apk.writestr("AndroidManifest.xml", struct.pack("<HHI", 3, 8, 8 + len(body)) + body)
 PY
 [[ "$(hooks extract_app_activity "$tmp/alias.apk" 2>/dev/null)" == org.example.alias.Launcher ]]
+cp "$tmp/alias.apk" "$tmp/single/game.apk"
 [[ "$(hooks extract_app_activity "$tmp/single/game.apk" 2>/dev/null)" == org.example.ValveActivity ]]
+# A malformed manifest ends the lookup instead of hanging it.
+python3 - "$tmp/alias-broken.apk" <<'PY'
+import struct, sys, zipfile
+
+with zipfile.ZipFile(sys.argv[1], "w") as apk:
+    apk.writestr("AndroidManifest.xml", struct.pack("<HHIHHI", 3, 8, 16, 0x0100, 8, 0))
+PY
+export -f hooks
+export tmp derived
+[[ "$(timeout 20 bash -c 'hooks extract_app_activity "$1"; echo done' _ "$tmp/alias-broken.apk" 2>/dev/null)" == $'\ndone' ]]
 
 # An early exit keeps the baked app; every other reason still clears it.
 [[ "$(hooks clear_baked_app_data 'early exit' 2>/dev/null)" == 'Keeping baked app data after an early exit' ]]
