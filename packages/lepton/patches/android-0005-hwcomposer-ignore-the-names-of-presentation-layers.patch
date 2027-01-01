@@ -13,26 +13,28 @@ last frame, so the top screen freezes while the app keeps running and the
 bottom screen keeps updating.
 
 Nothing reads names for the external display, whose framebuffer target is
-presented as is. Do not store the names of Presentation windows. An
+presented as is. Do not store the names of Presentation windows or of the
+SurfaceViews in them. A Presentation that sets its own window title or an
 activity started on the external display can still collide; fixing that
 needs the display in the SurfaceFlinger call.
 ---
- hwcomposer/extension.cpp | 8 +++++++-
- 1 file changed, 7 insertions(+), 1 deletion(-)
+ hwcomposer/extension.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/hwcomposer/extension.cpp b/hwcomposer/extension.cpp
 index b8d6b02..7a3493c 100644
 --- a/hwcomposer/extension.cpp
 +++ b/hwcomposer/extension.cpp
-@@ -29,7 +29,13 @@ WaydroidDisplay::WaydroidDisplay(struct display *display)
+@@ -29,7 +29,14 @@ WaydroidDisplay::WaydroidDisplay(struct display *display)
  
  // Methods from ::vendor::waydroid::display::V1_0::IWaydroidDisplay follow.
  Return<Error> WaydroidDisplay::setLayerName(uint32_t layer, const hidl_string &name) {
 -    mDisplay->layer_names[layer] = std::string(name);
 +    // SurfaceFlinger sends no display, and both displays number their layers from 0.
-+    // Type 2037 is TYPE_PRESENTATION, which is only ever on the external display.
++    // Type 2037 is TYPE_PRESENTATION, which is only ever on the external display. A
++    // SurfaceView in one is named "SurfaceView - Sys2037:...".
 +    const std::string layer_name = name;
-+    if (layer_name.rfind("Sys2037:", 0) == 0) {
++    if (layer_name.find("Sys2037:") != std::string::npos) {
 +        return Error::NONE;
 +    }
 +    mDisplay->layer_names[layer] = layer_name;
