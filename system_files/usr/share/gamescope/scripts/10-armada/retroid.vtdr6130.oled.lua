@@ -22,7 +22,6 @@ gamescope.config.known_displays.armada_retroid_vtdr6130_oled = {
         if (display.device_id == "retroid-pocket-6"
             or display.device_id == "retroid-pocket-5-visionox"
             or display.device_id == "retroid-pocket-flip2-visionox"
-            or display.device_id == "retroid-pocket-duo"
             or display.device_id == "ayn-odin-3-portal"
             or display.device_id == "ayn-odin-2-portal-v2-display")
             and display.internal and not display.has_edid then

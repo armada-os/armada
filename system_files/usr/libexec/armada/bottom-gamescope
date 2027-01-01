@@ -24,6 +24,10 @@ if [[ "${ARMADA_SECONDARY_FORCE_LINEAR:-0}" == 1 ]]; then
     extra_args+=(--force-composition)
 fi
 
+if [[ -n "${ARMADA_SECONDARY_GAMESCOPE_DISPLAY_ID:-}" ]]; then
+    export GAMESCOPE_INTERNAL_DEVICE_ID="$ARMADA_SECONDARY_GAMESCOPE_DISPLAY_ID"
+fi
+
 unset DISPLAY WAYLAND_DISPLAY GAMESCOPE_WAYLAND_DISPLAY
 export ARMADA_BOTTOM_GAMESCOPE_PID=$$
 exec "$gamescope" \

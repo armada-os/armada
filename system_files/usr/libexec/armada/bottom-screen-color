@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+
+# Steam sets its color sliders and night mode only on its own gamescope.
+PROPERTIES=(
+    GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS
+    GAMESCOPE_DISPLAY_VIRTUAL_WHITE
+    GAMESCOPE_COLOR_NIGHT_MODE
+)
+
+eval "$("${ARMADA_DEVICE_ENV:-/usr/libexec/armada/device-env}")"
+[[ -n "${ARMADA_SECONDARY_GAMESCOPE_DISPLAY_ID:-}" ]] || exit 1
+[[ "${1:-}" != --supported ]] || exit 0
+
+runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+top=$(sed -n 's/^DISPLAY=//p' "$runtime/gamescope-environment")
+bottom=$(sed -n 's/^DISPLAY=//p' "$runtime/armada-bottom-env")
+[[ -n "$top" && -n "$bottom" ]]
+
+exec {events}< <(exec xprop -display "$top" -root -notype -spy "${PROPERTIES[@]}")
+watcher=$!
+# The watcher would otherwise keep a failed helper from exiting until the next change.
+trap 'kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true' EXIT
+
+while IFS= read -r line <&"$events"; do
+    name=${line%%[ :]*}
+    if [[ "$line" == "$name = "* ]]; then
+        value=${line#"$name = "}
+        xprop -display "$bottom" -root -f "$name" 32c -set "$name" "${value// /}"
+    else
+        xprop -display "$bottom" -root -remove "$name"
+    fi
+done
+wait "$watcher"

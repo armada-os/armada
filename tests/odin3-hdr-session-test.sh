@@ -61,7 +61,7 @@ for entry in \
     ayn-odin-3-portal:750:retroid.vtdr6130.oled.lua:375 \
     retroid-pocket-5-visionox:750:retroid.vtdr6130.oled.lua:375 \
     retroid-pocket-flip2-visionox:750:retroid.vtdr6130.oled.lua:375 \
-    retroid-pocket-duo:750:retroid.vtdr6130.oled.lua:375 \
+    retroid-pocket-duo:750:retroid.duo.oled.lua:375 \
     retroid-pocket-5:580:retroid.ch13726a.oled.lua:290 \
     retroid-pocket-flip2:580:retroid.ch13726a.oled.lua:290 \
     retroid-pocket-nova:670:retroid.il97680a.oled.lua:335; do

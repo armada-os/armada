@@ -1,6 +1,7 @@
 [Unit]
 Description=Armada bottom-screen gamescope
 PartOf=gamescope-session-plus@steam.service
+Wants=armada-bottom-screen-color.service
 StartLimitIntervalSec=0
 
 [Service]
