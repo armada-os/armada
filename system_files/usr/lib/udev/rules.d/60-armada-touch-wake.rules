@@ -1,2 +1,2 @@
-# Double-tap to wake is off unless enabled in Armada Control.
+# Double tap to wake is off unless enabled in Armada Control.
 ACTION=="add|bind", SUBSYSTEM=="i2c", DRIVER=="edt_ft5x06", RUN+="/usr/libexec/armada/touch-wake"

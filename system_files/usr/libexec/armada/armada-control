@@ -575,9 +575,9 @@ def action_get_touch_wake(request):
 def action_set_touch_wake_enabled(request):
     enabled = request.get("enabled")
     if not isinstance(enabled, bool):
-        raise ValueError("invalid double-tap to wake state")
+        raise ValueError("invalid double tap to wake state")
     if not touch_wake_states():
-        raise RuntimeError("double-tap to wake is not supported on this device")
+        raise RuntimeError("double tap to wake is not supported on this device")
     atomic_write(TOUCH_WAKE_CONFIG, f"enabled={int(enabled)}\n")
     run([TOUCH_WAKE_TOOL])
     return action_get_touch_wake({})

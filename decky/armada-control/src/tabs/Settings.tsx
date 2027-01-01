@@ -133,7 +133,6 @@ export function Settings({ config, setConfig, state, ssh, update }: {
             {current.touchWakeSupported ? (
               <ToggleRow
                 label={t("settings.touchWake")}
-                description={t("settings.touchWakeDescription")}
                 value={current.touchWakeEnabled}
                 onChange={setTouchWakeEnabled}
                 bottomSeparator="none"
