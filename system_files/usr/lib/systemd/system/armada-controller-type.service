@@ -5,6 +5,8 @@ Requires=inputplumber.service
 Before=display-manager.service
 # A container has no built-in controller for InputPlumber to manage.
 ConditionVirtualization=!container
+# rsinput provides the whole gamepad on these boards, there is no type to apply.
+ConditionPathExistsGlob=!/sys/firmware/devicetree/base/soc@0/*/*/gamepad/native-gamepad
 
 [Service]
 Type=oneshot

@@ -1152,6 +1152,8 @@
 
 	gamepad {
 		compatible = "gamepad,rsinput";
+		native-gamepad;
+		back-paddles;
 		axis-range = <1024>;
 
 		gamepad-bus = <0x0003>;

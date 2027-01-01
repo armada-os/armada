@@ -17,6 +17,7 @@ interface MutationOptions {
 // Field edits also invalidate reads when a choice changes away and back.
 interface FieldMutation {
   revision: number;
+  pending: number;
   tail: Promise<void>;
   acceptedRead?: { revision: number; value: unknown };
   changedPaths: Map<string, number>;
@@ -32,7 +33,7 @@ function fieldMutation(setConfig: ConfigSetter, field: keyof Config): FieldMutat
   }
   let state = fields.get(field);
   if (!state) {
-    state = { revision: 0, tail: Promise.resolve(), changedPaths: new Map() };
+    state = { revision: 0, pending: 0, tail: Promise.resolve(), changedPaths: new Map() };
     fields.set(field, state);
   }
   return state;
@@ -57,6 +58,10 @@ export function configPathChanged(setConfig: ConfigSetter, field: keyof Config, 
 
 export function configFieldRevision(setConfig: ConfigSetter, field: keyof Config): number {
   return pendingMutations.get(setConfig)?.get(field)?.revision || 0;
+}
+
+export function configFieldSaving(setConfig: ConfigSetter, field: keyof Config): boolean {
+  return (pendingMutations.get(setConfig)?.get(field)?.pending ?? 0) > 0;
 }
 
 export function recordConfigFieldRead<K extends keyof Config>(setConfig: ConfigSetter, field: K, value: Config[K]): void {
@@ -94,6 +99,7 @@ export function createConfigMutation<K extends keyof Config>(
       state.confirmed = accepted.value as NonNullable<Config[K]>;
     }
     mutation.revision++;
+    mutation.pending++;
     const current = state;
     const revision = ++current.revision;
     const show = (next: NonNullable<Config[K]>) => setConfig((stored) => stored && revision === current.revision
@@ -111,6 +117,7 @@ export function createConfigMutation<K extends keyof Config>(
         }
         if (revision === current.revision) onError?.(error);
       } finally {
+        mutation.pending--;
         show(current.confirmed);
       }
     });

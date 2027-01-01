@@ -5,7 +5,9 @@ import struct
 import subprocess
 import time
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 
 from .privileged import call
 from .proc import clean_env
@@ -93,6 +95,8 @@ _inputplumber_events_cache = {"time": 0, "events": []}
 _calibration_session_token = None
 _session_device = None
 _session_fd = None
+_session_grabbed = False
+_session_lock = RLock()
 _ranges_stale = False
 _recording = None
 
@@ -267,6 +271,13 @@ def calibration_event():
     return None
 
 
+EVIOCGRAB = 0x40044590
+# EVIOCGKEY for the KEY_MAX bitmap of 96 bytes.
+EVIOCGKEY = 0x80604518
+NAVIGATION_KEYS = {"a": 0x130, "b": 0x131, "left": 0x222, "right": 0x223}
+ABS_HAT0X = 16
+
+
 def eviocgabs(code):
     return 0x80184540 + code
 
@@ -329,6 +340,19 @@ def read_backend_controls(fd, backend=None):
     return controls
 
 
+def read_navigation(fd):
+    keys = fcntl.ioctl(fd, EVIOCGKEY, bytes(96))
+    held = [name for name, code in NAVIGATION_KEYS.items() if keys[code // 8] >> code % 8 & 1]
+    try:
+        hat = read_abs(fd, ABS_HAT0X)["value"]
+    except OSError:
+        # Without xbox_elite rsinput reports the D-pad as keys.
+        hat = 0
+    if hat:
+        held.append("left" if hat < 0 else "right")
+    return held
+
+
 def build_state(event, controls):
     backend = calibration_backend(event)
     return {
@@ -341,6 +365,15 @@ def build_state(event, controls):
     }
 
 
+def serialized_session(function):
+    """Decky runs each call in its own thread; a read must not take the gamepad again while the session ends."""
+    @wraps(function)
+    def locked(*args):
+        with _session_lock:
+            return function(*args)
+    return locked
+
+
 def open_session_device():
     # Resolve the controller once per modal session and hold the fd open so each
     # ~50ms poll is a couple of ioctls, not a fresh device-enumeration + open.
@@ -351,10 +384,11 @@ def open_session_device():
         return None
     try:
         _session_fd = open(event["path"], "rb", buffering=0)
+        if _session_grabbed:
+            fcntl.ioctl(_session_fd, EVIOCGRAB, 1)
         _session_device = event
     except OSError:
-        _session_fd = None
-        _session_device = None
+        close_session_device()
     return _session_device
 
 
@@ -369,37 +403,46 @@ def close_session_device():
     _session_device = None
 
 
-def controller_state():
-    state = read_controller_state()
-    if _recording is not None and state.get("supported"):
-        _recording.sample(state["controls"], time.monotonic())
-        state["progress"] = _recording.progress()
+def session_state():
+    fd = _session_fd.fileno()
+    state = build_state(_session_device, read_backend_controls(fd, event_backend(_session_device)))
+    if _session_grabbed:
+        # Steam gets nothing while the gamepad is held, so the dialog navigates itself.
+        state["navigation"] = read_navigation(fd)
     return state
 
 
+def controller_state():
+    state = read_controller_state()
+    # end_session() can drop the recording while this runs.
+    recording = _recording
+    if recording is not None and state.get("supported"):
+        recording.sample(state["controls"], time.monotonic())
+        state["progress"] = recording.progress()
+    return state
+
+
+@serialized_session
 def read_controller_state():
+    if _session_grabbed and _session_fd is None:
+        # The gamepad had not come back at the last read.
+        open_session_device()
     if _session_fd is not None and _session_device is not None:
         try:
-            return build_state(
-                _session_device,
-                read_backend_controls(_session_fd.fileno(), event_backend(_session_device)),
-            )
-        except ValueError:
-            # The session closed under this read.
-            pass
+            return session_state()
         except OSError:
             # Node went away (device re-registered); re-resolve once.
             if open_session_device() and _session_fd is not None:
                 try:
-                    return build_state(
-                        _session_device,
-                        read_backend_controls(_session_fd.fileno(), event_backend(_session_device)),
-                    )
+                    return session_state()
                 except OSError:
                     close_session_device()
     event = calibration_event()
     if not event:
         return {"supported": False, "reason": "No controller input device found", "controls": {}, "event": None}
+    if _session_grabbed:
+        # Steam would react to a gamepad that is calibrated without being held.
+        return {"supported": False, "reason": "Could not take the controller", "controls": {}, "event": event}
     try:
         with open(event["path"], "rb", buffering=0) as f:
             controls = read_backend_controls(f.fileno(), event_backend(event))
@@ -726,19 +769,25 @@ def save_calibration():
     return calibration_status()
 
 
+@serialized_session
 def begin_session(token=None):
-    global _calibration_session_token
+    global _calibration_session_token, _session_grabbed
     _calibration_session_token = str(token or "default")
+    # Without InputPlumber, holding the gamepad keeps Steam from reacting to it until the session closes it.
+    _session_grabbed = not begin_calibration_intercept()
+    # A gamepad that cannot be taken now is taken by read_controller_state() once it is back.
     open_session_device()
-    return begin_calibration_intercept()
+    return not _session_grabbed or _session_fd is not None
 
 
+@serialized_session
 def end_session(token=None):
-    global _calibration_session_token, _ranges_stale, _recording
+    global _calibration_session_token, _ranges_stale, _recording, _session_grabbed
     if _calibration_session_token != str(token or "default"):
         return False
     _calibration_session_token = None
     _recording = None
+    _session_grabbed = False
     close_session_device()
     ended = end_calibration_intercept()
     if _ranges_stale:

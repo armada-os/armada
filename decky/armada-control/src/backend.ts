@@ -40,6 +40,8 @@ export const setSshEnabled = (enabled: boolean) => call<[boolean], boolean>("set
 export const setGyroEnabled = (enabled: boolean) => call<[boolean], boolean>("set_gyro_enabled", enabled);
 export const setGyroOrientation = (orientation: GyroOrientation) =>
   call<[GyroOrientation], GyroOrientation>("set_gyro_orientation", orientation);
+export const setPaddles = ({ left, right }: ControllerConfig["paddles"]) =>
+  call<[string, string], ControllerConfig["paddles"]>("set_paddles", left, right);
 export const setMtpEnabled = (enabled: boolean) => call<[boolean], boolean>("set_mtp_enabled", enabled);
 export const getPanelCalibration = () => call<[], PanelCalibration>("get_panel_calibration");
 export const getPanelRate = () => call<[], PanelRate>("get_panel_rate");

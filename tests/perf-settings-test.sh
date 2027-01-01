@@ -1456,6 +1456,21 @@ finally:
     child.terminate()
     child.wait()
 
+with tempfile.TemporaryDirectory() as grips_dir, \
+        patch.object(control, "PADDLE_GRIPS", pathlib.Path(grips_dir) / "paddle_grips"):
+    control.PADDLE_GRIPS.write_text("0")
+    for support, wanted in (("4111", "1"), ("4096", "0")):
+        game = subprocess.Popen(["sleep", "30"], env={**os.environ, "EnableConfiguratorSupport": support})
+        try:
+            manager.game_launched("620", game.pid)
+            check(f"paddles follow Steam Input ({support})", control.PADDLE_GRIPS.read_text() == wanted)
+        finally:
+            game.terminate()
+            game.wait()
+    control.PADDLE_GRIPS.write_text("1")
+    manager.game_exited()
+    check("game exit gives the paddles their buttons back", control.PADDLE_GRIPS.read_text() == "0")
+
 manager.game_exited()
 check("exit restores globals", "override" not in ap.read_state())
 check("pidfd released", manager.pidfd is None)

@@ -1,8 +1,10 @@
 import subprocess
+from pathlib import Path
 
 from .privileged import call
 from .proc import clean_env
 
+DEVICE_TREE = Path("/sys/firmware/devicetree/base")
 CONTROLLER_TYPE = "/usr/libexec/armada/controller-type"
 DEFAULT_TYPE = "deck-uhid"
 CONTROLLER_TYPES = {
@@ -34,6 +36,8 @@ def set_controller_type(value):
 
 
 def inputplumber_targets(env):
+    if any(DEVICE_TREE.glob("soc@0/*/*/gamepad/native-gamepad")):
+        return []
     raw = env.get("ARMADA_IP_TARGETS", "")
     targets = []
     for item in raw.split(","):

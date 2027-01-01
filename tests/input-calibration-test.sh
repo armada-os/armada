@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from pathlib import Path
 import struct
 import sys
+import threading
 
 root = Path(sys.argv[1])
 work = Path(sys.argv[2])
@@ -186,7 +187,7 @@ capture = {
     "left_trigger": {"min": 0, "max": 1500},
     "right_trigger": {"min": 0, "max": 1510},
 }
-calibration.read_controller_state = lambda: dict(state)
+read_controller_state, calibration.read_controller_state = calibration.read_controller_state, lambda: dict(state)
 
 
 def save(captured):
@@ -428,7 +429,7 @@ assert last_write()["version"] == 2
 assert calls[-1][0] == "write_config"
 calibration.begin_calibration_intercept = lambda: True
 calibration.end_calibration_intercept = lambda: True
-calibration.open_session_device = lambda: None
+open_session_device, calibration.open_session_device = calibration.open_session_device, lambda: None
 record = calibration.call
 
 
@@ -451,6 +452,136 @@ calibration.call = record
 calibration.begin_session("modal")
 calibration.end_session("modal")
 assert calls[-1][0] == "reload_input_ranges"
+# Without InputPlumber the session holds the gamepad itself.
+grabs = []
+calibration.begin_calibration_intercept = lambda: False
+calibration.open_session_device = open_session_device
+find_event, calibration.calibration_event = calibration.calibration_event, lambda: {**rsinput_event, "path": "/dev/null"}
+real_ioctl, calibration.fcntl.ioctl = calibration.fcntl.ioctl, lambda *args: grabs.append(args[1:])
+assert calibration.begin_session("modal") is True
+calibration.fcntl.ioctl = real_ioctl
+assert grabs == [(calibration.EVIOCGRAB, 1)]
+# The held gamepad reports A, B and the D-pad so the dialog can navigate itself.
+keys = bytearray(96)
+for code in (0x130, 0x223):
+    keys[code // 8] |= 1 << code % 8
+
+
+def navigation_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGKEY:
+        return bytes(keys)
+    return fake_ioctl(fd, request, buffer)
+
+
+calibration.fcntl.ioctl = navigation_ioctl
+assert calibration.read_navigation(0) == ["a", "right"]
+keys = bytearray(96)
+values[16] = (-1, -1, 1)
+assert calibration.read_navigation(0) == ["left"]
+del values[16]
+assert calibration.read_navigation(0) == []
+calibration._session_fd = SimpleNamespace(close=lambda: None, fileno=lambda: 0)
+calibration._session_device = rsinput_event
+assert calibration.session_state()["navigation"] == []
+calibration._session_grabbed = False
+assert "navigation" not in calibration.session_state()
+calibration._session_grabbed = True
+# A gamepad that disconnects during the session is taken again, also when it takes a while to come back.
+session_grabs, gone = [], True
+
+
+def reconnecting_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGRAB:
+        session_grabs.append(buffer)
+        return 0
+    if gone:
+        raise OSError("no such device")
+    return navigation_ioctl(fd, request, buffer)
+
+
+calibration.fcntl.ioctl = reconnecting_ioctl
+calibration.calibration_event = lambda: None
+assert read_controller_state()["supported"] is False
+assert calibration._session_fd is None and session_grabs == []
+gone = False
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+assert read_controller_state()["navigation"] == []
+assert calibration._session_fd is not None and session_grabs == [1]
+calibration.end_session("modal")
+# So is one that is missing when the session starts.
+calibration.calibration_event = lambda: None
+assert calibration.begin_session("modal") is False
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+assert read_controller_state()["navigation"] == []
+assert session_grabs == [1, 1]
+calibration.end_session("modal")
+
+
+# So is one that disconnects between being opened and being taken.
+def failing_grab_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGRAB:
+        raise OSError("device or resource busy")
+    return reconnecting_ioctl(fd, request, buffer)
+
+
+calibration.fcntl.ioctl = failing_grab_ioctl
+assert calibration.begin_session("modal") is False
+assert calibration._session_fd is None
+# Until it can be taken, it is not calibrated.
+state = read_controller_state()
+assert state["supported"] is False and not state.get("canApply")
+calibration.fcntl.ioctl = reconnecting_ioctl
+assert read_controller_state()["navigation"] == []
+assert session_grabs == [1, 1, 1]
+calibration.calibration_event = find_event
+calibration.open_session_device = lambda: None
+calibration.fcntl.ioctl = real_ioctl
+calibration.end_session("modal")
+assert calibration._session_grabbed is False and calibration._session_fd is None
+
+
+# A poll that is still running when the dialog closes finishes with the recording it started with.
+class StateDuringClose(dict):
+    def get(self, key, default=None):
+        calibration._recording = None
+        return super().get(key, default)
+
+
+samples = []
+calibration._recording = SimpleNamespace(sample=lambda *args: samples.append(args), progress=lambda: {})
+read_state, calibration.read_controller_state = calibration.read_controller_state, lambda: StateDuringClose(supported=True, controls={})
+assert calibration.controller_state()["progress"] == {} and len(samples) == 1
+calibration.read_controller_state = read_state
+# A dialog closed while its session still starts does not leave the gamepad held.
+starting, closing = threading.Event(), threading.Event()
+
+
+def slow_grab_ioctl(fd, request, buffer):
+    if request == calibration.EVIOCGRAB:
+        starting.set()
+        closing.wait(0.5)
+    return reconnecting_ioctl(fd, request, buffer)
+
+
+calibration.open_session_device = open_session_device
+calibration.calibration_event = lambda: {**rsinput_event, "path": "/dev/null"}
+calibration.fcntl.ioctl = slow_grab_ioctl
+begun = []
+begin = threading.Thread(target=lambda: begun.append(calibration.begin_session("modal")), daemon=True)
+begin.start()
+assert starting.wait(5)
+end = threading.Thread(target=lambda: (calibration.end_session("modal"), closing.set()), daemon=True)
+end.start()
+begin.join(5)
+end.join(5)
+assert not begin.is_alive() and not end.is_alive()
+assert begun == [True]
+assert "navigation" not in read_controller_state()
+assert calibration._session_grabbed is False and calibration._session_fd is None
+calibration.calibration_event = find_event
+calibration.open_session_device = lambda: None
+calibration.fcntl.ioctl = real_ioctl
+calibration.begin_calibration_intercept = lambda: True
 reloads = len(calls)
 calibration.begin_session("modal")
 calibration.end_session("modal")
@@ -590,6 +721,22 @@ assert commands == [
     ["/usr/bin/systemctl", "restart", "inputplumber.service"],
     ["/usr/bin/systemctl", "start", "armada-controller-type.service"],
 ]
+
+
+# A native gamepad reconnects instead, so readers take the new ranges.
+commands.clear()
+control.DEVICE_TREE = work / "device-tree"
+(control.DEVICE_TREE / "soc@0/geniqup@8c0000/serial@89c000/gamepad/native-gamepad").mkdir(parents=True)
+control.INPUT_CLASS = work / "input-class"
+for event, phys in (("event4", "rsinput-gamepad/input1"), ("event5", "rsinput-gamepad/input0")):
+    (control.INPUT_CLASS / event / "device").mkdir(parents=True)
+    (control.INPUT_CLASS / event / "device/phys").write_text(phys + "\n", encoding="utf-8")
+control.action_reload_input_ranges({})
+gamepad = str(control.INPUT_CLASS / "event5")
+assert commands == [
+    ["/usr/bin/udevadm", "trigger", "--settle", "--action=remove", gamepad],
+    ["/usr/bin/udevadm", "trigger", "--settle", "--action=add", gamepad],
+], commands
 
 
 def failing_run(command, timeout=20):
