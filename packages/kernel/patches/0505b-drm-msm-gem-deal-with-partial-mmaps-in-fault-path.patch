@@ -1,0 +1,37 @@
+From 417c66eeebc96421b0001542c5b8bb21f51860e9 Mon Sep 17 00:00:00 2001
+From: Rob Clark <robin.clark@oss.qualcomm.com>
+Date: Fri, 6 Nov 2026 11:03:17 -0800
+Subject: [PATCH] drm/msm/gem: Deal with partial mmap's in fault path
+
+Historically we ignored pgoff, as it was a "fake" offset that simply
+served to map back to the gem handle.  Mmaping a partial obj was dis-
+allowed.
+
+But we can instead just subtract off the fake offset.
+
+drm_gem_mmap() still expects an exact match on pgoff, so unless we use
+our own path for that, like some other drivers, we don't fully support
+partial mmap.  But this at least makes things more robust if userspace
+does funny things like partal unmap.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/767279/
+Message-ID: <20261106190317.17904-1-robin.clark@oss.qualcomm.com>
+---
+
+diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
+index 3afb578..fd5043b 100644
+--- a/drivers/gpu/drm/msm/msm_gem.c
++++ b/drivers/gpu/drm/msm/msm_gem.c
+@@ -474,8 +474,8 @@ static vm_fault_t msm_gem_fault(struct vm_fault *vmf)
+ 		goto out_unlock;
+ 	}
+ 
+-	/* We don't use vmf->pgoff since that has the fake offset: */
+-	pgoff = linear_page_delta(vma, vmf->address);
++	pgoff = linear_page_index(vma, vmf->address) -
++		drm_vma_node_start(&obj->vma_node);
+ 
+ 	pfn = page_to_pfn(pages[pgoff]);
+ 

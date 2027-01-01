@@ -1,0 +1,48 @@
+{
+  "id": "dolphin",
+  "name": "Dolphin",
+  "systems": ["Nintendo GameCube", "Nintendo Wii"],
+  "shortSystem": "Nintendo GC / Wii",
+  "summary": "Nintendo GameCube and Wii",
+  "icon": "https://dl.flathub.org/media/org/dolphinemu/dolphin-emu/ce769d4ecef73c615cc31b263a193a6c/icons/128x128/org.DolphinEmu.dolphin-emu.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "flatpak",
+        "ref": "org.DolphinEmu.dolphin-emu"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/dolphin/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/dolphin/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/dolphin/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/dolphin/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/dolphin/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "DOLPHIN"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "2609b"
+  },
+  "configType": "ini",
+  "home": {
+    "roms": ["gc", "wii"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu",
+      "primary": true,
+      "config": ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini",
+      "controls": [
+        ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GCPadNew.ini",
+        ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/WiimoteNew.ini"
+      ],
+      "graphics": ".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GFX.ini"
+    }
+  }
+}

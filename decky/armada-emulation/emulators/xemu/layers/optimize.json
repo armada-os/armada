@@ -1,0 +1,20 @@
+{
+  "resolution": {
+    "xemu.toml": {
+      "[display.quality]": {
+        "surface_scale": {
+          "SM8250": "1",
+          "SM8750": "3"
+        }
+      },
+      "[display.window]": {
+        "startup_size": {
+          "1240x1080": "1240x1080",
+          "1280x960": "1280x960",
+          "1920x1080": "1920x1080",
+          "2560x1440": "2560x1440"
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,12 @@
-import { call } from "@decky/api";
+import { call as deckyCall } from "@decky/api";
+import { withReason } from "./lib/backendError";
 import { configChanges } from "./lib/configPatch";
 import { waitForPendingSaves } from "./lib/configSaveQueue";
 import type { ConfigPatch } from "./lib/configPatch";
-import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks } from "./types";
+import type { AboutConfig, CalibrationState, CompatAppliedState, ControllerConfig, CurvesState, DeviceConfig, ExperimentalConfig, FanCurve, FullConfig, GameMaintenanceState, GyroOrientation, InitialConfig, PanelAttr, PanelCalibration, PanelRate, PanelStep, PowerProfile, ProfilesConfig, RgbConfig, SleepLogsStatus, Tweaks, UpdateStatus } from "./types";
+
+const call = <Args extends unknown[], Result>(route: string, ...args: Args): Promise<Result> =>
+  deckyCall<Args, Result>(route, ...args).catch((error) => { throw withReason(error); });
 
 function shareStartupRead<T>(read: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | undefined;
@@ -13,10 +17,12 @@ export const getConfig = () => call<[], FullConfig>("get_config");
 export const getInitialConfig = () => call<[], InitialConfig>("get_initial_config");
 export const getProfilesConfig = () => call<[], ProfilesConfig>("get_profiles_config");
 export const getControllerConfig = () => call<[], ControllerConfig>("get_controller_config");
+export const getDeviceId = () => call<[], string>("get_device_id");
 export const getDeviceConfig = () => call<[], DeviceConfig>("get_device_config");
 export const getExperimentalConfig = () => call<[], ExperimentalConfig>("get_experimental_config");
 export const getAboutConfig = () => call<[], AboutConfig>("get_about_config");
 export const getStartupConfig = shareStartupRead(async () => { await waitForPendingSaves(); return getInitialConfig(); });
+export const getUpdateStatus = () => call<[], UpdateStatus | null>("get_update_status");
 export const getCompatMappedAppids = (tool: string) => call<[string], string[]>("get_compat_mapped_appids", tool);
 export const getCompatMappings = () => call<[], Record<string, string>>("get_compat_mappings");
 export const getGameMaintenance = (appid: string) => call<[string], GameMaintenanceState>("get_game_maintenance", appid);
@@ -46,7 +52,6 @@ export const setBottomScreenEnabled = (enabled: boolean) => call<[boolean], bool
 export const setBottomScreenBrightness = (brightness: number) => call<[number], number>("set_bottom_screen_brightness", brightness);
 export const setBottomScreenBrightnessSync = (enabled: boolean) => call<[boolean], boolean>("set_bottom_screen_brightness_sync", enabled);
 export const getBottomScreenActive = () => call<[], boolean>("get_bottom_screen_active");
-export const setCompanionLocked = (locked: boolean) => call<[boolean], boolean>("set_companion_locked", locked);
 export const setDesktopMode = (value: string) => call<[string], string>("set_desktop_mode", value);
 export const setSleepMode = (value: string) => call<[string], string>("set_sleep_mode", value);
 export const getSleepLogsStatus = () => call<[], SleepLogsStatus>("get_sleep_logs_status");
@@ -54,6 +59,14 @@ export const setSleepLogsEnabled = (enabled: boolean) => call<[boolean], boolean
 export const reapplyPerf = () => call<[], { pids?: number }>("reapply_perf");
 export const restartGameMode = () => call<[], boolean>("restart_game_mode");
 export const setControllerType = (value: string) => call<[string], string>("set_controller_type", value);
+export interface ChargingLedState {
+  enabled: boolean | null;
+  brightness?: number;
+}
+
+export const getChargingLed = () => call<[], ChargingLedState>("charging_led");
+export const setChargingLed = ({ enabled, brightness }: Partial<ChargingLedState>) =>
+  call<[boolean | null, number?], ChargingLedState>("charging_led", enabled ?? null, brightness);
 export const getRgb = () => call<[], RgbConfig | null>("get_rgb");
 export const setRgb = (
   enabled: boolean,

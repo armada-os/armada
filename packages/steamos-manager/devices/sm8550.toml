@@ -25,13 +25,21 @@ device        = "ayaneo_pocket_evo"
 variant       = "PocketEVO"
 friendly_name = "AYANEO Pocket EVO"
 
-# Pocket S 1K and S 2K share this compatible; only the DT model tells them
-# apart, which nothing here can match on yet.
+# Pocket S 1K and S 2K share a compatible, so match the DT model too. The
+# kernel exposes it with a trailing NUL.
 [[device]]
 dt.compatible = "ayaneo,pocket-s1"
+dt.matches    = { model = "AYANEO Pocket S 1K\u0000" }
 device        = "ayaneo_pocket_s1k"
 variant       = "PocketS1K"
 friendly_name = "AYANEO Pocket S 1K"
+
+[[device]]
+dt.compatible = "ayaneo,pocket-s1"
+dt.matches    = { model = "AYANEO Pocket S 2K\u0000" }
+device        = "ayaneo_pocket_s2k"
+variant       = "PocketS2K"
+friendly_name = "AYANEO Pocket S 2K"
 
 [[device]]
 dt.compatible = "ayn,odin2"

@@ -1,4 +1,4 @@
-From: Armada <noreply@armada.local>
+From: virtudude <virtudude@protonmail.com>
 Subject: [PATCH] drm/msm/dpu: drive DSPP IGC and 3D gamut through LUTDMA
 
 DPU 9.0 and later keep their color LUT blocks behind a LUT bus fed only
@@ -9,8 +9,7 @@ sideband queue, command buffers in the KMS VM) and use it for the DSPP
 inverse gamma, exposed as a 256-entry DEGAMMA_LUT, and the 17^3 gamut
 LUT, exposed as the CRTC blob property DPU_3D_LUT (drm_color_lut entries,
 red fastest). The engine is mapped from an optional "lutdma" reg entry;
-without it the properties are not exposed. A DSPP joins the topology only
-on a modeset, so one is requested when color management starts or stops.
+without it the properties are not exposed.
 
 The LUT bus formats are not documented and were measured on hardware (by
 feeding single-node inputs through the IGC and reading the interface CRC,
@@ -25,6 +24,12 @@ previous transfer's done bit on every buffer it will touch before queuing
 any of it, and skips the update if one is still pending; in-flight marks
 are dropped on runtime resume, when the power domain has reset the status.
 
+A CRTC takes the DSPP of each mixer it reserves, so starting or stopping
+color management needs no modeset and leaves no old settings behind.
+Nothing is queued for an inactive CRTC, which is never flushed. Encoder
+cleanup drops the pending flush first: with nothing queued, the LUTDMA
+bit never completed, and command mode panels timed out on every frame.
+
 Verified on the AYN Odin 2 Portal (SM8550, engine v2) and Odin 3 (SM8750,
 engine v3): transfers complete, the IGC and gamut registers read back
 what the DMA wrote, and gamescope's shaper and 3D LUT scan out directly
@@ -36,8 +41,9 @@ wired up.
  .../drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h    |   9 +-
  .../drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h    |   1 +
  .../gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h |   9 +-
- drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c           | 204 ++++++++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c           | 210 ++++++++++-
  drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h           |  14 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c        |   6 +
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c     |  27 ++
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h     |  25 ++
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_ctl.c         |   9 +
@@ -47,7 +53,9 @@ wired up.
  drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h     |  82 +++++
  drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c            | 118 +++++++
  drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h            |   2 +
- 15 files changed, 1083 insertions(+), 23 deletions(-)
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c             |  15 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h             |   2 +-
+ 18 files changed, 1103 insertions(+), 30 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/Makefile b/drivers/gpu/drm/msm/Makefile
 index 1e246616f83f..f7c7a083cf22 100644
@@ -146,14 +154,14 @@ index 166a1bfcfc75..336b9759fa64 100644
  	.pingpong = sm8550_pp,
  	.dsc_count = ARRAY_SIZE(sm8550_dsc),
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-index 7ac917bdcc0a..41707c27e55f 100644
+index 7ac917bdcc0a..418c05f4f273 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 @@ -44,6 +44,13 @@
  #define	CONVERT_S3_15(val) \
  	(((((u64)val) & ~BIT_ULL(63)) >> 17) & GENMASK_ULL(17, 0))
  
-+/* color management lives in the DSPP, which only joins the topology on a modeset */
++/* whether any color management runs in the DSPP */
 +static bool dpu_crtc_state_needs_dspp(const struct drm_crtc_state *crtc_state)
 +{
 +	return crtc_state->ctm || crtc_state->gamma_lut || crtc_state->degamma_lut ||
@@ -172,7 +180,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  {
  	struct drm_crtc_state *state = crtc->state;
-@@ -853,10 +862,14 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+@@ -853,10 +862,15 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  	struct dpu_hw_gc_lut *gc_lut;
  	struct dpu_hw_ctl *ctl;
  	struct dpu_hw_dspp *dspp;
@@ -185,11 +193,12 @@ index 7ac917bdcc0a..41707c27e55f 100644
  
 -	if (!state->color_mgmt_changed && !drm_atomic_crtc_needs_modeset(state))
 +	fresh = state->color_mgmt_changed || drm_atomic_crtc_needs_modeset(state);
-+	if (!fresh && !dpu_crtc->cp_blocks_retries)
++	/* nothing flushes an inactive CRTC, so its transfers would never finish */
++	if (!state->active || (!fresh && !dpu_crtc->cp_blocks_retries))
  		return;
  
  	for (i = 0; i < cstate->num_mixers; i++) {
-@@ -884,18 +897,80 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+@@ -884,18 +898,80 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  				dspp->ops.setup_gc(dspp, NULL);
  			} else {
  				gc_lut = kzalloc_obj(*gc_lut);
@@ -275,7 +284,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  }
  
  static void dpu_crtc_atomic_begin(struct drm_crtc *crtc,
-@@ -1011,6 +1086,7 @@ static void dpu_crtc_destroy_state(struct drm_crtc *crtc,
+@@ -1011,6 +1087,7 @@ static void dpu_crtc_destroy_state(struct drm_crtc *crtc,
  	DRM_DEBUG_ATOMIC("crtc%d\n", crtc->base.id);
  
  	__drm_atomic_helper_crtc_destroy_state(state);
@@ -283,7 +292,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  
  	kfree(cstate);
  }
-@@ -1169,10 +1245,46 @@ static struct drm_crtc_state *dpu_crtc_duplicate_state(struct drm_crtc *crtc)
+@@ -1169,10 +1246,46 @@ static struct drm_crtc_state *dpu_crtc_duplicate_state(struct drm_crtc *crtc)
  
  	/* duplicate base helper */
  	__drm_atomic_helper_crtc_duplicate_state(crtc, &cstate->base);
@@ -330,7 +339,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  static void dpu_crtc_atomic_print_state(struct drm_printer *p,
  					const struct drm_crtc_state *state)
  {
-@@ -1423,7 +1535,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
+@@ -1423,7 +1536,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
  	else
  		topology.num_lm = 1;
  
@@ -339,7 +348,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  		topology.num_dspp = topology.num_lm;
  
  	return topology;
-@@ -1488,8 +1600,8 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
+@@ -1488,8 +1601,8 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
  
  		cstate->mixers[i].hw_lm = to_dpu_hw_mixer(hw_lm[i]);
  		cstate->mixers[i].lm_ctl = to_dpu_hw_ctl(hw_ctl[ctl_idx]);
@@ -350,12 +359,26 @@ index 7ac917bdcc0a..41707c27e55f 100644
  	}
  
  	cstate->num_mixers = num_lm;
-@@ -1524,6 +1636,38 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+@@ -1507,8 +1620,10 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
+ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+ 				struct drm_crtc_state *new_crtc_state)
+ {
++	struct dpu_crtc_state *cstate = to_dpu_crtc_state(new_crtc_state);
+ 	struct drm_encoder *drm_enc;
+ 	struct drm_crtc *crtc = new_crtc_state->crtc;
++	int i;
+ 	bool clone_mode_enabled = drm_crtc_in_clone_mode(old_crtc_state);
+ 	bool clone_mode_requested = drm_crtc_in_clone_mode(new_crtc_state);
+ 
+@@ -1524,6 +1639,41 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
  	    (!clone_mode_requested && clone_mode_enabled))
  		new_crtc_state->mode_changed = true;
  
-+	if (dpu_crtc_state_needs_dspp(old_crtc_state) != dpu_crtc_state_needs_dspp(new_crtc_state))
-+		new_crtc_state->mode_changed = true;
++	/* pick other mixers if the current ones have no DSPP */
++	if (dpu_crtc_state_needs_dspp(new_crtc_state))
++		for (i = 0; i < cstate->num_mixers; i++)
++			if (!cstate->mixers[i].hw_dspp)
++				new_crtc_state->mode_changed = true;
 +
 +	return 0;
 +}
@@ -389,7 +412,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  	return 0;
  }
  
-@@ -1542,14 +1686,31 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+@@ -1542,14 +1692,31 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
  
  	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
  
@@ -424,7 +447,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  	if (crtc_state->planes_changed || crtc_state->zpos_changed) {
  		if (dpu_use_virtual_planes)
  			rc = dpu_crtc_reassign_planes(crtc, crtc_state);
-@@ -1854,6 +2015,8 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
+@@ -1854,6 +2021,8 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
  	.atomic_create_state = dpu_crtc_create_state,
  	.atomic_duplicate_state = dpu_crtc_duplicate_state,
  	.atomic_destroy_state = dpu_crtc_destroy_state,
@@ -433,7 +456,7 @@ index 7ac917bdcc0a..41707c27e55f 100644
  	.atomic_print_state = dpu_crtc_atomic_print_state,
  	.late_register = dpu_crtc_late_register,
  	.verify_crc_source = dpu_crtc_verify_crc_source,
-@@ -1922,12 +2085,23 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
+@@ -1922,12 +2091,23 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
  
  	if (dpu_kms->catalog->dspp_count) {
  		const struct dpu_dspp_cfg *dspp = &dpu_kms->catalog->dspp[0];
@@ -491,6 +514,23 @@ index 6eaba5696e8e..b5c916b2043b 100644
  };
  
  #define to_dpu_crtc_state(x) \
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index f802d6dddf02..e297d8cec0c3 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2282,6 +2282,12 @@ void dpu_encoder_helper_phys_cleanup(struct dpu_encoder_phys *phys_enc)
+ 
+ 	ctl->ops.reset(ctl);
+ 
++	/*
++	 * Drop the last kickoff's flush: its DSPP sideband bit waits for a
++	 * LUTDMA last command that is not queued again.
++	 */
++	ctl->ops.clear_pending_flush(ctl);
++
+ 	dpu_encoder_helper_reset_mixers(phys_enc);
+ 
+ 	/*
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
 index 632c608a8459..256feb3f53f4 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
@@ -1548,3 +1588,58 @@ index e39831a397b1..5c7365717a62 100644
  
  	bool has_danger_ctrl;
  
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+index b9960da05296..9c30f8fdb2a5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+@@ -332,12 +332,13 @@ static bool _dpu_rm_check_lm_and_get_connected_blks(struct dpu_rm *rm,
+ 	}
+ 	*pp_idx = idx;
+ 
+-	if (!topology->num_dspp)
+-		return true;
+-
++	/* take the DSPP even when unused, so that it can be switched off */
++	*dspp_idx = -1;
+ 	idx = lm_cfg->dspp - DSPP_0;
+ 	if (idx < 0 || idx >= ARRAY_SIZE(rm->dspp_blks) || !rm->dspp_blks[idx]) {
+-		DPU_ERROR("LM_%d, invalid DSPP_%d\n", lm_idx, idx);
++		if (!topology->num_dspp)
++			return true;
++		DPU_DEBUG("LM_%d has no DSPP\n", lm_idx);
+ 		return false;
+ 	}
+ 
+@@ -358,7 +359,7 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ {
+ 	int lm_idx[MAX_BLOCKS];
+ 	int pp_idx[MAX_BLOCKS];
+-	int dspp_idx[MAX_BLOCKS] = {0};
++	int dspp_idx[MAX_BLOCKS];
+ 	int i, lm_count = 0;
+ 
+ 	if (!topology->num_lm) {
+@@ -418,8 +419,8 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 	for (i = 0; i < lm_count; i++) {
+ 		global_state->mixer_to_crtc_id[lm_idx[i]] = crtc_id;
+ 		global_state->pingpong_to_crtc_id[pp_idx[i]] = crtc_id;
+-		global_state->dspp_to_crtc_id[dspp_idx[i]] =
+-			topology->num_dspp ? crtc_id : 0;
++		if (dspp_idx[i] >= 0)
++			global_state->dspp_to_crtc_id[dspp_idx[i]] = crtc_id;
+ 
+ 		trace_dpu_rm_reserve_lms(lm_idx[i] + LM_0, crtc_id,
+ 					 pp_idx[i] + PINGPONG_0);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+index ccd64404f12d..dcc3f71f621b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+@@ -51,7 +51,7 @@ struct dpu_rm_sspp_requirements {
+  * struct msm_display_topology - defines a display topology pipeline
+  * @num_lm:       number of layer mixers used
+  * @num_intf:     number of interfaces the panel is mounted on
+- * @num_dspp:     number of dspp blocks used
++ * @num_dspp:     number of dspp blocks required
+  * @num_dsc:      number of Display Stream Compression (DSC) blocks used
+  * @num_cdm:      indicates how many outputs are requesting cdm block for
+  *                    this display topology

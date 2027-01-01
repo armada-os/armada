@@ -19,7 +19,18 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  		};
  	};
  
-@@ -986,25 +986,6 @@
+@@ -234,7 +234,9 @@
+ 		audio-routing = "SpkrLeft IN", "WSA_SPK1 OUT",
+ 				"SpkrRight IN", "WSA_SPK2 OUT",
+ 				"VA DMIC0", "vdd-micb",
+-				"VA DMIC1", "vdd-micb";
++				"VA DMIC1", "vdd-micb",
++				"VA DMIC2", "vdd-micb",
++				"VA DMIC3", "vdd-micb";
+ 
+ 		wsa-dai-link {
+ 			link-name = "WSA Playback";
+@@ -986,25 +988,6 @@
  
  &qupv3_id_1 {
  	status = "okay";
@@ -45,7 +56,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  };
  
  &remoteproc_adsp {
-@@ -1025,7 +1006,6 @@
+@@ -1025,7 +1008,6 @@
  	no-mmc;
  
  	qcom,dll-config = <0x0007442c>;
@@ -53,7 +64,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  
  	status = "okay";
  };
-@@ -1135,14 +1115,6 @@
+@@ -1135,14 +1117,6 @@
  		output-high;
  	};
  
@@ -68,7 +79,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  	sde_dsi_active: sde-dsi-active-state {
  		pins = "gpio133";
  		function = "gpio";
-@@ -1370,8 +1342,7 @@
+@@ -1370,8 +1344,7 @@
  	status = "okay";
  };
  
@@ -78,7 +89,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1405,7 +1376,6 @@
+@@ -1405,7 +1378,6 @@
  };
  
  &pcie1_port0 {
@@ -86,7 +97,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  	reset-gpios = <&tlmm 97 GPIO_ACTIVE_LOW>;
  
  	/* Renesas μPD720201 PCIe USB3.0 HOST CONTROLLER */
-@@ -1430,6 +1400,11 @@
+@@ -1430,6 +1402,11 @@
  	status = "okay";
  };
  
@@ -98,7 +109,16 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  &ufs_mem_hc {
      reset-gpios = <&tlmm 210 GPIO_ACTIVE_LOW>;
  
-@@ -1502,3 +1477,11 @@
+@@ -1450,6 +1427,8 @@
+ };
+ 
+ &usb_1 {
++	mode-switch;
++
+ 	status = "okay";
+ };
+ 
+@@ -1502,3 +1481,11 @@
  &iris {
  	status = "okay";
  };

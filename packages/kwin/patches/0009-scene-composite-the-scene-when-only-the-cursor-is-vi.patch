@@ -1,0 +1,37 @@
+From 3f73cd80572c06b63f6c3ba717a14d27b954f3e6 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 26 Dec 2026 15:18:39 -0500
+Subject: [PATCH] scene: composite the scene when only the cursor is visible
+
+Before the first window opens, the cursor is the only layer candidate.
+The primary layer must always be used, so assignLayers() moves the
+cursor onto it. The X11 windowed backend draws that layer at the full
+output size, and a giant cursor covers the screen until something else
+repaints it.
+
+Offer the scene as well, so that it takes the primary layer and the
+cursor keeps its own.
+---
+ src/scene/workspacescene.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 2c7d7a304b..4c6a7417a9 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -481,7 +481,11 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
+     QList<Item *> ret;
+     ret.reserve(underlays.size() + 1 + overlays.size());
+     std::ranges::copy(overlays, std::back_inserter(ret));
+-    if (needsCompositedScene || (underlays.empty() && overlays.empty())) {
++    // the cursor can't fill the primary layer on its own
++    const bool onlyCursor = std::ranges::all_of(overlays, [this](Item *item) {
++        return item == cursorItem();
++    });
++    if (needsCompositedScene || (underlays.empty() && onlyCursor)) {
+         ret.push_back(containerItem());
+     }
+     std::ranges::copy(underlays, std::back_inserter(ret));
+-- 
+2.56.1
+

@@ -43,11 +43,11 @@ import {
   persistHandledGames as persistCompatHandledGames,
   resetCompatToolToDefault,
   resolveCompatState,
+  selectCompatTool,
   setAutoApplyCompat,
   setGameCompatProfiles,
   updateGameCompatProfile,
   setWindowsCompatTool,
-  specifyCompatTool,
   subscribeCompatState,
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
@@ -838,10 +838,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         if (selection === USE_DEFAULT_COMPAT) {
           await resetCompatToolToDefault(appid, await pinnedToMissingTool());
         } else {
-          await specifyCompatTool(appid, selection);
+          await selectCompatTool(appid, selection);
         }
       },
-      restoreCompat: (state) => specifyCompatTool(appid, state.priority >= 250 ? state.tool : ""),
+      restoreCompat: (state) => selectCompatTool(appid, state.priority >= 250 ? state.tool : FOLLOW_STEAM_COMPAT),
       writeResolution: (value) => setGameResolution(appid, value),
       compatSelection: (state) => steamCompatSelection(settings, state, gameDefaultTool(), toolInstalled),
       persist,
@@ -1088,13 +1088,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     try {
       await mutateAndSave(async () => {
         const target = selection === USE_DEFAULT_COMPAT ? gameDefaultTool() : selection;
-        const before = await resolveCompatState(game.appid);
-        if (!before) throw new Error("Steam compatibility settings are unavailable");
-        await specifyCompatTool(game.appid, target);
+        const saved = currentSettings().steamCompatTool;
+        if (!(await resolveCompatState(game.appid))) throw new Error("Steam compatibility settings are unavailable");
+        await persistSettings({ steamCompatTool: selection });
         try {
-          await persistSettings({ steamCompatTool: selection });
+          await selectCompatTool(game.appid, target, saved);
         } catch (error) {
-          await specifyCompatTool(game.appid, before.priority >= 250 ? before.tool : "");
+          await persistSettings({ steamCompatTool: saved });
           throw error;
         }
         if (!game.nonSteam) {

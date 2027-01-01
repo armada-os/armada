@@ -1,0 +1,4 @@
+[
+  { "path": ".", "by": "setting", "holds": "data", "files": ["*vmu_save_*.bin", "*.state", "*.nvmem", "*.nvmem2", "*.eeprom", "*.card", "*.rfid*"],
+    "saves": ["*vmu_save_*.bin", "*.nvmem", "*.nvmem2", "*.eeprom", "*.card", "*.rfid*"], "states": ["*.state"] }
+]

@@ -29,7 +29,9 @@ single_source: false
 # One or more source devices to combine into a single virtual device. The events
 # from these devices will be watched and translated according to the key map.
 source_devices:
+  # The MCU has two event devices; both belong to the same controller.
   - group: gamepad
+    unique: false
     evdev:
       vendor_id: "1c4f"
       product_id: "0002"

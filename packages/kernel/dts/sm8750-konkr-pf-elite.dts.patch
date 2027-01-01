@@ -58,16 +58,18 @@ index eba9f43..5bb5f29 100644
  		pinctrl-names = "default", "sleep";
  		pinctrl-0 = <&ts_int_default>;
  		pinctrl-1 = <&ts_int_sleep>;
-@@ -1335,6 +1328,8 @@
+@@ -1335,6 +1328,10 @@
   *  USB
   * ===================================================================== */
  &usb {
 +	/delete-property/ wakeup-source;
 +
++	mode-switch;
++
  	status = "okay";
  };
  
-@@ -1517,6 +1512,18 @@
+@@ -1517,6 +1514,18 @@
  			cpu { sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>; };
  			platform { sound-dai = <&q6apm>; };
  		};
@@ -86,7 +88,7 @@ index eba9f43..5bb5f29 100644
  	};
  
  	wcn7860-pmu {
-@@ -1621,7 +1628,6 @@
+@@ -1621,7 +1630,6 @@
  };
  
  &pcieport0 {
@@ -94,7 +96,7 @@ index eba9f43..5bb5f29 100644
  	reset-gpios = <&tlmm 102 GPIO_ACTIVE_LOW>;
  
  	wifi@0 {
-@@ -1699,3 +1705,30 @@
+@@ -1699,3 +1707,30 @@
  			"qcom/sm8750/konkr/pfe/cdsp_dtb.mbn";
  	status = "okay";
  };

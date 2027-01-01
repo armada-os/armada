@@ -1,0 +1,29 @@
+{
+  "resolution": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "resolution_factor": {
+          "1240x1080": "4",
+          "1280x960": "4",
+          "1920x1080": "4.5",
+          "2560x1440": "4"
+        }
+      }
+    }
+  },
+  "quality": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "texture_filter": "0",
+        "texture_sampling": "0"
+      }
+    }
+  },
+  "latency": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "latency_mode": "1"
+      }
+    }
+  }
+}

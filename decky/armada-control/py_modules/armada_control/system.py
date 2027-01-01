@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from .proc import clean_env
 
 
 OS_VERSION_PATH = Path("/usr/lib/armada/version")
+UPDATE_STATUS = Path("/run/armada/update-status")
+UPDATE_REPO = Path("/ostree/repo")
 MEM_SLEEP_PATH = Path("/sys/power/mem_sleep")
 SLEEP_DEBUG_COMMAND = Path("/usr/bin/armada-sleep-debug")
 SLEEP_DEBUG_MODULE = Path("/usr/lib/armada/armada_sleep_debug.py")
@@ -85,6 +88,21 @@ def mtp_enabled():
 
 def os_version():
     return read_text(OS_VERSION_PATH) or "unknown"
+
+
+def update_status():
+    """Why the last update run failed, or None. Free space is read live."""
+    try:
+        written = UPDATE_STATUS.stat().st_mtime
+        status = dict(line.split("=", 1) for line in UPDATE_STATUS.read_text(encoding="utf-8").splitlines())
+        missing = 0
+        if status["result"] == "no_space":
+            missing = int(status["needed"]) - shutil.disk_usage(UPDATE_REPO).free
+            if missing <= 0:
+                return None
+        return {"result": status["result"], "version": status["version"], "missing": missing, "time": written}
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def abl_version():
@@ -213,10 +231,6 @@ def set_bottom_screen_brightness(brightness):
 
 def set_bottom_screen_brightness_sync(enabled):
     return bool(call("set_bottom_screen_brightness_sync", enabled=bool(enabled)).get("enabled"))
-
-
-def set_companion_locked(locked):
-    return bool(call("set_companion_locked", locked=bool(locked)).get("locked"))
 
 
 def desktop_mode() -> str:

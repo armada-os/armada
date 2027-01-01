@@ -1,0 +1,40 @@
+From 5eabf785005a51b1983f62e78931222963892d11 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 29 Dec 2026 08:55:12 -0500
+Subject: [PATCH] ASoC: qcom: sm8250: limit the speaker gain to 0 dB
+
+The WSA macro digital gain goes up to +40 dB. Mixer states saved while
+24-bit playback lost 48 dB hold up to +36 dB, and restoring one now
+overdrives the speakers.
+
+Limit the gain to -12 dB. With the 12 dB that wsa881x sets at every
+amplifier power-up that is 0 dB in total. sc8280xp limits its boards in
+the same way.
+
+The limit depends on that 12 dB. Check it again when wsa881x changes how
+it sets its gain.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/sm8250.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index d89b61d..e0bb9fa 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -39,6 +39,14 @@ static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 	case USB_RX:
+ 		return qcom_snd_usb_offload_jack_setup(rtd, &data->usb_offload_jack,
+ 						       &data->usb_offload_jack_setup);
++	case WSA_CODEC_DMA_RX_0:
++		/*
++		 * -12 dB, the amplifier adds 12 dB. A mixer state saved by an
++		 * older build can hold +36 dB here.
++		 */
++		snd_soc_limit_volume(rtd->card, "WSA_RX0 Digital Volume", 72);
++		snd_soc_limit_volume(rtd->card, "WSA_RX1 Digital Volume", 72);
++		return qcom_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);
+ 	case RX_CODEC_DMA_RX_0:
+ 		/*
+ 		 * The RX macro digital gain goes up to +40 dB. Userspace that

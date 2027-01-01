@@ -1,0 +1,32 @@
+From 895947bdd2530a388a6de5be7490e8d09af93c19 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 18:05:00 -0500
+Subject: [PATCH] ASoC: core: leave DAIs that unmute on trigger muted on resume
+
+soc_resume_deferred() unmutes every active playback DAI, also those that
+set mute_unmute_on_trigger. With a stream open across system sleep, this
+turned the WSA884x amplifiers on before DAPM had powered the path in
+front of them, and the speakers popped loudly at every wake.
+
+Skip these DAIs, as soc_pcm_prepare() does. The trigger unmutes them
+when the stream restarts.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/soc-core.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
+index 70398e8..eef3e61 100644
+--- a/sound/soc/soc-core.c
++++ b/sound/soc/soc-core.c
+@@ -487,6 +487,9 @@ static void soc_playback_digital_mute(struct snd_soc_card *card, int mute)
+ 			continue;
+ 
+ 		for_each_rtd_dais(rtd, i, dai) {
++			/* The trigger unmutes these once the stream restarts */
++			if (!mute && snd_soc_dai_mute_is_ctrled_at_trigger(dai))
++				continue;
+ 			if (snd_soc_dai_stream_active(dai, playback))
+ 				snd_soc_dai_digital_mute(dai, mute, playback);
+ 		}

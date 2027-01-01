@@ -11,6 +11,7 @@
 0066-drm-msm-dpu-enable-inline-rotation.patch
 0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch
 0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch
+0068b-drm-msm-drop-the-CTM-modeset-hack-from-msm_atomic_check.patch
 0069-dt-bindings-display-msm-dpu-lutdma-reg.patch
 0070-arm64-dts-qcom-dpu-lutdma-reg.patch
 0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch
@@ -19,7 +20,8 @@
 0077b-drm-msm-dpu-return-einval-when-no-sspp-is-free.patch
 0078-drm-msm-dpu-fix-vblank-timestamps-on-command-mode-panels.patch
 0078a-drm-msm-dpu-program-merge3d-for-command-mode.patch
-0016-rp5-smooth-brightness-adjustment.patch
+0078b-drm-msm-dpu-finish-queued-vblank-work-before-detaching-the-crtc.patch
+0420-msm-dsi-keep-link-clocks-up-while-display-active.patch
 0056_Xm-Plus-XM91080G-panel.patch
 0028-drm-panel-Add-panel-driver-for-Chipone-ICNA35XX-base.patch
 0051-gpu-panel-add-Pocket-ACE-panel-driver.patch
@@ -85,6 +87,7 @@
 0505a-arm64-unaligned-atomics-cover-the-load128-store-exclusive.patch
 0506-usbcore-add-interrupt-interval-override.patch
 1008-HID-uhid-read-the-output-queue-under-qlock.patch
+1009-HID-steam-support-the-InputPlumber-steam-deck.patch
 
 # ============== USB boot hang fix ==============
 0071-HACK-fix-usb-boot-hang.patch
@@ -118,7 +121,12 @@
 0064-ASoC-wcd-mbhc-clear-stale-jack-report-on-mechanical-removal.patch
 0036_ASoC--qcom--sc8280xp-Add-support-for-Primary-I2S.patch
 0032-ASoC-codecs-aw88166-AYN-Products-Specific-modificati.patch
+0121-ASoC-codecs-aw88166-start-the-amplifier-before-the-stream.patch
 0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch
+0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
+0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch
+0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch
+0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
 0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch
@@ -127,6 +135,7 @@
 # ============== LED / RGB ==============
 0030-leds-Add-driver-for-HEROIC-HTR3212.patch
 0061_leds-aw200xx-vdd-supply.patch
+0061a-leds-core-remember-a-brightness-set-while-another-is-pending.patch
 
 # ============== PWM ==============
 0054_sn3112-pwm-driver.patch
@@ -136,9 +145,11 @@
 0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch
 0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch
 0505-msm_gem-lock-before-put_iova_spaces.patch
+0505b-drm-msm-gem-deal-with-partial-mmaps-in-fault-path.patch
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
 0510-soc-qcom-ice-unwind-clocks-on-resume-failure.patch
 0511-scsi-ufs-qcom-reenable-irq-on-host-reset-failure.patch
+0516-scsi-ufs-qcom-check-for-the-phy-before-powering-up-the-host.patch
 0537-usb-xhci-pci-renesas-let-the-controller-power-off-in-suspend.patch
 0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch
 0567-clk-qcom-gcc-sm8650-let-the-pcie-gdscs-collapse-in-suspend.patch
@@ -203,6 +214,8 @@
 0902-power-supply-qcom-battmgr-expose-charge-now.patch
 0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch
 0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch
+0908-power-supply-qcom-battmgr-drop-power_now-on-SM8550.patch
+0909-power-supply-qcom-battmgr-hide-the-charge-thresholds-on-SM8550.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
@@ -224,10 +237,23 @@
 0060b-input-mangmi-pocket-max-keep-trigger-conversion-independent-of-calibration.patch
 0063_Mangmi-Pocket-Max-HL7139-charge-pump.patch
 0011-qcom-pm8150b-charger.patch
+0114-power-supply-qcom-fg-read-the-battery-capacity-from-Gen4-gauges.patch
 0005-sm8250-uart.patch
 9998-sm8250-gpu-tuning.patch
 0001-msm-dsi-restore-wide_bus-bpp-calculation.patch
 0012-ASoC-qcom-q6asm-dai-Change-some-default-periods.patch
+0096-ASoC-qcom-q6asm-fix-24-bit-PCM-level-via-media-format.patch
+0099-ASoC-qcom-q6dsp-add-S24_LE-and-S32_LE-to-MI2S-playback-DAIs.patch
+0101-ASoC-qdsp6-q6afe-dai-set-the-HDMI-port-width-for-32-bit-streams.patch
+0097-ASoC-qcom-sm8250-let-the-DisplayPort-port-prepare-without-a-display.patch
+0637-ASoC-hdmi-codec-Clear-the-parsed-ELD-on-unplug.patch
+0638-ASoC-hdmi-codec-Hold-the-lock-while-the-ELD-is-updated-or-read.patch
+0639-ASoC-hdmi-codec-restart-a-running-stream-when-the-sink-is-plugged-again.patch
+0640-drm-msm-dp-let-DisplayPort-audio-close-before-the-main-link-goes-idle.patch
+0641-drm-msm-dp-don-t-wait-for-audio-at-system-suspend.patch
+0642-ASoC-qcom-sm8250-stop-the-DisplayPort-port-when-the-display-goes-off.patch
+0643-drm-msm-dp-turn-audio-off-and-on-with-the-display.patch
+0644-ASoC-qcom-q6afe-dai-stop-the-DisplayPort-port-before-the-codec.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch
@@ -242,6 +268,7 @@
 0027-soc-qcom-socinfo-Add-CQ8725S-SoC-ID.patch
 0038b-arm64-dts-qcom-sm8750-keep-the-A830-chip-id-0x44050000.patch
 0038c-arm64-dts-qcom-sm8750-poll-the-GPU-thermal-zones-while-throttling.patch
+0038d-arm64-dts-qcom-sm8750-Fix-xo-clock-supply-of-SD-host.patch
 0035-arm64-dts-qcom-sm8750-set-CPU-capacity-dmips-mhz.patch
 0037-arm64-dts-qcom-sm8750-add-CPU-thermal-cooling.patch
 0556a-arm64-dts-qcom-sm8750-add-the-soccp.patch
@@ -269,10 +296,13 @@
 0087-ASoC-wcd939x-read-the-codec-version-once-it-is-on-the-bus.patch
 0088-ASoC-wcd939x-fix-the-first-impedance-ramp-on-HPH_L.patch
 0089-ASoC-wcd939x-reset-an-untrimmed-codec-once-the-SoundWire-bus-runs.patch
-0075-ASoC-wsa884x-preserve-Pocket-S2-compander-gain.patch
 0612-ROCKNIX-odin3-q6apm-start-mi2s-port-at-prepare.patch
 0613-ASoC-q6apm-scope-prepare-start-to-MI2S.patch
 0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch
+0528a-ASoC-qcom-sm8250-suspend-the-card-and-its-streams.patch
+0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch
+0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch
+0528d-ASoC-qcom-sc8280xp-limit-the-headphone-gain-to-0-dB.patch
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-qcom-sc8280xp-release-the-board-i2s-clock-across-system-suspend.patch
@@ -280,9 +310,14 @@
 0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch
 0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch
 0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch
+0536-dmaengine-qcom-gpi-set-IEOB-on-linked-I2C-GO-TRE.patch
+0538-dmaengine-qcom-gpi-order-ring-writes-before-the-doorbell.patch
+0539-dmaengine-qcom-gpi-read-events-after-the-ring-pointer.patch
 1021-wifi-ath12k-fix-single-pdev-frequency-ranges.patch
 1022-wifi-ath12k-split-WCN7860-scans-by-firmware-ranges.patch
 1023-wifi-ath12k-protect-TX-during-associated-range-scans.patch
+1025-wifi-ath12k-settle-the-country-after-a-split-scan.patch
+1026-wifi-ath12k-finish-an-aborted-scan-on-disconnect.patch
 
 # ============== AYN Odin Portal panels ==============
 1304-drm-panel-vtdr6130-add-odin3portal.patch
@@ -296,6 +331,11 @@
 0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
+0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0115-soundwire-qcom-clear-the-attach-interrupt-before-handling-it.patch
+0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
+0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
 0565-pinctrl-qcom-sm8650-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
 
 # ============== Firmware ==============
@@ -307,6 +347,7 @@
 1115-drm-msm-a6xx-mask-unhandled-rbbm-interrupts.patch
 1116-drm-msm-a6xx-set-up-a722-without-a-bv-pipe.patch
 1117-drm-msm-a6xx-fall-back-to-MX-when-gmxc.lvl-has-no-levels.patch
+1118-drm-msm-a6xx-give-long-running-submits-more-hangcheck-time.patch
 1140-wifi-ath12k-move-MSI-state-from-ath12k-pci-to-ath12k-base.patch
 1141-wifi-ath12k-share-the-register-window-geometry-with-the-core.patch
 1142-wifi-ath12k-let-the-MSI-CE-DP-IRQ-setup-serve-platform-devices.patch
@@ -335,6 +376,7 @@
 1166-Bluetooth-qca-add-WCN7750-support.patch
 1167-drm-msm-dpu-enable-eliza-inline-rotation.patch
 1168-drm-msm-dpu-enable-eliza-lutdma.patch
+1168a-drm-msm-dpu-leave-the-only-dspp-pair-to-crtcs-that-need-it.patch
 1169-arm64-dts-qcom-eliza-dpu-lutdma.patch
 1174-ASoC-qcom-enable-quaternary-jack.patch
 1175-ASoC-qcom-configure-eliza-mi2s-clocks.patch
@@ -342,12 +384,19 @@
 1177-dt-bindings-describe-eliza-audio-resources.patch
 1179-ASoC-qcom-fix-duo-speaker-slot-width.patch
 0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch
+0085a-ASoC-core-leave-DAIs-that-unmute-on-trigger-muted-on-resume.patch
 1180-ASoC-qcom-q6apm-allow-s32-playback.patch
+0106-ASoC-qcom-q6apm-dai-queue-playback-buffers-only-while-the-graph-runs.patch
+0107-ASoC-codecs-aw88395_lib-Reset-the-profile-info-on-each-load.patch
+0112-ASoC-qcom-common-report-line-out-plugs-on-the-Headphone-Jack-pin.patch
 1181-cpufreq-dt-platdev-blocklist-eliza.patch
 1182-arm64-dts-qcom-eliza-add-cpu-l3-scaling.patch
 1183-wifi-ath12k-associate-WCN7750-as-HE-on-6-GHz.patch
 1184-arm64-dts-qcom-eliza-add-adsp-fastrpc.patch
 1186-remoteproc-qcom-add-the-eliza-cdsp.patch
+1188-dt-bindings-media-qcom-sm8550-iris-document-eliza.patch
+1189-media-iris-add-support-for-eliza.patch
+1191-arm64-dts-qcom-eliza-add-iris-video-codec-node.patch
 1302-input-rsinput-support-retroid-pocket-duo.patch
 1303-serial-qcom-geni-allow-shorter-rx-dma-transfer.patch
 1306-input-gpio-keys-let-other-drivers-read-a-button-state.patch
@@ -362,3 +411,4 @@
 1316-input-himax-support-vdd-and-label.patch
 1317-input-rsinput-add-digital-triggers.patch
 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+1319-power-supply-charging-led-brightness.patch

@@ -1,0 +1,32 @@
+{
+  "id": "kestrel",
+  "name": "Kestrel",
+  "system": "Sample System",
+  "summary": "A sample emulator for tests",
+  "icon": "https://example.invalid/kestrel.png",
+  "esde": {
+    "emulator": "KESTREL"
+  },
+  "stock": {
+    "captured": "2026-12-19",
+    "device": "test",
+    "version": "1.0"
+  },
+  "configType": "ini",
+  "qtDefaults": true,
+  "home": {
+    "roms": [
+      "kestrel"
+    ]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".local/share/kestrel",
+      "primary": true,
+      "config": ".config/kestrel/qt-config.ini",
+      "saves": ".local/share/kestrel/nand",
+      "mods": ".local/share/kestrel/load",
+      "keys": ".local/share/kestrel/keys"
+    }
+  }
+}

@@ -98,3 +98,12 @@
 		rotation = <270>;
 	};
 };
+
+/* The Pocket 5 and Flip 2 have these the other way round. */
+&left_spkr {
+	powerdown-gpios = <&tlmm 127 GPIO_ACTIVE_LOW>;
+};
+
+&right_spkr {
+	powerdown-gpios = <&tlmm 129 GPIO_ACTIVE_LOW>;
+};

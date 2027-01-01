@@ -41,7 +41,7 @@ grep -qx 'exec /usr/libexec/armada/armada-plasma-session nested' "$ROOT/system_f
 [[ "$(<"$ROOT/system_files/usr/share/armada/plasma/nested/kwinrc")" == $'[Wayland]\nVirtualKeyboardMode=2' ]]
 keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
-[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam' ]]
+[[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam\n\n[Plugins]\ngamecontrollerEnabled=true' ]]
 
 [[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[InitialStart]\nwizardRun=true' ]]
 
@@ -199,7 +199,8 @@ done
 ! grep -q '^BASH_FUNC_' "$tmp/env" || fail 'an exported shell function reached the bottom session'
 kwin="$home/armada/plasma/bottom"
 [[ "$(stat -c %a "$tmp/cache/armada/plasma/bottom")" == 700 ]]
-[[ "$(<"$kwin/kwinoutputconfig.json")" == 'shared outputs' && ! -L "$kwin/kwinoutputconfig.json" ]]
+# KWin would apply a physical panel's rotation to the nested output.
+[[ ! -e "$kwin/kwinoutputconfig.json" ]] || fail "the bottom screen took Desktop Mode's display settings"
 for file in kwinrc kwinrulesrc kdeglobals kxkbrc kcminputrc kglobalshortcutsrc plasmakeyboardrc; do
     [[ "$(readlink "$kwin/$file")" == "../../../$file" ]]
 done
@@ -216,11 +217,6 @@ echo 1.5 >"$kwin/scale.done"
 session "$home" bottom
 args
 [[ "${actual[-1]}" == *scale.1.33* ]] || fail 'a changed default scale was not set'
-echo 1.33 >"$kwin/scale.done"
-rm "$kwin/kwinoutputconfig.json"
-printf 'garbage\n' >"$kwin/kwinoutputconfig.json.new"
-session "$home" bottom
-[[ "$(<"$kwin/kwinoutputconfig.json")" == 'changed later' && ! -e "$kwin/kwinoutputconfig.json.new" ]]
 
 extra=(ARMADA_PLASMA_MOBILE_ENVMANAGER=/usr/bin/false)
 session "$home" bottom

@@ -608,6 +608,27 @@ with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "GDK_CO
           launch.apply_app_fixup(["/usr/bin/firefox"]) == ["/usr/bin/firefox"]
           and "MOZ_GTK_TITLEBAR_DECORATION" not in os.environ)
 
+# --- armada-game-launch: %scale% in launch options ----------------------------
+scaled = [*wrapped, "/x/App.AppImage", "--no-sandbox", "--scale=%scale%"]
+unscaled = [*wrapped, "/x/App.AppImage", "--no-sandbox"]
+with patch.dict(os.environ, {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}), \
+        patch.object(launch, "screen_size", return_value=(1080, 1920)) as measured:
+    check("a command without %scale% is unchanged",
+          launch.apply_scale(unscaled) == unscaled and not measured.called)
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    check("%scale% becomes the screen's scale in Game Mode",
+          launch.apply_scale(scaled) == [*unscaled, "--scale=1.5"]
+          and os.environ["QT_SCALE_FACTOR"] == "1.5")
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    measured.side_effect = OSError("no X display")
+    check("an unknown screen size leaves the scale out",
+          launch.apply_scale(scaled) == unscaled and "QT_SCALE_FACTOR" not in os.environ)
+    measured.side_effect = None
+    os.environ["QT_SCALE_FACTOR"] = "%scale%"
+    os.environ.pop("GAMESCOPE_WAYLAND_DISPLAY")
+    check("Desktop Mode leaves the scale out",
+          launch.apply_scale(scaled) == unscaled and "QT_SCALE_FACTOR" not in os.environ)
+
 # --- armada-game-launch: Firefox uses the system's libraries ------------------
 steam_libs = "/steam/ubuntu12_64:/steam/linuxarm64"
 with patch.dict(os.environ, {"STEAM_ROOT": "/steam", "LD_LIBRARY_PATH": steam_libs}):
@@ -853,6 +874,15 @@ check("device-env explicit-empty override honored",
 pocket_ds = run_device_env("AYANEO Pocket DS")
 check("device-env Pocket DS enables sync suspend",
       pocket_ds.get("ARMADA_SYNC_SUSPEND") == "1")
+for size, models in {
+    "206x116": ("AYN Odin 2 Portal", "AYN Odin 2 Portal V2 Display", "AYN Odin 3 Portal",
+                "AYANEO Pocket EVO", "AYANEO Pocket DS", "MANGMI Pocket Max"),
+    "186x105": ("AYANEO Pocket S2",),
+    "177x100": ("AYN Thor Lite", "AYANEO Pocket S 1K", "AYANEO Pocket S 2K", "AYANEO Pocket ACE"),
+}.items():
+    for model in models:
+        check(f"device-env {model} Steam UI size",
+              run_device_env(model).get("ARMADA_GAMESCOPE_FAKE_OUTPUT_MM") == size)
 pocket5 = run_device_env("Retroid Pocket 5")
 check("device-env SM8250 Proton defaults",
       pocket5.get("ARMADA_PROTON_DEFAULTS") ==

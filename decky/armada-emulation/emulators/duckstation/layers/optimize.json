@@ -1,0 +1,49 @@
+{
+  "resolution": {
+    "settings.ini": {
+      "[GPU]": {
+        "ResolutionScale": {
+          "1240x1080": "4",
+          "1280x960": "4",
+          "1920x1080": "5",
+          "2560x1440": "6"
+        }
+      }
+    }
+  },
+  "quality": {
+    "settings.ini": {
+      "[Display]": {
+        "Scaling": "BilinearHybrid",
+        "Scaling24Bit": "BilinearHybrid"
+      },
+      "[GPU]": {
+        "ChromaSmoothing24Bit": "true",
+        "PGXPEnable": "true",
+        "PGXPColorCorrection": "true",
+        "PGXPPreserveProjFP": "true",
+        "PGXPDepthBuffer": "true"
+      }
+    }
+  },
+  "latency": {
+    "settings.ini": {
+      "[Audio]": {
+        "BufferMS": "10",
+        "OutputLatencyMinimal": "true"
+      },
+      "[Display]": {
+        "PreFrameSleep": "true",
+        "VSync": "false"
+      },
+      "[GPU]": {
+        "MaxQueuedFrames": "0",
+        "UseThread": "false"
+      },
+      "[Main]": {
+        "RunaheadFrameCount": "1",
+        "SyncToHostRefreshRate": "true"
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "res_scale": 1,
+  "max_anisotropy": -1,
+  "aspect_ratio": "Fixed16x9",
+  "scaling_filter": "Bilinear",
+  "vsync_mode": 0,
+  "enable_shader_cache": true,
+  "show_confirm_exit": true,
+  "start_fullscreen": false,
+  "game_dirs": [],
+  "input_config": []
+}

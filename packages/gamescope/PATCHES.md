@@ -124,5 +124,22 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: https://github.com/ValveSoftware/gamescope/commit/d175688ad4ec490dc7b0695c5c62f8807684a1f1.patch
   notes: Context refreshed so the new function lands after the declaration it needs.
 
-- `patches/0051-steamcompmgr-generate-a-frame-between-every-two.patch`
+- `patches/0051-drm-set-the-base-layer-s-blend-mode-instead-of-leaving-it-unset.patch`
+  source: armada
+
+- `patches/0052-drm-use-coverage-for-the-partial-overlay-image-when-a-look-raises-black.patch`
+  source: armada
+
+- `patches/0053-wlserver-hold-the-wlserver-lock-while-closing-the-KMS-device.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/a0e8076aca41f026de26d5f9e56c2eba28d075aa.patch
+  notes: Also covers the lease client's early return from patch 0013.
+
+- `patches/0057-wlserver-only-take-an-edge-swipe-that-starts-at-the-edge.patch`
+  source: armada
+  notes: Based on enij90's patch in https://github.com/armada-os/armada/pull/665.
+
+- `patches/0058-wlserver-skip-edge-swipes-while-a-Steam-side-menu-is-open.patch`
+  source: armada
+
+- `patches/0059-steamcompmgr-generate-a-frame-between-every-two.patch`
   source: armada

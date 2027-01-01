@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import type { LaunchSpec } from "../types";
+import type { ArtImage, LaunchSpec } from "../types";
 
 const apps = () => window.SteamClient?.Apps;
 
@@ -48,10 +48,45 @@ async function selectControllerTemplate(appid: number, template: string): Promis
   }
 }
 
+// Steam's library asset types.
+const ART_TYPES: Record<string, number> = { capsule: 0, hero: 1, logo: 2, wide: 3 };
+
+const overview = (appid: number) => (window as any).appStore?.GetAppOverviewByAppID?.(appid) ?? null;
+
+// A new shortcut has no overview at first.
+export async function waitForOverview(appid: number): Promise<any> {
+  let found = overview(appid);
+  for (let attempt = 0; !found && attempt < 20; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    found = overview(appid);
+  }
+  return found;
+}
+
+// Never throws; returns how many slots were set.
+export async function applyArt(appid: number, slots: string[], image: (slot: string) => Promise<ArtImage>): Promise<number> {
+  let applied = 0;
+  for (const slot of slots) {
+    try {
+      const art = await image(slot);
+      // Steam would keep art for a shortcut removed during the download.
+      if (!art || !await waitForOverview(appid)) continue;
+      if ("path" in art) apps().SetShortcutIcon(appid, art.path);
+      else await apps().SetCustomArtworkForApp(appid, art.data, art.ext, ART_TYPES[slot]);
+      applied++;
+    } catch (error) {
+      console.warn(`Could not set ${slot} art`, error);
+    }
+  }
+  return applied;
+}
+
 export function removeFromSteam(appid: number): void {
   const client = apps();
   if (!client?.RemoveShortcut) throw new Error(t("errors.shortcutApiUnavailable"));
   client.RemoveShortcut(appid);
+  // Steam keeps a removed shortcut's art files.
+  for (const type of Object.values(ART_TYPES)) client.ClearCustomArtworkForApp?.(appid, type);
 }
 
 // Non-Steam shortcuts launch by 64-bit gameid: (appid << 32) | 0x02000000.

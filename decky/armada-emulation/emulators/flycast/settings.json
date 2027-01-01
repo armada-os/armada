@@ -1,0 +1,134 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "pvr.rend",
+    "defaultValue": "0",
+    "options": [
+      { "label": "OpenGL", "value": "0" },
+      { "label": "OpenGL (Per Pixel)", "value": "3" },
+      { "label": "Vulkan", "value": "4" },
+      { "label": "Vulkan (Per Pixel)", "value": "5" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "render_scale",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.Resolution",
+    "defaultValue": "480",
+    "options": [
+      { "label": "640x480 (Native)", "value": "480", "common": "1" },
+      { "label": "960x720 (x1.5)", "value": "720", "common": "1.5" },
+      { "label": "1280x960 (x2)", "value": "960", "common": "2" },
+      { "label": "1440x1080 (x2.25)", "value": "1080", "common": "2.25" },
+      { "label": "1600x1200 (x2.5)", "value": "1200", "common": "2.5" },
+      { "label": "1920x1440 (x3)", "value": "1440", "common": "3" },
+      { "label": "2560x1920 (x4)", "value": "1920", "common": "4" },
+      { "label": "2880x2160 (x4.5)", "value": "2160", "common": "4.5" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.WideScreen",
+    "defaultValue": "no",
+    "options": [
+      { "value": "no", "common": ["auto", "4:3"] },
+      { "value": "yes", "common": "16:9" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.IntegerScale",
+    "defaultValue": "no",
+    "options": [
+      { "value": "no", "common": "off" },
+      { "value": "yes", "common": "on" }
+    ]
+  },
+  {
+    "label": "Screen Filter",
+    "category": "Graphics",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.LinearInterpolation",
+    "defaultValue": "yes",
+    "options": [
+      { "label": "Off", "value": "no" },
+      { "label": "On", "value": "yes" }
+    ]
+  },
+  {
+    "label": "Texture Filtering",
+    "category": "Graphics",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.TextureFiltering",
+    "defaultValue": "0",
+    "options": [
+      { "label": "Default", "value": "0" },
+      { "label": "Nearest", "value": "1" },
+      { "label": "Linear", "value": "2" }
+    ]
+  },
+  {
+    "label": "Anisotropic Filtering",
+    "category": "Graphics",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.AnisotropicFiltering",
+    "defaultValue": "1",
+    "options": [
+      { "label": "Off", "value": "1" },
+      { "label": "2x", "value": "2" },
+      { "label": "4x", "value": "4" },
+      { "label": "8x", "value": "8" },
+      { "label": "16x", "value": "16" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.vsync",
+    "defaultValue": "yes",
+    "options": [
+      { "value": "no", "common": "off" },
+      { "value": "yes", "common": "on" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "skip_duplicate_frames",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.DupeFrames",
+    "defaultValue": "no",
+    "options": [
+      { "value": "yes", "common": "off" },
+      { "value": "no", "common": "on" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "widescreen",
+    "file": "emu.cfg",
+    "section": "[config]",
+    "property": "rend.WidescreenGameHacks",
+    "defaultValue": "no",
+    "options": [
+      { "value": "no", "common": "off" },
+      { "value": "yes", "common": "on" }
+    ]
+  }
+]

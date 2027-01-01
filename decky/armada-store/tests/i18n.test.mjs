@@ -35,6 +35,7 @@ const {
   getCurrentLocale,
   translate,
   t,
+  catalogText,
 } = await import(moduleUrl);
 
 // Dictionary parity: identical keys and identical {placeholders} in every locale.
@@ -144,9 +145,9 @@ overrideGlobals(
 assert.equal(translate("en", "common.loading"), "Loading");
 assert.equal(translate("zh-CN", "common.failed"), "操作失败");
 assert.equal(translate("zh-CN", "jobs.resolving"), "正在查找版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak Version");
 assert.equal(translate("zh-CN", "actions.replaceVersion", { kind: "Flatpak" }), "替换 Flatpak 版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 Version");
 // The Android pager label interpolates the page number in both locales, including zero.
 assert.equal(translate("en", "android.page", { page: 0 }), "Page 0");
 assert.equal(translate("zh-CN", "android.page", { page: 1 }), "第 1 页");
@@ -168,4 +169,9 @@ assert.equal(t("actions.install"), "安装");
 setCurrentLocale("en");
 assert.equal(t("actions.install"), "Install");
 
-console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, and module locale");
+// Catalog text: a plain string, or one per language falling back to English.
+const text = { en: "Yes?", "pt-BR": "Sim?" };
+assert.equal(catalogText("Plain", "pt-BR"), "Plain");
+assert.equal(catalogText(text, "pt-BR"), "Sim?");
+assert.equal(catalogText(text, "zh-CN"), "Yes?");
+console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, module locale, and catalog text");

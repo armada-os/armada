@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 17:12:45 -0500
+Subject: [PATCH] ARM64EC: Don't hold the thread creation mutex while
+ suspending threads
+
+At process exit, SuspendAllThreads holds ThreadCreationMutex while it
+suspends every other thread. A thread inside a syscall callback, such
+as a memory notification, only suspends once it leaves the callback,
+and may need that mutex to get there. Proton's NtSuspendThread waits
+until the thread has stopped, so both wait forever and the process
+never exits.
+
+Hold the mutex only to collect the thread handles, then suspend the
+threads without it. As before, repeat until a pass finds every thread
+already suspended, which covers threads created in the meantime. Skip
+threads that can't be suspended, such as ones that already exited.
+The 50 ms sleep between passes goes, since each pass now waits for its
+threads to stop.
+
+WOW64 keeps the mutex. A thread there can be suspended while it holds
+the mutex, and the exiting thread would then wait for it forever.
+ARM64EC threads take it inside a syscall callback, where they are not
+suspended. The exceptions are Persona 5 Royal's reads into
+write-protected code, and a memory operation from another process
+caught between its two notifications.
+---
+ Source/Windows/ARM64EC/Module.cpp | 46 ++++++++++++++++---------------
+ 1 file changed, 24 insertions(+), 22 deletions(-)
+
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index b351390e5..5675cf28e 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include <FEXCore/fextl/fmt.h>
++#include <FEXCore/fextl/vector.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/Context.h>
+@@ -772,44 +773,45 @@ NTSTATUS ProcessInit() {
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
++  // Repeat until no new threads show up.
+   const auto CurrentThread = GetCurrentThreadId();
+   while (true) {
+-    bool AllSuspended = true;
++    fextl::vector<FEX::Windows::ScopedHandle> Handles;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
++        if (Thread.first == CurrentThread) {
+           // Don't suspend self.
+           continue;
+         }
+ 
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
+-        } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
+-        }
++        // Duplicated since the thread may exit once the mutex is released.
++        Handles.emplace_back(
++          FEX::Windows::DupHandle(*GetFrontendThreadData(Thread.second)->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT));
+       }
+     }
+ 
++    // Proton's NtSuspendThread waits for a thread in a syscall callback to leave it, which can need the thread creation mutex.
++    bool AllSuspended = true;
++    for (auto& Handle : Handles) {
++      ULONG SuspendCount {};
++      if (RtlWow64SuspendThread(*Handle, &SuspendCount)) {
++        // Can't be suspended, such as a thread that already exited.
++        continue;
++      }
++
++      AllSuspended &= SuspendCount != 0;
++
++      // This will wait for the thread to be suspended.
++      CONTEXT TmpContext;
++      TmpContext.ContextFlags = CONTEXT_CONTROL;
++      NtGetContextThread(*Handle, &TmpContext);
++    }
++
+     if (AllSuspended) {
+       // All threads suspended, free to continue.
+       break;
+     }
+-
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+   }
+ }
+ 

@@ -687,22 +687,6 @@ def action_set_bottom_screen_enabled(request):
     return {"enabled": bottom_screen_enabled()}
 
 
-def action_set_companion_locked(request):
-    locked = request.get("locked")
-    if not isinstance(locked, bool):
-        raise ValueError("invalid companion locked state")
-    # gamescope sleeps the bottom screen and drops its touch while this is set.
-    subprocess.run(
-        session_user_command(
-            "DISPLAY=:0", "/usr/bin/xprop", "-root",
-            "-f", "GAMESCOPE_COMPANION_LOCKED", "32c",
-            "-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked)),
-        ),
-        check=True, capture_output=True, timeout=5,
-    )
-    return {"locked": locked}
-
-
 def action_get_abl_version(request):
     return {"version": abl_version()}
 
@@ -727,13 +711,34 @@ def run_rgb(command):
         environment.update(device_env())
     except (OSError, subprocess.SubprocessError):
         pass
-    output = subprocess.check_output(
-        [RGB_TOOL, *command], text=True, timeout=5, env=environment
-    )
+    try:
+        output = subprocess.check_output(
+            [RGB_TOOL, *command], text=True, timeout=5, env=environment, stderr=subprocess.PIPE
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip()
+        if detail:
+            raise RuntimeError(detail) from exc
+        raise
     config = json.loads(output)
     if not isinstance(config, dict):
         raise RuntimeError("invalid armada-rgb response")
     return config
+
+
+def action_charging_led(request):
+    command = ["charging-led"]
+    if "enabled" in request:
+        enabled = request["enabled"]
+        if not isinstance(enabled, bool):
+            raise ValueError("invalid charging LED enabled state")
+        command.extend(["--enabled", str(enabled).lower()])
+    if "brightness" in request:
+        level = request["brightness"]
+        if type(level) is not int or not 0 <= level <= 100:
+            raise ValueError("invalid charging LED brightness")
+        command.extend(["--brightness", str(level)])
+    return run_rgb(command)
 
 
 def action_get_rgb(request):
@@ -1095,6 +1100,7 @@ ACTIONS = {
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,
     "get_abl_version": action_get_abl_version,
+    "charging_led": action_charging_led,
     "get_rgb": action_get_rgb,
     "set_rgb": action_set_rgb,
     "get_ssh_enabled": action_get_ssh_enabled,
@@ -1105,7 +1111,6 @@ ACTIONS = {
     "set_bottom_screen_enabled": action_set_bottom_screen_enabled,
     "set_bottom_screen_brightness": action_set_bottom_screen_brightness,
     "set_bottom_screen_brightness_sync": action_set_bottom_screen_brightness_sync,
-    "set_companion_locked": action_set_companion_locked,
     "get_desktop_mode": action_get_desktop_mode,
     "set_desktop_mode": action_set_desktop_mode,
     "set_sleep_mode": action_set_sleep_mode,
