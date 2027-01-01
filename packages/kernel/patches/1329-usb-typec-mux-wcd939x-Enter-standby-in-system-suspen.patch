@@ -11,15 +11,38 @@ Put the switch in standby in system suspend in that case, with the D+/D-
 switches off like the downstream driver does.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+
+[armada: a cable plugged in during suspend changes the mode before resume,
+which left the switch in standby; remember the standby and set the switches
+for the current mode on resume]
 ---
- drivers/usb/typec/mux/wcd939x-usbss.c | 48 +++++++++++++++++++++++++++
- 1 file changed, 48 insertions(+)
+ drivers/usb/typec/mux/wcd939x-usbss.c | 59 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 59 insertions(+)
 
 diff --git a/drivers/usb/typec/mux/wcd939x-usbss.c b/drivers/usb/typec/mux/wcd939x-usbss.c
-index 1f9f37d33..4b9d3fd98 100644
+index 1f9f37d..e1c7917 100644
 --- a/drivers/usb/typec/mux/wcd939x-usbss.c
 +++ b/drivers/usb/typec/mux/wcd939x-usbss.c
-@@ -782,6 +782,53 @@ int wcd939x_usbss_audio_config(struct device *dev, bool enable)
+@@ -185,6 +185,7 @@ struct wcd939x_usbss {
+ 
+ 	/* used to serialize concurrent change requests */
+ 	struct mutex lock;
++	bool standby;
+ 
+ 	struct typec_switch_dev *sw;
+ 	struct typec_mux_dev *mux;
+@@ -245,6 +246,10 @@ static int wcd939x_usbss_set(struct wcd939x_usbss *usbss)
+ 	bool enable_dp = false;
+ 	int ret;
+ 
++	/* Resume sets the switches */
++	if (usbss->standby)
++		return 0;
++
+ 	/* USB Mode */
+ 	if (usbss->mode < TYPEC_STATE_MODAL ||
+ 	    (!usbss->svid && (usbss->mode == TYPEC_MODE_USB2 ||
+@@ -782,6 +787,59 @@ int wcd939x_usbss_audio_config(struct device *dev, bool enable)
  }
  EXPORT_SYMBOL_GPL(wcd939x_usbss_audio_config);
  
@@ -40,8 +63,14 @@ index 1f9f37d33..4b9d3fd98 100644
 +	if (ret)
 +		return ret;
 +
-+	return regmap_set_bits(usbss->regmap, WCD_USBSS_USB_SS_CNTL,
-+			       WCD_USBSS_USB_SS_CNTL_STANDBY_STATE);
++	ret = regmap_set_bits(usbss->regmap, WCD_USBSS_USB_SS_CNTL,
++			      WCD_USBSS_USB_SS_CNTL_STANDBY_STATE);
++	if (ret)
++		return ret;
++
++	usbss->standby = true;
++
++	return 0;
 +}
 +
 +static int wcd939x_usbss_resume(struct device *dev)
@@ -51,7 +80,7 @@ index 1f9f37d33..4b9d3fd98 100644
 +
 +	guard(mutex)(&usbss->lock);
 +
-+	if (usbss->mode != TYPEC_STATE_SAFE)
++	if (!usbss->standby)
 +		return 0;
 +
 +	ret = regmap_clear_bits(usbss->regmap, WCD_USBSS_USB_SS_CNTL,
@@ -62,9 +91,9 @@ index 1f9f37d33..4b9d3fd98 100644
 +	/* Time to get out of standby */
 +	usleep_range(10000, 11000);
 +
-+	return regmap_set_bits(usbss->regmap, WCD_USBSS_SWITCH_SETTINGS_ENABLE,
-+			       WCD_USBSS_SWITCH_SETTINGS_ENABLE_DPR_SWITCHES |
-+			       WCD_USBSS_SWITCH_SETTINGS_ENABLE_DNL_SWITCHES);
++	usbss->standby = false;
++
++	return wcd939x_usbss_set(usbss);
 +}
 +
 +static DEFINE_SIMPLE_DEV_PM_OPS(wcd939x_usbss_pm_ops, wcd939x_usbss_suspend,
@@ -73,7 +102,7 @@ index 1f9f37d33..4b9d3fd98 100644
  static const struct i2c_device_id wcd939x_usbss_table[] = {
  	{ .name = "wcd9390-usbss" },
  	{ }
-@@ -798,6 +845,7 @@ static struct i2c_driver wcd939x_usbss_driver = {
+@@ -798,6 +856,7 @@ static struct i2c_driver wcd939x_usbss_driver = {
  	.driver = {
  		.name = "wcd939x-usbss",
  		.of_match_table = wcd939x_usbss_of_table,

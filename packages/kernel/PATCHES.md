@@ -1499,6 +1499,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1329-usb-typec-mux-wcd939x-Enter-standby-in-system-suspen.patch`
   source: https://github.com/AYNTechnologies/linux/commit/1322df229eafe5d40d92cf6972d99ca8d3bb07a4
   upstream: unknown
+  notes: Resume leaves standby and sets the switches also when a cable was plugged in during suspend.
 - `patches/1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch`
   source: https://github.com/AYNTechnologies/linux/commit/d768da36f87377eca621ee01a56c17ccbe441903
   upstream: unknown
