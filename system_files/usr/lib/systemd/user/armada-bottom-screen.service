@@ -18,9 +18,9 @@ RestartMaxDelaySec=30
 TimeoutStopSec=10
 # Steam starts at the same time and reads first.
 IOWeight=1
-# A tenth of a game's share: a busy app here costs the game little, and the
-# desktop still answers touches while a game uses every core.
-CPUWeight=10
+# systemd's weight for background work: a busy app here costs the game little,
+# and the desktop still answers touches while a game uses every core.
+CPUWeight=30
 
 [Install]
 WantedBy=gamescope-session-plus@steam.service
