@@ -1,9 +1,22 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: pockets1k: wire SY7758 enable GPIO and add Goodix native scaling
+Subject: [PATCH] arm64: dts: qcom: pockets1k: wire SY7758 enable GPIO, add Goodix native scaling and pin the ADSP build
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pockets1k.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pockets1k.dts
-@@ -94,9 +94,8 @@
+@@ -27,6 +27,12 @@
+ 	chassis-type = "handset";
+ };
+ 
++/* Later AYANEO builds can pick the Pocket DS battery profile for a 60K battery ID. */
++&remoteproc_adsp {
++	firmware-name = "qcom/sm8550/ayaneo/pockets/adsp.mbn",
++			"qcom/sm8550/ayaneo/pockets/adsp_dtb.mbn";
++};
++
+ &tlmm {
+ 	panel_pwr_active: panel-pwr-active-state {
+ 		pins = "gpio72", "gpio42", "gpio152", "gpio153";
+@@ -94,9 +100,8 @@
  	backlight: sy7758@2e {
  		compatible = "silergy,sy7758";
  		reg = <0x2e>;
@@ -15,7 +28,7 @@ Subject: [PATCH] arm64: dts: qcom: pockets1k: wire SY7758 enable GPIO and add Go
  		status = "okay";
  	};
  };
-@@ -117,6 +116,8 @@
+@@ -117,6 +122,8 @@
  		VDDIO-supply = <&vreg_l14b_3p2>;
  		AVDD28-supply = <&vreg_l14b_3p2>;
  
