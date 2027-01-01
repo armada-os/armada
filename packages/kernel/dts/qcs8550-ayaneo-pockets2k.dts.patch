@@ -1,9 +1,22 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: pockets2k: wire the SY7758 enable GPIO
+Subject: [PATCH] arm64: dts: qcom: pockets2k: wire the SY7758 enable GPIO and pin the ADSP build
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pockets2k.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pockets2k.dts
-@@ -82,9 +82,8 @@
+@@ -15,6 +15,12 @@
+ 	chassis-type = "handset";
+ };
+ 
++/* Later AYANEO builds can pick the Pocket DS battery profile for a 60K battery ID. */
++&remoteproc_adsp {
++	firmware-name = "qcom/sm8550/ayaneo/pockets/adsp.mdt",
++			"qcom/sm8550/ayaneo/pockets/adsp_dtb.mdt";
++};
++
+ &tlmm {
+ 	panel_pwr_active: panel-pwr-active-state {
+ 		pins = "gpio72", "gpio42", "gpio152", "gpio153";
+@@ -82,9 +88,8 @@
  	backlight: sy7758@2e {
  		compatible = "silergy,sy7758";
  		reg = <0x2e>;
