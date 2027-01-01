@@ -331,6 +331,7 @@
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
 0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0115-soundwire-qcom-clear-the-attach-interrupt-before-handling-it.patch
 0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
 0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
 0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
