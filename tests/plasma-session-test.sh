@@ -43,7 +43,9 @@ keyboard_config="$ROOT/system_files/etc/xdg/kwinrc"
 [[ "$ROOT/system_files/usr/share/armada/plasma/keyboard/kwinrc" -ef "$keyboard_config" ]]
 [[ "$(<"$keyboard_config")" == $'[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\nVirtualKeyboardEnabled=true\n\n[Xwayland]\nXwaylandEisNoPromptApps=steam\n\n[Plugins]\ngamecontrollerEnabled=true' ]]
 
-[[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[InitialStart]\nwizardRun=true' ]]
+[[ "$(<"$ROOT/system_files/etc/xdg/plasmamobilerc")" == $'[General]\nalwaysShowKeyboardToggleOnNavigationPanel=true\n\n[InitialStart]\nwizardRun=true' ]]
+# Fedora's Plasma Mobile needs two taps on that button while a text field has the focus.
+grep -Fq /packages/plasma-mobile/ "$ROOT/build_files/12-armada-packages.sh"
 
 mkdir -p "$tmp/bin" "$tmp/run" "$tmp/drm"/card1-DSI-{1,2}
 echo 1080x1920 >"$tmp/drm/card1-DSI-1/modes"

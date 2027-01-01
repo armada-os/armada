@@ -74,6 +74,7 @@ for package in \
     mesa-vulkan-drivers \
     NetworkManager \
     plasma-keyboard \
+    plasma-mobile \
     powerdevil \
     protontricks \
     steamos-manager \

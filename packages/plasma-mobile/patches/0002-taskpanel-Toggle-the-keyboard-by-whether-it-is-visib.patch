@@ -1,0 +1,41 @@
+From 471c2f774cda636b46caf2590d94602370f2bbb5 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 22:30:00 -0500
+Subject: [PATCH] taskpanel: Toggle the keyboard by whether it is visible
+
+The keyboard toggle of the navigation panel checks whether the input
+method is active. It stays active while a text field has the focus,
+also with the keyboard hidden: after the keyboard's own hide key, or
+with the keyboard set to never open by itself. The first tap then only
+deactivates the input method, and it takes a second one to open the
+keyboard.
+
+Check whether the keyboard is visible instead, as the close button of
+the panel does.
+---
+ containments/taskpanel/qml/NavigationPanelComponent.qml | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/containments/taskpanel/qml/NavigationPanelComponent.qml b/containments/taskpanel/qml/NavigationPanelComponent.qml
+index 216ce2a..64054b2 100644
+--- a/containments/taskpanel/qml/NavigationPanelComponent.qml
++++ b/containments/taskpanel/qml/NavigationPanelComponent.qml
+@@ -138,12 +138,12 @@ MobileShell.NavigationPanel {
+                  (Keyboards.KWinVirtualKeyboard.available && !Keyboards.KWinVirtualKeyboard.activeClientSupportsTextInput)
+         enabled: true
+         iconSource: "input-keyboard-virtual-symbolic"
+-        accessibleText: Keyboards.KWinVirtualKeyboard.active ? i18nc("@action:button", "Hide keyboard")
+-                                                             : i18nc("@action:button", "Show keyboard")
++        accessibleText: Keyboards.KWinVirtualKeyboard.visible ? i18nc("@action:button", "Hide keyboard")
++                                                              : i18nc("@action:button", "Show keyboard")
+         shrinkSize: 4
+ 
+         onTriggered: {
+-            if (Keyboards.KWinVirtualKeyboard.active) {
++            if (Keyboards.KWinVirtualKeyboard.visible) {
+                 Keyboards.KWinVirtualKeyboard.active = false;
+             } else {
+                 Keyboards.KWinVirtualKeyboard.forceActivate();
+-- 
+2.56.1
+

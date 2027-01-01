@@ -15,6 +15,7 @@ ARG GAMESCOPE_SESSION_STEAM_REF
 ARG KWIN_REF
 ARG POWERDEVIL_REF
 ARG PLASMA_KEYBOARD_REF
+ARG PLASMA_MOBILE_REF
 ARG PROTONTRICKS_REF
 ARG KERNEL_REF
 ARG INPUTPLUMBER_REF
@@ -64,6 +65,8 @@ FROM ${KWIN_REF} AS kwin
 FROM ${POWERDEVIL_REF} AS powerdevil
 
 FROM ${PLASMA_KEYBOARD_REF} AS plasma-keyboard
+
+FROM ${PLASMA_MOBILE_REF} AS plasma-mobile
 
 FROM ${PROTONTRICKS_REF} AS protontricks
 
@@ -159,6 +162,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=kwin,source=/rpms,target=/packages/kwin \
     --mount=type=bind,from=powerdevil,source=/rpms,target=/packages/powerdevil \
     --mount=type=bind,from=plasma-keyboard,source=/rpms,target=/packages/plasma-keyboard \
+    --mount=type=bind,from=plasma-mobile,source=/rpms,target=/packages/plasma-mobile \
     --mount=type=bind,from=protontricks,source=/rpms,target=/packages/protontricks \
     --mount=type=bind,from=kernel,source=/kernel,target=/packages/kernel \
     --mount=type=bind,from=inputplumber,source=/rpms,target=/packages/inputplumber \

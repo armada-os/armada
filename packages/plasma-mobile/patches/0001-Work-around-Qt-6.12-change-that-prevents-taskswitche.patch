@@ -1,0 +1,26 @@
+From 8e8ad172b10c64f989dff50c34435a0c4988a819 Mon Sep 17 00:00:00 2001
+From: John Ericson <john@snurr.nu>
+Date: Fri, 4 Dec 2026 20:38:45 +0100
+Subject: [PATCH] Work around Qt 6.12 change that prevents taskswitcher from
+ loading
+
+---
+ kwin/mobiletaskswitcher/package/contents/ui/TaskList.qml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kwin/mobiletaskswitcher/package/contents/ui/TaskList.qml b/kwin/mobiletaskswitcher/package/contents/ui/TaskList.qml
+index 812bee5dd..127670f02 100644
+--- a/kwin/mobiletaskswitcher/package/contents/ui/TaskList.qml
++++ b/kwin/mobiletaskswitcher/package/contents/ui/TaskList.qml
+@@ -126,7 +126,7 @@ MouseArea {
+     property bool setOffsetDurationImmediately: true
+ 
+     // set the task offset value with an animation unless specified otherwise
+-    function setTaskOffsetValue(value: int, immediately = false, taskEasing = ((taskSwitcherHelpers.notHomeScreenState || (value != 0)) && (baseTaskOffset != taskSwitcherHelpers.taskOffsetValue)) ? Easing.InOutQuart : Easing.OutQuart): void {
++    function setTaskOffsetValue(value, immediately = false, taskEasing = ((taskSwitcherHelpers.notHomeScreenState || (value != 0)) && (baseTaskOffset != taskSwitcherHelpers.taskOffsetValue)) ? Easing.InOutQuart : Easing.OutQuart): void {
+         if (baseTaskOffset == value && immediately) {
+             baseTaskOffset = value + 1;
+         }
+-- 
+GitLab
+
