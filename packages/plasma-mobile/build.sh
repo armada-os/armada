@@ -37,6 +37,7 @@ LAST=$(grep -nE "^(Patch|Source)[0-9]*:" "$SPEC" | tail -1 | cut -d: -f1)
 [ -n "$LAST" ] || { echo "ERROR: no Source/Patch line to anchor on"; exit 1; }
 sed -i "${LAST}a Patch9001: 0001-Work-around-Qt-6.12-change-that-prevents-taskswitche.patch" "$SPEC"
 sed -i "$((LAST + 1))a Patch9002: 0002-taskpanel-Toggle-the-keyboard-by-whether-it-is-visib.patch" "$SPEC"
+sed -i "$((LAST + 2))a Patch9003: 0003-quicksettings-record-Load-the-recorder-on-first-use.patch" "$SPEC"
 
 grep -qE "^[[:space:]]*%autosetup" "$SPEC" \
     || { echo "ERROR: plasma-mobile.spec does not auto-apply patches; adjust build.sh"; exit 1; }

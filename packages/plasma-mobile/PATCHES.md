@@ -8,3 +8,5 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819
 - `patches/0002-taskpanel-Toggle-the-keyboard-by-whether-it-is-visib.patch`
   source: armada
+- `patches/0003-quicksettings-record-Load-the-recorder-on-first-use.patch`
+  source: armada
