@@ -220,7 +220,7 @@ read -r -d '' ARMADA_LAUNCHER_ACTIVITY <<'EOF' || true
 import struct, sys, zipfile
 
 data = zipfile.ZipFile(sys.argv[1]).read("AndroidManifest.xml")
-strings, package, activity, launchers = [], "", None, []
+strings, package, activity, launchers, matches = [], "", None, [], set()
 offset = 8
 while offset < len(data):
     kind, header, size = struct.unpack_from("<HHI", data, offset)
@@ -252,20 +252,28 @@ while offset < len(data):
         for index in range(count):
             _, name, raw, _, _, value_type, value = struct.unpack_from(
                 "<IIIHBBI", data, offset + 16 + first + index * width)
-            if raw != 0xFFFFFFFF:
+            if value_type == 0x12:
+                attributes[strings[name]] = value != 0
+            elif raw != 0xFFFFFFFF:
                 attributes[strings[name]] = strings[raw]
             elif value_type == 0x03:
                 attributes[strings[name]] = strings[value]
         if tag == "manifest":
             package = attributes.get("package", "")
         elif tag in ("activity", "activity-alias"):
-            activity = {"name": attributes.get("targetActivity") or attributes.get("name", "")}
+            activity = attributes.get("targetActivity") or attributes.get("name", "")
+            enabled, launcher = attributes.get("enabled", True), False
+        elif tag == "intent-filter":
+            matches = set()
         elif activity is not None and tag in ("action", "category"):
-            activity[attributes.get("name")] = True
+            matches.add(attributes.get("name"))
     elif kind == 0x0103 and activity is not None:
-        if strings[struct.unpack_from("<I", data, offset + 20)[0]] in ("activity", "activity-alias"):
-            if activity.get("android.intent.action.MAIN") and activity.get("android.intent.category.LAUNCHER"):
-                launchers.append(activity["name"])
+        tag = strings[struct.unpack_from("<I", data, offset + 20)[0]]
+        if tag == "intent-filter":
+            launcher |= {"android.intent.action.MAIN", "android.intent.category.LAUNCHER"} <= matches
+        elif tag in ("activity", "activity-alias"):
+            if launcher and enabled:
+                launchers.append(activity)
             activity = None
     offset += size
 for name in launchers[:1]:

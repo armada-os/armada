@@ -199,7 +199,7 @@ import struct, sys, zipfile
 
 strings = ["manifest", "package", "org.example.alias", "activity", "name", ".Main", "activity-alias",
            "targetActivity", ".Launcher", "intent-filter", "action", "android.intent.action.MAIN",
-           "category", "android.intent.category.LAUNCHER", ".Other"]
+           "category", "android.intent.category.LAUNCHER", ".Other", "enabled"]
 pool = b"".join(struct.pack("<H", len(s)) + s.encode("utf-16-le") + b"\0\0" for s in strings)
 pool += b"\0" * (-len(pool) % 4)
 offsets, at = [], 0
@@ -211,8 +211,11 @@ chunks = [struct.pack("<HHIIIIII", 1, 28, header + len(pool), len(strings), 0, 0
           + struct.pack(f"<{len(strings)}I", *offsets) + pool]
 
 def start(tag, **attributes):
-    body = b"".join(struct.pack("<IIIHBBI", 0xFFFFFFFF, strings.index(k), strings.index(v), 8, 0, 3,
-                                strings.index(v)) for k, v in attributes.items())
+    body = b"".join(
+        struct.pack("<IIIHBBI", 0xFFFFFFFF, strings.index(k), 0xFFFFFFFF, 8, 0, 0x12, 0xFFFFFFFF if v else 0)
+        if isinstance(v, bool) else
+        struct.pack("<IIIHBBI", 0xFFFFFFFF, strings.index(k), strings.index(v), 8, 0, 3, strings.index(v))
+        for k, v in attributes.items())
     chunks.append(struct.pack("<HHIIIIIHHHHHH", 0x0102, 16, 36 + len(body), 0, 0xFFFFFFFF, 0xFFFFFFFF,
                               strings.index(tag), 20, 20, len(attributes), 0, 0, 0) + body)
 
@@ -223,10 +226,19 @@ start("manifest", package="org.example.alias")
 start("activity", name=".Main"); end("activity")
 start("activity", name=".Other"); start("intent-filter"); start("action", name="android.intent.action.MAIN")
 end("action"); end("intent-filter"); end("activity")
-start("activity-alias", name=".Main", targetActivity=".Launcher"); start("intent-filter")
-start("action", name="android.intent.action.MAIN"); end("action")
-start("category", name="android.intent.category.LAUNCHER"); end("category")
-end("intent-filter"); end("activity-alias")
+
+def alias(target, enabled, split):
+    start("activity-alias", name=".Main", targetActivity=target, enabled=enabled); start("intent-filter")
+    start("action", name="android.intent.action.MAIN"); end("action")
+    if split:
+        end("intent-filter"); start("intent-filter")
+    start("category", name="android.intent.category.LAUNCHER"); end("category")
+    end("intent-filter"); end("activity-alias")
+
+# Neither a disabled alias nor one with MAIN and LAUNCHER in separate filters is a launcher.
+alias(".Other", enabled=False, split=False)
+alias(".Other", enabled=True, split=True)
+alias(".Launcher", enabled=True, split=False)
 end("manifest")
 body = b"".join(chunks)
 with zipfile.ZipFile(sys.argv[1], "w") as apk:
