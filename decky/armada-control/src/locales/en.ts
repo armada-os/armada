@@ -270,6 +270,7 @@ export const en = {
   "fanCurve.nextPoint": "Next Point",
   "rgb.loadError": "Could not load RGB lighting",
   "rgb.changeError": "Could not change RGB lighting",
+  "rgb.chargingLed": "Charging LED",
   "rgb.title": "RGB Lighting",
   "rgb.saturation": "Saturation",
   "rgb.smartBrightness": "Smart Brightness",

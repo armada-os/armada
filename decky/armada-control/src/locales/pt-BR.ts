@@ -272,6 +272,7 @@ export const ptBR = {
   "fanCurve.nextPoint": "Próximo ponto",
   "rgb.loadError": "Não foi possível iniciar a iluminação RGB",
   "rgb.changeError": "Não foi possível alterar a iluminação RGB",
+  "rgb.chargingLed": "LED de carregamento",
   "rgb.title": "Iluminação RGB",
   "rgb.saturation": "Saturação",
   "rgb.smartBrightness": "Brilho inteligente",
