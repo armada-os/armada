@@ -155,6 +155,8 @@ with mock.patch.object(control, "session_user_command", lambda *command: ["as-us
     read = ["as-user", "/usr/bin/kreadconfig6", *key]
     write = ["as-user", "/usr/bin/kwriteconfig6", *key, "--type", "bool"]
     assert kconfig_calls == [[*write, "false"], read, read, [*write, "true"], read]
+    with mock.patch.object(plugin_controller, "call", side_effect=OSError):
+        assert plugin_controller.desktop_mouse_enabled() is None
     del kwinrc["gamecontrollerEnabled"]
     assert control.desktop_mouse_enabled() is False
 

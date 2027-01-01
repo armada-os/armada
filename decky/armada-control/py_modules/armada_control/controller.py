@@ -37,7 +37,7 @@ def desktop_mouse_enabled():
     try:
         return bool(call("get_desktop_mouse_enabled")["enabled"])
     except Exception:
-        return True
+        return None
 
 
 def set_desktop_mouse_enabled(enabled):

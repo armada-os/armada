@@ -100,12 +100,19 @@ test("targeted patches retain inheritance masks and safely delete custom environ
 test("loaded Controller state distinguishes calibration dates, gates gyro controls and saves the mouse switch", async () => {
   const orientations: string[] = [];
   const desktopMouse: boolean[] = [];
+  const toasts: any[] = [];
+  let saveFails = false;
   const { Controller } = loadModule("tabs/Controller.tsx", {
-    "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
+    "@decky/api": { toaster: { toast: (toast: any) => toasts.push(toast) } }, "@decky/ui": { PanelSection: "Section" },
     react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
     "../backend": {
+      getControllerConfig: async () => ({ desktopMouseEnabled: null }),
       setGyroOrientation: async (value: string) => { orientations.push(value); return value; },
-      setDesktopMouseEnabled: async (enabled: boolean) => { desktopMouse.push(enabled); return enabled; },
+      setDesktopMouseEnabled: async (enabled: boolean) => {
+        if (saveFails) throw new Error("daemon is down");
+        desktopMouse.push(enabled);
+        return enabled;
+      },
     }, "../components/Calibration": {},
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
@@ -128,4 +135,16 @@ test("loaded Controller state distinguishes calibration dates, gates gyro contro
   assert.equal(mouse.props.value, true);
   await mouse.props.onChange(false);
   assert.deepEqual(desktopMouse, [false]);
+
+  let config: any = { gyro: { supported: false }, desktopMouseEnabled: false };
+  const setConfig = (next: any) => { config = typeof next === "function" ? next(config) : next; };
+  const mouseRow = () => elements(Controller({ config, setConfig })).find(row => row.props?.label === "controller.desktopMouse");
+  saveFails = true;
+  await mouseRow().props.onChange(true);
+  assert.equal(config.desktopMouseEnabled, false);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].title, "controller.desktopMouseError");
+  assert.equal(mouseRow().props.disabled, false);
+  config.desktopMouseEnabled = null;
+  assert.equal(mouseRow().props.disabled, true);
 });

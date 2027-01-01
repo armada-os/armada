@@ -351,6 +351,7 @@ export const en = {
   "controller.lastCalibrated": "Last calibrated",
   "controller.desktopMouse": "Controller as Mouse",
   "controller.desktopMouseDescription": "Move the pointer with the right stick and open the keyboard with X while Steam is closed. Applies the next time Desktop Mode starts.",
+  "controller.desktopMouseError": "Could not change Controller as Mouse",
   "settings.dualScreenTitle": "Dual Screen Features",
   "settings.dualScreenDescription": "Settings for handhelds with two screens.",
   "settings.desktopDescription": "Choose Plasma Desktop or Mobile for desktop mode.",
