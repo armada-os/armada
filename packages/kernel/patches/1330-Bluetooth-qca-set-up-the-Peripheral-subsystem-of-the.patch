@@ -30,13 +30,14 @@ The firmware files are:
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 [armada: applied to the existing WCN7860 support instead of adding a
- Peach chip type]
+ Peach chip type; skip the pre-shutdown command, which keeps the audio
+ DSP awake and the SoC out of deep sleep while Bluetooth is off]
 ---
- drivers/bluetooth/hci_qca.c | 388 +++++++++++++++++++++++++++++++++++-
- 1 file changed, 377 insertions(+), 11 deletions(-)
+ drivers/bluetooth/hci_qca.c | 394 ++++++++++++++++++++++++++++++++++--
+ 1 file changed, 381 insertions(+), 13 deletions(-)
 
 diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
-index 0910871c7..a1b10cc52 100644
+index 0910871c7..9514002d4 100644
 --- a/drivers/bluetooth/hci_qca.c
 +++ b/drivers/bluetooth/hci_qca.c
 @@ -22,6 +22,8 @@
@@ -474,10 +475,10 @@ index 0910871c7..a1b10cc52 100644
 +	if (!hu->serdev)
  		return -ENODEV;
 -	}
--
+ 
 -	if (send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu) < 0)
 -		return -1;
- 
+-
 -	msleep(10);
 +	cmd[6] = qca_get_baudrate_value(baudrate);
  
@@ -531,3 +532,16 @@ index 0910871c7..a1b10cc52 100644
  	switch (soc_type) {
  	case QCA_WCN3950:
  	case QCA_WCN3988:
+@@ -2433,8 +2799,10 @@ static int qca_hci_shutdown(struct hci_dev *hdev)
+ 	timer_delete_sync(&qca->wake_retrans_timer);
+ 	timer_delete_sync(&qca->tx_idle_timer);
+ 
+-	/* Stop sending shutdown command if soc crashes. */
+-	if (soc_type != QCA_ROME
++	/* Stop sending shutdown command if soc crashes. On the WCN7860, it
++	 * keeps the audio DSP awake once the Peripheral firmware runs.
++	 */
++	if (soc_type != QCA_ROME && soc_type != QCA_WCN7860
+ 		&& qca->memdump_state == QCA_MEMDUMP_IDLE) {
+ 		qca_send_pre_shutdown_cmd(hdev);
+ 		usleep_range(8000, 10000);
