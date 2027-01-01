@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 04:20:00 -0500
+Subject: [PATCH] wineusb: Block signals in the libusb event thread.
+
+libusb_init() starts a plain pthread without a TEB. A SIGINT that lands
+on it makes int_handler() read the missing TEB and crash
+winedevice.exe. Call it with all signals blocked, which the thread
+inherits.
+---
+ dlls/wineusb.sys/unixlib.c |    9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
+index a424826..c0a31e3 100644
+--- a/dlls/wineusb.sys/unixlib.c
++++ b/dlls/wineusb.sys/unixlib.c
+@@ -22,6 +22,7 @@
+ #pragma makedep unix
+ #endif
+ 
++#include <signal.h>
+ #include <stdarg.h>
+ #include <stdbool.h>
+ #include <stdlib.h>
+@@ -276,9 +277,15 @@ static NTSTATUS usb_main_loop(void *args)
+ 
+ static NTSTATUS usb_init(void *args)
+ {
++    sigset_t block_set, old_set;
+     int ret;
+ 
+-    if ((ret = libusb_init(NULL)))
++    /* the libusb event thread has no TEB, so it cannot run the ntdll signal handlers */
++    sigfillset(&block_set);
++    pthread_sigmask(SIG_BLOCK, &block_set, &old_set);
++    ret = libusb_init(NULL);
++    pthread_sigmask(SIG_SETMASK, &old_set, NULL);
++    if (ret)
+     {
+         ERR("Failed to initialize libusb: %s\n", libusb_strerror(ret));
+         return STATUS_UNSUCCESSFUL;

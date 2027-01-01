@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 01:10:00 -0500
+Subject: [PATCH] winebus: Block signals in the haptics thread.
+
+The haptics thread is a plain pthread without a TEB. A SIGINT that lands
+on it makes int_handler() read the missing TEB and crash
+winedevice.exe. Create it with all signals blocked.
+---
+ dlls/winebus.sys/bus_udev.c |    8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/dlls/winebus.sys/bus_udev.c b/dlls/winebus.sys/bus_udev.c
+index dfebb23..731696b 100644
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -26,6 +26,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
++#include <signal.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -1063,6 +1064,7 @@ static void *lnxev_device_haptics_thread(void *args)
+ static NTSTATUS lnxev_device_start(struct unix_device *iface)
+ {
+     struct lnxev_device *impl = lnxev_impl_from_unix_device(iface);
++    sigset_t block_set, old_set;
+ 
+     pthread_mutex_lock(&udev_cs);
+     start_polling_device(iface);
+@@ -1070,7 +1072,13 @@ static NTSTATUS lnxev_device_start(struct unix_device *iface)
+     pthread_mutex_unlock(&udev_cs);
+ 
+     pthread_cond_init(&impl->haptics_cond, NULL);
++
++    /* the thread has no TEB, so it cannot run the ntdll signal handlers */
++    sigfillset(&block_set);
++    pthread_sigmask(SIG_BLOCK, &block_set, &old_set);
+     pthread_create(&impl->haptics_thread, NULL, lnxev_device_haptics_thread, iface);
++    pthread_sigmask(SIG_SETMASK, &old_set, NULL);
++
+     return STATUS_SUCCESS;
+ }
+ 
