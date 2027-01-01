@@ -44,6 +44,7 @@ sed -i "$((LAST + 6))a Patch9007: 0007-inputmethod-open-for-a-text-field-that-an
 sed -i "$((LAST + 7))a Patch9008: 0008-gamecontroller-improve-using-controllers-as-a-mouse.patch" "$SPEC"
 sed -i "$((LAST + 8))a Patch9009: 0009-scene-composite-the-scene-when-only-the-cursor-is-vi.patch" "$SPEC"
 sed -i "$((LAST + 9))a Patch9010: 0010-backends-drm-test-color-offloading-with-all-pipeline.patch" "$SPEC"
+sed -i "$((LAST + 10))a Patch9011: 0011-inputmethod-stay-hidden-when-the-application-resizes.patch" "$SPEC"
 
 grep -qE "^[[:space:]]*%autosetup" "$SPEC" \
     || { echo "ERROR: kwin.spec does not auto-apply patches; adjust build.sh"; exit 1; }
