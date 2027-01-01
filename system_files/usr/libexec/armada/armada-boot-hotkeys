@@ -34,7 +34,7 @@ action_desktop() {
     # started here; checked before that reset, not after.
     local was_failed=0
     systemctl is-failed --quiet display-manager.service 2>/dev/null && was_failed=1
-    "$SESSION_CONTROL" default-desktop
+    "$SESSION_CONTROL" temporary-desktop
     (( was_failed )) && systemctl --no-block start display-manager.service
     return 0
 }

@@ -1,0 +1,10 @@
+{
+  "ppsspp.ini": {
+    "[General]": {
+      "CurrentDirectory": "{emulation}/roms/psp"
+    },
+    "[PinnedPaths]": {
+      "Path0": "{emulation}/roms/psp"
+    }
+  }
+}

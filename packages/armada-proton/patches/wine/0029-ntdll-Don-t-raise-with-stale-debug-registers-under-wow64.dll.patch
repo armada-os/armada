@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 11 Dec 2026 21:15:00 -0500
+Subject: [PATCH] ntdll: Ignore stale debug registers under wow64.dll.
+
+Under wow64.dll the debug registers in the 32-bit TEB stay zero. Copying
+them into a software exception context clears the thread's breakpoints.
+XCOM: Enemy Unknown exits when a thread name notification clears its
+data breakpoints.
+
+Let wow64.dll supply the current registers during exception dispatch.
+Keep the TEB copy on the i386 Unix path, which maintains those fields.
+---
+diff --git a/dlls/ntdll/signal_i386.c b/dlls/ntdll/signal_i386.c
+--- a/dlls/ntdll/signal_i386.c
++++ b/dlls/ntdll/signal_i386.c
+@@ -381,6 +381,14 @@ __ASM_STDCALL_FUNC( RtlUnwind, 16,
+                     "ret $16" )  /* actually never returns */
+ 
+ 
++static BOOL is_wow64_dll(void)
++{
++    TEB64 *teb64 = NtCurrentTeb64();
++
++    return teb64 && teb64->TlsSlots[WOW64_TLS_WOW64INFO];
++}
++
++
+ /*******************************************************************
+  *		raise_exception_full_context
+  *
+@@ -391,13 +399,17 @@ void raise_exception_full_context( EXCEPTION_RECORD *rec, CONTEXT *context )
+     save_fpu( context );
+     save_fpux( context );
+     /* FIXME: xstate */
+-    context->Dr0 = x86_thread_data()->dr0;
+-    context->Dr1 = x86_thread_data()->dr1;
+-    context->Dr2 = x86_thread_data()->dr2;
+-    context->Dr3 = x86_thread_data()->dr3;
+-    context->Dr6 = x86_thread_data()->dr6;
+-    context->Dr7 = x86_thread_data()->dr7;
+-    context->ContextFlags |= CONTEXT_DEBUG_REGISTERS;
++    /* wow64.dll leaves the debug registers in the 32-bit TEB stale. */
++    if (!is_wow64_dll())
++    {
++        context->Dr0 = x86_thread_data()->dr0;
++        context->Dr1 = x86_thread_data()->dr1;
++        context->Dr2 = x86_thread_data()->dr2;
++        context->Dr3 = x86_thread_data()->dr3;
++        context->Dr6 = x86_thread_data()->dr6;
++        context->Dr7 = x86_thread_data()->dr7;
++        context->ContextFlags |= CONTEXT_DEBUG_REGISTERS;
++    }
+ 
+     RtlRaiseStatus( NtRaiseException( rec, context, TRUE ));
+ }

@@ -10,8 +10,8 @@ matches:
   - udev:
       sys_path: /sys/firmware/devicetree/base
       attributes:
-        - name: compatible
-          value: retroidpocket,duo
+        - name: model
+          value: Retroid Pocket Duo
 
 source_devices:
   - group: gamepad

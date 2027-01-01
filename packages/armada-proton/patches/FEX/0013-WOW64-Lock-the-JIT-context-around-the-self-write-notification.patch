@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 11 Dec 2026 01:47:15 -0500
+Subject: [PATCH] WOW64: Lock the JIT context around the self write
+ notification
+
+The write notification takes ThreadCreationMutex in a short section on
+each side of the write, and also the code invalidation mutex in the
+section before the write. Mark the JIT context locked around both
+sections, as the other memory notifications do, so a suspend from
+within the process is requested cooperatively and taken after the
+mutexes are released, instead of stopping the thread while it owns
+them.
+---
+ Source/Windows/WOW64/Module.cpp | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index af5a4f744..3b7a39393 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -1101,17 +1101,25 @@ void BTCpuNotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Sta
+     return;
+   }
+ 
+-  // Make code pages FEX write-protected writable for the write; a suspend cannot be deferred here, so the locks are not held across it.
++  // Lock only on each side of the write, so a thread stopped during the write leaves the locks free.
+   auto& InUntrackedWrite = GetFrontendThreadData(ThreadState)->InUntrackedWrite;
+   if (!After) {
+-    std::scoped_lock Lock(ThreadCreationMutex);
+-    std::scoped_lock CodeLock(CTX->GetCodeInvalidationMutex());
+-    InUntrackedWrite = InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size));
++    Context::LockJITContext(Context::NeedStateSave::False);
++    {
++      std::scoped_lock Lock(ThreadCreationMutex);
++      std::scoped_lock CodeLock(CTX->GetCodeInvalidationMutex());
++      InUntrackedWrite = InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size));
++    }
++    Context::UnlockJITContext();
+   } else if (InUntrackedWrite) {
+     InUntrackedWrite = false;
+     // Code may have been translated from the old bytes since the first invalidation.
+-    std::scoped_lock Lock(ThreadCreationMutex);
+-    InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
++    Context::LockJITContext(Context::NeedStateSave::False);
++    {
++      std::scoped_lock Lock(ThreadCreationMutex);
++      InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
++    }
++    Context::UnlockJITContext();
+   }
+ }
+ 
+-- 
+2.56.0
+

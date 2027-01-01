@@ -1,8 +1,17 @@
 import asyncio
 
 import armada_store  # configures the shared engine before anything uses it
-from armada_apps import catalog, installers, jobs, session, records, updates, userfs
+from armada_apps import art, catalog, installers, jobs, proc, session, records, updates, userfs
+from armada_apps.text import english
 from armada_store import android, remote_catalog, shortcuts
+
+
+def _rename_compat_tools():
+    try:
+        installers.rename_compat_tools({app["id"]: english(app.get("name")) for app in catalog.all_apps()
+                                        if (app.get("install") or {}).get("type") == "compattool"})
+    except Exception as error:
+        print("armada-store: compatibility tool names not updated: {}".format(error))
 
 
 class Plugin:
@@ -13,7 +22,9 @@ class Plugin:
         return await asyncio.to_thread(android.import_local, path)
 
     async def _main(self):
+        proc.exit_on_sigterm(android.stop)
         await asyncio.to_thread(userfs.sweep_staging)
+        await asyncio.to_thread(_rename_compat_tools)
 
     async def _unload(self):
         # Inline: a to_thread call here can stall shutdown until Decky kills
@@ -38,6 +49,12 @@ class Plugin:
 
     async def install_app(self, app_id):
         return await asyncio.to_thread(jobs.start, app_id, "install")
+
+    async def list_releases(self, app_id):
+        return await asyncio.to_thread(jobs.list_releases, app_id)
+
+    async def switch_version(self, app_id, tag):
+        return await asyncio.to_thread(jobs.switch_version, app_id, tag)
 
     async def uninstall_app(self, app_id):
         return await asyncio.to_thread(jobs.start, app_id, "uninstall")
@@ -70,7 +87,14 @@ class Plugin:
         return await asyncio.to_thread(records.record_shortcut, app_id, steam_appid)
 
     async def clear_shortcut(self, app_id, keep_pending=False, expected=None):
-        return await asyncio.to_thread(records.clear_shortcut, app_id, bool(keep_pending), expected)
+        def clear():
+            records.clear_shortcut(app_id, bool(keep_pending), expected)
+            art.drop_icon(app_id)
+
+        return await asyncio.to_thread(clear)
+
+    async def shortcut_art(self, app_id, slot):
+        return await asyncio.to_thread(art.image, app_id, slot)
 
     async def switch_to_desktop(self):
         return await asyncio.to_thread(session.switch_to_desktop)

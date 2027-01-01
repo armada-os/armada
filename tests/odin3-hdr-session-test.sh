@@ -19,7 +19,7 @@ if grep -Fq 'ENABLE_GAMESCOPE_HDR=' "$SESSION"; then
     exit 1
 fi
 
-for device in ayn-odin-3 ayn-thor; do
+for device in ayn-odin-3 ayn-thor ayn-thor-lite; do
     if ! grep -Fxq 'ARMADA_HDR_NITS=650' "$DEVICES/$device.conf"; then
         printf '%s.conf does not advertise ARMADA_HDR_NITS=650\n' "$device" >&2
         exit 1
@@ -39,6 +39,7 @@ fi
 for needle in \
     'display.device_id == "ayn-odin-3"' \
     'display.device_id == "ayn-thor"' \
+    'display.device_id == "ayn-thor-lite"' \
     'supported = true' \
     'max_content_light_level = 650'; do
     if ! grep -Fq "$needle" "$PANEL_LUA"; then
@@ -54,8 +55,13 @@ for entry in \
     ayaneo-pocket-ds:780:ayn.icna3512.oled.lua:390 \
     ayaneo-pocket-evo:780:ayn.icna3512.oled.lua:390 \
     ayn-odin-2-portal:780:ayn.icna3512.oled.lua:390 \
+    mangmi-pocket-max:780:ayn.icna3512.oled.lua:390 \
+    ayn-odin-2-portal-v2-display:750:retroid.vtdr6130.oled.lua:375 \
     retroid-pocket-6:750:retroid.vtdr6130.oled.lua:375 \
     ayn-odin-3-portal:750:retroid.vtdr6130.oled.lua:375 \
+    retroid-pocket-5-visionox:750:retroid.vtdr6130.oled.lua:375 \
+    retroid-pocket-flip2-visionox:750:retroid.vtdr6130.oled.lua:375 \
+    retroid-pocket-duo:750:retroid.vtdr6130.oled.lua:375 \
     retroid-pocket-5:580:retroid.ch13726a.oled.lua:290 \
     retroid-pocket-flip2:580:retroid.ch13726a.oled.lua:290 \
     retroid-pocket-nova:670:retroid.il97680a.oled.lua:335; do

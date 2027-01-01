@@ -194,7 +194,7 @@ static void tt_draw_centered(const char *s, int baseline, uint32_t color) {
     tt_blit(cps, n, x, baseline, color, 255, 255);                  // text
 }
 
-#define MAX_LINES 8
+#define MAX_LINES 10
 
 static char g_lines[MAX_LINES][256];
 static uint32_t g_linecol[MAX_LINES];
@@ -247,7 +247,7 @@ static void compose(const char *status) {
     char buf[512];
     snprintf(buf, sizeof buf, "%s", status ? status : "");
     // SW is post-rotation width; full width reads as a paragraph.
-    int maxw = SW / 2;
+    int maxw = SW * 3 / 4;
     int n = 0;
     for (char *p = buf; *p && n < MAX_LINES; ) {
         char *nl = strchr(p, '\n');
@@ -284,6 +284,10 @@ static void compose(const char *status) {
         int group_h = (img_h ? img_h + gap : 0) + line_h;
         logo_y = (SH - group_h) / 2;
         text_top = logo_y + (img_h ? img_h + gap : 0);
+        // Long text moves the logo up rather than run off the bottom edge.
+        int over = text_top + text_block_h + line_h / 2 - SH;
+        if (over > logo_y) over = logo_y;
+        if (over > 0) { logo_y -= over; text_top -= over; }
     }
     if (logo_y < 0) logo_y = 0;
     if (text_top < 0) text_top = 0;

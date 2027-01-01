@@ -1,0 +1,8 @@
+{
+  "qt-config.ini": {
+    "[Controls]": {
+      "player_0_button_a": "\"engine:sdl,port:0,button:1\"",
+      "player_0_button_b": "\"engine:sdl,port:0,button:0\""
+    }
+  }
+}

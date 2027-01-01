@@ -9,6 +9,7 @@ from .privileged import call
 
 sys.path.insert(0, os.environ.get("ARMADA_GAME_TWEAKS_LIB", "/usr/lib/armada"))
 import armada_game_tweaks
+import armada_launch_plugins
 import armada_turnip
 from armada_auto_hdr import auto_hdr_supported, hdr_supported
 
@@ -45,6 +46,13 @@ def fex_profile_labels(contract):
 
 def turnip_drivers():
     return armada_turnip.list_drivers(USER_HOME)
+
+
+def launch_plugins():
+    return [
+        {"wrappers": armada_launch_plugins.launch_option_tokens(plugin)}
+        for plugin in armada_launch_plugins.declared(USER_HOME)
+    ]
 
 
 def load_env_presets():
@@ -136,15 +144,18 @@ def patch_tweaks(changes):
 
 
 def load_compat_applied():
+    # Only a missing file is a fresh install; reading a damaged one as empty would repin every game.
     try:
         with COMPAT_APPLIED_STATE.open(encoding="utf-8") as f:
             loaded = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         loaded = {}
-    appids = loaded.get("appids") if isinstance(loaded, dict) else None
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{COMPAT_APPLIED_STATE} is not a JSON object")
+    appids = loaded.get("appids")
     if not isinstance(appids, list):
         appids = []
-    proton_default = loaded.get("protonDefault") if isinstance(loaded, dict) else ""
+    proton_default = loaded.get("protonDefault")
     return {
         "appids": sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int),
         "protonDefault": proton_default if isinstance(proton_default, str) else "",

@@ -26,10 +26,10 @@ jobs:
             'Select a device...')
               label='device: unknown'
               ;;
-            'AYANEO Pocket EVO' | 'AYANEO Pocket ACE')
+            'AYANEO Pocket EVO' | 'AYANEO Pocket ACE' | 'AYANEO Pocket MICRO 2')
               label='device: generic'
               ;;
-            'AYANEO Pocket S2' | 'AYANEO Pocket S 2K')
+            'AYANEO Pocket S2' | 'AYANEO Pocket S 1K' | 'AYANEO Pocket S 2K')
               label='device: ayaneo-pocket-s'
               ;;
             'AYANEO Pocket DS')
@@ -47,13 +47,16 @@ jobs:
             'AYN Thor')
               label='device: ayn-thor'
               ;;
-            'AYN Odin 3')
+            'AYN Thor Lite' | 'MANGMI Air Y Pro' | 'MANGMI Pocket Max')
+              label='device: generic'
+              ;;
+            'AYN Odin 3' | 'AYN Odin 3 Portal')
               label='device: ayn-odin-3'
               ;;
             'Retroid Pocket 5')
               label='device: retroid-pocket-5'
               ;;
-            'Retroid Pocket Flip 2' | 'Retroid Pocket Mini' | 'Retroid Pocket Mini V2' | 'Retroid Pocket Nova')
+            'Retroid Pocket Flip 2' | 'Retroid Pocket Mini' | 'Retroid Pocket Mini V2' | 'Retroid Pocket Nova' | 'Retroid Pocket Duo' | 'Retroid Pocket Duo Lite Plus')
               label='device: generic'
               ;;
             'Retroid Pocket 6')

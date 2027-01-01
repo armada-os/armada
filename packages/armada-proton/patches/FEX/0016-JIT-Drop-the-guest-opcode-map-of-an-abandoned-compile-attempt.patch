@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:33 -0500
+Subject: [PATCH] JIT: Discard stale opcode offsets on retry
+
+A retry with far branches or a larger code buffer can change the host
+offsets of guest instructions. Stale opcode and subblock entries can
+then report a fault at the wrong instruction or restart a self-modifying
+write at the wrong address.
+
+Clear both tables before emitting the block again.
+---
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -891,6 +891,8 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   PendingJumpThunks.clear();
+   JumpTargets.resize(IR->GetHeader()->BlockCount, {});
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
++  DebugData->GuestOpcodes.clear();
++  DebugData->Subblocks.clear();
+ 
+   CodeData.EntryPoints.clear();
+ 

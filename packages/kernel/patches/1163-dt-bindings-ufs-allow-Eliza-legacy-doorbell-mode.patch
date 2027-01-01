@@ -8,15 +8,20 @@ Allow Eliza to use the common one-or-two-region constraint; keep the
 mandatory MCQ range for Nord.
 
 Reference: RetroidPocket/linux commit 314716524ae09a942064a3dd2008042b3e4b2f85.
+
 ---
+ Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml | 1 -
+ 1 file changed, 1 deletion(-)
+
 diff --git a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
+index f132b1a9ebc2..25af62692acb 100644
 --- a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
 +++ b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
-@@ -77,7 +77,6 @@
+@@ -81,7 +81,6 @@ allOf:
          compatible:
            contains:
              enum:
 -              - qcom,eliza-ufshc
+               - qcom,glymur-ufshc
+               - qcom,maili-ufshc
                - qcom,nord-ufshc
-     then:
-       properties:

@@ -1,0 +1,12 @@
+{
+  "PCSX2.ini": {
+    "[Folders]": {
+      "Bios": "{emulation}/bios",
+      "Savestates": "{emulation}/data/pcsx2/sstates",
+      "MemoryCards": "{emulation}/data/pcsx2/memcards"
+    },
+    "[GameList]": {
+      "RecursivePaths": "{emulation}/roms/ps2"
+    }
+  }
+}

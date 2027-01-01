@@ -1,0 +1,357 @@
+From 72f7b0bef6b9595946047ba8b367f40b589453f1 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 24 Dec 2026 11:56:29 -0500
+Subject: [PATCH 09/12] Support shortcuts in layouts without key codes
+
+While a modifier is pressed, keys are sent by key code instead of as
+text. Most layouts only define the text, so Ctrl+C does nothing there.
+Find the key by its position in the XKB layout of the language.
+
+The Korean and Zhuyin phone layouts get key codes instead, because their
+XKB layouts are Latin.
+---
+ layouts/ko_KR/contents/layouts/Dubeolsik.qml | 104 +++++++++----------
+ layouts/zh_TW/contents/layouts/Zhuyin.qml    |  72 ++++++-------
+ virtualkeyboard/CMakeLists.txt               |   1 +
+ virtualkeyboard/inputengine.cpp              |  65 +++++++++++-
+ 4 files changed, 153 insertions(+), 89 deletions(-)
+
+diff --git a/layouts/ko_KR/contents/layouts/Dubeolsik.qml b/layouts/ko_KR/contents/layouts/Dubeolsik.qml
+index 943c79e..828da12 100644
+--- a/layouts/ko_KR/contents/layouts/Dubeolsik.qml
++++ b/layouts/ko_KR/contents/layouts/Dubeolsik.qml
+@@ -30,41 +30,41 @@ KeyboardLayoutDefinition {
+                 readonly property real functionKeyWeight: defaultKeyWeight * 1.5
+ 
+                 KeyboardRow {
+-                    Key { text: "\u3142"; alternativeKeys: "\u3142\u31431"; smallText: "1" }
+-                    Key { text: "\u3148"; alternativeKeys: "\u3148\u31492"; smallText: "2" }
+-                    Key { text: "\u3137"; alternativeKeys: "\u3137\u31383"; smallText: "3" }
+-                    Key { text: "\u3131"; alternativeKeys: "\u3131\u31324"; smallText: "4" }
+-                    Key { text: "\u3145"; alternativeKeys: "\u3145\u31465"; smallText: "5" }
+-                    Key { text: "\u315B"; alternativeKeys: "\u315B6"; smallText: "6" }
+-                    Key { text: "\u3155"; alternativeKeys: "\u31557"; smallText: "7" }
+-                    Key { text: "\u3151"; alternativeKeys: "\u31518"; smallText: "8" }
+-                    Key { text: "\u3150"; alternativeKeys: "\u3150\u31529"; smallText: "9" }
+-                    Key { text: "\u3154"; alternativeKeys: "\u3154\u31560"; smallText: "0" }
++                    Key { key: Qt.Key_Q; text: "\u3142"; alternativeKeys: "\u3142\u31431"; smallText: "1" }
++                    Key { key: Qt.Key_W; text: "\u3148"; alternativeKeys: "\u3148\u31492"; smallText: "2" }
++                    Key { key: Qt.Key_E; text: "\u3137"; alternativeKeys: "\u3137\u31383"; smallText: "3" }
++                    Key { key: Qt.Key_R; text: "\u3131"; alternativeKeys: "\u3131\u31324"; smallText: "4" }
++                    Key { key: Qt.Key_T; text: "\u3145"; alternativeKeys: "\u3145\u31465"; smallText: "5" }
++                    Key { key: Qt.Key_Y; text: "\u315B"; alternativeKeys: "\u315B6"; smallText: "6" }
++                    Key { key: Qt.Key_U; text: "\u3155"; alternativeKeys: "\u31557"; smallText: "7" }
++                    Key { key: Qt.Key_I; text: "\u3151"; alternativeKeys: "\u31518"; smallText: "8" }
++                    Key { key: Qt.Key_O; text: "\u3150"; alternativeKeys: "\u3150\u31529"; smallText: "9" }
++                    Key { key: Qt.Key_P; text: "\u3154"; alternativeKeys: "\u3154\u31560"; smallText: "0" }
+                 }
+ 
+                 KeyboardRow {
+                     FillerKey { weight: defaultKeyWeight / 2 }
+-                    Key { text: "\u3141" }
+-                    Key { text: "\u3134" }
+-                    Key { text: "\u3147" }
+-                    Key { text: "\u3139" }
+-                    Key { text: "\u314E" }
+-                    Key { text: "\u3157" }
+-                    Key { text: "\u3153" }
+-                    Key { text: "\u314F" }
+-                    Key { text: "\u3163" }
++                    Key { key: Qt.Key_A; text: "\u3141" }
++                    Key { key: Qt.Key_S; text: "\u3134" }
++                    Key { key: Qt.Key_D; text: "\u3147" }
++                    Key { key: Qt.Key_F; text: "\u3139" }
++                    Key { key: Qt.Key_G; text: "\u314E" }
++                    Key { key: Qt.Key_H; text: "\u3157" }
++                    Key { key: Qt.Key_J; text: "\u3153" }
++                    Key { key: Qt.Key_K; text: "\u314F" }
++                    Key { key: Qt.Key_L; text: "\u3163" }
+                     FillerKey { weight: defaultKeyWeight / 2 }
+                 }
+ 
+                 KeyboardRow {
+                     ShiftKey { weight: functionKeyWeight }
+-                    Key { text: "\u314B" }
+-                    Key { text: "\u314C" }
+-                    Key { text: "\u314A" }
+-                    Key { text: "\u314D" }
+-                    Key { text: "\u3160" }
+-                    Key { text: "\u315C" }
+-                    Key { text: "\u3161" }
++                    Key { key: Qt.Key_Z; text: "\u314B" }
++                    Key { key: Qt.Key_X; text: "\u314C" }
++                    Key { key: Qt.Key_C; text: "\u314A" }
++                    Key { key: Qt.Key_V; text: "\u314D" }
++                    Key { key: Qt.Key_B; text: "\u3160" }
++                    Key { key: Qt.Key_N; text: "\u315C" }
++                    Key { key: Qt.Key_M; text: "\u3161" }
+                     BackspaceKey { weight: functionKeyWeight }
+                 }
+ 
+@@ -87,41 +87,41 @@ KeyboardLayoutDefinition {
+                 readonly property real functionKeyWeight: defaultKeyWeight * 1.5
+ 
+                 KeyboardRow {
+-                    Key { text: "\u3143"; alternativeKeys: "\u31431"; smallText: "1" }
+-                    Key { text: "\u3149"; alternativeKeys: "\u31492"; smallText: "2" }
+-                    Key { text: "\u3138"; alternativeKeys: "\u31383"; smallText: "3" }
+-                    Key { text: "\u3132"; alternativeKeys: "\u31324"; smallText: "4" }
+-                    Key { text: "\u3146"; alternativeKeys: "\u31465"; smallText: "5" }
+-                    Key { text: "\u315B"; alternativeKeys: "\u315B6"; smallText: "6" }
+-                    Key { text: "\u3155"; alternativeKeys: "\u31557"; smallText: "7" }
+-                    Key { text: "\u3151"; alternativeKeys: "\u31518"; smallText: "8" }
+-                    Key { text: "\u3152"; alternativeKeys: "\u31529"; smallText: "9" }
+-                    Key { text: "\u3156"; alternativeKeys: "\u31560"; smallText: "0" }
++                    Key { key: Qt.Key_Q; text: "\u3143"; alternativeKeys: "\u31431"; smallText: "1" }
++                    Key { key: Qt.Key_W; text: "\u3149"; alternativeKeys: "\u31492"; smallText: "2" }
++                    Key { key: Qt.Key_E; text: "\u3138"; alternativeKeys: "\u31383"; smallText: "3" }
++                    Key { key: Qt.Key_R; text: "\u3132"; alternativeKeys: "\u31324"; smallText: "4" }
++                    Key { key: Qt.Key_T; text: "\u3146"; alternativeKeys: "\u31465"; smallText: "5" }
++                    Key { key: Qt.Key_Y; text: "\u315B"; alternativeKeys: "\u315B6"; smallText: "6" }
++                    Key { key: Qt.Key_U; text: "\u3155"; alternativeKeys: "\u31557"; smallText: "7" }
++                    Key { key: Qt.Key_I; text: "\u3151"; alternativeKeys: "\u31518"; smallText: "8" }
++                    Key { key: Qt.Key_O; text: "\u3152"; alternativeKeys: "\u31529"; smallText: "9" }
++                    Key { key: Qt.Key_P; text: "\u3156"; alternativeKeys: "\u31560"; smallText: "0" }
+                 }
+ 
+                 KeyboardRow {
+                     FillerKey { weight: defaultKeyWeight / 2 }
+-                    Key { text: "\u3141" }
+-                    Key { text: "\u3134" }
+-                    Key { text: "\u3147" }
+-                    Key { text: "\u3139" }
+-                    Key { text: "\u314E" }
+-                    Key { text: "\u3157" }
+-                    Key { text: "\u3153" }
+-                    Key { text: "\u314F" }
+-                    Key { text: "\u3163" }
++                    Key { key: Qt.Key_A; text: "\u3141" }
++                    Key { key: Qt.Key_S; text: "\u3134" }
++                    Key { key: Qt.Key_D; text: "\u3147" }
++                    Key { key: Qt.Key_F; text: "\u3139" }
++                    Key { key: Qt.Key_G; text: "\u314E" }
++                    Key { key: Qt.Key_H; text: "\u3157" }
++                    Key { key: Qt.Key_J; text: "\u3153" }
++                    Key { key: Qt.Key_K; text: "\u314F" }
++                    Key { key: Qt.Key_L; text: "\u3163" }
+                     FillerKey { weight: defaultKeyWeight / 2 }
+                 }
+ 
+                 KeyboardRow {
+                     ShiftKey { weight: functionKeyWeight }
+-                    Key { text: "\u314B" }
+-                    Key { text: "\u314C" }
+-                    Key { text: "\u314A" }
+-                    Key { text: "\u314D" }
+-                    Key { text: "\u3160" }
+-                    Key { text: "\u315C" }
+-                    Key { text: "\u3161" }
++                    Key { key: Qt.Key_Z; text: "\u314B" }
++                    Key { key: Qt.Key_X; text: "\u314C" }
++                    Key { key: Qt.Key_C; text: "\u314A" }
++                    Key { key: Qt.Key_V; text: "\u314D" }
++                    Key { key: Qt.Key_B; text: "\u3160" }
++                    Key { key: Qt.Key_N; text: "\u315C" }
++                    Key { key: Qt.Key_M; text: "\u3161" }
+                     BackspaceKey { weight: functionKeyWeight }
+                 }
+ 
+diff --git a/layouts/zh_TW/contents/layouts/Zhuyin.qml b/layouts/zh_TW/contents/layouts/Zhuyin.qml
+index 122f3b4..df895d6 100644
+--- a/layouts/zh_TW/contents/layouts/Zhuyin.qml
++++ b/layouts/zh_TW/contents/layouts/Zhuyin.qml
+@@ -23,53 +23,53 @@ KeyboardLayoutDefinition {
+         readonly property real functionKeyWeight: defaultKeyWeight * 1.5
+ 
+         KeyboardRow {
+-            Key { text: "ㄅ"; alternativeKeys: "ㄅ1"; smallText: "1" }
+-            Key { text: "ㄉ"; alternativeKeys: "ㄉ2"; smallText: "2" }
+-            Key { text: "ˇ"; alternativeKeys: "ˇ3"; smallText: "3" }
+-            Key { text: "ˋ"; alternativeKeys: "ˋ4"; smallText: "4" }
+-            Key { text: "ㄓ"; alternativeKeys: "ㄓ5"; smallText: "5" }
+-            Key { text: "ˊ"; alternativeKeys: "ˊ6"; smallText: "6" }
+-            Key { text: "˙"; alternativeKeys: "˙7"; smallText: "7" }
+-            Key { text: "ㄚ"; alternativeKeys: "ㄚ8"; smallText: "8" }
+-            Key { text: "ㄞ"; alternativeKeys: "ㄞ9"; smallText: "9" }
+-            Key { text: "ㄢ"; alternativeKeys: "ㄢ0"; smallText: "0" }
++            Key { key: Qt.Key_1; text: "ㄅ"; alternativeKeys: "ㄅ1"; smallText: "1" }
++            Key { key: Qt.Key_2; text: "ㄉ"; alternativeKeys: "ㄉ2"; smallText: "2" }
++            Key { key: Qt.Key_3; text: "ˇ"; alternativeKeys: "ˇ3"; smallText: "3" }
++            Key { key: Qt.Key_4; text: "ˋ"; alternativeKeys: "ˋ4"; smallText: "4" }
++            Key { key: Qt.Key_5; text: "ㄓ"; alternativeKeys: "ㄓ5"; smallText: "5" }
++            Key { key: Qt.Key_6; text: "ˊ"; alternativeKeys: "ˊ6"; smallText: "6" }
++            Key { key: Qt.Key_7; text: "˙"; alternativeKeys: "˙7"; smallText: "7" }
++            Key { key: Qt.Key_8; text: "ㄚ"; alternativeKeys: "ㄚ8"; smallText: "8" }
++            Key { key: Qt.Key_9; text: "ㄞ"; alternativeKeys: "ㄞ9"; smallText: "9" }
++            Key { key: Qt.Key_0; text: "ㄢ"; alternativeKeys: "ㄢ0"; smallText: "0" }
+             Key { text: "ㄦ"; alternativeKeys: "ㄦ-"; smallText: "-" }
+         }
+ 
+         KeyboardRow {
+-            Key { text: "ㄆ"; alternativeKeys: "ㄆqQ"; smallText: "q" }
+-            Key { text: "ㄊ"; alternativeKeys: "ㄊwW"; smallText: "w" }
+-            Key { text: "ㄍ"; alternativeKeys: "ㄍeE"; smallText: "e" }
+-            Key { text: "ㄐ"; alternativeKeys: "ㄐrR"; smallText: "r" }
+-            Key { text: "ㄔ"; alternativeKeys: "ㄔtT"; smallText: "t" }
+-            Key { text: "ㄗ"; alternativeKeys: "ㄗyY"; smallText: "y" }
+-            Key { text: "ㄧ"; alternativeKeys: "ㄧuU"; smallText: "u" }
+-            Key { text: "ㄛ"; alternativeKeys: "ㄛiI"; smallText: "i" }
+-            Key { text: "ㄟ"; alternativeKeys: "ㄟoO"; smallText: "o" }
+-            Key { text: "ㄣ"; alternativeKeys: "ㄣpP"; smallText: "p" }
++            Key { key: Qt.Key_Q; text: "ㄆ"; alternativeKeys: "ㄆqQ"; smallText: "q" }
++            Key { key: Qt.Key_W; text: "ㄊ"; alternativeKeys: "ㄊwW"; smallText: "w" }
++            Key { key: Qt.Key_E; text: "ㄍ"; alternativeKeys: "ㄍeE"; smallText: "e" }
++            Key { key: Qt.Key_R; text: "ㄐ"; alternativeKeys: "ㄐrR"; smallText: "r" }
++            Key { key: Qt.Key_T; text: "ㄔ"; alternativeKeys: "ㄔtT"; smallText: "t" }
++            Key { key: Qt.Key_Y; text: "ㄗ"; alternativeKeys: "ㄗyY"; smallText: "y" }
++            Key { key: Qt.Key_U; text: "ㄧ"; alternativeKeys: "ㄧuU"; smallText: "u" }
++            Key { key: Qt.Key_I; text: "ㄛ"; alternativeKeys: "ㄛiI"; smallText: "i" }
++            Key { key: Qt.Key_O; text: "ㄟ"; alternativeKeys: "ㄟoO"; smallText: "o" }
++            Key { key: Qt.Key_P; text: "ㄣ"; alternativeKeys: "ㄣpP"; smallText: "p" }
+         }
+ 
+         KeyboardRow {
+-            Key { text: "ㄇ"; alternativeKeys: "ㄇaA"; smallText: "a" }
+-            Key { text: "ㄋ"; alternativeKeys: "ㄋsS"; smallText: "s" }
+-            Key { text: "ㄎ"; alternativeKeys: "ㄎdD"; smallText: "d" }
+-            Key { text: "ㄑ"; alternativeKeys: "ㄑfF"; smallText: "f" }
+-            Key { text: "ㄕ"; alternativeKeys: "ㄕgG"; smallText: "g" }
+-            Key { text: "ㄘ"; alternativeKeys: "ㄘhH"; smallText: "h" }
+-            Key { text: "ㄨ"; alternativeKeys: "ㄨjJ"; smallText: "j" }
+-            Key { text: "ㄜ"; alternativeKeys: "ㄜkK"; smallText: "k" }
+-            Key { text: "ㄠ"; alternativeKeys: "ㄠlL"; smallText: "l" }
++            Key { key: Qt.Key_A; text: "ㄇ"; alternativeKeys: "ㄇaA"; smallText: "a" }
++            Key { key: Qt.Key_S; text: "ㄋ"; alternativeKeys: "ㄋsS"; smallText: "s" }
++            Key { key: Qt.Key_D; text: "ㄎ"; alternativeKeys: "ㄎdD"; smallText: "d" }
++            Key { key: Qt.Key_F; text: "ㄑ"; alternativeKeys: "ㄑfF"; smallText: "f" }
++            Key { key: Qt.Key_G; text: "ㄕ"; alternativeKeys: "ㄕgG"; smallText: "g" }
++            Key { key: Qt.Key_H; text: "ㄘ"; alternativeKeys: "ㄘhH"; smallText: "h" }
++            Key { key: Qt.Key_J; text: "ㄨ"; alternativeKeys: "ㄨjJ"; smallText: "j" }
++            Key { key: Qt.Key_K; text: "ㄜ"; alternativeKeys: "ㄜkK"; smallText: "k" }
++            Key { key: Qt.Key_L; text: "ㄠ"; alternativeKeys: "ㄠlL"; smallText: "l" }
+             Key { text: "ㄤ"; alternativeKeys: "ㄤ…"; smallText: "…" }
+         }
+ 
+         KeyboardRow {
+-            Key { text: "ㄈ"; alternativeKeys: "ㄈzZ"; smallText: "z" }
+-            Key { text: "ㄌ"; alternativeKeys: "ㄌxX"; smallText: "x" }
+-            Key { text: "ㄏ"; alternativeKeys: "ㄏcC"; smallText: "c" }
+-            Key { text: "ㄒ"; alternativeKeys: "ㄒvV"; smallText: "v" }
+-            Key { text: "ㄖ"; alternativeKeys: "ㄖbB"; smallText: "b" }
+-            Key { text: "ㄙ"; alternativeKeys: "ㄙnN"; smallText: "n" }
+-            Key { text: "ㄩ"; alternativeKeys: "ㄩmM"; smallText: "m" }
++            Key { key: Qt.Key_Z; text: "ㄈ"; alternativeKeys: "ㄈzZ"; smallText: "z" }
++            Key { key: Qt.Key_X; text: "ㄌ"; alternativeKeys: "ㄌxX"; smallText: "x" }
++            Key { key: Qt.Key_C; text: "ㄏ"; alternativeKeys: "ㄏcC"; smallText: "c" }
++            Key { key: Qt.Key_V; text: "ㄒ"; alternativeKeys: "ㄒvV"; smallText: "v" }
++            Key { key: Qt.Key_B; text: "ㄖ"; alternativeKeys: "ㄖbB"; smallText: "b" }
++            Key { key: Qt.Key_N; text: "ㄙ"; alternativeKeys: "ㄙnN"; smallText: "n" }
++            Key { key: Qt.Key_M; text: "ㄩ"; alternativeKeys: "ㄩmM"; smallText: "m" }
+             Key { text: "ㄝ"; alternativeKeys: "、ㄝ，"; smallText: "，" }
+             Key { text: "ㄡ"; alternativeKeys: "。ㄡ．"; smallText: "．" }
+             Key { text: "ㄥ"; alternativeKeys: "；：ㄥ"; smallText: "；" }
+diff --git a/virtualkeyboard/CMakeLists.txt b/virtualkeyboard/CMakeLists.txt
+index 8910bb3..d9565ee 100644
+--- a/virtualkeyboard/CMakeLists.txt
++++ b/virtualkeyboard/CMakeLists.txt
+@@ -57,6 +57,7 @@ target_link_libraries(plasma-keyboard-virtualkeyboard
+         Qt::GuiPrivate
+         Qt::Qml
+         Qt::Quick
++        PkgConfig::XKBCommon
+ )
+ 
+ if(PLASMA_KEYBOARD_LIBPINYIN_ENABLED)
+diff --git a/virtualkeyboard/inputengine.cpp b/virtualkeyboard/inputengine.cpp
+index c740f99..5dedfc7 100644
+--- a/virtualkeyboard/inputengine.cpp
++++ b/virtualkeyboard/inputengine.cpp
+@@ -11,9 +11,14 @@
+ 
+ #include <KSystemClipboard>
+ 
++#include <QHash>
+ #include <QLocale>
+ #include <QMimeData>
+ 
++#include <xkbcommon/xkbcommon.h>
++
++#include <memory>
++
+ static bool isNonShiftModifierKey(int key)
+ {
+     switch (key) {
+@@ -27,6 +32,64 @@ static bool isNonShiftModifierKey(int key)
+     }
+ }
+ 
++/**
++ * Returns the characters of the XKB @p layout and @p variant with the US key at the same position.
++ */
++static QHash<uint, int> loadKeyPositions(const QByteArray &layout, const QByteArray &variant)
++{
++    const std::unique_ptr<xkb_context, decltype(&xkb_context_unref)> context(xkb_context_new(XKB_CONTEXT_NO_FLAGS), xkb_context_unref);
++    const auto loadKeymap = [&](const char *layoutName, const char *variantName) {
++        const xkb_rule_names names{.rules = nullptr, .model = nullptr, .layout = layoutName, .variant = variantName, .options = nullptr};
++        xkb_keymap *keymap = context ? xkb_keymap_new_from_names(context.get(), &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
++        return std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)>(keymap, xkb_keymap_unref);
++    };
++    const auto character = [](xkb_keymap *keymap, xkb_keycode_t code) -> uint {
++        const xkb_keysym_t *syms = nullptr;
++        return xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, &syms) == 1 ? xkb_keysym_to_utf32(syms[0]) : 0;
++    };
++
++    QHash<uint, int> keys;
++    const auto keymap = loadKeymap(layout.constData(), variant.constData());
++    const auto usKeymap = loadKeymap("us", nullptr);
++    if (!keymap || !usKeymap) {
++        return keys;
++    }
++    for (xkb_keycode_t code = xkb_keymap_min_keycode(usKeymap.get()); code <= xkb_keymap_max_keycode(usKeymap.get()); ++code) {
++        const uint local = character(keymap.get(), code);
++        const uint us = character(usKeymap.get(), code);
++        // Qt::Key is the uppercase character for printable ASCII
++        if (local > 0x20 && us > 0x20 && us < 0x7f && !keys.contains(local)) {
++            keys.insert(local, QChar::toUpper(us));
++        }
++    }
++    return keys;
++}
++
++/**
++ * Returns the key that types @p text, for shortcuts.
++ */
++static int keyForText(const QString &text, const QString &locale)
++{
++    const QList<uint> characters = text.toLower().toUcs4();
++    if (characters.size() != 1) {
++        return Qt::Key_unknown;
++    }
++    if (characters.first() >= 'a' && characters.first() <= 'z') {
++        return QChar::toUpper(characters.first());
++    }
++
++    static QHash<QString, QHash<uint, int>> positions;
++    if (!positions.contains(locale)) {
++        // XKB names its layouts after the territory, except for Arabic
++        const QString language = locale.section(u'_', 0, 0);
++        const QByteArray layout = language == u"ar" ? "ara" : locale.section(u'_', 1, 1).toLower().toLatin1();
++        // These keyboards are phonetic, unlike the XKB default
++        const QByteArray variant = language == u"bg" || language == u"hy" ? "phonetic" : "";
++        positions.insert(locale, loadKeyPositions(layout, variant));
++    }
++    return positions.value(locale).value(characters.first(), Qt::Key_unknown);
++}
++
+ InputEngine::InputEngine(InputBackend *backend, QObject *parent)
+     : QObject(parent)
+     , m_backend(backend)
+@@ -301,7 +364,7 @@ bool InputEngine::sendTextComposerKey(int key, const QString &text)
+     }
+ 
+     if (!m_backend->pressedKeys().isEmpty()) {
+-        return sendDirectKeyClick(key);
++        return sendDirectKeyClick(key == Qt::Key_unknown ? keyForText(text, m_locale) : key);
+     }
+ 
+     return m_textComposer->keyEvent(Qt::Key(key), text);

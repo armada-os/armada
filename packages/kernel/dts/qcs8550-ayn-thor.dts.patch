@@ -99,3 +99,24 @@ suspended with the lid closed do not wake the device.
 +	/* Ignore presses while suspended with the lid closed. */
 +	lid-switch = <&lid_switch>;
 +};
+
+From: Armada <noreply@armada.local>
+Subject: [PATCH] arm64: dts: qcom: ayn-thor: number the amplifiers as AYN does
+
+AYN's amplifier file has the left speaker on channel 1.
+
+--- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
+@@ -474,10 +474,12 @@
+ 
+ &spk_amp_l {
+ 	firmware-name = "qcom/sm8550/ayn/thor/aw883xx_acf.bin";
++	awinic,audio-channel = <1>;
+ };
+ 
+ &spk_amp_r {
+ 	firmware-name = "qcom/sm8550/ayn/thor/aw883xx_acf.bin";
++	awinic,audio-channel = <0>;
+ };
+ 
+ &pon_pwrkey {

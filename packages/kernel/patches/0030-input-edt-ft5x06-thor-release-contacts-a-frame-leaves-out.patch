@@ -1,0 +1,56 @@
+From: hashtagbasit
+Subject: input: edt-ft5x06: AYN Thor: release contacts a frame leaves out
+
+The Thor's bottom FT5452 sometimes loses a TOUCH_EVENT_UP, and the driver
+only releases a slot on an explicit up, so the contact stays down until
+the same slot is touched and lifted again. Two frozen contacts turn every
+one-finger drag on the bottom screen's trackpad into a scroll. The
+controller reports every active contact in each frame, so on "ayn,thor"
+for "focaltech,ft5452" the MT core now drops the slots a frame leaves out
+(INPUT_MT_DROP_UNUSED with input_mt_sync_frame()). The upper FT5426 and
+other boards using the driver are unchanged.
+
+---
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -25,6 +25,7 @@
+ #include <linux/irq.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/ratelimit.h>
+ #include <linux/regmap.h>
+@@ -147,6 +148,7 @@ struct edt_ft5x06_ts_data {
+ 	unsigned int crc_errors;
+ 	unsigned int header_errors;
+ 	bool no_regmap_bulk_read;
++	bool drop_unused;
+ };
+ 
+ struct edt_i2c_chip_data {
+@@ -377,6 +379,9 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+ 					       x, y, true);
+ 	}
+ 
++	/* Release contacts omitted from this frame (see INPUT_MT_DROP_UNUSED below). */
++	if (tsdata->drop_unused)
++		input_mt_sync_frame(tsdata->input);
+ 	input_mt_report_pointer_emulation(tsdata->input, true);
+ 	input_sync(tsdata->input);
+ 
+@@ -1344,8 +1349,13 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+ 
+ 	touchscreen_parse_properties(input, true, &tsdata->prop);
+ 
++	/* AYN Thor lower FT5452 can drop TOUCH_EVENT_UP; controller reports all active contacts per frame. */
++	tsdata->drop_unused =
++		of_machine_is_compatible("ayn,thor") &&
++		of_device_is_compatible(client->dev.of_node, "focaltech,ft5452");
+ 	error = input_mt_init_slots(input, tsdata->max_support_points,
+-				    INPUT_MT_DIRECT);
++				    INPUT_MT_DIRECT |
++				    (tsdata->drop_unused ? INPUT_MT_DROP_UNUSED : 0));
+ 	if (error) {
+ 		dev_err(&client->dev, "Unable to init MT slots.\n");
+ 		return error;

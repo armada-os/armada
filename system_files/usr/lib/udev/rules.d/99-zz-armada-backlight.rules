@@ -1,0 +1,2 @@
+# systemd-backlight@ is masked; runs after 99-systemd.rules, which requests it.
+SUBSYSTEM=="backlight", ENV{SYSTEMD_WANTS}=""

@@ -12,7 +12,7 @@ import {
 } from "@decky/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { getCompatMappedAppids, getStartupInstalledGames, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
+import { getCompatMappedAppids, reapplyPerf, restartGameMode, saveCompatApplied } from "../backend";
 import { ButtonRow, LabelWithBadge, NoticeSection, SearchEdit, SearchInput, SectionDescription, SelectEdit, SliderEdit, Subsection, SupportingText, TextEdit, ToggleRow } from "../components/widgets";
 import { ArmadaConfirmModal, ArmadaDialogBody, ArmadaDialogFooter, ArmadaDialogHeader, ArmadaModalRoot } from "../components/ArmadaModalRoot";
 import { GameMaintenanceButton } from "../components/GameMaintenance";
@@ -25,8 +25,9 @@ import { acceptsPresetValue, findPreset, localized, resolveEnvValues } from "../
 import { hdrModes, hdrSelection } from "../lib/hdr";
 import { getGameResolution, getGlobalResolution, setGameResolution, setGlobalResolution } from "../lib/steamSettings";
 import { clone } from "../lib/util";
+import { installedGames } from "../lib/steamLibrary";
 import { availableGames, isGameLocallyInstalled } from "../lib/games";
-import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, steamCompatSelection } from "../lib/gameSettings";
+import { changeGameProfile, deleteGameProfiles, gameCompatSelection, gameProfileEnabled, restoreGameProfile, steamCompatSelection } from "../lib/gameSettings";
 import { runGameSettingsMutation } from "../lib/gameSettingsQueue";
 import { trackConfigSave } from "../lib/configSaveQueue";
 import { findScrollParent, restoreScrollAnchor, scrollAnchorOffset } from "../lib/scrollRegion";
@@ -42,11 +43,11 @@ import {
   persistHandledGames as persistCompatHandledGames,
   resetCompatToolToDefault,
   resolveCompatState,
+  selectCompatTool,
   setAutoApplyCompat,
   setGameCompatProfiles,
   updateGameCompatProfile,
   setWindowsCompatTool,
-  specifyCompatTool,
   subscribeCompatState,
 } from "../lib/steamCompat";
 import type { CompatTool } from "../lib/steamCompat";
@@ -685,6 +686,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   // Armada never pins a shortcut to the global default; its default is whatever Steam has.
   const gameDefaultTool = () => game?.nonSteam ? FOLLOW_STEAM_COMPAT : currentGlobalTool();
   const currentSettings = () => game ? tweaksRef.current.games[game.appid] || {} : {};
+  const toolInstalled = (tool: string) => [...compatTools, ...perGameTools].some((candidate) => candidate.id === tool)
+    || (compatTools.length ? false : undefined);
   useEffect(() => {
     if (!game || !initialPolicy || initialPolicy.resolution === null || pendingResolution.current || profileTransition.current) return;
     const settings = currentSettings();
@@ -806,7 +809,7 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     const settings = currentSettings();
     if (settings.enabled === false) return;
     const selection = state
-      ? steamCompatSelection(settings, state, gameDefaultTool())
+      ? steamCompatSelection(settings, state, gameDefaultTool(), toolInstalled)
       : gameCompatSelection(settings, state, currentGlobalTool(), cached);
     setCurrentTool(selection);
     if (state && game?.appid && tweaksRef.current.games[game.appid] && selection !== settings.steamCompatTool &&
@@ -835,12 +838,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
         if (selection === USE_DEFAULT_COMPAT) {
           await resetCompatToolToDefault(appid, await pinnedToMissingTool());
         } else {
-          await specifyCompatTool(appid, selection);
+          await selectCompatTool(appid, selection);
         }
       },
-      restoreCompat: (state) => specifyCompatTool(appid, state.priority >= 250 ? state.tool : ""),
+      restoreCompat: (state) => selectCompatTool(appid, state.priority >= 250 ? state.tool : FOLLOW_STEAM_COMPAT),
       writeResolution: (value) => setGameResolution(appid, value),
-      compatSelection: (state) => steamCompatSelection(settings, state, gameDefaultTool()),
+      compatSelection: (state) => steamCompatSelection(settings, state, gameDefaultTool(), toolInstalled),
       persist,
     });
   };
@@ -927,12 +930,16 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     setProfileMessage("");
     try {
       await mutateAndSave(async () => {
-        await changeNativeGameProfile(appid, true, async (patch) => {
+        await restoreGameProfile(appid, {
+          pinned: await pinnedToMissingTool(),
+          tool: String(tweaksRef.current.global.windowsCompatTool || ""),
+        }, async () => {
+          const patch = { enabled: true, steamCompatTool: USE_DEFAULT_COMPAT, steamResolution: "Default" };
           markConfigFieldChange(setConfig, "tweaks", [["games", appid]]);
           const saved = await saveTweaksNow((current) => ({ ...current, games: { ...current.games, [appid]: { name: game.name, ...patch } } }));
           tweaksRef.current = saved.tweaks;
           updateGameCompatProfile(appid, patch);
-        }, {});
+        });
         setResolution("Default");
         setCurrentTool(USE_DEFAULT_COMPAT);
         setMappingVersion((version) => version + 1);
@@ -997,17 +1004,21 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       if (!pendingDefaultResolution.current) setDefaultResolution(getGlobalResolution());
     }
   };
-  const confirmResetGame = () => {
+  const confirmResetGame = (mode: "reset" | "delete") => {
     if (!game?.appid || resetting || changingProfile) return;
     const appid = game.appid;
+    const action = mode === "delete" ? t("gameLibrary.deleteConfig") : t("common.resetToDefault");
+    const description = mode === "delete"
+      ? (game.nonSteam ? "compatibility.deleteShortcutDescription" : "compatibility.deleteGameDescription")
+      : (game.nonSteam ? "compatibility.resetShortcutDescription" : "compatibility.resetGameDescription");
     showArmadaModal(
       <ArmadaConfirmModal
-        title={t("gameLibrary.deleteConfig")}
-        description={t("compatibility.resetGameDescription", { game: game.name || t("games.thisGame") })}
-        confirmText={t("gameLibrary.deleteConfig")}
+        title={action}
+        description={t(description, { game: game.name || t("games.thisGame") })}
+        confirmText={action}
         cancelText={t("common.cancel")}
         closeBeforeConfirm
-        onConfirm={() => { void resetGame(appid); }}
+        onConfirm={() => { void (mode === "delete" ? resetGame(appid) : restoreGameDefaults()); }}
       />,
     );
   };
@@ -1025,6 +1036,12 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
       await mutateAndSave(async () => {
         const oldTool = currentGlobalTool();
         const pinned = await pinnedToMissingTool();
+        const installed = installedGames();
+        const appids = Array.from(new Set([
+          ...installed.filter((game) => !game.nonSteam).map((game) => game.appid),
+          ...config.installedGames.filter((game) => !game.nonSteam).map((game) => game.appid),
+          ...Object.keys(tweaksRef.current.games),
+        ]));
         setWindowsCompatTool(name);
         try {
           await persistSettings({ windowsCompatTool: name });
@@ -1032,12 +1049,6 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           setWindowsCompatTool(oldTool);
           throw error;
         }
-        const installed = await getStartupInstalledGames();
-        const appids = Array.from(new Set([
-          ...installed.filter((game) => !game.nonSteam).map((game) => game.appid),
-          ...config.installedGames.filter((game) => !game.nonSteam).map((game) => game.appid),
-          ...Object.keys(tweaksRef.current.games),
-        ]));
         await migrateWindowsCompatTool(
           appids,
           oldTool,
@@ -1058,6 +1069,9 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
   if (currentTool && currentTool !== USE_DEFAULT_COMPAT && currentTool !== FOLLOW_STEAM_COMPAT && !selectableTools.has(currentTool)) {
     selectableTools.set(currentTool, { id: currentTool, label: currentTool });
   }
+  const toolLabel = (tool: string) => toolOptions.find((option) => option.data === tool)?.label || tool;
+  const currentToolMissing = !!currentTool && currentTool !== USE_DEFAULT_COMPAT && currentTool !== FOLLOW_STEAM_COMPAT
+    && toolInstalled(currentTool) === false;
   const perGameToolOptions = [
     { data: USE_DEFAULT_COMPAT, label: t("gameSettings.inherit", { value: toolOptions.find((option) => option.data === (game?.nonSteam ? FOLLOW_STEAM_COMPAT : activeGlobalTool))?.label || activeGlobalTool }) },
     { data: FOLLOW_STEAM_COMPAT, label: t("compatibility.followSteam") },
@@ -1074,13 +1088,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     try {
       await mutateAndSave(async () => {
         const target = selection === USE_DEFAULT_COMPAT ? gameDefaultTool() : selection;
-        const before = await resolveCompatState(game.appid);
-        if (!before) throw new Error("Steam compatibility settings are unavailable");
-        await specifyCompatTool(game.appid, target);
+        const saved = currentSettings().steamCompatTool;
+        if (!(await resolveCompatState(game.appid))) throw new Error("Steam compatibility settings are unavailable");
+        await persistSettings({ steamCompatTool: selection });
         try {
-          await persistSettings({ steamCompatTool: selection });
+          await selectCompatTool(game.appid, target, saved);
         } catch (error) {
-          await specifyCompatTool(game.appid, before.priority >= 250 ? before.tool : "");
+          await persistSettings({ steamCompatTool: saved });
           throw error;
         }
         if (!game.nonSteam) {
@@ -1529,7 +1543,10 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
             </>
           ) : (
             <>
-              <SelectEdit label={t("compatibility.tool")} value={currentTool} options={perGameToolOptions} onChange={onSelectPerGameTool} />
+              <SelectEdit label={t("compatibility.tool")} value={currentTool} options={perGameToolOptions} onChange={onSelectPerGameTool}
+                description={currentToolMissing
+                  ? <span className="armada-note-error">{t("compatibility.toolNotInstalled", { tool: currentTool, fallback: toolLabel(gameDefaultTool()) })}</span>
+                  : undefined} />
               <SelectEdit label={t("compatibility.gameResolution")} value={resolution} options={resolutionChoices(resolution).map((option) => ({
                 ...option,
                 label: option.data === "Default"
@@ -1564,8 +1581,8 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
           <Subsection title={t("compatibility.advanced")}>
             <ButtonRow layout="below" bottomSeparator={editingDefault ? "none" : "standard"} onClick={openAdvanced}>{t("compatibility.advancedSettings")}</ButtonRow>
             {!editingDefault && <>
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={() => { void restoreGameDefaults(); }}>{t("common.resetToDefault")}</ButtonRow>
-              <ButtonRow layout="below" disabled={!!resetting || changingProfile} bottomSeparator="none" onClick={confirmResetGame}>
+              <ButtonRow layout="below" disabled={!!resetting || changingProfile} onClick={() => confirmResetGame("reset")}>{t("common.resetToDefault")}</ButtonRow>
+              <ButtonRow layout="below" disabled={!!resetting || changingProfile} bottomSeparator="none" onClick={() => confirmResetGame("delete")}>
                 {resettingGame ? t("common.resetting") : t("gameLibrary.deleteConfig")}
               </ButtonRow>
             </>}

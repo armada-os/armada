@@ -1,9 +1,15 @@
 From: ROCKNIX <noreply@rocknix.org>
 Subject: [PATCH] usb: pci-quirks: skip xHCI CNR handshake on SM8550 and SM8650
 
+---
+ drivers/usb/host/pci-quirks.c | 29 ++++++++++++++++-------------
+ 1 file changed, 16 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/usb/host/pci-quirks.c b/drivers/usb/host/pci-quirks.c
+index efcada0a0ea3..bd2fe936730e 100644
 --- a/drivers/usb/host/pci-quirks.c
 +++ b/drivers/usb/host/pci-quirks.c
-@@ -1226,19 +1226,22 @@
+@@ -1238,20 +1238,23 @@ static void quirk_usb_handoff_xhci(struct pci_dev *pdev)
  
  	op_reg_base = base + XHCI_HC_LENGTH(readl(base));
  
@@ -12,12 +18,8 @@ Subject: [PATCH] usb: pci-quirks: skip xHCI CNR handshake on SM8550 and SM8650
 -	 */
 -	timeout = handshake(op_reg_base + XHCI_STS_OFFSET, XHCI_STS_CNR, 0,
 -			5000000, 10);
--	/* Assume a buggy HC and start HC initialization anyway */
--	if (timeout) {
--		val = readl(op_reg_base + XHCI_STS_OFFSET);
--		dev_warn(&pdev->dev,
--			 "xHCI HW not ready after 5 sec (HC bug?) status = 0x%x\n",
--			 val);
+-	if (timeout == -ENODEV)
+-		goto iounmap;
 +	if (!of_machine_is_compatible("qcom,sm8550") &&
 +	    !of_machine_is_compatible("qcom,sm8650")) {
 +		/* Wait for the host controller to be ready before writing any
@@ -25,6 +27,15 @@ Subject: [PATCH] usb: pci-quirks: skip xHCI CNR handshake on SM8550 and SM8650
 +		 */
 +		timeout = handshake(op_reg_base + XHCI_STS_OFFSET, XHCI_STS_CNR, 0,
 +				5000000, 10);
++		if (timeout == -ENODEV)
++			goto iounmap;
+ 
+-	/* Assume a buggy HC and start HC initialization anyway */
+-	if (timeout) {
+-		val = readl(op_reg_base + XHCI_STS_OFFSET);
+-		dev_warn(&pdev->dev,
+-			 "xHCI HW not ready after 5 sec (HC bug?) status = 0x%x\n",
+-			 val);
 +		/* Assume a buggy HC and start HC initialization anyway */
 +		if (timeout) {
 +			val = readl(op_reg_base + XHCI_STS_OFFSET);
@@ -35,5 +46,3 @@ Subject: [PATCH] usb: pci-quirks: skip xHCI CNR handshake on SM8550 and SM8650
  	}
  
  	/* Send the halt and disable interrupts command */
- 	val = readl(op_reg_base + XHCI_CMD_OFFSET);
- 	val &= ~(XHCI_CMD_RUN | XHCI_IRQS);

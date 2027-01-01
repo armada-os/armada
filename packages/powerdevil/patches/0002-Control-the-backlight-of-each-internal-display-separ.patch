@@ -1,0 +1,252 @@
+From 37bede02f468a1f3949e8409e91014926e1d891e Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 13:29:30 -0500
+Subject: [PATCH] Control the backlight of each internal display separately
+
+PowerDevil finds every backlight but registers a single brightness
+device with KWin, and its helper scales each change onto all of them.
+KWin assigns that device to one internal output. On handhelds with two
+built-in panels, one slider therefore moves both backlights, and the
+other only dims its panel in software.
+
+When the session names the backlight and connector of both panels,
+register a brightness device for each. They write through logind,
+because KAuth replies are matched by action name and two devices can't
+share the helper. The connector name is sent in the EDID field so KWin
+can tell the internal outputs apart; stock KWin ignores that field for
+internal devices.
+
+Behavior is unchanged when the panels are not named.
+---
+ daemon/controllers/backlightbrightness.cpp    | 85 +++++++++++++++++--
+ daemon/controllers/backlightbrightness.h      | 14 ++-
+ .../screenbrightnesscontroller.cpp            | 23 ++++-
+ 3 files changed, 108 insertions(+), 14 deletions(-)
+
+diff --git a/daemon/controllers/backlightbrightness.cpp b/daemon/controllers/backlightbrightness.cpp
+index b2a544b..3069121 100644
+--- a/daemon/controllers/backlightbrightness.cpp
++++ b/daemon/controllers/backlightbrightness.cpp
+@@ -13,7 +13,11 @@
+ 
+ #include <powerdevil_debug.h>
+ 
++#include <QDBusConnection>
++#include <QDBusMessage>
++#include <QDBusPendingCallWatcher>
+ #include <QDebug>
++#include <QFile>
+ #include <QFileInfo>
+ #include <QTimer>
+ 
+@@ -31,13 +35,44 @@ using namespace Qt::StringLiterals;
+ 
+ inline constexpr QLatin1StringView HELPER_ID("org.kde.powerdevil.backlighthelper");
+ 
+-BacklightDetector::BacklightDetector(QObject *parent)
++static int readBacklight(const QString &path, const QString &property)
++{
++    QFile file(path + u'/' + property);
++    bool ok = false;
++    const int value = file.open(QIODevice::ReadOnly) ? file.readAll().trimmed().toInt(&ok) : -1;
++    return ok ? value : -1;
++}
++
++BacklightDetector::BacklightDetector(const QString &device, const QString &connector, QObject *parent)
+     : DisplayBrightnessDetector(parent)
++    , m_device(device)
++    , m_connector(connector)
+ {
+ }
+ 
++void BacklightDetector::detectNamedDevice()
++{
++    if (!m_display) {
++        const QString path = u"/sys/class/backlight/"_s + m_device;
++        const int brightness = readBacklight(path, u"brightness"_s);
++        const int maxBrightness = readBacklight(path, u"max_brightness"_s);
++        if (brightness < 0 || maxBrightness <= 0) {
++            qCWarning(POWERDEVIL) << "[BacklightDetector]: Could not read backlight" << m_device;
++        } else {
++            m_display.reset(new BacklightBrightness(brightness, maxBrightness, QFileInfo(path).symLinkTarget()));
++            m_display->m_device = m_device;
++            m_display->m_connector = m_connector;
++        }
++    }
++    Q_EMIT detectionFinished(m_display != nullptr);
++}
++
+ void BacklightDetector::detect()
+ {
++    if (!m_device.isEmpty()) {
++        detectNamedDevice();
++        return;
++    }
+     if (m_display) {
+         disconnect(m_display.get(), nullptr, nullptr, nullptr);
+     }
+@@ -242,33 +277,65 @@ void BacklightBrightness::setBrightness(int newBrightness)
+         m_expectedMaxBrightness = qMax(m_observedBrightness, oldExecutedBrightness);
+     }
+ 
++    if (!m_device.isEmpty()) {
++        // KAuth jobs for the same action can't tell their replies apart, so two displays can't share the helper.
++        QDBusMessage message = QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s,
++                                                              u"/org/freedesktop/login1/session/auto"_s,
++                                                              u"org.freedesktop.login1.Session"_s,
++                                                              u"SetBrightness"_s);
++        message << u"backlight"_s << m_device << static_cast<uint>(newBrightness);
++        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message), this);
++        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
++            watcher->deleteLater();
++            if (watcher->isError()) {
++                // Not fatal: the kernel keeps the level for a panel that is powered off.
++                qCWarning(POWERDEVIL) << "[BacklightBrightness]: Failed to set" << m_device << watcher->error().message();
++            }
++            onBrightnessExecuted();
++        });
++        return;
++    }
++
+     KAuth::Action action(u"org.kde.powerdevil.backlighthelper.setbrightness"_s);
+     action.setHelperId(HELPER_ID);
+     action.addArgument(u"brightness"_s, newBrightness);
+     auto *job = action.execute();
+ 
+     connect(job, &KAuth::ExecuteJob::result, this, [this, job] {
+-        Q_ASSERT(m_isWaitingForKAuthJob);
+-        m_isWaitingForKAuthJob = false;
+-
+         if (job->error()) {
++            m_isWaitingForKAuthJob = false;
+             qCWarning(POWERDEVIL) << "[BacklightBrightness]: Failed to set screen brightness" << job->error() << job->errorText();
+             Q_EMIT externalBrightnessChangeObserved(this, m_observedBrightness);
+             return;
+         }
+ 
+-        if (m_requestedBrightness != m_executedBrightness) {
+-            // We had another setBrightness() request come in in the meantime:
+-            // apply it now that m_isWaitingForKAuthJob is not blocking the call
+-            setBrightness(m_requestedBrightness);
+-        }
++        onBrightnessExecuted();
+     });
+     job->start();
+ }
+ 
++void BacklightBrightness::onBrightnessExecuted()
++{
++    Q_ASSERT(m_isWaitingForKAuthJob);
++    m_isWaitingForKAuthJob = false;
++
++    if (m_requestedBrightness != m_executedBrightness) {
++        // We had another setBrightness() request come in in the meantime:
++        // apply it now that m_isWaitingForKAuthJob is not blocking the call
++        setBrightness(m_requestedBrightness);
++    }
++}
++
+ bool BacklightBrightness::isInternal() const
+ {
+     return true;
+ }
+ 
++std::optional<QByteArray> BacklightBrightness::edidData() const
++{
++    // The brightness protocol has no connector field, and KWin ignores the EDID of internal displays.
++    // Armada's KWin compares it with the output name instead.
++    return m_connector.isEmpty() ? std::nullopt : std::make_optional(m_connector.toUtf8());
++}
++
+ #include "moc_backlightbrightness.cpp"
+diff --git a/daemon/controllers/backlightbrightness.h b/daemon/controllers/backlightbrightness.h
+index 852fd28..fdc447d 100644
+--- a/daemon/controllers/backlightbrightness.h
++++ b/daemon/controllers/backlightbrightness.h
+@@ -26,12 +26,20 @@ class BacklightDetector : public DisplayBrightnessDetector
+     Q_OBJECT
+ 
+ public:
+-    explicit BacklightDetector(QObject *parent = nullptr);
++    /**
++     * @param device backlight to control, or empty to control all of them together
++     * @param connector name of the output lit by that backlight
++     */
++    explicit BacklightDetector(const QString &device, const QString &connector, QObject *parent = nullptr);
+ 
+     void detect() override;
+     QList<DisplayBrightness *> displays() const override;
+ 
+ private:
++    void detectNamedDevice();
++
++    const QString m_device;
++    const QString m_connector;
+     std::unique_ptr<BacklightBrightness> m_display;
+ };
+ 
+@@ -47,6 +55,7 @@ public:
+     int brightness() const override;
+     void setBrightness(int brightness) override;
+     bool isInternal() const override;
++    std::optional<QByteArray> edidData() const override;
+ 
+ private Q_SLOTS:
+     void onDeviceChanged(const UdevQt::Device &device);
+@@ -56,9 +65,12 @@ private:
+     explicit BacklightBrightness(int cachedBrightness, int maxBrightness, QString syspath, QObject *parent = nullptr);
+ 
+     bool isSupported() const;
++    void onBrightnessExecuted();
+ 
+ private:
+     QString m_syspath; // device path within sysfs
++    QString m_device; // set if only this backlight is controlled
++    QString m_connector;
+ 
+     int m_observedBrightness;
+     int m_requestedBrightness;
+diff --git a/daemon/controllers/screenbrightnesscontroller.cpp b/daemon/controllers/screenbrightnesscontroller.cpp
+index 0120c16..a968947 100644
+--- a/daemon/controllers/screenbrightnesscontroller.cpp
++++ b/daemon/controllers/screenbrightnesscontroller.cpp
+@@ -41,10 +41,6 @@ ScreenBrightnessController::ScreenBrightnessController()
+               .detector = new KWinDisplayDetector(this),
+               .debugName = "kwin brightness control",
+           },
+-          {
+-              .detector = new BacklightDetector(this),
+-              .debugName = "internal display backlight",
+-          },
+           {
+               .detector = new DDCutilDetector(this),
+               .debugName = "libddcutil",
+@@ -52,6 +48,25 @@ ScreenBrightnessController::ScreenBrightnessController()
+       })
+     , m_externalBrightnessController(std::make_unique<ExternalBrightnessController>())
+ {
++    const QString primary = qEnvironmentVariable("ARMADA_PRIMARY_BACKLIGHT");
++    const QString primaryConnector = qEnvironmentVariable("ARMADA_PRIMARY_CONNECTOR");
++    const QString secondary = qEnvironmentVariable("ARMADA_SECONDARY_BACKLIGHT");
++    const QString secondaryConnector = qEnvironmentVariable("ARMADA_SECONDARY_CONNECTOR");
++    if (primary.isEmpty() || primaryConnector.isEmpty() || secondary.isEmpty() || secondaryConnector.isEmpty()) {
++        m_detectors.append({
++            .detector = new BacklightDetector(QString(), QString(), this),
++            .debugName = "internal display backlight",
++        });
++    } else {
++        m_detectors.append({
++            .detector = new BacklightDetector(primary, primaryConnector, this),
++            .debugName = "primary display backlight",
++        });
++        m_detectors.append({
++            .detector = new BacklightDetector(secondary, secondaryConnector, this),
++            .debugName = "secondary display backlight",
++        });
++    }
+     connect(m_externalBrightnessController.get(), &ExternalBrightnessController::activeChanged, this, &ScreenBrightnessController::onDetectorDisplaysChanged);
+ }
+ 
+-- 
+2.56.1
+

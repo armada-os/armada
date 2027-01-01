@@ -20,6 +20,10 @@ machines:
     DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp
   AYN Odin 3 Portal:
     DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp
+  Retroid Pocket Duo:
+    DSP_LIBRARY_PATH: sm7750/retroidpocket/duo/dsp
+  Retroid Pocket Duo Lite Plus:
+    DSP_LIBRARY_PATH: sm7750/retroidpocket/duo/dsp
   AYANEO Pocket S2:
     DSP_LIBRARY_PATH: sm8650/ayaneo/ps2/dsp
   KONKR Pocket FIT:

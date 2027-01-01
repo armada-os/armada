@@ -15,7 +15,7 @@ export PYTHONPATH="$SHARED${PYTHONPATH:+:$PYTHONPATH}"
 python3 -m compileall -q "$STORE/main.py" "$STORE/py_modules/armada_store" "$SHARED/armada_apps"
 
 # The catalog is data the backend trusts; a typo here breaks every install.
-python3 - "$STORE" <<'PY'
+DECKY_PLUGIN_DIR="$STORE" python3 - "$STORE" <<'PY'
 import json, re, sys, pathlib
 store = pathlib.Path(sys.argv[1])
 doc = json.loads((store / "catalog-v1.json").read_text())
@@ -33,11 +33,20 @@ remote_catalog.parse_catalog((store / "catalog-v1.json").read_bytes())
 ids = [a["id"] for a in apps]
 assert len(ids) == len(set(ids)), "duplicate app ids"
 assert not set(ids) & armada_store.MOVED_TO_EMULATION, set(ids) & armada_store.MOVED_TO_EMULATION
+offered = {a["id"] for a in catalog.catalog_apps(dict(doc, revision="test"))}
+assert "heroic-appimage" in offered, offered
+# /usr/bin/heroic still exists as a forwarder, so only this hides the entry.
+assert "heroic" in catalog.profile.hidden_ids
 
-# Categories: every one shown here, names only in the UI's languages.
+# Categories: every one shown here. A name in a language the UI lacks is
+# ignored, but English is required and no name may be empty.
 categories = doc["categories"]
 for category in categories:
     assert catalog.category_problem(category) is None, (category, catalog.category_problem(category))
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "fr": "Y"}}) is None
+assert catalog.category_problem({"id": "x", "name": {"pt-BR": "Y"}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": {"en": "X", "pt-BR": ""}}) == "bad name"
+assert catalog.category_problem({"id": "x", "name": ""}) == "bad name"
 shown = {c["id"] for c in categories}
 assert "android" in shown, "the Android section was dropped"
 for app in apps:
@@ -82,6 +91,18 @@ for app in apps:
 for app in apps:
     if app["install"]["type"] != "system":
         assert catalog.entry_problem(app, shown) is None, (app["id"], catalog.entry_problem(app, shown))
+
+# Malformed text hides the entry; an empty summary is just no summary.
+sample = next(app for app in apps if app["install"]["type"] != "system")
+bad_text = [{"pt-BR": "Certo?"}, {"en": "Sure?", "pt-BR": ""}, {"en": 1}, ["Sure?"], True, "", {"en": ""}]
+for key in ("name", "summary", "confirmation"):
+    for text in ("Sure?", {"en": "Sure?"}, {"en": "Sure?", "pt-BR": "Certo?", "fr": "Sûr ?"}):
+        assert catalog.entry_problem({**sample, key: text}, shown) is None, (key, text)
+    for text in bad_text:
+        expected = None if (key, text) == ("summary", "") else "bad " + key
+        assert catalog.entry_problem({**sample, key: text}, shown) == expected, (key, text)
+assert catalog.entry_problem({**sample, "icon": {"url": "https://example.org/i.png"}}, shown) == "bad icon"
+assert catalog.category_problem({"id": "x", "name": "X", "icon": "../evil.svg"}) == "bad icon"
 
 assert any(a.get("desktopOnly") for a in apps), "expected at least one desktop-only entry"
 print("catalog: %d apps in %d categories, %d appimage, %d flatpak" % (
@@ -155,6 +176,14 @@ out_of_order = [
 ]
 tag, url, stamp = resolve(out_of_order, r"^rpcs3-v[0-9].*_linux_aarch64\.AppImage$")
 assert "v0.0.41" in url, "picked a stale build: " + url
+
+# The pattern names the whole file, so a sidecar like .zsync never matches.
+sidecar = [rel("v1", "2026-07-01T00:00:00Z", "App.AppImage.zsync")]
+try:
+    resolve(sidecar, r"App\.AppImage")
+    raise AssertionError("matched a sidecar file")
+except RuntimeError as error:
+    assert "No download for this device" in str(error), error
 
 # Prereleases lose to any stable build, whatever the dates say.
 mixed = [
@@ -288,9 +317,20 @@ installers.write_desktop_entry(app, str(home / "Applications/Quiver.AppImage"))
 entry = home / ".local/share/applications/armada-quiver.desktop"
 text = entry.read_text()
 assert 'Exec="%s"' % (home / "Applications/Quiver.AppImage") in text, text
-assert "Categories=Game;" in text and "X-Armada-Store=quiver" in text, text
+assert "Categories=" not in text and "X-Armada-Store=quiver" in text, text
 installers.remove_desktop_entry("quiver")
 assert not entry.exists()
+installers.write_desktop_entry(dict(app, desktopCategory="AudioVideo"), "/x")
+assert "Categories=AudioVideo;\n" in entry.read_text(), entry.read_text()
+installers.remove_desktop_entry("quiver")
+# Desktop entries and Steam shortcuts don't follow the UI language.
+localized = dict(app, name={"en": "Quiver", "pt-BR": "Aljava"}, summary={"en": "Arrows", "pt-BR": "Flechas"},
+                 install={"type": "flatpak", "ref": "org.example.Quiver"})
+installers.write_desktop_entry(localized, str(home / "Applications/Quiver.AppImage"))
+assert "Name=Quiver\n" in entry.read_text() and "Comment=Arrows\n" in entry.read_text(), entry.read_text()
+installers.remove_desktop_entry("quiver")
+from armada_apps import catalog
+assert catalog.launch_spec(localized)["name"] == "Quiver", catalog.launch_spec(localized)
 
 # A cancelled job must not stop a committed install from getting its entry.
 cancel.set()
@@ -302,7 +342,7 @@ installers.remove_desktop_entry("quiver")
 print("installers: plugin, fixed plugin folder, desktop entry OK")
 PY
 
-# Proton builds and Turnip drivers: checksums, archive layouts, the fixed
+# Compatibility tools and Turnip drivers: checksums, archive layouts, the fixed
 # folder name, and refusals that must leave nothing behind.
 python3 - "$STORE" "$WORK" <<'PY'
 import hashlib, io, json, os, sys, pathlib, tarfile, threading, zipfile
@@ -316,7 +356,7 @@ os.environ["ARMADA_STORE_STATE_DIR"] = str(work / "state")
 os.environ["ARMADA_ALLOW_INSECURE_URLS"] = "1"
 sys.path.insert(0, str(store / "py_modules"))
 import armada_store
-from armada_apps import catalog, installers, jobs, records
+from armada_apps import catalog, installers, jobs, records, updates
 
 # Checksum files: sha256sum and sha512sum styles, binary-mode "*", bare digests.
 a, b = "a" * 64, "b" * 128
@@ -332,7 +372,7 @@ for text in (a + "  other.zip\n", "", "not a digest  x.zip\n", a + "  x.zip\n" +
 
 
 # The checksum file must come from the asset's own release.
-def resolve(releases, asset, checksum):
+def resolve(releases, asset, checksum, tag=None, url="https://example.invalid"):
     payload = io.BytesIO(json.dumps(releases).encode())
     payload.geturl = lambda: "https://example.invalid"
     payload.__enter__ = lambda self=payload: self
@@ -340,7 +380,7 @@ def resolve(releases, asset, checksum):
     real = installers.urllib.request.urlopen
     installers.urllib.request.urlopen = lambda *a, **k: payload
     try:
-        return installers.resolve_release("https://example.invalid", asset, checksum)
+        return installers.resolve_release(url, asset, checksum, tag)
     finally:
         installers.urllib.request.urlopen = real
 
@@ -355,6 +395,162 @@ feed = [rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
 tag, url, stamp, sums = resolve(feed, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
 assert (tag, sums) == ("v1", "https://x/T-v1.zip.sha256"), (tag, sums)
 assert resolve(feed, r"^T-v\d\.zip$", None)[0] == "v2"
+
+# Switching: a chosen tag resolves to its own release, and a feed pinned to
+# one release or lacking the tag refuses.
+older = resolve(feed, r"^T-v\d\.zip$", None, "v1")
+assert older[:2] == ("v1", "https://x/T-v1.zip"), older
+# A prerelease is not offered next to stable releases, so its tag refuses too.
+try:
+    resolve(feed + [dict(rel("rc", "2026-03-01T00:00:00Z", "T-v3.zip"), prerelease=True)], r"^T-v\d\.zip$", None, "rc")
+    raise AssertionError("switched to a prerelease")
+except RuntimeError:
+    pass
+for bad_tag, bad_url in (("v9", "https://example.invalid"), ("v1", "https://api.github.com/repos/o/r/releases/42")):
+    try:
+        resolve(feed, r"^T-v\d\.zip$", None, bad_tag, bad_url)
+        raise AssertionError("resolved " + bad_tag + " from " + bad_url)
+    except RuntimeError:
+        pass
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/latest")     == "https://api.github.com/repos/o/r/releases?per_page=15"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases?per_page=10")     == "https://api.github.com/repos/o/r/releases?per_page=10"
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/42") is None
+assert installers.release_list_url("https://api.github.com/repos/o/r/releases/tags/v1") is None
+
+
+def listed(releases, asset, checksum, url="https://example.invalid"):
+    payload = io.BytesIO(json.dumps(releases).encode())
+    payload.geturl = lambda: url
+    payload.__enter__ = lambda self=payload: self
+    payload.__exit__ = lambda *a: False
+    real = installers.urllib.request.urlopen
+    installers.urllib.request.urlopen = lambda *a, **k: payload
+    try:
+        return installers.list_releases(url, asset, checksum)
+    finally:
+        installers.urllib.request.urlopen = real
+
+
+# Newest first; a release lacking the asset or its checksum is not offered.
+more = [rel("v1", "2026-01-01T00:00:00Z", "T-v1.zip", "T-v1.zip.sha256"),
+        rel("v3", "2026-03-01T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"),
+        rel("v2", "2026-02-01T00:00:00Z", "T-v2.zip"),
+        rel("v0", "2025-12-01T00:00:00Z", "other.zip"),
+        dict(rel("v4", "2026-04-01T00:00:00Z", "T-v4.zip", "T-v4.zip.sha256"), draft=True),
+        dict(rel("v3b", "2026-03-15T00:00:00Z", "T-v3.zip", "T-v3.zip.sha256"), prerelease=True)]
+got = listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$")
+assert got == [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z"}, {"tag": "v1", "stamp": "2026-01-01T00:00:00Z"}], got
+# A project that publishes only prereleases still offers them.
+assert [r["tag"] for r in listed(more[-1:] * 2, r"^T-v\d\.zip$", None)] == ["v3b", "v3b"]
+assert listed(more, r"^T-v\d\.zip$", r"^T-v\d\.zip\.sha256$", "https://api.github.com/repos/o/r/releases/42") == []
+# A feed that answers with a single release has nothing to go back to.
+assert listed(more[0], r"^T-v\d\.zip$", None) == []
+
+
+# A version switch through the jobs layer: it needs an installed app with a release
+# feed and a tag the feed lists, and queues the definition it checked.
+feed_app = {"id": "feed", "name": "Feed", "install": {
+    "type": "compattool", "releases": "https://api.github.com/repos/o/r/releases?per_page=5",
+    "asset": r"^T-v\d\.zip$", "version": "^v(.+)$"}}
+pinned_app = {"id": "pinned", "name": "Pinned", "install": {
+    "type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/42", "asset": "x"}}
+found_apps = {"feed": feed_app, "pinned": pinned_app}
+real_find_app, real_installed_info, real_list_releases = catalog.find_app, catalog.installed_info, installers.list_releases
+real_enqueue = jobs._enqueue
+catalog.find_app = lambda app_id: found_apps.get(app_id)
+# Installed only for the definitions the test lists here.
+installed_defs = [feed_app, pinned_app]
+catalog.installed_info = lambda app, state, refs: {"installed": any(app is d for d in installed_defs)}
+installers.list_releases = lambda *a: [{"tag": "v3", "stamp": "2026-03-01T00:00:00Z"},
+                                       {"tag": "v1", "stamp": "2026-01-01T00:00:00Z"}]
+started = []
+
+
+class Queued:
+    def snapshot(self):
+        return {}
+
+
+jobs._enqueue = lambda app_id, action, app, tag=None: started.append((app_id, action, app, tag)) or Queued()
+for args in (("pinned", "v1"), ("nothing", "v1"), ("feed", ""), ("feed", None), ("feed", 7)):
+    try:
+        jobs.switch_version(*args)
+        raise AssertionError("switch accepted " + repr(args))
+    except ValueError:
+        pass
+for blocked in ({**feed_app, "canInstall": False}, {**feed_app, "retired": True}):
+    found_apps["feed"] = blocked
+    try:
+        jobs.switch_version("feed", "v1")
+        raise AssertionError("switched an app the Store cannot install")
+    except ValueError:
+        pass
+found_apps["feed"] = feed_app
+installed_defs = [pinned_app]
+try:
+    jobs.switch_version("feed", "v1")
+    raise AssertionError("switched an app that is not installed")
+except ValueError:
+    pass
+# The check follows the definition that gets queued, not whatever the
+# catalog now has under the same id.
+replaced = {**feed_app, "install": {**feed_app["install"], "type": "turnip"}}
+found_apps["feed"] = replaced
+installed_defs = [feed_app]
+real_find = catalog.find_app
+calls = []
+catalog.find_app = lambda app_id: calls.append(app_id) or (feed_app if len(calls) == 1 else replaced)
+jobs.switch_version("feed", "v1")
+assert started[-1][2] is feed_app, started
+started.clear()
+catalog.find_app = real_find
+found_apps["feed"] = feed_app
+jobs.switch_version("feed", "v1")
+assert started == [("feed", "install", feed_app, "v1")], started
+jobs._jobs["feed"] = jobs.Job("feed", "uninstall")
+try:
+    jobs.switch_version("feed", "v3")
+    raise AssertionError("switched while another job runs")
+except ValueError:
+    pass
+del jobs._jobs["feed"]
+jobs._enqueue = real_enqueue
+
+# Cancel All leaves a version switch alone, even one queued after it was sent.
+for job in (jobs.Job("feed", "install", tag="v1"), jobs.Job("other", "install")):
+    jobs._jobs[job.app_id] = job
+    jobs._queue.append(job.app_id)
+assert jobs.cancel_updates(["feed", "other"]) == ["other"]
+assert jobs._jobs["feed"].phase == "queued" and jobs._queue == ["feed"]
+jobs._queue.clear()
+jobs._jobs.clear()
+
+# A version switch, like an update, keeps the user's choice of Steam shortcut.
+shortcut_app = {"id": "emu", "name": "Emu", "install": {"type": "appimage", "releases": "x", "asset": "y"}}
+stubbed = {name: getattr(installers, name) for name in ("install_appimage", "write_desktop_entry")}
+stubbed_records = {name: getattr(records, name) for name in ("record_appimage", "record_entry", "add_pending_shortcut")}
+real_launch_spec = catalog.launch_spec
+pending = []
+installers.install_appimage = lambda *a: ("Emu.AppImage", "v1", "")
+installers.write_desktop_entry = lambda *a: None
+records.record_appimage = records.record_entry = lambda *a: None
+records.add_pending_shortcut = pending.append
+catalog.launch_spec = lambda app: {"exe": "x"}
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app, tag="v1"), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == [], pending
+jobs._execute_install(jobs.Job("emu", "install", shortcut_app), shortcut_app, shortcut_app["install"], "appimage")
+assert pending == ["emu"], pending
+for name, value in stubbed.items():
+    setattr(installers, name, value)
+for name, value in stubbed_records.items():
+    setattr(records, name, value)
+catalog.launch_spec = real_launch_spec
+
+assert jobs.list_releases("feed") == [
+    {"tag": "v3", "stamp": "2026-03-01T00:00:00Z", "version": "3"},
+    {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "version": "1"}]
+assert jobs.list_releases("pinned") == [] and jobs.list_releases("nothing") == []
+catalog.find_app, catalog.installed_info, installers.list_releases = real_find_app, real_installed_info, real_list_releases
 
 
 def serve(path, digest=None):
@@ -413,20 +609,28 @@ assert catalog.launch_spec(app) is None, "a driver is not something Steam launch
 assert catalog.removable(app)
 
 
-# Proton: the tool folder is renamed to the app id and re-registered under it,
-# so Steam's per-game pick survives updates whose folder and name carry the
-# version. Its display name stays.
-def proton(path, folder, extra=()):
+# A compatibility tool: the tool folder is renamed to the app id and
+# re-registered under it, so Steam's per-game pick survives updates whose
+# folder and name carry the version. Its display name stays; its platforms
+# are checked against the catalog's.
+def proton(path, folder, extra=(), program="proton", mode=0o755, oslist="windows", target="linux",
+           manifest=True, display="Foo Proton 1.2"):
     with tarfile.open(path, "w:gz") as tar:
         def add(name, data, mode=0o644):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), mode
             tar.addfile(info, io.BytesIO(data))
-        add(folder + "/proton", b"#!/usr/bin/env python3\n", 0o755)
+        if program:
+            add(folder + "/" + program, b"#!/bin/sh\n", mode)
+        if manifest:
+            add(folder + "/toolmanifest.vdf", ('"manifest"\n{\n  "version" "2"\n  "commandline" "/%s %%verb%%"\n}\n'
+                                               % (program or "proton")).encode())
+        platforms = "".join('      "%s"  "%s"\n' % (key, value)
+                            for key, value in (("from_oslist", oslist), ("to_oslist", target)) if value)
         add(folder + "/compatibilitytool.vdf",
-            b'"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
-            b'    {\n      "install_path" "."\n      "display_name" "Foo Proton 1.2"\n'
-            b'      "from_oslist"  "windows"\n      "to_oslist"    "linux"\n    }\n  }\n}\n')
+            ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "Foo-Proton-1.2" // Internal name\n'
+             '    {\n      "install_path" "."\n      "display_name" "%s"\n%s    }\n  }\n}\n'
+             % (display, platforms)).encode())
         add(folder + "/files/lib/libx.so", b"x")
         link = tarfile.TarInfo(folder + "/files/lib/liby.so")
         link.type, link.linkname = tarfile.SYMTYPE, "libx.so"
@@ -438,13 +642,150 @@ def proton(path, folder, extra=()):
 tool = work / "Foo-Proton-1.2-aarch64.tar.gz"
 proton(tool, "Foo Proton 1.2")
 serve(tool)
-pinstall = {"type": "proton", "releases": "x", "asset": "y"}
+pinstall = {"type": "compattool", "from": "windows", "releases": "x", "asset": "y"}
 installers.install_component("foo-proton", pinstall, cancel, noop, noop)
 dest = home / ".local/share/Steam/compatibilitytools.d/foo-proton"
 vdf = (dest / "compatibilitytool.vdf").read_text()
 assert '"foo-proton"' in vdf and '"Foo Proton 1.2"' in vdf and "Foo-Proton-1.2" not in vdf, vdf
+assert '"from_oslist" "windows"' in vdf and '"to_oslist" "linux"' in vdf, vdf
 assert os.access(dest / "proton", os.X_OK), "tar lost the executable bit"
 assert (dest / "files/lib/liby.so").is_symlink(), "an in-tree symlink was dropped"
+
+assert catalog.switchable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases?per_page=5"}})
+assert catalog.switchable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.switchable({"install": {"type": "compattool", "releases": "https://api.github.com/repos/o/r/releases/42"}})
+assert not catalog.switchable({"install": {"type": "appimage", "url": "https://x/a.AppImage", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert not catalog.switchable({"install": {"type": "flatpak", "ref": "x"}})
+# A plugin with a fixed folder refuses anything older than what runs.
+assert not catalog.switchable({"install": {"type": "deckyplugin", "dir": "p", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+assert catalog.switchable({"install": {"type": "deckyplugin", "releases": "https://api.github.com/repos/o/r/releases/latest"}})
+# A feed asked for one release offers no other version.
+feed = "https://api.github.com/repos/o/r/releases"
+for one in ("?per_page=1", "?per_page=1&page=1", "?limit=1"):
+    assert installers.release_list_url(feed + one) is None, one
+assert installers.release_list_url(feed + "?per_page=10") == feed + "?per_page=10"
+
+# A switch pins the app unless it lands on the release an update would install.
+real_latest = updates.latest_release
+switch = jobs.Job("a", "install", tag="v1")
+source = {"releases": "https://pins.example", "asset": "a"}
+updates.latest_release = lambda install: ("v2", "s2")
+assert jobs._pins(switch, source, "v1", "s1") and not jobs._pins(switch, source, "v2", "s2")
+assert not jobs._pins(jobs.Job("a", "install"), source, "v1", "s1"), "an update pinned the app"
+# The answer is kept, so the Updates list does not offer what the switch just passed.
+assert updates._cache["tags"][updates._release_key(source)] == "v2"
+# A feed that stops answering is judged by its last answer.
+updates.latest_release = lambda install: None
+assert not jobs._pins(switch, source, "v2", "s2"), "a failed lookup pinned the latest release"
+assert jobs._pins(switch, source, "v1", "s1")
+# One that never answered, or has no pick, cannot confirm the choice.
+assert jobs._pins(switch, {"releases": "https://silent.example", "asset": "a"}, "v1", "s1"), "a silent feed undid the choice"
+updates.latest_release = lambda install: ("", "")
+assert jobs._pins(switch, {"releases": "https://empty.example", "asset": "a"}, "v1", "s1")
+updates.latest_release = real_latest
+# A reused tag is told apart by its date; without dates the tag decides.
+assert updates.differs("nightly", "s1", "nightly", "s2") and not updates.differs("v1", "s1", "v2", "s1")
+assert updates.differs("v1", "", "v2", "s2") and not updates.differs("", "", "v2", "")
+
+# The pin lives in the install record. A pinned app is left out of the updates
+# and named with the release it is held back from; the next install drops it.
+pin_install = {"type": "turnip", "releases": feed + "?per_page=5", "asset": "z"}
+pin_apps = [{"id": name, "name": name, "install": pin_install} for name in ("pin-free", "pin-held", "pin-ahead")]
+for pin_app in pin_apps:
+    (home / ".local/share/armada/turnip" / pin_app["id"]).mkdir(parents=True)
+records.record_component("pin-free", "v1", "2026-01-01T00:00:00Z")
+records.record_component("pin-held", "v1", "2026-01-01T00:00:00Z", True)
+records.record_component("pin-ahead", "v3-beta", "2026-03-01T00:00:00Z", True)
+assert records.load_state()["components"]["pin-free"] == {"tag": "v1", "stamp": "2026-01-01T00:00:00Z"}
+assert records.load_state()["components"]["pin-held"] == {"tag": "v1", "stamp": "2026-01-01T00:00:00Z", "pinned": True}
+real_all_apps, real_refs, real_cache = catalog.all_apps, catalog.flatpak_refs, dict(updates._cache)
+catalog.all_apps, catalog.flatpak_refs = (lambda *a: pin_apps), (lambda: set())
+pin_key = updates._release_key(pin_install)
+updates._cache.update({"tags": {pin_key: "v2"}, "stamps": {pin_key: "2026-02-01T00:00:00Z"}})
+newer = {"latest": "v2", "date": "2026-02-01T00:00:00Z"}
+assert updates.scan() == ({"pin-free": newer}, {"pin-held": newer}), updates.scan()
+assert updates.known() == {"pin-free": newer}
+pin_state = records.load_state()
+assert [catalog.installed_info(pin_app, pin_state, set()).get("pinned") for pin_app in pin_apps] == [None, True, True]
+records.record_component("pin-held", "v2", "2026-02-01T00:00:00Z")
+assert "pinned" not in records.load_state()["components"]["pin-held"]
+assert updates.scan() == ({"pin-free": newer}, {}), updates.scan()
+catalog.all_apps, catalog.flatpak_refs = real_all_apps, real_refs
+updates._cache.clear()
+updates._cache.update(real_cache)
+for pin_app in pin_apps:
+    records.clear_component(pin_app["id"])
+    (home / ".local/share/armada/turnip" / pin_app["id"]).rmdir()
+
+# A macOS tool keeps its platform, so Steam installs the game's macOS depot.
+mac = work / "machlator.tar.gz"
+proton(mac, "machlator", program="machlator-tool", oslist="macos")
+serve(mac)
+installers.install_component("mac-tool", dict(pinstall, **{"from": "macos"}), cancel, noop, noop)
+vdf = (dest.parent / "mac-tool/compatibilitytool.vdf").read_text()
+assert '"mac-tool"' in vdf and '"from_oslist" "macos"' in vdf and "windows" not in vdf, vdf
+
+# A display name can't escape its quotes in the rewritten manifest.
+odd = work / "odd.tar.gz"
+proton(odd, "Odd", display="Odd Tool \\")
+serve(odd)
+installers.install_component("odd-tool", pinstall, cancel, noop, noop)
+vdf = (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
+assert '"display_name" "Odd Tool "\n' in vdf, vdf
+
+# The catalog's name replaces the release's versioned one, which Steam would
+# keep showing after an update until it restarts.
+installers.install_component("named-tool", pinstall, cancel, noop, noop, "Foo Proton")
+vdf = (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert '"named-tool"' in vdf and '"display_name" "Foo Proton"\n' in vdf, vdf
+installers.install_component("quoted-tool", pinstall, cancel, noop, noop, 'Foo "Proton"')
+assert '"display_name" "Odd Tool "\n' in (dest.parent / "quoted-tool/compatibilitytool.vdf").read_text()
+
+# Installed tools are renamed in place, unless their manifest is not the one
+# an install wrote or the name cannot be written.
+(dest.parent / "odd-tool/compatibilitytool.vdf").write_text(
+    (dest.parent / "odd-tool/compatibilitytool.vdf").read_text() + "// edited\n")
+os.symlink(dest, dest.parent / "linked-tool")
+installers.rename_compat_tools({"foo-proton": "Foo Proton", "odd-tool": "Odd", "mac-tool": "Mac\nTool",
+                                "named-tool": "\ud800",
+                                "linked-tool": "Linked", "missing-tool": "Missing", "../x": "X"})
+vdf = (dest / "compatibilitytool.vdf").read_text()
+assert vdf == installers.COMPAT_TOOL_MANIFEST.format(name="foo-proton", display="Foo Proton", source="windows"), vdf
+assert '"Odd Tool "' in (dest.parent / "odd-tool/compatibilitytool.vdf").read_text()
+assert "Mac" not in (dest.parent / "mac-tool/compatibilitytool.vdf").read_text()
+assert '"Foo Proton"' in (dest.parent / "named-tool/compatibilitytool.vdf").read_text()
+assert not any(name.startswith(".") for name in os.listdir(dest)), os.listdir(dest)
+os.unlink(dest.parent / "linked-tool")
+
+# Refused, leaving nothing: a tool for another platform than the catalog
+# names (Steam would swap a game's depot for that platform's) or one not
+# running games on Linux, and a release that is no tool: no manifest, or
+# a command line naming no executable program.
+single = work / "single.tar.gz"
+with tarfile.open(single, "w:gz") as tar:
+    tar.addfile(tarfile.TarInfo("proton"), io.BytesIO(b""))
+platform = "Release is a tool from {} to {}, not from {} to linux"
+for app_id, install, build, message in (
+        ("mac-as-windows", pinstall, dict(oslist="macos"), platform.format("macos", "linux", "windows")),
+        ("windows-as-mac", dict(pinstall, **{"from": "macos"}), {}, platform.format("windows", "linux", "macos")),
+        ("no-from", pinstall, dict(oslist=None), platform.format("no platform", "linux", "windows")),
+        ("no-to", pinstall, dict(target=None), platform.format("windows", "no platform", "windows")),
+        ("to-windows", pinstall, dict(target="windows"), platform.format("windows", "windows", "windows")),
+        ("no-program", pinstall, dict(program=None), "Release has no tool program"),
+        ("not-executable", pinstall, dict(mode=0o644), "Release has no tool program"),
+        ("no-manifest", pinstall, dict(manifest=False), "Release is not a compatibility tool"),
+        ("single-file", pinstall, None, "Release is not a compatibility tool")):
+    archive = single
+    if build is not None:
+        archive = work / (app_id + ".tar.gz")
+        proton(archive, **dict({"folder": "Foo Proton 1.2"}, **build))
+    serve(archive)
+    try:
+        installers.install_component(app_id, install, cancel, noop, noop)
+        raise AssertionError(app_id + " was accepted")
+    except RuntimeError as error:
+        assert str(error) == message, (app_id, error)
+    assert not (dest.parent / app_id).exists(), app_id
 
 escape = tarfile.TarInfo("Foo Proton 1.2/files/evil")
 escape.type, escape.linkname = tarfile.SYMTYPE, "/etc/passwd"
@@ -540,7 +881,7 @@ from armada_apps import updates
 asked = []
 real_resolve = updates.resolve_release
 updates.resolve_release = lambda releases, asset, checksum=None: asked.append(checksum) or ("v1", "u", "s", None)
-assert updates._lookup({"releases": "x", "asset": "y", "checksum": "z"}) == ("v1", "s")
+assert updates.latest_release({"releases": "x", "asset": "y", "checksum": "z"}) == ("v1", "s")
 updates.resolve_release = real_resolve
 assert asked == ["z"], asked
 assert updates._release_key({"releases": "x", "asset": "y"}) != updates._release_key({"releases": "x", "asset": "y", "checksum": "z"})
@@ -552,19 +893,58 @@ assert catalog.version_label(labeled, "GE-Proton11-14") == "11-14"
 assert catalog.version_label(labeled, "nightly") == "nightly"
 assert catalog.version_label({"install": {}}, "v1.0") == "v1.0"
 for bad in ("^GE-Proton.+$", "(", ""):
-    entry = {"id": "bad", "name": "Bad", "category": "proton", "icon": "",
-             "install": {"type": "proton", "releases": "https://x", "asset": "y", "version": bad}}
-    assert catalog.entry_problem(entry) == "bad install for proton", (bad, catalog.entry_problem(entry))
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "",
+             "install": {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y", "version": bad}}
+    assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
+# A compatibility tool names the one platform it runs games for.
+for bad in (None, "", "Windows", "windows,macos", 1):
+    install = {"type": "compattool", "releases": "https://x", "asset": "y"}
+    if bad is not None:
+        install["from"] = bad
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
+    assert catalog.entry_problem(entry) == "bad install for compattool", (bad, catalog.entry_problem(entry))
 (home / ".local/share/armada/turnip/droiddeck-turnip").mkdir(parents=True)
 records.record_component("droiddeck-turnip", "DD-Turnip-v1.0.0", "2026-11-26T04:08:30Z")
 assert catalog.installed_map()["droiddeck-turnip"]["version"] == "1.0.0"
+
+# A Proton entry an earlier Store recorded (type "proton") reads as a Windows
+# compatibility tool, so it stays listed, updatable and removable after the
+# catalog drops it; the upgrade is saved with the next write.
+old = home / ".local/share/Steam/compatibilitytools.d/old-proton"
+old.mkdir()
+records.record_component("old-proton", "v1", "2026-11-26T04:08:30Z")
+state_file = work / "state/state.json"
+saved = json.loads(state_file.read_text())
+saved.setdefault("entries", {})["old-proton"] = {
+    "id": "old-proton", "name": "Old Proton", "category": "proton", "icon": "",
+    "install": {"type": "proton", "releases": "https://x", "asset": "y"}}
+state_file.write_text(json.dumps(saved))
+entry = records.load_state()["entries"]["old-proton"]
+assert entry["install"] == {"type": "compattool", "from": "windows", "releases": "https://x", "asset": "y"}, entry
+retired = {app["id"]: app for app in catalog.retired_apps([])}
+assert "old-proton" in retired and catalog.removable(retired["old-proton"]), retired.keys()
+assert catalog.installed_map()["old-proton"]["installed"]
+records.record_component("old-proton", "v2", "2026-11-27T04:08:30Z")
+assert json.loads(state_file.read_text())["entries"]["old-proton"]["install"]["type"] == "compattool"
+job = jobs.Job("old-proton", "uninstall", retired["old-proton"])
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert not old.exists()
+
+# A Turnip driver has no platform, and this Store has no "proton" type.
+for install, problem in (({"type": "turnip", "releases": "https://x", "asset": "y", "from": "windows"},
+                          "unsupported install field from"),
+                         ({"type": "proton", "releases": "https://x", "asset": "y"},
+                          "unsupported install type proton")):
+    entry = {"id": "bad", "name": "Bad", "category": "compattools", "icon": "", "install": install}
+    assert catalog.entry_problem(entry) == problem, (install, catalog.entry_problem(entry))
 
 # Uninstall through the job runner removes exactly the app's folder.
 job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinstall})
 jobs._execute(job)
 assert job.phase == "done", job.error
 assert not dest.exists() and dest.parent.is_dir()
-print("components: checksums, Turnip and Proton layouts, fixed names, refusals, plugin reload, staging sweep OK")
+print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
 # Launch commands and conflict detection.
@@ -599,8 +979,9 @@ for app in apps:
         assert catalog.LAUNCH_WRAPPER in options, (app["id"], options)
         assert options.count(catalog.LAUNCH_WRAPPER) == 1, (app["id"], options)
 
-heroic = catalog.launch_spec(next(a for a in apps if a["id"] == "heroic"))
-assert heroic["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS + " --no-sandbox", heroic
+heroic = catalog.launch_spec(next(a for a in apps if a["id"] == "heroic-appimage"))
+assert heroic["launchOptions"] == (
+    catalog.DEFAULT_LAUNCH_OPTIONS + " --no-sandbox --force-device-scale-factor=%scale%"), heroic
 flat = catalog.launch_spec({"name": "x", "install": {
     "type": "flatpak", "ref": "org.example.App", "launchOptions": "--foo"}})
 assert flat["launchOptions"] == catalog.DEFAULT_LAUNCH_OPTIONS + " run org.example.App --foo", flat
@@ -767,7 +1148,7 @@ assert "moonlight" in shown()
 store_version = ".".join(map(str, catalog.store_version()))
 publish([
     entry("demo"),
-    entry("future-type", install={"type": "proton", "releases": "https://x"}),
+    entry("future-type", install={"type": "snap", "name": "x"}),
     entry("future-field", install={"type": "system", "exec": "/bin/sh", "sandbox": "strict"}),
     entry("future-conflict", conflicts=[{"type": "snap", "name": "x"}]),
     entry("conflict-field", conflicts=[{"type": "flatpak", "ref": "org.example.A", "keep": True}]),
@@ -801,6 +1182,10 @@ for doc in (document([entry("a")], [APPS, APPS]), document([entry("a"), entry("a
         raise AssertionError("accepted duplicates")
     except ValueError:
         pass
+# The UI gets the text as the catalog has it and picks the language itself.
+publish([entry("p", name={"en": "P", "pt-BR": "Q"}, confirmation={"en": "Sure?"})])
+p = {a["id"]: a for a in catalog.catalog_payload()["apps"]}["p"]
+assert (p["name"], p["confirmation"]) == ({"en": "P", "pt-BR": "Q"}, {"en": "Sure?"}), p
 
 # The schema version must be exactly this Store's: True and 1.0 both equal 1.
 for version in (2, True, 1.0, "1", None):
@@ -815,6 +1200,11 @@ for ref in ("--all", "-y", "org", ""):
     assert catalog.entry_problem(entry("f", install={"type": "flatpak", "ref": ref})), ref
 assert catalog.entry_problem(entry("f", install={"type": "flatpak", "ref": "org.example.App"})) is None
 assert catalog.entry_problem(entry("f", conflicts=[{"type": "flatpak", "ref": "--all"}]))
+assert catalog.entry_problem(entry("f", desktopCategory="AudioVideo")) is None
+for menu in ("", 1, ["Game"], "Game;", "Game\nExec=x", "Game\n"):
+    bad = entry("f", desktopCategory=menu)
+    assert catalog.entry_problem(bad) == "bad desktopCategory", menu
+    assert catalog.entry_problem(bad, removal=True) is None, menu
 assert catalog.entry_problem(entry("f", install={"type": "deckyplugin", "releases": "https://x",
                                                  "asset": "x", "dir": "../up"}))
 # Versions compare as numbers, trailing zeros aside.
@@ -905,6 +1295,22 @@ for app_id, action in (("gamepad", "install"), ("desk", "install"), ("desk", "re
     assert job.phase == "done", job.error
 assert records.pending_shortcuts() == ["gamepad"], records.pending_shortcuts()
 records.clear_pending_shortcut("gamepad")
+# Replace removes the packaging the app was installed as, though the install
+# records the new one first.
+(home / "Applications/Moved.AppImage").write_text("#!/bin/sh\n")
+records.record_appimage("moved", "Moved.AppImage", "v1")
+records.record_entry("moved", entry("moved", install={"type": "appimage", "releases": "https://example.org/r",
+                                                      "asset": "^M.*$", "filename": "Moved.AppImage"}))
+publish([entry("moved", install={"type": "flatpak", "ref": "org.example.Moved"})])
+assert catalog.present_conflicts(catalog.find_app("moved"), set()) == [{"type": "appimage", "filename": "Moved.AppImage"}]
+job = jobs.Job("moved", "replace", catalog.find_app("moved"))
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert not (home / "Applications/Moved.AppImage").exists(), "left the earlier packaging behind"
+assert records.load_state()["entries"]["moved"]["install"]["type"] == "flatpak"
+assert "moved" not in (records.load_state().get("appimages") or {})
+records.clear_entry("moved")
+records.clear_pending_shortcut("moved")
 installers.install_flatpak, installers.override_flatpak, catalog.invalidate_flatpak_cache = saved_flatpak
 
 # Installs from before entries existed are adopted on the first status poll,
@@ -925,6 +1331,13 @@ records.record_entry("app", dict(renamed, minStoreVersion="99"))
 publish([entry("other")])
 payload = {a["id"]: a for a in catalog.catalog_payload()["apps"]}
 assert payload["app"]["retired"], payload.get("app")
+# Records keep plain English text, which an older plugin can list.
+records.record_entry("app", dict(renamed, name={"en": "Renamed", "pt-BR": "Renomeado"}, summary={"en": "S"}))
+stored = records.load_state()["entries"]["app"]
+assert (stored["name"], stored["summary"], stored["install"]) == ("Renamed", "S", renamed["install"]), stored
+records.adopt_entry("adopted", {"id": "adopted", "name": {"en": "A", "zh-CN": "B"}, "retired": True})
+assert records.load_state()["entries"]["adopted"] == {"id": "adopted", "name": "A"}
+records.clear_entry("adopted")
 records.clear_appimage("app")
 (home / "Applications/Old.AppImage").unlink()
 records.clear_entry("app")
@@ -1049,11 +1462,11 @@ updates._check["tried"] = None; updates._cache.update({"at": None, "flatpak": {}
 assert updates.available() == {"app-a": {"latest": "2.0.0"}}, updates.available()
 assert jobs.status_payload()["updates"] == {"app-a": {"latest": "2.0.0"}}
 real_known, real_find, real_thread = updates.known, catalog.find_app, jobs.threading.Thread
-batch = {"p": {"type": "proton"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
+batch = {"p": {"type": "compattool"}, "plug": {"type": "deckyplugin"}, "a": {"type": "appimage"},
          "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
 updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
 catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
-real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs: [1] if app["id"] == "rival" else []
+real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs, state=None: [1] if app["id"] == "rival" else []
 class Idle:
     def __init__(self, **kwargs): pass
     def start(self): pass
@@ -1071,6 +1484,13 @@ jobs._jobs["plug"].action = "uninstall"
 assert jobs.cancel_updates(["a", "plug", "p", "gone"]) == ["a", "p"]
 assert jobs._jobs["a"].cancel.is_set() and jobs._jobs["a"].phase == "downloading"
 assert jobs._jobs["p"].phase == "cancelled" and jobs._queue == ["plug"]
+# Bulk installs: only what is not installed, can install and has no rival.
+real_info, catalog.installed_info = catalog.installed_info, lambda app, state, refs: {"installed": app["id"] == "b"}
+jobs._jobs.clear(); jobs._queue.clear()
+assert jobs.start_installs(["a", "b", "blocked", "rival", "a"]) == ["a"]
+assert jobs._queue == ["a"] and not jobs._jobs["a"].batch
+assert jobs.start_installs(["a"]) == []
+catalog.installed_info = real_info
 jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
 assert jobs.status_payload()["reload"] == ["Some Plugin"]
 records.clear_pending_reload("Some Plugin")
@@ -1207,7 +1627,7 @@ sent = []
 def urlopen(request, timeout=None, context=None):
     sent.append(request)
     return replies.pop(0)() if callable(replies[0]) else replies.pop(0)
-rc.urllib.request.urlopen = urlopen
+rc.https._open = urlopen
 def raise_(error):
     def fn():
         raise error
@@ -1230,6 +1650,95 @@ try:
     raise AssertionError("oversized response accepted")
 except rc.Unavailable:
     pass
+# Redirects must stay on HTTPS at every hop, not only the last.
+from armada_apps import https as http_fetch
+redirect = http_fetch._HttpsRedirects(http_fetch.time.monotonic() + 60)
+try:
+    redirect.redirect_request(None, None, 302, "Found", {}, "http://example.org/x")
+    raise AssertionError("followed a redirect to HTTP")
+except http_fetch.Unavailable:
+    pass
+# A URL urllib can't parse and a server's garbled reply are only unavailable.
+import http.client
+saved_open = http_fetch._open
+try:
+    def garbled(request, timeout, deadline):
+        raise http.client.BadStatusLine("garbage")
+    http_fetch._open = garbled
+    # The first fails building the request, before anything is opened.
+    for url in ("https://[::1/x", "https://example.org/x"):
+        try:
+            http_fetch.get(url, 100)
+            raise AssertionError("no error")
+        except http_fetch.Unavailable:
+            pass
+finally:
+    http_fetch._open = saved_open
+
+# Shortcut art.
+import base64
+from armada_apps import art
+png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+assert art.slots({"art": {"capsule": "https://a/c.png", "hero": "http://a/h.jpg", "logo": 5}}) == ["capsule"]
+assert art.slots({"icon": "https://a/i.png"}) == ["icon"]
+assert art.slots({"icon": "https://a/i.png", "art": {"icon": "https://a/j.png"}}) == ["icon"]
+assert art.slots({"art": "https://a/c.png"}) == [] and art.slots({}) == []
+assert art.image_type(png) == "png" and art.image_type(b"\xff\xd8\xff\xe0") == "jpg"
+assert art.image_type(b"<svg/>") is None and art.image_type(b"") is None
+offered = {"id": "arty", "art": {"capsule": "https://a/c.png", "logo": "https://a/l.png"}}
+fetched = {"https://a/c.png": png, "https://a/l.png": b"<svg/>"}
+saved = art.catalog.offered_app, art.https.get
+art.catalog.offered_app = lambda app_id: offered if app_id == offered["id"] else None
+art.https.get = lambda url, limit, etag=None, accept=None: (fetched[url], None)
+try:
+    assert art.image("arty", "capsule") == {"data": base64.b64encode(fetched["https://a/c.png"]).decode(), "ext": "png"}
+    assert art.image("arty", "logo") is None  # not an image
+    assert art.image("arty", "hero") is None and art.image("arty", "icon") is None
+    assert art.image("gone", "capsule") is None
+    offered["icon"] = "https://a/i.png"
+    fetched["https://a/i.png"] = png
+    icon_file = home / ".local/state/armada/icons/arty.png"
+    records.record_shortcut("arty", 77)
+    saved_icon = art.image("arty", "icon")
+    assert saved_icon == {"path": str(icon_file)} and icon_file.read_bytes() == fetched["https://a/i.png"], saved_icon
+    offered["icon"] = "https://a/i.svg"
+    fetched["https://a/i.svg"] = b"<svg/>"
+    assert art.image("arty", "icon") is None and icon_file.exists()
+    art.drop_icon("arty")
+    assert icon_file.exists()
+    records.clear_shortcut("arty")
+    art.drop_icon("arty")
+    assert not icon_file.exists()
+    offered["id"], offered["icon"] = "android:org.example", "https://a/i.png"
+    assert art.image("android:org.example", "icon") == {"path": str(icon_file.with_name("android_org.example.png"))}
+    offered["id"] = "arty"
+    def offline(url, limit, etag=None, accept=None):
+        raise http_fetch.Unavailable("offline")
+    art.https.get = offline
+    assert art.image("arty", "capsule") is None
+finally:
+    art.catalog.offered_app, art.https.get = saved
+# The panel gets slot names only, never URLs.
+publish([entry("arty", art={"capsule": "https://a/c.png", "hero": "ftp://a/h.jpg"})])
+assert next(app for app in catalog.catalog_payload()["apps"] if app["id"] == "arty")["art"] == ["capsule"]
+publish([entry("demo")])
+assert art.problems({}) == [] and art.problems({"art": {"capsule": "https://a/c.png"}}) == []
+assert art.problems({"art": "https://a/c.png"}) == ["art is not an object"]
+assert art.problems({"art": {"icon": "https://a/i.png"}}) == []
+assert art.problems({"art": {"cover": "https://a/c.png", "hero": "http://a/h.jpg"}}) == [
+    "art cover: unknown slot", "art hero: not an https URL"]
+# Armada's own art must be committed, and published under the right type.
+hosted = home / "art"
+(hosted / "arty").mkdir(parents=True)
+(hosted / "arty/capsule.png").write_bytes(png)
+(hosted / "arty/hero.jpg").write_bytes(png)
+(hosted / "arty/wide.png").write_bytes(png + b"\0" * art.MAX_BYTES)
+url = art.HOSTED + "arty/"
+assert art.hosted_problems({"icon": url + "capsule.png", "art": {"capsule": "https://a/c.png"}}, hosted) == []
+assert [p.split(":")[0] for p in art.hosted_problems({"art": {
+    "capsule": url + "missing.png", "hero": url + "hero.jpg", "wide": url + "wide.png",
+    "logo": art.HOSTED + "arty/../arty/capsule.png"}}, hosted)] == ["art capsule", "art hero", "art logo", "art wide"]
+
 # A catalog change to a release feed is looked up within the update TTL.
 looked_up = []
 def resolve(releases, asset, checksum=None):
@@ -1338,7 +1847,8 @@ def tags(model="none"):
 assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu"]
 assert tags("AYN Odin 3 Portal") == ["ayn", "ayn-odin-3-portal", "SM8750", "hdr", "rgb"]
 assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
-assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "gyro"]
+assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "hdr", "gyro"]
+assert tags("Retroid Pocket Duo Lite Plus") == ["retroid", "retroid-pocket-duo-lite-plus", "SM7750", "dual-screen"]
 # A model only partly matching a listed one is not that board.
 assert tags("AYN Odin") == []
 # An unknown device has no tags at all, never a literal "unknown".
@@ -1401,6 +1911,7 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("check_store_catalog", root / "tools/check-store-catalog.py")
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
+assert checker.main([]) == 0, "the shipped catalogs fail the catalog check"
 profiles, vocabulary_problems, vocabulary = checker.profiles()
 assert not vocabulary_problems, vocabulary_problems
 assert profiles["retroid-pocket-duo"] >= {"retroid", "SM7750", "dual-screen", "gyro"}
@@ -1417,7 +1928,121 @@ assert check(entry("typo", ["gyroscope"])) == ["app typo: unknown tag gyroscope"
 assert "together" in check(entry("both", [["gyro", "!gyro"]]))[0]
 assert check(entry("none", ["SM8250", "SM8750"])) == ["app none: devices matches no device profile"]
 assert check(entry("bad", [[]])) == ["app bad: bad devices"]
+assert check(dict(entry("ok"), name={"en": "Ok", "pt-BR": "Sim"}, confirmation={"en": "Sure?"})) == []
+def check_name(name, **extra):
+    doc = {"schemaVersion": 1, "categories": [{"id": "applications", "name": name, **extra}], "apps": []}
+    path = work / "catalog.json"
+    path.write_text(json.dumps(doc))
+    return checker.problems(path)
+assert check_name({"en": "Applications", "zh-CN": "Z"}) == []
+assert check_name({"en": "Applications", "pt-BR": "P", "fr": "A"}) == ["category applications: name has languages the UI lacks: fr"]
+# Each plugin ships its own icons, so a catalog finds them beside itself.
+assert check_name("Applications", icon="wrench.svg") == ["category applications: icon file missing: wrench.svg"]
+(work / checker.icons.FOLDER).mkdir(exist_ok=True)
+(work / checker.icons.FOLDER / "wrench.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>')
+assert check_name("Applications", icon="wrench.svg") == []
+assert check_name({"pt-BR": "P"}) == ["category applications: bad name"]
+# What Stores pass over silently is caught before publishing.
+def fmt(apps, categories=({"id": "applications", "name": "Applications"},)):
+    return checker.format_problems({"schemaVersion": 1, "categories": list(categories), "apps": apps})
+ok = entry("ok")
+assert fmt([ok]) == []
+assert fmt([dict(ok, confimation="Sure?")]) == ["app ok: unknown key confimation"]
+assert fmt([dict(ok, name={"en": "Ok", "pt_BR": "Sim"})]) == ["app ok: name has languages the UI lacks: pt_BR"]
+flat = lambda app_id, ref: dict(entry(app_id), install={"type": "flatpak", "ref": ref})
+image = dict(ok, install={"type": "appimage"})
+assert fmt([dict(image, desktopCategory="AudioVideo")]) == []
+for bad in (image, dict(image, desktopCategory="Player"), dict(image, desktopCategory=["Game"])):
+    assert [p.split(" AudioVideo")[0] for p in fmt([bad])] == ["app ok: desktopCategory must be one of"], bad
+assert fmt([dict(flat("f", "org.F"), desktopCategory="Game")]) == ["app f: desktopCategory is only for AppImages"]
+docs = [{"apps": [flat("a", "org.A"), flat("a", "org.A"), flat("b", "org.B")]}, {"apps": [flat("c", "org.A"), flat("b", "org.C")]}]
+assert checker.owned_problems(docs) == ["app c: ref org.A is also app a's", "app b: in more than one catalog"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
+PY
+
+# Catalog files a user drops in ~/.local/share/armada/store add to the Store,
+# replace what it offers by id unless the plugin depends on it, and their
+# installs outlive the file.
+python3 - "$STORE" "$WORK" <<'PY'
+import contextlib, io, json, os, pathlib, sys
+store, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+home = work / "drop-in-home"
+(home / "Applications").mkdir(parents=True)
+os.environ.update({"DECKY_USER_HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
+                   "DECKY_PLUGIN_DIR": str(store), "ARMADA_STORE_STATE_DIR": str(work / "drop-in-state")})
+sys.path.insert(0, str(store / "py_modules"))
+import armada_store
+from armada_apps import catalog, records, user_catalogs
+from armada_apps.profile import profile
+
+def listed():
+    return {app["id"]: app for app in catalog.catalog_payload()["apps"]}
+shipped = listed()
+assert user_catalogs.folder() == home / ".local/share/armada/store"
+mine = {"id": "my-tool", "name": "My Tool", "summary": "A tool", "category": "community", "icon": "https://example.com/tool.png",
+        "art": {"capsule": "https://example.com/tool-capsule.png"},
+        "install": {"type": "appimage", "releases": "https://api.github.com/repos/example/tool/releases/latest",
+                    "asset": "^tool-arm64\\.AppImage$", "filename": "MyTool.AppImage"}}
+raw = {app["id"]: app for app in catalog.catalog_apps(profile.source.active())}
+taken = {**mine, "id": next(i for i, app in raw.items() if not user_catalogs.protected(app)), "name": "Not the shipped one"}
+plugin = {**mine, "id": next(i for i, app in raw.items() if user_catalogs.protected(app))}
+order = list(shipped)
+fixed = {"id": "my-plugin", "name": "My Plugin", "summary": "A plugin", "category": "plugins", "icon": "https://example.com/p.png",
+         "install": {"type": "deckyplugin", "dir": "armada-control", "releases": mine["install"]["releases"], "asset": "^p\\.zip$"}}
+community = {"id": "community", "name": {"en": "Community"}, "icon": "layout-grid.svg"}
+def drop(name, apps, categories=(), raw=None):
+    path = user_catalogs.folder() / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(raw if raw is not None else json.dumps({"schemaVersion": catalog.SCHEMA_VERSION, "apps": apps, "categories": list(categories)}))
+    return path
+
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    added = drop("mine.json", [mine, taken, fixed, plugin], [community])
+    drop("other.json", [dict(mine, name="Second")])
+    # Sorted first: a broken entry neither claims its id nor removes Armada's.
+    fallback = next(i for i, app in raw.items() if not user_catalogs.protected(app) and i != taken["id"])
+    drop("a-broken.json", [dict(mine, category="nope"), {**mine, "id": fallback, "install": {"type": "flatpak", "ref": "--all"}}])
+    drop("broken.json", [], raw="{not json")
+    (user_catalogs.folder() / "linked.json").symlink_to(added)
+    found = listed()
+assert found["my-tool"]["category"] == "community" and "community" in {c["id"] for c in catalog.catalog_payload()["categories"]}
+assert found[taken["id"]]["name"] == "Not the shipped one", found[taken["id"]]
+assert list(found)[:len(order)] == order, "a replacement moved"
+assert found[fallback] == shipped[fallback], found[fallback]
+assert found[plugin["id"]] == shipped[plugin["id"]] and found["my-tool"]["name"] == "My Tool"
+assert "my-plugin" not in found, "a drop-in installed into a fixed plugin folder"
+assert set(found) == set(shipped) | {"my-tool"}, set(found) ^ set(shipped)
+text = log.getvalue()
+assert "broken.json skipped" in text and "linked.json skipped" in text, text
+assert "already in use" in text and "a fixed plugin folder" in text and f"Armada's own {plugin['id']} cannot be replaced" in text, text
+assert f"entry {taken['id']} replaces the one offered" in text, text
+# A drop-in's art reaches its shortcut, from any https host.
+import base64
+from armada_apps import art
+assert found["my-tool"]["art"] == ["capsule", "icon"]
+capsule = b"\x89PNG\r\n\x1a\n"
+saved_get, art.https.get = art.https.get, lambda url, limit, etag=None, accept=None: (capsule, None)
+try:
+    assert art.image("my-tool", "capsule") == {"data": base64.b64encode(capsule).decode(), "ext": "png"}
+finally:
+    art.https.get = saved_get
+
+# An install keeps its entry; once the file is gone the app can still be removed.
+(home / "Applications/MyTool.AppImage").write_text("")
+records.record_appimage("my-tool", "MyTool.AppImage", "v1")
+records.record_entry("my-tool", catalog.find_app("my-tool"))
+added.unlink()
+(user_catalogs.folder() / "linked.json").unlink()
+(user_catalogs.folder() / "other.json").unlink()
+(user_catalogs.folder() / "a-broken.json").unlink()
+gone = listed()["my-tool"]
+assert gone["retired"] and gone["removable"] and gone["category"] == catalog.OTHER_CATEGORY, gone
+(home / "Applications/MyTool.AppImage").unlink()
+records.clear_appimage("my-tool")
+records.clear_entry("my-tool")
+assert "my-tool" not in listed() and listed() == shipped
+print("store drop-ins: added, shipped ids replaced unless protected, bad files and fixed plugin folders skipped, installs outlive the file")
 PY
 
 printf 'Armada Store test passed\n'

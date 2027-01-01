@@ -10,7 +10,7 @@ hwmon_device_unregister() would dereference the NULL left behind.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
 Source: https://github.com/RetroidPocket/linux/commit/ecda60ed15f6d05dc2648bf28eb50e0bef800f73
 ---
 diff --git a/drivers/net/wireless/ath/ath12k/thermal.c b/drivers/net/wireless/ath/ath12k/thermal.c

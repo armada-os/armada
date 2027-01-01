@@ -9,8 +9,8 @@ API.
 When waydroid.wayland_display_ext names a socket, open a second
 connection to it with one fullscreen toplevel and report it as
 HWC_DISPLAY_EXTERNAL, hotplugged once the client has registered its
-callbacks. SurfaceFlinger composites that display; its framebuffer target
-is what gets presented.
+callbacks. SurfaceFlinger composites that display; its framebuffer
+target is what gets presented.
 
 The second connection binds the seat for touch only. EventHub has a
 fixed list of input pipes and all of them belong to the primary display,
@@ -19,26 +19,26 @@ scaled to the axis range EventHub reports for it. An input device
 configuration file for wayland_tablet associates it with the external
 display.
 
-With config_localDisplaysMirrorContent false, Android leaves the external
-display empty until an app presents there. While it is empty, drop the
-toplevel's role so the second compositor can show its own content or power
-the panel down; a null buffer alone would leave the window geometry on an
-empty surface, which wlroots rejects. The role comes back, through a new
-configure, once an app presents there. The toplevel starts out unmapped, and
-the display is announced once Android has booted, after framework overlays
-apply, so it never shows a mirror on the way up.
+With config_localDisplaysMirrorContent false, Android leaves the
+external display empty until an app presents there. While it is empty,
+drop the toplevel's role so the second compositor can show its own
+content or power the panel down; a null buffer alone would leave the
+window geometry on an empty surface, which wlroots rejects. The role
+comes back, through a new configure, once an app presents there. The
+toplevel starts out unmapped, and the display is announced once Android
+has booted, after framework overlays apply, so it never shows a mirror
+on the way up.
 
 The HAL also never waited for the compositor to release a buffer: every
 layer got release fence -1 and the retire fence was already signalled at
 set time. hwc2on1adapter frees the previous client target on the retire
-fence, so SurfaceFlinger could draw into a buffer still being scanned out,
-which shows as black flicker on part of the screen. Each buffer now gets a
-sync timeline advanced on wl_buffer.release; layers get release fences on
-it, and the retire fence is the client target's release fence, which the
-adapter hands back one set later. A buffer still held is not attached
-again, so a queued release cannot signal the newer use, and buffers
-dropped from the cache live on until released.
-
+fence, so SurfaceFlinger could draw into a buffer still being scanned
+out, which shows as black flicker on part of the screen. Each buffer now
+gets a sync timeline advanced on wl_buffer.release; layers get release
+fences on it, and the retire fence is the client target's release fence,
+which the adapter hands back one set later. A buffer still held is not
+attached again, so a queued release cannot signal the newer use, and
+buffers dropped from the cache live on until released.
 ---
 diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
 index 6880f3e..10e7593 100644
@@ -78,10 +78,10 @@ index 6880f3e..10e7593 100644
      return buf;
  }
 diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
-index ca0d5ad..816495b 100644
+index b0f1816..0e2179e 100644
 --- a/hwcomposer/hwcomposer.cpp
 +++ b/hwcomposer/hwcomposer.cpp
-@@ -93,14 +93,15 @@ namespace {
+@@ -94,14 +94,15 @@ namespace {
          return src;
      }
  
@@ -101,7 +101,7 @@ index ca0d5ad..816495b 100644
              } else {
                  return it->second.get();
              }
-@@ -108,33 +109,33 @@ namespace {
+@@ -109,33 +110,33 @@ namespace {
          return nullptr;
      }
  
@@ -142,7 +142,7 @@ index ca0d5ad..816495b 100644
          return buf;
      }
  
-@@ -203,6 +204,15 @@ static int hwc_prepare(hwc_composer_device_1_t* dev,
+@@ -217,6 +218,15 @@ static int hwc_prepare(hwc_composer_device_1_t* dev,
      hwc_display_contents_1_t *contents = displays[HWC_DISPLAY_PRIMARY];
      assert(contents);
  
@@ -158,7 +158,7 @@ index ca0d5ad..816495b 100644
      pdev->selected_mode = select_mode(pdev, contents);
      if (pdev->selected_mode->setup_prepare(pdev, contents) != 0) {
          return -1;
-@@ -345,30 +355,42 @@ static void apply_surface_damage(hwc_layer_1 *hwc_layer, surface_context &surfac
+@@ -359,30 +369,42 @@ static void apply_surface_damage(hwc_layer_1 *hwc_layer, surface_context &surfac
      });
  }
  
@@ -210,7 +210,7 @@ index ca0d5ad..816495b 100644
      }
  
      // TODO: Implement explicit synchronization
-@@ -392,7 +414,7 @@ out:
+@@ -406,7 +428,7 @@ out:
  }
  
  int apply_hwc_layer_to_window(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, window *window) {
@@ -219,7 +219,7 @@ index ca0d5ad..816495b 100644
      if (!buf) {
          ALOGE("Failed to get wayland buffer");
          if (hwc_layer->acquireFenceFd != -1) {
-@@ -443,6 +465,71 @@ static void reset_per_commit_state_window(waydroid_hwc_composer_device_1 *pdev)
+@@ -457,6 +479,71 @@ static void reset_per_commit_state_window(waydroid_hwc_composer_device_1 *pdev)
      }
  }
  
@@ -291,7 +291,7 @@ index ca0d5ad..816495b 100644
  static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
                     hwc_display_contents_1_t** displays) {
      if (HWC_DISPLAY_PRIMARY >= numDisplays || !displays)
-@@ -450,11 +537,18 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+@@ -464,11 +551,18 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
  
      auto *pdev = static_cast<waydroid_hwc_composer_device_1 *>(dev);
  
@@ -312,7 +312,7 @@ index ca0d5ad..816495b 100644
      }
  
      auto& mode = pdev->selected_mode;
-@@ -490,7 +584,10 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+@@ -504,7 +598,10 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
      wl_display_flush(pdev->display->display);
  
      sw_sync_timeline_inc(pdev->timeline_fd, 1);
@@ -324,7 +324,7 @@ index ca0d5ad..816495b 100644
      return 0;
  }
  
-@@ -533,7 +630,7 @@ static int hwc_query(struct hwc_composer_device_1 *dev, int what, int *value) {
+@@ -547,7 +644,7 @@ static int hwc_query(struct hwc_composer_device_1 *dev, int what, int *value) {
              value[0] = pdev->vsync_period_ns;
              break;
          case HWC_DISPLAY_TYPES_SUPPORTED:
@@ -333,7 +333,7 @@ index ca0d5ad..816495b 100644
              break;
          default:
              // unsupported query
-@@ -549,13 +646,17 @@ static void hwc_register_procs(struct hwc_composer_device_1* dev,
+@@ -563,13 +660,17 @@ static void hwc_register_procs(struct hwc_composer_device_1* dev,
      pdev->procs = procs;
  }
  
@@ -353,7 +353,7 @@ index ca0d5ad..816495b 100644
          configs[0] = 0;
          *numConfigs = 1;
          return 0;
-@@ -606,7 +707,22 @@ static int hwc_get_display_attributes(struct hwc_composer_device_1* dev,
+@@ -620,7 +721,22 @@ static int hwc_get_display_attributes(struct hwc_composer_device_1* dev,
                                        const uint32_t* attributes, int32_t* values) {
      auto *pdev = static_cast<waydroid_hwc_composer_device_1 *>(dev);
      for (int i = 0; attributes[i] != HWC_DISPLAY_NO_ATTRIBUTE; i++) {
@@ -377,7 +377,7 @@ index ca0d5ad..816495b 100644
              values[i] = hwc_attribute(pdev, attributes[i]);
              if (values[i] == -EINVAL) {
                  return -EINVAL;
-@@ -620,14 +736,14 @@ static int hwc_get_display_attributes(struct hwc_composer_device_1* dev,
+@@ -634,14 +750,14 @@ static int hwc_get_display_attributes(struct hwc_composer_device_1* dev,
      return 0;
  }
  
@@ -396,7 +396,7 @@ index ca0d5ad..816495b 100644
          return 0;
      return -EINVAL;
  }
-@@ -702,6 +818,17 @@ shutdown:
+@@ -716,6 +832,17 @@ shutdown:
      return NULL;
  }
  
@@ -414,8 +414,8 @@ index ca0d5ad..816495b 100644
  static int hwc_open(const struct hw_module_t* module, const char* name,
                      struct hw_device_t** device) {
      int ret = 0;
-@@ -793,6 +920,25 @@ static int hwc_open(const struct hw_module_t* module, const char* name,
-         first_window.reset();
+@@ -811,6 +938,25 @@ static int hwc_open(const struct hw_module_t* module, const char* name,
+         }
      }
  
 +    if (property_get("waydroid.wayland_display_ext", property, nullptr) > 0) {
@@ -440,7 +440,7 @@ index ca0d5ad..816495b 100644
      pdev->vsync_callback_enabled = true;
      if (pdev->display->refresh > 1000 && pdev->display->refresh < 1000000)
          pdev->vsync_period_ns = 1000 * 1000 * 1000 / (pdev->display->refresh / 1000);
-@@ -843,7 +989,7 @@ void subsurface_cursor_handler::clear_previous_subsurface_if_needed(waydroid_hwc
+@@ -861,7 +1007,7 @@ void subsurface_cursor_handler::clear_previous_subsurface_if_needed(waydroid_hwc
  
          assert(window_it->second->layers.size() == 2);
          auto &last_layer = window_it->second->layers[window_it->second->layers.size() - 1];
@@ -466,10 +466,10 @@ index b147f38..2e2c53e 100644
  
  int apply_hwc_layer_to_window(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, window *window);
 diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
-index ce1637a..3856259 100644
+index 3c948b9..9fec6d6 100644
 --- a/hwcomposer/wayland-hwc.cpp
 +++ b/hwcomposer/wayland-hwc.cpp
-@@ -84,8 +84,73 @@ using ::android::hardware::hidl_string;
+@@ -85,8 +85,73 @@ using ::android::hardware::hidl_string;
  
  struct buffer;
  
@@ -543,7 +543,7 @@ index ce1637a..3856259 100644
      if (isShm)
          munmap(shm_data, size);
  }
-@@ -113,7 +178,7 @@ void snapshot_inactive_app_window(struct display *display, struct window *window
+@@ -114,7 +179,7 @@ void snapshot_inactive_app_window(struct display *display, struct window *window
  
      egl_render_to_pixels(display, window->snapshot_buffer.get());
  
@@ -552,7 +552,7 @@ index ce1637a..3856259 100644
      wl_surface_damage(surface, 0, 0, INT32_MAX, INT32_MAX);
      wl_surface_commit(surface);
  
-@@ -125,7 +190,11 @@ xdg_surface_handle_configure(void *data, struct xdg_surface *surface,
+@@ -126,7 +191,11 @@ xdg_surface_handle_configure(void *data, struct xdg_surface *surface,
                   uint32_t serial)
  {
      auto window = static_cast<struct window *>(data);
@@ -564,7 +564,7 @@ index ce1637a..3856259 100644
      xdg_surface_ack_configure(surface, serial);
  
      window->configured = true;
-@@ -310,6 +379,12 @@ BufferTransform hwc_transform_to_buffer_transform(uint32_t hwc_transform) {
+@@ -324,6 +393,12 @@ BufferTransform hwc_transform_to_buffer_transform(uint32_t hwc_transform) {
  
  void surface_context::attach_buffer(buffer& buf) {
      wl_surface_attach(surface, buf.wl_buffer, 0, 0);
@@ -577,7 +577,7 @@ index ce1637a..3856259 100644
  }
  
  void surface_context::damage_surface(int32_t x, int32_t y, int32_t width, int32_t height) {
-@@ -412,6 +487,35 @@ void window::minimize() {
+@@ -426,6 +501,35 @@ void window::minimize() {
      }
  }
  
@@ -613,18 +613,18 @@ index ce1637a..3856259 100644
  window::~window() {
      if (xdg_toplevel)
          xdg_toplevel_destroy(xdg_toplevel);
-@@ -506,7 +610,9 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
-         abort();
-     }
- 
--    if (display->isMaximized || calibrating) {
+@@ -526,7 +630,9 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
+     // forbids a maximized surface's geometry from differing from it: the resulting
+     // protocol error kills our wayland connection, and with it the composer.
+     bool lepton_active_app = !lepton_active_app_mode_base::active_app_id_from_properties().empty();
+-    if ((display->isMaximized || calibrating) && !lepton_active_app) {
 +    if (display->secondary && window->xdg_toplevel) {
 +        xdg_toplevel_set_fullscreen(window->xdg_toplevel, nullptr);
-+    } else if (display->isMaximized || calibrating) {
++    } else if ((display->isMaximized || calibrating) && !lepton_active_app) {
          window->set_maximize(true);
      }
      // Set title
-@@ -541,12 +647,15 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
+@@ -579,12 +685,15 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
          // See: https://github.com/swaywm/sway/issues/2176
          // Some other compositors may refine the window size after a buffer is attached (Hyprland)
          // Try second configure event, with buffer attached
@@ -646,7 +646,7 @@ index ce1637a..3856259 100644
  
          if (fs) {
              wp_fractional_scale_v1_destroy(fs);
-@@ -605,11 +714,13 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
+@@ -644,11 +753,13 @@ window::create(struct display *display, bool use_subsurfaces, std::string appID,
      window->bg_buffer = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
      wl_shm_pool_destroy(pool);
  
@@ -663,7 +663,7 @@ index ce1637a..3856259 100644
  
      return window;
  }
-@@ -621,9 +732,11 @@ surface_context::~surface_context() {
+@@ -660,9 +771,11 @@ surface_context::~surface_context() {
      if (surface)
          wl_surface_destroy(surface);
  }
@@ -676,7 +676,7 @@ index ce1637a..3856259 100644
  }
  surface_context& surface_context::operator=(surface_context&& rhs) {
      if (viewport)
-@@ -634,8 +747,11 @@ surface_context& surface_context::operator=(surface_context&& rhs) {
+@@ -673,8 +786,11 @@ surface_context& surface_context::operator=(surface_context&& rhs) {
      surface = rhs.surface;
      viewport = rhs.viewport;
  
@@ -688,7 +688,7 @@ index ce1637a..3856259 100644
  
      return *this;
  }
-@@ -1319,6 +1435,136 @@ static const struct xdg_wm_base_listener xdg_wm_base_listener = {
+@@ -1362,6 +1478,136 @@ static const struct xdg_wm_base_listener xdg_wm_base_listener = {
      xdg_wm_base_ping,
  };
  
@@ -825,7 +825,7 @@ index ce1637a..3856259 100644
  static void
  seat_handle_capabilities(void *data, struct wl_seat *seat, uint32_t wl_caps)
  {
-@@ -1878,6 +2124,10 @@ registry_handle_global(void *data, struct wl_registry *registry,
+@@ -1921,6 +2167,10 @@ registry_handle_global(void *data, struct wl_registry *registry,
      } else if(strcmp(interface, "wl_shell") == 0) {
          d->shell = (struct wl_shell *)wl_registry_bind(
                  registry, id, &wl_shell_interface, 1);
@@ -836,7 +836,7 @@ index ce1637a..3856259 100644
      } else if (strcmp(interface, "wl_seat") == 0) {
          d->seat = (struct wl_seat*)wl_registry_bind(registry, id,
                  &wl_seat_interface, std::min(version, (uint32_t)WL_POINTER_AXIS_SOURCE_SINCE_VERSION));
-@@ -1919,7 +2169,7 @@ registry_handle_global(void *data, struct wl_registry *registry,
+@@ -1962,7 +2212,7 @@ registry_handle_global(void *data, struct wl_registry *registry,
      } else if (strcmp(interface, "zwp_tablet_manager_v2") == 0) {
          d->tablet_manager = (struct zwp_tablet_manager_v2 *)wl_registry_bind(registry, id,
                  &zwp_tablet_manager_v2_interface, 1);
@@ -845,7 +845,7 @@ index ce1637a..3856259 100644
              add_tablet_seat(d);
      } else if (strcmp(interface, "zwp_pointer_constraints_v1") == 0) {
          d->pointer_constraints = (struct zwp_pointer_constraints_v1 *)wl_registry_bind(
-@@ -1936,7 +2186,7 @@ registry_handle_global(void *data, struct wl_registry *registry,
+@@ -1979,7 +2229,7 @@ registry_handle_global(void *data, struct wl_registry *registry,
      } else if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {
          d->data_device_manager = (struct wl_data_device_manager *)wl_registry_bind(registry, id,
                  &wl_data_device_manager_interface, std::min(version,  3U));
@@ -854,7 +854,7 @@ index ce1637a..3856259 100644
              d->data_device = wl_data_device_manager_get_data_device(d->data_device_manager, d->seat);
      } else if (strcmp(interface, "gtk_shell1") == 0) {
          if (version < 6)
-@@ -2026,13 +2276,14 @@ void open_windows::erase(const key_type& key) {
+@@ -2069,13 +2319,14 @@ void open_windows::erase(const key_type& key) {
  }
  
  struct display *
@@ -871,7 +871,7 @@ index ce1637a..3856259 100644
      display->system_version = property_get_int32("ro.system.build.version.sdk", 0);
      display->wayland_thread_created = false;
 diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
-index 775e457..6818b5f 100644
+index 3530dee..b5722c0 100644
 --- a/hwcomposer/wayland-hwc.h
 +++ b/hwcomposer/wayland-hwc.h
 @@ -28,6 +28,7 @@
@@ -919,7 +919,7 @@ index 775e457..6818b5f 100644
 @@ -207,6 +225,8 @@ struct window {
      std::string taskID;
  
-     std::atomic<bool> configured;
+     std::atomic<bool> configured{false};
 +    // Held while the xdg role is replaced and while a configure is acknowledged
 +    std::mutex role_mutex;
  
@@ -947,7 +947,7 @@ index 775e457..6818b5f 100644
  
      struct wl_display *display;
      struct wl_registry *registry;
-@@ -379,6 +407,9 @@ struct display {
+@@ -381,6 +409,9 @@ struct display {
      std::map<uint32_t, struct handleExt> layer_handles_ext;
      struct handleExt target_layer_handle_ext;
      std::unordered_map<buffer_handle_t, std::unique_ptr<buffer>> buffer_map;
@@ -957,11 +957,12 @@ index 775e457..6818b5f 100644
      std::array<uint8_t, 239> keysDown;
  
      std::unique_ptr<cursor_handler> cursor_handler;
-@@ -397,6 +428,6 @@ void
+@@ -399,7 +430,7 @@ void
  snapshot_inactive_app_window(struct display *display, struct window *window);
  
  struct display *
 -create_display(const char* gralloc);
 +create_display(const char* gralloc, bool secondary = false);
+ 
+ // Lepton: take the display size from wl_output instead of calibrating with a window.
  void
- destroy_display(struct display *display);

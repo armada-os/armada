@@ -167,6 +167,10 @@ export interface GameRef {
   nonSteam?: boolean;
 }
 
+export interface LaunchPlugin {
+  wrappers: string[];
+}
+
 export interface PerfInfo {
   governors: string[];
   schedulers: string[];
@@ -180,6 +184,7 @@ export interface InitialConfig {
   installedGames: InstalledGame[];
   fexProfiles: Record<string, FexProfile>;
   turnipDrivers?: TurnipDriver[];
+  launchPlugins?: LaunchPlugin[];
   envPresets: EnvPreset[];
   perf?: PerfInfo;
   cpuDeviceClass: string;
@@ -195,6 +200,13 @@ export interface ProfilesConfig {
   power: PowerConfig;
   powerDefaults: PowerConfig;
   freqLimits: FreqLimits;
+}
+
+export interface UpdateStatus {
+  result: string;
+  version: string;
+  missing: number;
+  time: number;
 }
 
 export interface AboutConfig {
@@ -215,6 +227,7 @@ export interface ExperimentalConfig {
   bottomScreenBrightnessSupported: boolean;
   bottomScreenActive: boolean;
   bottomScreenBrightness: number;
+  bottomScreenBrightnessSync: boolean;
   swipeGesturesEnabled: boolean;
   mtpEnabled: boolean;
   desktopMode: string;

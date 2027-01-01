@@ -4,18 +4,18 @@ Date: Tue, 2 Sep 2025 15:20:37 +0200
 Subject: [PATCH] gpu: drm: panel: add wt0630 panel
 
 thanks KancyJoe <kancy2333@outlook.com>
+
 ---
- drivers/gpu/drm/panel/Kconfig           |  12 +
+ drivers/gpu/drm/panel/Kconfig           |  12 ++
  drivers/gpu/drm/panel/Makefile          |   1 +
- drivers/gpu/drm/panel/panel-wt0600-2k.c | 336 ++++++++++++++++++++++++
- 3 files changed, 349 insertions(+)
- create mode 100644 drivers/gpu/drm/panel/panel-wt0600-2k.c
+ drivers/gpu/drm/panel/panel-wt0600-2k.c | 337 ++++++++++++++++++++++++++++++++
+ 3 files changed, 350 insertions(+)
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 09b9f7ff9340..1bfb393afc57 100644
+index 90d781a43cd2..26fe7ec94535 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -1123,6 +1123,18 @@ config DRM_PANEL_WIDECHIPS_WS2401
+@@ -1509,6 +1509,18 @@ config DRM_PANEL_WIDECHIPS_WS2401
  	  480x800 display controller used in panels such as Samsung LMS380KF01.
  	  This display is used in the Samsung Galaxy Ace 2 GT-I8160 (Codina).
  
@@ -35,10 +35,10 @@ index 09b9f7ff9340..1bfb393afc57 100644
  	tristate "Xinpeng XPP055C272 panel driver"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 957555b49996..45dddcc85b65 100644
+index 1c22bfc318ca..96888c9cc9f2 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -113,4 +113,5 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_RM692E5) += panel-visionox-rm692e5.o
+@@ -145,4 +145,5 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_RM692E5) += panel-visionox-rm692e5.o
  obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
  obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
  obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
@@ -46,10 +46,10 @@ index 957555b49996..45dddcc85b65 100644
  obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 diff --git a/drivers/gpu/drm/panel/panel-wt0600-2k.c b/drivers/gpu/drm/panel/panel-wt0600-2k.c
 new file mode 100644
-index 000000000000..08d9e32f31c0
+index 000000000000..aeff3369f636
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-wt0600-2k.c
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,337 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * DRM driver for wt0600/wt0630 2K dual-DSI video mode panels
@@ -70,6 +70,7 @@ index 000000000000..08d9e32f31c0
 +#include <drm/drm_connector.h>
 +#include <drm/drm_mipi_dsi.h>
 +#include <drm/drm_modes.h>
++#include <drm/drm_of.h>
 +#include <drm/drm_panel.h>
 +#include <drm/drm_probe_helper.h>
 +
@@ -315,7 +316,7 @@ index 000000000000..08d9e32f31c0
 +				     "Failed to register second DSI device\n");
 +
 +	/* Get panel orientation */
-+	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
++	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
 +	if (ret < 0 && ret != -ENODEV)
 +		return dev_err_probe(dev, ret,
 +				     "Failed to get panel orientation\n");
@@ -386,5 +387,3 @@ index 000000000000..08d9e32f31c0
 +MODULE_AUTHOR("Kancy Joe <kancy2333@outlook.com>");
 +MODULE_DESCRIPTION("DRM driver for wt0600/wt0630 2k video mode dsi panel");
 +MODULE_LICENSE("GPL");
--- 
-2.51.0

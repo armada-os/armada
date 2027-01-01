@@ -23,7 +23,7 @@ from armada_control import config, power, system, tweaks
 
 INITIAL_KEYS = {
     "tweaks", "tweaksDefaults", "installedGames", "fexProfiles", "turnipDrivers",
-    "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "hdrSupported", "autoHdrSupported",
+    "launchPlugins", "envPresets", "perf", "cpuDeviceClass", "rgbSupported", "hdrSupported", "autoHdrSupported",
     "protonDefaults",
 }
 PROFILES_KEYS = {"power", "powerDefaults", "freqLimits"}
@@ -31,7 +31,7 @@ CONTROLLER_KEYS = {"controllerType", "controllerTypes", "calibratedAt", "hasCali
 DEVICE_KEYS = {"panelCalibrationSupported", "chargingFanPwm", "chargingFanSupported"}
 EXPERIMENTAL_KEYS = {
     "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported",
-    "bottomScreenActive", "bottomScreenBrightness",
+    "bottomScreenActive", "bottomScreenBrightness", "bottomScreenBrightnessSync",
     "swipeGesturesEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
 }
 ABOUT_KEYS = {"osVersion", "ablVersion", "sshEnabled"}
@@ -70,10 +70,9 @@ class ConfigLoadingTest(unittest.TestCase):
             "load_tweak_defaults": {"global": {"nice": 0}, "games": {}},
             "turnip_drivers": [{"id": "stable", "label": "Stable"}], "load_env_presets": [],
             "perf_info": {"cpuCount": 8}, "rgb_supported": False,
-            "installed_games": [{"appid": "1", "name": "Game"}],
             "parse_power": self.power, "charging_fan_supported": True, "panel_calibration": {"supported": True},
             "factory_power_defaults": self.factory,
-            "bottom_screen_status": {"supported": True, "brightness": 25, "active": False},
+            "bottom_screen_status": {"supported": True, "brightness": 25, "active": False, "sync": True},
             "bottom_screen_enabled": True, "ssh_enabled": False, "mtp_enabled": False,
             "swipe_gestures_enabled": True, "desktop_mode": "desktop",
             "desktop_modes": [{"data": "desktop", "label": "Plasma Desktop"}],
@@ -93,7 +92,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["device_env"].assert_called_once_with()
         self.probes["perf_info"].assert_called_once_with(self.env)
         for name in (
-            "parse_power", "factory_power_defaults", "freq_limits", "installed_games", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
+            "parse_power", "factory_power_defaults", "freq_limits", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
             "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "bottom_screen_status",
             "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled",
             "desktop_mode", "desktop_modes", "sleep_modes",
@@ -123,7 +122,7 @@ class ConfigLoadingTest(unittest.TestCase):
                         probe.assert_not_called()
 
     def test_full_config_keeps_legacy_shape_and_reuses_env_power_and_brightness(self):
-        full = config.build_config(include_games=False)
+        full = config.build_config()
         self.assertEqual(set(full), INITIAL_KEYS | PROFILES_KEYS | CONTROLLER_KEYS | DEVICE_KEYS | EXPERIMENTAL_KEYS | ABOUT_KEYS)
         self.assertEqual(full["power"]["fan"]["charging_pwm"], "50")
         self.assertEqual(full["chargingFanPwm"], 50)
@@ -141,8 +140,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["inputplumber_targets"].assert_called_once_with(self.env)
         self.probes["parse_power"].assert_called_once_with()
         self.probes["bottom_screen_status"].assert_called_once_with()
-        self.probes["installed_games"].assert_not_called()
-        self.assertEqual(config.build_config()["installedGames"], [{"appid": "1", "name": "Game"}])
+        self.assertEqual(full["installedGames"], [])
 
     def test_section_reloads_observe_external_settings_changes(self):
         self.assertEqual(config.build_initial_config()["tweaks"]["global"]["nice"], -1)
@@ -153,7 +151,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.assertEqual(config.build_profiles_config()["power"]["fan"]["charging_pwm"], "75")
         self.assertFalse(config.build_about_config()["sshEnabled"])
         self.probes["ssh_enabled"].return_value = True
-        self.probes["bottom_screen_status"].return_value = {"supported": True, "brightness": 90, "active": True}
+        self.probes["bottom_screen_status"].return_value = {"supported": True, "brightness": 90, "active": True, "sync": True}
         changed = config.build_experimental_config()
         self.assertEqual(changed["bottomScreenBrightness"], 90)
         device = config.build_device_config()
@@ -201,12 +199,12 @@ class ConfigLoadingTest(unittest.TestCase):
             with patch.object(plugin, "save_tweaks") as save:
                 self.assertEqual(asyncio.run(instance.save_tweaks({"global": {}, "games": {}})), {"full": True})
                 save.assert_called_once_with({"global": {}, "games": {}})
-            builder.assert_called_once_with(False)
+            builder.assert_called_once_with()
         with patch.object(plugin, "build_config", return_value={"full": True}) as builder:
             with patch.object(plugin, "save_power_profile") as save:
                 self.assertEqual(asyncio.run(instance.save_power_profile("eco", {"cpu_max": "0.5"})), {"full": True})
                 save.assert_called_once_with("eco", {"cpu_max": "0.5"})
-            builder.assert_called_once_with(False)
+            builder.assert_called_once_with()
         with patch.object(plugin, "patch_tweaks", return_value={"global": {"nice": -2}, "games": {}}) as save:
             with patch.object(plugin, "build_config", side_effect=AssertionError("unrelated probes")):
                 changes = [{"path": ["global", "nice"], "value": -2}]
@@ -330,11 +328,11 @@ class SharedProbeTest(unittest.TestCase):
         self.assertIn({"data": "big", "label": "Big Cores (2-7)"}, result["corePresets"])
 
     def test_brightness_payload_is_read_once_and_failures_remain_safe(self):
-        with patch.object(system, "call", return_value={"supported": True, "brightness": 40, "active": True}) as call:
-            self.assertEqual(system.bottom_screen_status(), {"supported": True, "brightness": 40, "active": True})
+        with patch.object(system, "call", return_value={"supported": True, "brightness": 40, "active": True, "sync": True}) as call:
+            self.assertEqual(system.bottom_screen_status(), {"supported": True, "brightness": 40, "active": True, "sync": True})
         call.assert_called_once_with("get_bottom_screen_brightness")
         with patch.object(system, "call", side_effect=RuntimeError("offline")):
-            self.assertEqual(system.bottom_screen_status(), {"supported": False, "brightness": 0, "active": False})
+            self.assertEqual(system.bottom_screen_status(), {"supported": False, "brightness": 0, "active": False, "sync": False})
             self.assertIsNone(system.bottom_screen_brightness())
             self.assertFalse(system.bottom_screen_active())
 
@@ -356,18 +354,18 @@ class DaemonProbeTest(unittest.TestCase):
             connector.mkdir(parents=True)
             (connector / "enabled").write_text("enabled\n")
             env = {"ARMADA_SECONDARY_BACKLIGHT": "secondary", "ARMADA_SECONDARY_CONNECTOR": "DSI-1"}
-            with patch.object(control, "BACKLIGHT_ROOT", root / "backlight"), patch.object(control, "DRM_ROOT", root / "drm"):
+            with patch.object(control, "BACKLIGHT_ROOT", root / "backlight"), patch.object(control, "BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH", root / "sync"), patch.object(control, "DRM_ROOT", root / "drm"):
                 with patch.object(control, "device_env", return_value=env) as probe:
-                    self.assertEqual(control.action_get_bottom_screen_brightness({}), {"supported": True, "brightness": 20, "active": True})
+                    self.assertEqual(control.action_get_bottom_screen_brightness({}), {"supported": True, "brightness": 20, "active": True, "sync": True})
                     probe.assert_called_once_with()
                 with patch.object(control, "device_env", return_value={}) as probe:
-                    self.assertEqual(control.action_get_bottom_screen_brightness({}), {"supported": False, "brightness": 0, "active": False})
+                    self.assertEqual(control.action_get_bottom_screen_brightness({}), {"supported": False, "brightness": 0, "active": False, "sync": True})
                     probe.assert_called_once_with()
             self.assertEqual((backlight / "brightness").read_text(), "20\n")
 
     def test_missing_brightness_preference_skips_backlight_discovery_and_writes(self):
         control = self.control
-        with patch.object(control, "saved_bottom_screen_brightness", return_value=None):
+        with patch.object(control, "saved_bottom_screen_brightness", return_value=None), patch.object(control, "bottom_screen_brightness_sync", return_value=False):
             with patch.object(control, "secondary_backlight") as discover, patch.object(control, "apply_bottom_screen_brightness") as apply:
                 control.restore_bottom_screen_brightness()
         discover.assert_not_called()

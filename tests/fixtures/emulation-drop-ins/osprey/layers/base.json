@@ -1,0 +1,9 @@
+{
+  "Config.json": {
+    "": {
+      "show_confirm_exit": false,
+      "start_fullscreen": true,
+      "scaling_filter": "Bilinear"
+    }
+  }
+}

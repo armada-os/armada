@@ -28,10 +28,61 @@ patch, but the setup still matches KGSL and restores SP_NC_MODE_CNTL,
 which the A730 setup never does.
 
 https://github.com/qualcomm-linux/kgsl/blob/2b2d762c0b843c560d2ae2203f6b3cfe1474fb3f/adreno_gen7.c
+
 ---
---- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-+++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-@@ -1382,6 +1382,33 @@
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c     | 19 +++++++++++++------
+ drivers/gpu/drm/msm/adreno/a7xx_catalog.c | 30 ++++++++++++++++++++++++++++--
+ 2 files changed, 41 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index b4267381fce2..1d349f4a4985 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -788,7 +788,11 @@ static void a6xx_set_ubwc_config(struct msm_gpu *gpu)
+ 		  min_acc_len_64b << 3 |
+ 		  hbb_lo << 1 | ubwc_mode);
+ 
+-	if (adreno_is_a7xx(adreno_gpu)) {
++	if (adreno_is_a722(adreno_gpu)) {
++		/* No BV pipe: a plain write, no per-pipe aperture */
++		gpu_write(gpu, REG_A7XX_GRAS_NC_MODE_CNTL,
++			  FIELD_PREP(GENMASK(8, 5), hbb_lo));
++	} else if (adreno_is_a7xx(adreno_gpu)) {
+ 		for (u32 pipe_id = PIPE_BR; pipe_id <= PIPE_BV; pipe_id++) {
+ 			gpu_write(gpu, REG_A7XX_CP_APERTURE_CNTL_HOST,
+ 				  A7XX_CP_APERTURE_CNTL_HOST_PIPE(pipe_id));
+@@ -1412,10 +1416,13 @@ static int hw_init(struct msm_gpu *gpu)
+ 		if (adreno_is_a7xx(adreno_gpu)) {
+ 			gpu_write(gpu, REG_A6XX_CP_APRIV_CNTL,
+ 				  A7XX_BR_APRIVMASK);
+-			gpu_write(gpu, REG_A7XX_CP_BV_APRIV_CNTL,
+-				  A7XX_APRIV_MASK);
+-			gpu_write(gpu, REG_A7XX_CP_LPAC_APRIV_CNTL,
+-				  A7XX_APRIV_MASK);
++			/* A722 has neither a BV nor an LPAC pipe */
++			if (!adreno_is_a722(adreno_gpu)) {
++				gpu_write(gpu, REG_A7XX_CP_BV_APRIV_CNTL,
++					  A7XX_APRIV_MASK);
++				gpu_write(gpu, REG_A7XX_CP_LPAC_APRIV_CNTL,
++					  A7XX_APRIV_MASK);
++			}
+ 		} else
+ 			gpu_write(gpu, REG_A6XX_CP_APRIV_CNTL,
+ 				  BIT(6) | BIT(5) | BIT(3) | BIT(2) | BIT(1));
+@@ -1464,7 +1471,7 @@ static int hw_init(struct msm_gpu *gpu)
+ 	}
+ 
+ 	/* ..which means "always" on A7xx, also for BV shadow */
+-	if (adreno_is_a7xx(adreno_gpu)) {
++	if (adreno_is_a7xx(adreno_gpu) && !adreno_is_a722(adreno_gpu)) {
+ 		gpu_write64(gpu, REG_A7XX_CP_BV_RB_RPTR_ADDR,
+ 			    rbmemptr(gpu->rb[0], bv_rptr));
+ 	}
+diff --git a/drivers/gpu/drm/msm/adreno/a7xx_catalog.c b/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
+index 729d5fd63955..e9e12a6b1f37 100644
+--- a/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
+@@ -209,6 +209,33 @@ static const uint32_t a7xx_pwrup_reglist_regs[] = {
  
  DECLARE_ADRENO_REGLIST_LIST(a7xx_pwrup_reglist);
  
@@ -65,7 +116,7 @@ https://github.com/qualcomm-linux/kgsl/blob/2b2d762c0b843c560d2ae2203f6b3cfe1474
  /* Applicable for X185, A750 */
  static const u32 a750_ifpc_reglist_regs[] = {
  	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(0),
-@@ -1516,8 +1543,7 @@
+@@ -319,8 +346,7 @@ static const struct adreno_info a7xx_gpus[] = {
  		.a6xx = &(const struct a6xx_info) {
  			.hwcg = a730_hwcg,
  			.protect = &a730_protect,
@@ -75,45 +126,3 @@ https://github.com/qualcomm-linux/kgsl/blob/2b2d762c0b843c560d2ae2203f6b3cfe1474
  			.gbif_cx = a640_gbif,
  			.gmu_chipid = 0x07110000,
  			.gmu_cgc_mode = 0x00020000,
---- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-+++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-@@ -782,7 +782,11 @@
- 		  min_acc_len_64b << 3 |
- 		  hbb_lo << 1 | ubwc_mode);
- 
--	if (adreno_is_a7xx(adreno_gpu)) {
-+	if (adreno_is_a722(adreno_gpu)) {
-+		/* No BV pipe: a plain write, no per-pipe aperture */
-+		gpu_write(gpu, REG_A7XX_GRAS_NC_MODE_CNTL,
-+			  FIELD_PREP(GENMASK(8, 5), hbb_lo));
-+	} else if (adreno_is_a7xx(adreno_gpu)) {
- 		for (u32 pipe_id = PIPE_BR; pipe_id <= PIPE_BV; pipe_id++) {
- 			gpu_write(gpu, REG_A7XX_CP_APERTURE_CNTL_HOST,
- 				  A7XX_CP_APERTURE_CNTL_HOST_PIPE(pipe_id));
-@@ -1406,10 +1410,13 @@
- 		if (adreno_is_a7xx(adreno_gpu)) {
- 			gpu_write(gpu, REG_A6XX_CP_APRIV_CNTL,
- 				  A7XX_BR_APRIVMASK);
--			gpu_write(gpu, REG_A7XX_CP_BV_APRIV_CNTL,
--				  A7XX_APRIV_MASK);
--			gpu_write(gpu, REG_A7XX_CP_LPAC_APRIV_CNTL,
--				  A7XX_APRIV_MASK);
-+			/* A722 has neither a BV nor an LPAC pipe */
-+			if (!adreno_is_a722(adreno_gpu)) {
-+				gpu_write(gpu, REG_A7XX_CP_BV_APRIV_CNTL,
-+					  A7XX_APRIV_MASK);
-+				gpu_write(gpu, REG_A7XX_CP_LPAC_APRIV_CNTL,
-+					  A7XX_APRIV_MASK);
-+			}
- 		} else
- 			gpu_write(gpu, REG_A6XX_CP_APRIV_CNTL,
- 				  BIT(6) | BIT(5) | BIT(3) | BIT(2) | BIT(1));
-@@ -1458,7 +1465,7 @@
- 	}
- 
- 	/* ..which means "always" on A7xx, also for BV shadow */
--	if (adreno_is_a7xx(adreno_gpu)) {
-+	if (adreno_is_a7xx(adreno_gpu) && !adreno_is_a722(adreno_gpu)) {
- 		gpu_write64(gpu, REG_A7XX_CP_BV_RB_RPTR_ADDR,
- 			    rbmemptr(gpu->rb[0], bv_rptr));
- 	}

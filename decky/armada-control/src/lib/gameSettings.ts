@@ -1,13 +1,17 @@
 import type { GameTweak } from "../types";
-import { FOLLOW_STEAM_COMPAT, USE_DEFAULT_COMPAT, compatSelection, resetCompatToolToDefault, resetLaunchOptionsForGame, resolveProfileAppids, snapshotGameCompat, snapshotGameLaunchOptions, type CompatState } from "./steamCompat";
+import { FOLLOW_STEAM_COMPAT, USE_DEFAULT_COMPAT, compatSelection, resetCompatToolToDefault, resetLaunchOptionsForGame, resolveProfileAppids, snapshotGameCompat, type CompatState } from "./steamCompat";
 import { getGameResolution, setGameResolution } from "./steamSettings";
 
 export function gameCompatSelection(settings: GameTweak, state: CompatState | null, defaultTool: string, cached?: string): string {
   return settings.steamCompatTool ?? cached ?? compatSelection(state, defaultTool);
 }
 
-export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string): string {
+// installed answers undefined while the tool lists are unknown.
+export function steamCompatSelection(settings: GameTweak, state: CompatState, defaultTool: string, installed?: (tool: string) => boolean | undefined): string {
   const saved = settings.steamCompatTool;
+  // A game whose tool is not installed runs on the default, or reads as unset, until it is.
+  if (saved && saved !== USE_DEFAULT_COMPAT && saved !== FOLLOW_STEAM_COMPAT && installed && installed(saved) !== true
+      && (state.priority < 250 || !state.tool || state.tool === defaultTool)) return saved;
   if (state.priority >= 250 && state.tool) {
     if (saved === state.tool) return saved;
     if ((!saved || saved === USE_DEFAULT_COMPAT) && state.tool === defaultTool) return USE_DEFAULT_COMPAT;
@@ -45,13 +49,16 @@ export async function changeGameProfile(
     steamCompatTool: enabled ? settings.steamCompatTool ?? USE_DEFAULT_COMPAT : steam.compatSelection(compat),
     steamResolution: enabled ? settings.steamResolution ?? "Default" : resolution || "Default",
   };
+  await steam.persist?.(patch);
   try {
-    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
     await steam.writeResolution(enabled ? patch.steamResolution : "Default");
-    await steam.persist?.(patch);
+    // Must be last: undoing this for a shortcut makes Steam use its default Proton until Steam restarts.
+    await steam.selectCompat(enabled ? patch.steamCompatTool : USE_DEFAULT_COMPAT);
   } catch (error) {
+    const { enabled, steamCompatTool, steamResolution } = settings;
     const restored = await Promise.allSettled([
       steam.restoreCompat(compat),
+      steam.persist?.({ enabled, steamCompatTool, steamResolution }),
       steam.writeResolution(resolution || "Default"),
     ]);
     if (restored.some((result) => result.status === "rejected")) {
@@ -74,18 +81,16 @@ interface ResetDefaults {
   tool: string;
 }
 
-async function resetNativeSettings(appid: string, { pinned, tool }: ResetDefaults) {
-  const [restoreCompat, resolution, restoreLaunchOptions] = await Promise.all([
+async function resetNativeSettings(appid: string, { pinned, tool }: ResetDefaults, mode: "reset" | "delete") {
+  const [restoreCompat, resolution] = await Promise.all([
     snapshotGameCompat(appid, pinned?.includes(appid) ? tool : undefined),
     getGameResolution(appid, true),
-    snapshotGameLaunchOptions(appid),
   ]);
   const undo: (() => Promise<void>)[] = [];
   try {
     undo.push(restoreCompat);
     await resetCompatToolToDefault(appid, pinned);
-    undo.push(restoreLaunchOptions);
-    if (!(await resetLaunchOptionsForGame(appid))) throw new Error("Could not reset Steam launch options");
+    undo.push(await resetLaunchOptionsForGame(appid, mode));
     undo.push(() => setGameResolution(appid, resolution));
     await setGameResolution(appid, "Default");
   } catch (error) {
@@ -101,6 +106,15 @@ async function rollbackAfterFailure(undo: (() => Promise<void>)[], error: unknow
     throw new Error(`${String(error)}. ${String(restoreError)}`);
   }
   throw error;
+}
+
+export async function restoreGameProfile(appid: string, defaults: ResetDefaults, persist: () => Promise<void>) {
+  const restore = await resetNativeSettings(appid, defaults, "reset");
+  try {
+    await persist();
+  } catch (error) {
+    await rollbackAfterFailure([restore], error);
+  }
 }
 
 const RESET_WORKERS = 10;
@@ -123,7 +137,7 @@ export async function deleteGameProfiles(
     while (next < resolved.length) {
       const id = resolved[next++];
       try {
-        rollback.set(id, await resetNativeSettings(id, defaults));
+        rollback.set(id, await resetNativeSettings(id, defaults, "delete"));
         removed.push(id);
       } catch (error) {
         failures.push(`${id}: ${String(error)}`);

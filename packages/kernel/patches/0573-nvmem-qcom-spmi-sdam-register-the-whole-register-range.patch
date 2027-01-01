@@ -1,0 +1,33 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] nvmem: qcom-spmi-sdam: register the whole register range
+
+Cell offsets are relative to the start of the peripheral, whose data
+area begins at 0x40, but the device is registered with only the length
+of the data area. Since commit ae35ac13e1a5 ("nvmem: core: reject reads
+and writes beyond the device size") the core refuses valid cells near
+the end of it with -ERANGE. The RTC offset at 0xbc is one, so the RTC
+does not probe.
+
+Register the full 256 byte range. sdam_is_valid() still limits accesses
+to the data area and the PBS trigger registers.
+
+Fixes: e88f516ea417 ("nvmem: qcom-spmi-sdam: Set size in struct nvmem_config")
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/nvmem/qcom-spmi-sdam.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/nvmem/qcom-spmi-sdam.c b/drivers/nvmem/qcom-spmi-sdam.c
+index 1199ce2..251d612 100644
+--- a/drivers/nvmem/qcom-spmi-sdam.c
++++ b/drivers/nvmem/qcom-spmi-sdam.c
+@@ -160,7 +160,8 @@ static int sdam_probe(struct platform_device *pdev)
+ 	sdam->sdam_config.owner = THIS_MODULE;
+ 	sdam->sdam_config.add_legacy_fixed_of_cells = true;
+ 	sdam->sdam_config.stride = 1;
+-	sdam->sdam_config.size = sdam->size;
++	/* Offsets are peripheral registers; the data area starts at SDAM_MEM_START */
++	sdam->sdam_config.size = sdam_regmap_config.max_register + 1;
+ 	sdam->sdam_config.word_size = 1;
+ 	sdam->sdam_config.reg_read = sdam_read;
+ 	sdam->sdam_config.reg_write = sdam_write;

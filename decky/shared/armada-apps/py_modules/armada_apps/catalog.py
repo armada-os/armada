@@ -5,10 +5,11 @@ import subprocess
 import threading
 import time
 
-from . import icons, records, target
+from . import art, icons, installers, records, target
 from .proc import clean_env
 from .profile import profile
 from .paths import apps_dir, bundled_plugins_dir, component_dir, plugin_dir, plugins_dir, user_home
+from .text import english
 
 
 _flatpak_cache = {"at": 0.0, "refs": set(), "versions": {}, "commits": {}}
@@ -28,28 +29,27 @@ BUNDLED_CATALOG_FILE = "catalog.json"
 
 # What this Store can handle. A remote catalog may name newer ones; those
 # entries stay hidden until an image ships a Store that knows them.
-INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "proton", "turnip")
+INSTALL_TYPES = ("flatpak", "appimage", "system", "deckyplugin", "compattool", "turnip")
 # Downloaded from a release feed and unpacked into a folder named after the app id.
-COMPONENT_TYPES = ("proton", "turnip")
+COMPONENT_TYPES = ("compattool", "turnip")
 CONFLICT_TYPES = ("flatpak", "appimage")
 # The fields each install type may carry. Anything else hides the entry: an
 # unknown field there could change what gets installed or removed.
 INSTALL_FIELDS = {
     # version: a pattern whose first group is the part of a release tag shown
     # as the version. path: the folder inside the archive holding the tool or
-    # driver.
+    # driver. from: the platform a Steam compatibility tool runs games for
+    # ("windows" for Proton), which its own manifest must declare.
     "flatpak": {"type", "ref", "overrides", "launchOptions"},
-    "appimage": {"type", "releases", "asset", "checksum", "version", "filename", "launchOptions"},
+    "appimage": {"type", "releases", "asset", "checksum", "version", "url", "filename", "launchOptions"},
     "system": {"type", "exec", "launchOptions"},
     "deckyplugin": {"type", "releases", "asset", "checksum", "version", "dir"},
-    "proton": {"type", "releases", "asset", "checksum", "version", "path"},
+    "compattool": {"type", "releases", "asset", "checksum", "version", "path", "from"},
     "turnip": {"type", "releases", "asset", "checksum", "version", "path"},
 }
 CONFLICT_FIELDS = {"flatpak": {"type", "ref"}, "appimage": {"type", "filename"}}
 # Where retired apps go when their own section is gone.
 OTHER_CATEGORY = "other"
-CATEGORY_LANGUAGES = ("en", "zh-CN")
-
 # No ":" so catalog ids can never collide with "android:" and "android-local:".
 APP_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 # One path component the Store creates or reads: no separators, no "." or "..".
@@ -57,6 +57,8 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9_+@-][A-Za-z0-9._+@ -]{0,127}")
 # A Flatpak application ID; anything else (say "--all") would reach the
 # flatpak command line as an option.
 FLATPAK_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+")
+OSLIST = re.compile(r"[a-z0-9]{1,32}")
+DESKTOP_CATEGORY = re.compile(r"[A-Za-z0-9-]{1,64}")
 VERSION = re.compile(r"\d{1,6}(\.\d{1,6}){0,3}")
 
 
@@ -147,6 +149,12 @@ def _str(value, required=False):
     return isinstance(value, str) and (bool(value) or not required)
 
 
+# Any language key passes, so a catalog adding one does not hide the item.
+def _text(value, required=True):
+    return _str(value, required) or (isinstance(value, dict) and _str(value.get("en"), True)
+                                     and all(_str(text, True) for text in value.values()))
+
+
 def _safe_name(value):
     return isinstance(value, str) and bool(SAFE_NAME.fullmatch(value)) and value not in (".", "..")
 
@@ -176,6 +184,10 @@ def _valid_install(install):
         return _flatpak_id(install.get("ref")) and (
             overrides is None or (isinstance(overrides, list)
                                   and all(_str(o, True) and o.startswith("--") for o in overrides)))
+    if kind == "appimage" and install.get("url") is not None:
+        # A fixed URL to a rolling build, in place of a release feed.
+        return (_https(install["url"]) and all(install.get(key) is None for key in ("releases", "asset", "checksum", "version"))
+                and _safe_name(install.get("filename")))
     if kind in ("appimage", "deckyplugin", *COMPONENT_TYPES):
         if not (_https(install.get("releases")) and _str(install.get("asset"), True)):
             return False
@@ -191,6 +203,9 @@ def _valid_install(install):
             return False
         if kind == "deckyplugin":
             return install.get("dir") is None or _safe_name(install["dir"])
+        if kind == "compattool" and not (isinstance(install.get("from"), str)
+                                         and OSLIST.fullmatch(install["from"])):
+            return False
         if kind in COMPONENT_TYPES:
             return install.get("path") is None or _safe_path(install["path"])
         return _safe_name(install.get("filename"))
@@ -211,10 +226,7 @@ def category_problem(category):
         return "bad id"
     if category["id"] == OTHER_CATEGORY:
         return "reserved id"
-    name = category.get("name")
-    if not (_str(name, True) or (isinstance(name, dict) and _str(name.get("en"), True)
-                                 and all(key in CATEGORY_LANGUAGES and _str(text, True)
-                                         for key, text in name.items()))):
+    if not _text(category.get("name")):
         return "bad name"
     if category.get("icon") is not None and icons.name_problem(category["icon"]):
         return "bad icon"
@@ -231,14 +243,19 @@ def entry_problem(app, categories=None, removal=False):
         return "not an object"
     if not (isinstance(app.get("id"), str) and APP_ID.fullmatch(app["id"])):
         return "bad id"
-    for key in ("name", "category", "icon"):
+    if not _text(app.get("name")):
+        return "bad name"
+    for key in ("category", "icon"):
         if not _str(app.get(key), key != "icon"):
             return "bad " + key
-    for key in ("summary", "note"):
-        if app.get(key) is not None and not _str(app.get(key)):
-            return "bad " + key
+    if app.get("summary") is not None and not _text(app["summary"], False):
+        return "bad summary"
+    if app.get("note") is not None and not _str(app["note"]):
+        return "bad note"
     if app.get("desktopOnly") is not None and not isinstance(app["desktopOnly"], bool):
         return "bad desktopOnly"
+    if app.get("recommended") is not None and not isinstance(app["recommended"], bool):
+        return "bad recommended"
     template = app.get("controllerTemplate")
     if template is not None and not (isinstance(template, str) and re.fullmatch(r"[a-z0-9_+]+", template)):
         return "bad controllerTemplate"
@@ -258,6 +275,12 @@ def entry_problem(app, categories=None, removal=False):
         return "unsupported install type " + install["type"]
     if removal:
         return None
+    # Hidden rather than installed unasked when the question is malformed.
+    if app.get("confirmation") is not None and not _text(app["confirmation"]):
+        return "bad confirmation"
+    menu = app.get("desktopCategory")
+    if menu is not None and not (isinstance(menu, str) and DESKTOP_CATEGORY.fullmatch(menu)):
+        return "bad desktopCategory"
     # Well formed; now whether this Store and image can handle it.
     if set(install) - INSTALL_FIELDS[install["type"]]:
         return "unsupported install field " + ", ".join(sorted(set(install) - INSTALL_FIELDS[install["type"]]))
@@ -283,17 +306,25 @@ def entry_problem(app, categories=None, removal=False):
 _logged = set()
 
 
-def _log_skip(revision, what, item_id, problem):
+def log_skip(revision, what, item_id, problem):
     key = (revision, what, item_id, problem)
     if key not in _logged:
+        if len(_logged) >= 4096:
+            _logged.clear()
         _logged.add(key)
-        print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem))
+        print("{}: catalog {} {} skipped: {}".format(profile.name, what, item_id, problem), flush=True)
+
+
+def active():
+    """The catalog in use, with what the user added."""
+    from . import user_catalogs
+    return user_catalogs.merge(profile.source.active())
 
 
 def catalog_categories(current=None):
     """The active catalog's categories this plugin can show, before empty ones
     are dropped."""
-    current = current or profile.source.active()
+    current = current or active()
     shown = []
     for category in current["categories"]:
         problem = category_problem(category)
@@ -301,28 +332,35 @@ def catalog_categories(current=None):
             shown.append(category)
         else:
             item_id = category.get("id") if isinstance(category, dict) else category
-            _log_skip(current["revision"], "category", str(item_id), problem)
+            log_skip(current["revision"], "category", str(item_id), problem)
     return shown
 
 
 def catalog_apps(current=None):
     """The active catalog's entries this plugin can show."""
-    current = current or profile.source.active()
+    current = current or active()
     categories = {category["id"] for category in catalog_categories(current)}
     apps = []
     for app in current["apps"]:
-        problem = "hidden here" if (
-            isinstance(app, dict) and isinstance(app.get("id"), str)
-            and app["id"] in profile.hidden_ids) else entry_problem(app, categories)
-        if problem is None and "devices" in app:
-            reason = target.mismatch(app["devices"])
-            problem = reason and "not for this device: " + reason
+        problem = offer_problem(app, categories)
         if problem is None:
             apps.append(app)
         else:
             item_id = app.get("id") if isinstance(app, dict) else app
-            _log_skip(current["revision"], "entry", str(item_id), problem)
+            log_skip(current["revision"], "entry", str(item_id), problem)
     return apps
+
+
+def offer_problem(app, categories):
+    """Why an entry is not offered here, or None. categories is the set of
+    shown category ids."""
+    if isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"] in profile.hidden_ids:
+        return "hidden here"
+    problem = entry_problem(app, categories)
+    if problem is None and "devices" in app:
+        reason = target.mismatch(app["devices"])
+        problem = reason and "not for this device: " + reason
+    return problem
 
 
 def bundled_apps():
@@ -358,11 +396,27 @@ def all_apps(current=None, state=None):
     return offered + retired_apps(offered, state) + profile.extra_apps()
 
 
+def switchable(app):
+    """Whether another release of the app can be installed: it downloads from a
+    release feed that offers more than one release. A plugin with a fixed
+    folder only ever moves to a newer version."""
+    install = app.get("install") or {}
+    return (install.get("type") in ("appimage", "deckyplugin", *COMPONENT_TYPES)
+            and bool(install.get("releases")) and not install.get("url") and not install.get("dir")
+            and installers.release_list_url(install["releases"]) is not None)
+
+
 def find_app(app_id):
     for app in all_apps():
         if app.get("id") == app_id:
             return app
     return None
+
+
+def offered_app(app_id):
+    """Unlike find_app, never a recorded copy of an entry since dropped or gated."""
+    return next((app for app in catalog_apps() + profile.extra_apps()
+                 if app["id"] == app_id), None)
 
 
 def flatpak_refs(max_age=3.0):
@@ -430,6 +484,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "system":
         return {"installed": bool(install.get("exec")) and os.path.exists(install["exec"])}
@@ -441,6 +497,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind == "deckyplugin":
         if install.get("dir"):
@@ -463,6 +521,8 @@ def installed_info(app, state, refs):
             info["version"] = record["tag"]
         if installed and record.get("stamp"):
             info["date"] = record["stamp"]
+        if installed and record.get("pinned"):
+            info["pinned"] = True
         return info
     if kind in profile.kinds:
         return profile.kinds[kind].installed_info(app)
@@ -479,9 +539,28 @@ def _conflict_present(entry, refs):
     return False
 
 
-def present_conflicts(app, refs):
-    """Rival packagings of the same app that are actually on the system."""
-    return [entry for entry in (app.get("conflicts") or []) if _conflict_present(entry, refs)]
+def _recorded_packaging(app, state):
+    """How the app was installed, as a conflict entry, when the catalog now
+    offers it packaged another way."""
+    recorded = (((state.get("entries") or {}).get(app.get("id")) or {}).get("install") or {})
+    offered = app.get("install") or {}
+    kind = recorded.get("type")
+    if kind == "flatpak" and recorded.get("ref") and (offered.get("type"), offered.get("ref")) != ("flatpak", recorded["ref"]):
+        return {"type": "flatpak", "ref": recorded["ref"]}
+    if kind == "appimage" and recorded.get("filename") and offered.get("type") != "appimage":
+        return {"type": "appimage", "filename": recorded["filename"]}
+    return None
+
+
+def present_conflicts(app, refs, state=None):
+    """Rival packagings of the same app that are actually on the system: those
+    the entry names, and the one it was installed as if that has changed."""
+    state = records.load_state() if state is None else state
+    found = []
+    for entry in [*(app.get("conflicts") or []), _recorded_packaging(app, state)]:
+        if entry and entry not in found and _conflict_present(entry, refs):
+            found.append(entry)
+    return found
 
 
 def version_label(app, tag):
@@ -512,7 +591,7 @@ def installed_map(current=None):
         if (info.get("installed") and app_id not in entries
                 and (app.get("install") or {}).get("type") in INSTALL_TYPES):
             records.adopt_entry(app_id, app)
-        conflicts = present_conflicts(app, refs)
+        conflicts = present_conflicts(app, refs, state)
         if conflicts:
             info["conflicts"] = conflicts
         if info.get("version"):
@@ -543,7 +622,7 @@ def _launch_command(app):
     install = app.get("install") or {}
     kind = install.get("type")
     home = str(user_home())
-    name = app.get("name") or app.get("id") or "App"
+    name = english(app.get("name")) or app.get("id") or "App"
     extra = (install.get("launchOptions") or "").strip()
     if kind in profile.kinds:
         return profile.kinds[kind].launch_command(app)
@@ -576,6 +655,8 @@ def bundled_plugin(app):
 
 def removable(app):
     kind = (app.get("install") or {}).get("type")
+    if kind in profile.kinds:
+        return getattr(profile.kinds[kind], "removable", True)
     return kind != "system" and not bundled_plugin(app)
 
 
@@ -591,7 +672,7 @@ def _still_owned(app, state, refs):
 def catalog_payload():
     if hasattr(profile.source, "opened"):
         profile.source.opened()
-    current = profile.source.active()
+    current = active()
     state = records.load_state()
     categories = catalog_categories(current)
     known = {category["id"] for category in categories}
@@ -614,6 +695,7 @@ def catalog_payload():
             "category": category,
             "icon": app.get("icon") or "",
             "note": app.get("note") or "",
+            "confirmation": app.get("confirmation") or "",
             "installType": install.get("type") or "",
             "imported": install.get("type") in profile.kinds and bool(install.get("path")),
             "canInstall": app.get("canInstall", True) and not retired,
@@ -621,6 +703,8 @@ def catalog_payload():
             "removable": removable(app),
             "desktopOnly": bool(app.get("desktopOnly")),
             "launch": launch_spec(app),
+            "switchVersion": switchable(app),
+            "art": [] if retired else art.slots(app),
             **(profile.payload_extra(app) if profile.payload_extra else {}),
         })
     # A section with nothing in it would only be an empty screen; a reserved

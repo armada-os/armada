@@ -1,0 +1,45 @@
+From 335b04f629dc1b206bbefc8e72724f518b5a7b45 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 15 Dec 2026 18:04:22 -0500
+Subject: [PATCH] arm64: dts: qcom: sm8250: enable the SDE rotator
+
+The Retroid Pocket 5, Mini, Mini V2 and Flip 2, the MANGMI Pocket Max
+and the AYANEO Pocket MICRO 2 mount portrait panels that are shown
+rotated by 90 or 270 degrees. SM8250's DPU cannot rotate packed RGB at
+scanout, so every frame is rotated in the compositor's GPU composite.
+
+Include the SDE rotator node on these boards; the Pocket MICRO 2 board
+file is Armada's own and includes it directly. Planes then advertise
+ROTATE_90/270 and the compositor can scan a rotated game buffer out
+directly. The MANGMI Air Y Pro panel is not rotated and is left out.
+The AYN Thor Lite rotates both of its screens, which would then share
+the one rotator, and is left out as well.
+---
+ arch/arm64/boot/dts/qcom/sm8250-mangmi-pocket-max.dts     | 1 +
+ arch/arm64/boot/dts/qcom/sm8250-retroidpocket-common.dtsi | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-mangmi-pocket-max.dts b/arch/arm64/boot/dts/qcom/sm8250-mangmi-pocket-max.dts
+index 2f806f5..019b894 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-mangmi-pocket-max.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-mangmi-pocket-max.dts
+@@ -14,6 +14,7 @@
+ #include "pm8150.dtsi"
+ #include "pm8150b.dtsi"
+ #include "pm8150l.dtsi"
++#include "sm8250-sde-rotator.dtsi"
+ 
+ / {
+ 	model = "MANGMI Pocket Max";
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-retroidpocket-common.dtsi b/arch/arm64/boot/dts/qcom/sm8250-retroidpocket-common.dtsi
+index b0d3742..e18ae18 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-retroidpocket-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250-retroidpocket-common.dtsi
+@@ -14,6 +14,7 @@
+ #include "pm8150.dtsi"
+ #include "pm8150b.dtsi"
+ #include "pm8150l.dtsi"
++#include "sm8250-sde-rotator.dtsi"
+ 
+ / {
+ 	qcom,msm-id = <356 0x20001>;

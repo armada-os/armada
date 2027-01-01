@@ -1,0 +1,4 @@
+[
+  { "path": "memcards", "by": "setting", "holds": "saves" },
+  { "path": "savestates", "by": "setting", "holds": "states" }
+]

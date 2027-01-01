@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 27 Sep 2026 00:54:00 -0700
+Subject: [PATCH] tu: enable 8-bit storage on a6xx gen3
+
+DXVK 3 requires storageBuffer8BitAccess.
+
+Without isam.v, storage buffers already get a 16-bit and a 32-bit
+descriptor. Add a third R8_UINT descriptor for 8-bit loads and stores.
+Since the descriptor stride is now 3, compute resource indices with a
+multiply instead of a shift, and make room for the extra descriptor in
+descriptor pools and in the dynamic buffer descriptors.
+---
+ src/freedreno/common/freedreno_devices.py |  1 +
+ src/freedreno/vulkan/tu_common.h          |  2 +-
+ src/freedreno/vulkan/tu_descriptor_set.cc | 13 ++++---
+ src/freedreno/vulkan/tu_shader.cc         | 45 +++++++++++++----------
+ 4 files changed, 35 insertions(+), 26 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index a7337ff..69d2e8f 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -250,6 +250,7 @@ a6xx_gen3 = GPUProps(
+         has_z24uint_s8uint = True,
+         tess_use_shared = True,
+         storage_16bit = True,
++        storage_8bit = True,
+         has_tex_filter_cubic = True,
+         has_separate_chroma_filter = True,
+         has_sample_locations = True,
+diff --git a/src/freedreno/vulkan/tu_common.h b/src/freedreno/vulkan/tu_common.h
+index dfa46d8..339c766 100644
+--- a/src/freedreno/vulkan/tu_common.h
++++ b/src/freedreno/vulkan/tu_common.h
+@@ -89,7 +89,7 @@
+ #define MAX_DYNAMIC_UNIFORM_BUFFERS 16
+ #define MAX_DYNAMIC_STORAGE_BUFFERS 8
+ #define MAX_DYNAMIC_BUFFERS_SIZE                                             \
+-   (MAX_DYNAMIC_UNIFORM_BUFFERS + 2 * MAX_DYNAMIC_STORAGE_BUFFERS) *         \
++   (MAX_DYNAMIC_UNIFORM_BUFFERS + 3 * MAX_DYNAMIC_STORAGE_BUFFERS) *         \
+    FDL6_TEX_CONST_DWORDS
+ 
+ #define TU_MAX_VIS_STREAMS 4
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index 18b9299..d21b434 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -786,7 +786,10 @@ tu_CreateDescriptorPool(VkDevice _device,
+                   pool_size->descriptorCount;
+          } else {
+             /* Allocate the maximum size possible. */
+-            bo_size += 2 * FDL6_TEX_CONST_DWORDS * 4 *
++            bo_size += MAX2(2 * FDL6_TEX_CONST_DWORDS * 4,
++                            descriptor_size(device, NULL,
++                                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
++                                            false)) *
+                   pool_size->descriptorCount;
+          }
+          break;
+@@ -1136,12 +1139,10 @@ write_buffer_descriptor_addr(const struct tu_device *device,
+     * when 16-bit storage is supported. */
+    assert(!info->props.has_isam_v || info->props.storage_16bit);
+    /* Any configuration enabling 8-bit storage support will also provide 16-bit
+-    * storage support and 16-bit descriptors capable of 32-bit isam loads. This
+-    * indirectly ensures we won't need more than two descriptors for access of
+-    * any size.
++    * storage support. Without isam.v this needs three descriptors: 16-bit,
++    * 32-bit and 8-bit.
+     */
+-   assert(!info->props.storage_8bit || (info->props.storage_16bit &&
+-                                       info->props.has_isam_v));
++   assert(!info->props.storage_8bit || info->props.storage_16bit);
+ 
+    unsigned num_descriptors = 1 +
+       COND(info->props.storage_16bit && !info->props.has_isam_v, 1) +
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 738da53..7caab03 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -392,13 +392,13 @@ lower_vulkan_resource_index(struct tu_device *dev, nir_builder *b,
+       base = nir_imm_int(b, binding_layout->offset / (4 * FDL6_TEX_CONST_DWORDS));
+ 
+    unsigned stride = binding_layout->size / (4 * FDL6_TEX_CONST_DWORDS);
+-   assert(util_is_power_of_two_nonzero(stride));
+-   nir_def *shift = nir_imm_int(b, util_logbase2(stride));
+-
++   /* Storage buffers take three descriptors without isam.v but with 8-bit
++    * storage, so the stride is not always a power of two.
++    */
+    nir_def *def = nir_vec3(b, nir_imm_int(b, set),
+                                nir_iadd(b, base,
+-                                        nir_ishl(b, vulkan_idx, shift)),
+-                               shift);
++                                        nir_imul_imm(b, vulkan_idx, stride)),
++                               nir_imm_int(b, stride));
+ 
+    nir_def_replace(&instr->def, def);
+ }
+@@ -408,13 +408,13 @@ lower_vulkan_resource_reindex(nir_builder *b, nir_intrinsic_instr *instr)
+ {
+    nir_def *old_index = instr->src[0].ssa;
+    nir_def *delta = instr->src[1].ssa;
+-   nir_def *shift = nir_channel(b, old_index, 2);
++   nir_def *stride = nir_channel(b, old_index, 2);
+ 
+    nir_def *new_index =
+       nir_vec3(b, nir_channel(b, old_index, 0),
+                nir_iadd(b, nir_channel(b, old_index, 1),
+-                        nir_ishl(b, delta, shift)),
+-               shift);
++                        nir_imul(b, delta, stride)),
++               stride);
+ 
+    nir_def_replace(&instr->def, new_index);
+ }
+@@ -424,7 +424,7 @@ lower_load_vulkan_descriptor(nir_builder *b, nir_intrinsic_instr *intrin)
+ {
+    nir_def *old_index = intrin->src[0].ssa;
+    /* Loading the descriptor happens as part of the load/store instruction so
+-    * this is a no-op. We just need to turn the shift into an offset of 0.
++    * this is a no-op. We just need to turn the stride into an offset of 0.
+     */
+    nir_def *new_index =
+       nir_vec3(b, nir_channel(b, old_index, 0),
+@@ -1807,21 +1807,28 @@ lower_ssbo_descriptor_instr(nir_builder *b, nir_intrinsic_instr *intrin,
+                             void *cb_data)
+ {
+    struct tu_device *dev = static_cast<struct tu_device *>(cb_data);
++   const struct fd_dev_info *info = dev->physical_device->info;
++   bool has_32bit_desc = info->props.storage_16bit && !info->props.has_isam_v;
++   unsigned desc_offset = 0;
+ 
+    /* Descriptor index has to be adjusted in the following cases:
+     *  - isam loads, when the 16-bit descriptor cannot also be used for 32-bit
+     *    loads -- next-index descriptor will be able to do that;
+-    *  - 8-bit SSBO loads and stores -- next-index descriptor is dedicated to
++    *  - 8-bit SSBO loads and stores -- the last descriptor is dedicated to
+     *    storage accesses of that size.
+     */
+-   if ((dev->physical_device->info->props.storage_16bit &&
+-        !dev->physical_device->info->props.has_isam_v &&
+-        intrin->intrinsic == nir_intrinsic_load_ssbo &&
+-        (nir_intrinsic_access(intrin) & ACCESS_CAN_REORDER) &&
+-        intrin->def.bit_size > 16) ||
+-       (dev->physical_device->info->props.storage_8bit &&
+-        ((intrin->intrinsic == nir_intrinsic_load_ssbo && intrin->def.bit_size == 8) ||
+-         (intrin->intrinsic == nir_intrinsic_store_ssbo && intrin->src[0].ssa->bit_size == 8)))) {
++   if (has_32bit_desc &&
++       intrin->intrinsic == nir_intrinsic_load_ssbo &&
++       (nir_intrinsic_access(intrin) & ACCESS_CAN_REORDER) &&
++       intrin->def.bit_size > 16) {
++      desc_offset = 1;
++   } else if (info->props.storage_8bit &&
++              ((intrin->intrinsic == nir_intrinsic_load_ssbo && intrin->def.bit_size == 8) ||
++               (intrin->intrinsic == nir_intrinsic_store_ssbo && intrin->src[0].ssa->bit_size == 8))) {
++      desc_offset = 1 + COND(has_32bit_desc, 1);
++   }
++
++   if (desc_offset) {
+       unsigned buffer_src;
+       if (intrin->intrinsic == nir_intrinsic_store_ssbo) {
+          /* This has the value first */
+@@ -1837,7 +1844,7 @@ lower_ssbo_descriptor_instr(nir_builder *b, nir_intrinsic_instr *intrin,
+          nir_def_as_intrinsic(buffer);
+       assert(bindless->intrinsic == nir_intrinsic_bindless_resource_ir3);
+       nir_def *descriptor_idx = bindless->src[0].ssa;
+-      descriptor_idx = nir_iadd_imm(b, descriptor_idx, 1);
++      descriptor_idx = nir_iadd_imm(b, descriptor_idx, desc_offset);
+       nir_def *new_buffer =
+          nir_bindless_resource_ir3(b, 32, descriptor_idx,
+                                    .desc_set = nir_intrinsic_desc_set(bindless),

@@ -1,0 +1,31 @@
+From 1001ffcfdf339100700c027f9bdd392a60da384d Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 01:10:00 +0000
+Subject: [PATCH] ASoC: qdsp6: q6afe-dai: set the HDMI port width for 32-bit
+ streams
+
+The HDMI and DisplayPort ports take 16 or 24-bit samples, and
+q6hdmi_hw_params() only sets the width for S16_LE and S24_LE. q6asm
+offers S24_3LE and S32_LE instead of S24_LE, so those streams start the
+port with width 0, or with the width of an earlier stream.
+
+Use 24 bits for both.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/qdsp6/q6afe-dai.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index ddcae0c..f8fc5ff 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -79,6 +79,8 @@ static int q6hdmi_hw_params(struct snd_pcm_substream *substream,
+ 		hdmi->bit_width = 16;
+ 		break;
+ 	case SNDRV_PCM_FORMAT_S24_LE:
++	case SNDRV_PCM_FORMAT_S24_3LE:
++	case SNDRV_PCM_FORMAT_S32_LE:
+ 		hdmi->bit_width = 24;
+ 		break;
+ 	}

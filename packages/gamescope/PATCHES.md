@@ -18,6 +18,8 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0007-expose-client-sampleable-formats.patch`
   source: armada
+- `patches/0008-color-keep-the-bt2390-eetf-inside-its-domain.patch`
+  source: armada
 - `patches/0009-main-add-opt-in-force-vulkan-realtime.patch`
   source: armada
 - `patches/0010-color-fall-back-to-app-hdr-metadata-for-tonemapping.patch`
@@ -83,4 +85,58 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 
 - `patches/0039-wsi-allow-disabling-hdr-per-process.patch`
+  source: armada
+
+- `patches/0040-wayland-add-an-opt-in-video-surface-socket.patch`
+  source: armada
+
+- `patches/0041-drm-composite-only-the-overlays-when-the-plane-rotates-the-game.patch`
+  source: armada
+
+- `patches/0042-drm-scan-out-without-the-blank-overlay-placeholder-when-it-does-not-fit.patch`
+  source: armada
+
+- `patches/0043-drm-carry-a-composited-SDR-frame-s-color-on-its-plane-s-LUTs.patch`
+  source: armada
+
+- `patches/0044-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch`
+  source: https://github.com/retroforge-linux/os-build/blob/a91bb0f70eeb19683dfa51f9212fc1f9beda72cd/packages/gamescope/patches/0058-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch
+  notes: Ported to Armada's placement, which turns every layer that is not already in panel orientation.
+
+- `patches/0045-rendervulkan-composite-only-the-overlays-area-into-a-partial-image.patch`
+  source: armada
+
+- `patches/0046-steamcompmgr-keep-an-external-overlay-window-at-its-own-position.patch`
+  source: armada
+
+- `patches/0047-drm-present-a-rotated-partial-overlay-without-waiting-on-its-composite.patch`
+  source: armada
+
+- `patches/0048-backend-libinput-add-support-for-v1.33.patch`
+  source: https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/34faf7a8f48513729856b505324b9dcefc5247c9.patch
+  notes: Paths moved under subprojects/wlroots.
+
+- `patches/0049-steamcompmgr-write-back-NET_WM_STATE-on-state-changes.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/5f071dcc60d8f96b0ef80f7c5ef5d181a6309ff9.patch
+  notes: Also checks the property's format, so a malformed one is not read past its end.
+
+- `patches/0050-steamcompmgr-resize-on-fullscreen-request-before-acknowledging-it.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/d175688ad4ec490dc7b0695c5c62f8807684a1f1.patch
+  notes: Context refreshed so the new function lands after the declaration it needs.
+
+- `patches/0051-drm-set-the-base-layer-s-blend-mode-instead-of-leaving-it-unset.patch`
+  source: armada
+
+- `patches/0052-drm-use-coverage-for-the-partial-overlay-image-when-a-look-raises-black.patch`
+  source: armada
+
+- `patches/0053-wlserver-hold-the-wlserver-lock-while-closing-the-KMS-device.patch`
+  source: https://github.com/ValveSoftware/gamescope/commit/a0e8076aca41f026de26d5f9e56c2eba28d075aa.patch
+  notes: Also covers the lease client's early return from patch 0013.
+
+- `patches/0057-wlserver-only-take-an-edge-swipe-that-starts-at-the-edge.patch`
+  source: armada
+  notes: Based on enij90's patch in https://github.com/armada-os/armada/pull/665.
+
+- `patches/0058-wlserver-skip-edge-swipes-while-a-Steam-side-menu-is-open.patch`
   source: armada

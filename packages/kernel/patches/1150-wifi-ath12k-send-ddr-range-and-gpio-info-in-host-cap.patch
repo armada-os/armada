@@ -18,13 +18,21 @@ SE0 produced a "RISC-V watchdog bite" from the firmware.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-Backport to Armada Linux 7.2.6; retain existing WCN7860 and QDSS support. Use the 7.2 host-capability layout without dynamic_mem.
+Backport to Armada's kernel; retain existing WCN7860 and QDSS support.
+The new host-capability fields follow upstream's dynamic_mem ones.
 Source: https://github.com/RetroidPocket/linux/commit/814e706988b98ca39714133980021b39ae3f7403
+
 ---
+ drivers/net/wireless/ath/ath12k/core.h |  6 +++
+ drivers/net/wireless/ath/ath12k/qmi.c  | 83 ++++++++++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath12k/qmi.h  |  7 ++-
+ 3 files changed, 95 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index 0e577fc41069..7a31d18c70d5 100644
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
-@@ -1060,6 +1060,12 @@
+@@ -1043,6 +1043,12 @@ struct ath12k_base {
  	/* keeps ab->mem stable across recovery */
  	u64 hybrid_bar_pa;
  
@@ -38,9 +46,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/a
  	struct ath12k_wmi_target_cap_arg target_caps;
  	u32 ext_service_bitmap[WMI_SERVICE_EXT_BM_SIZE];
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/ath12k/qmi.c
+index 5e430abb8669..ca74e44c6740 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
-@@ -65,6 +65,32 @@
+@@ -65,6 +65,32 @@ static const struct qmi_elem_info wlfw_host_mlo_chip_info_s_v01_ei[] = {
  	},
  };
  
@@ -73,7 +82,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  static const struct qmi_elem_info qmi_wlanfw_host_cap_req_msg_v01_ei[] = {
  	{
  		.data_type	= QMI_OPT_FLAG,
-@@ -362,6 +388,7 @@
+@@ -362,6 +388,7 @@ static const struct qmi_elem_info qmi_wlanfw_host_cap_req_msg_v01_ei[] = {
  		.tlv_type	= 0x1F,
  		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
  					   ddr_range),
@@ -81,11 +90,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	},
  	{
  		.data_type	= QMI_OPT_FLAG,
-@@ -507,6 +534,33 @@
- 		.tlv_type	= 0x27,
+@@ -508,6 +535,33 @@ static const struct qmi_elem_info qmi_wlanfw_host_cap_req_msg_v01_ei[] = {
  		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
  					   feature_list),
-+	},
+ 	},
 +	{
 +		.data_type	= QMI_OPT_FLAG,
 +		.elem_len	= 1,
@@ -112,10 +120,11 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
 +		.tlv_type	= 0x2D,
 +		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
 +					   gpio_info),
- 	},
++	},
  	{
- 		.data_type	= QMI_EOTI,
-@@ -2392,6 +2446,21 @@
+ 		.data_type	= QMI_OPT_FLAG,
+ 		.elem_len	= 1,
+@@ -2434,6 +2488,21 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
  	req.cal_done_valid = 1;
  	req.cal_done = ab->qmi.cal_done;
  
@@ -137,11 +146,10 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
  	if (ab->hw_params->qmi_cnss_feature_bitmap) {
  		req.feature_list_valid = 1;
  		req.feature_list = ab->hw_params->qmi_cnss_feature_bitmap;
-@@ -2418,6 +2487,20 @@
- 	ret = ath12k_host_cap_parse_mlo(ab, &req);
- 	if (ret < 0)
- 		goto out;
-+
+@@ -2466,6 +2535,20 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
+ 		req.dynamic_mem_support = 1;
+ 	}
+ 
 +	/* icnss2 gpio_info: the Q6 registers its GPIO ISRs from this table */
 +	if (ab->hybrid_bus) {
 +		int n;
@@ -155,29 +163,30 @@ diff --git a/drivers/net/wireless/ath/ath12k/qmi.c b/drivers/net/wireless/ath/at
 +			req.gpio_info_len = n;
 +		}
 +	}
- 
++
  	ret = qmi_txn_init(&ab->qmi.handle, &txn,
  			   qmi_wlanfw_host_cap_resp_msg_v01_ei, &resp);
+ 	if (ret < 0)
 diff --git a/drivers/net/wireless/ath/ath12k/qmi.h b/drivers/net/wireless/ath/ath12k/qmi.h
+index 7bad6a6346df..422a7756f917 100644
 --- a/drivers/net/wireless/ath/ath12k/qmi.h
 +++ b/drivers/net/wireless/ath/ath12k/qmi.h
-@@ -158,10 +158,11 @@
- 	struct dev_mem_info dev_mem[ATH12K_QMI_WLFW_MAX_DEV_MEM_NUM_V01];
+@@ -159,8 +159,9 @@ struct ath12k_qmi {
+ 	u8 dynamic_ddr_support;
  };
  
--#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		261
-+#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		403
+-#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		265
++#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		407
  #define QMI_WLANFW_HOST_CAP_REQ_V01			0x0034
- #define QMI_WLANFW_HOST_CAP_RESP_MSG_V01_MAX_LEN	7
- #define QMI_WLFW_HOST_CAP_RESP_V01			0x0034
 +#define QMI_WLFW_MAX_NUM_GPIO_INFO_V01			20
  #define QMI_WLFW_MAX_NUM_GPIO_V01			32
  #define QMI_WLANFW_MAX_PLATFORM_NAME_LEN_V01		64
  #define QMI_WLANFW_MAX_HOST_DDR_RANGE_SIZE_V01		3
-@@ -259,6 +260,9 @@
- 	u8 feature_list_valid;
+@@ -259,6 +260,10 @@ struct qmi_wlanfw_host_cap_req_msg_v01 {
  	u64 feature_list;
- 
+ 	u8 dynamic_mem_support_valid;
+ 	u8 dynamic_mem_support;
++
 +	u8 gpio_info_valid;
 +	u32 gpio_info_len;
 +	u32 gpio_info[QMI_WLFW_MAX_NUM_GPIO_INFO_V01];
