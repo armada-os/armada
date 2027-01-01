@@ -12,9 +12,9 @@ switches off like the downstream driver does.
 
 Signed-off-by: Teguh Sobirin <teguh@sobir.in>
 
-[armada: a cable plugged in during suspend changes the mode before resume,
-which left the switch in standby; remember the standby and set the switches
-for the current mode on resume]
+[armada: a cable plugged in during suspend changes the mode before
+resume, which left the switch in standby; remember the standby and set
+the switches for the current mode on resume]
 ---
  drivers/usb/typec/mux/wcd939x-usbss.c | 59 +++++++++++++++++++++++++++++++++++
  1 file changed, 59 insertions(+)

@@ -1551,7 +1551,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch`
   source: https://github.com/AYNTechnologies/linux/commit/d768da36f87377eca621ee01a56c17ccbe441903
   upstream: unknown
-  notes: Only the Peripheral subsystem setup is taken, applied to the WCN7860 chip type from 0045 instead of a new Peach type; the device trees keep their compatibles. The pre-shutdown command is skipped, because it keeps the audio DSP awake while Bluetooth is off.
+  notes: Only the Peripheral subsystem setup is taken, applied to the WCN7860 chip type from 0045 instead of a new Peach type; the device trees keep their compatibles, and the pre-shutdown command is skipped, because it keeps the audio DSP awake while Bluetooth is off.
 - `patches/1331-Input-edt-ft5x06-wake-up-with-a-double-tap-while-the.patch`
   source: https://github.com/AYNTechnologies/linux/commit/c7146d9278aaaf2882cf858dacc05dcbcfae89c3
   upstream: unknown
