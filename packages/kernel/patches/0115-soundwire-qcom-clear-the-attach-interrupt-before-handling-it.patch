@@ -1,0 +1,41 @@
+From 64e063e204577ba12576b964c1a72dd3b4a6e5d4 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 16:38:49 -0500
+Subject: [PATCH] soundwire: qcom: clear the attach interrupt before handling
+ it
+
+The interrupt handler reads which devices are attached, registers them
+and clears the interrupt only afterwards. A device that attaches in
+between has its interrupt cleared unseen. It answers on the bus, but
+the driver never registers it.
+
+On a KONKR Pocket FIT, whose two speaker amplifiers share a bus, this
+could leave the left speaker silent until the next restart.
+
+Clear the interrupt before reading the status, so that a later attach
+raises it again and is handled by the next pass.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/soundwire/qcom.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index dd489d1..bec64fb 100644
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -852,6 +852,11 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
+ 			case SWRM_INTERRUPT_STATUS_NEW_SLAVE_ATTACHED:
+ 			case SWRM_INTERRUPT_STATUS_CHANGE_ENUM_SLAVE_STATUS:
+ 				dev_dbg_ratelimited(ctrl->dev, "SWR new slave attached\n");
++				/* clear first: another device can attach meanwhile */
++				ctrl->reg_write(ctrl,
++						ctrl->reg_layout[SWRM_REG_INTERRUPT_CLEAR],
++						value);
++				intr_sts &= ~value;
+ 				ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &slave_status);
+ 				if (ctrl->slave_status == slave_status) {
+ 					dev_dbg(ctrl->dev, "Slave status not changed %x\n",
+-- 
+2.56.1
+

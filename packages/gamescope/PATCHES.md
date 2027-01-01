@@ -136,3 +136,10 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0054-vblankmanager-pre-wake-by-the-exit-latency-if-the-residency-does-not-fit.patch`
   source: armada
+
+- `patches/0057-wlserver-only-take-an-edge-swipe-that-starts-at-the-edge.patch`
+  source: armada
+  notes: Based on enij90's patch in https://github.com/armada-os/armada/pull/665.
+
+- `patches/0058-wlserver-skip-edge-swipes-while-a-Steam-side-menu-is-open.patch`
+  source: armada
