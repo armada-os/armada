@@ -1,0 +1,95 @@
+From 4ac7e90f7533543ab4178d5d4b5cb54817df04e1 Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:37 +0200
+Subject: [PATCH 653/653] power: supply: qcom_battmgr: Allow charger changes to
+ wake up the system
+
+Most notifications of the battery manager report battery status, which
+is not worth a wakeup. Changes of the USB and wireless charger, like
+plugging one in, can be.
+
+Make the device wakeup capable before allocating the pmic_glink client
+(with a devm action calling device_init_wakeup(dev, false) so unbind
+tears down wakeup state after the client is released), and register a
+filter for charger notifications. Leave wakeup disabled by default, it
+is up to user space through power/wakeup.
+
+According to the comment in the driver, the firmware for the SC8280XP and
+X1E80100 variants sends no notification when the charger state changes,
+so enabling wakeup should have no effect there.
+
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/power/supply/qcom_battmgr.c | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index eb4deed..52d516f 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -5,6 +5,7 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ #include <linux/auxiliary_bus.h>
++#include <linux/device.h>
+ #include <linux/devm-helpers.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+@@ -1652,6 +1653,20 @@ out_complete:
+ 	complete(&battmgr->ack);
+ }
+ 
++static bool qcom_battmgr_is_charger_notification(const void *data, size_t len, void *priv)
++{
++	const struct qcom_battmgr_message *msg = data;
++	unsigned int notification;
++
++	if (le32_to_cpu(msg->hdr.opcode) != BATTMGR_NOTIFICATION ||
++	    len != sizeof(msg->hdr) + sizeof(msg->notification))
++		return false;
++
++	notification = le32_to_cpu(msg->notification) & 0xff;
++
++	return notification == NOTIF_USB_PROPERTY || notification == NOTIF_WLS_PROPERTY;
++}
++
+ static bool qcom_battmgr_is_response(const void *data, size_t len, void *priv)
+ {
+ 	const struct pmic_glink_hdr *hdr = data;
+@@ -1714,6 +1729,11 @@ static const struct of_device_id qcom_battmgr_of_variants[] = {
+ 
+ static char *qcom_battmgr_battery[] = { "battery" };
+ 
++static void qcom_battmgr_wakeup_cleanup(void *data)
++{
++	device_init_wakeup(data, false);
++}
++
+ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 			      const struct auxiliary_device_id *id)
+ {
+@@ -1814,6 +1834,11 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 	if (ret)
+ 		return ret;
+ 
++	device_set_wakeup_capable(dev, true);
++	ret = devm_add_action_or_reset(dev, qcom_battmgr_wakeup_cleanup, dev);
++	if (ret)
++		return ret;
++
+ 	battmgr->client = devm_pmic_glink_client_alloc(dev, PMIC_GLINK_OWNER_BATTMGR,
+ 						       qcom_battmgr_callback,
+ 						       qcom_battmgr_pdr_notify,
+@@ -1822,6 +1847,9 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 		return PTR_ERR(battmgr->client);
+ 
+ 	pmic_glink_client_set_response_filter(battmgr->client, qcom_battmgr_is_response);
++	pmic_glink_client_set_wakeup_filter(battmgr->client,
++					    qcom_battmgr_is_charger_notification);
++
+ 	pmic_glink_client_register(battmgr->client);
+ 
+ 	return 0;
+-- 
+2.54.0 (Apple Git-157)
+

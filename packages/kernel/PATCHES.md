@@ -780,6 +780,29 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0519-usb-typec-ucsi-clear-USB-role.patch`
   source: https://github.com/ROCKNIX/distribution/commit/c9629c95a5655dcfb68e8f3aaf75f9967a9e9656
   upstream: unknown
+- `patches/0647-usb-typec-ucsi-Clear-the-connector-state-on-unregist.patch`
+  source: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+- `patches/0648-usb-typec-ucsi-Disable-notifications-after-unregiste.patch`
+  source: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+- `patches/0649-usb-typec-ucsi-glink-Handle-a-restart-of-the-remote-.patch`
+  source: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+- `patches/0650-soc-qcom-pmic_glink-Deliver-notifications-from-a-fre.patch`
+  source: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  notes: Refreshed qcom_battmgr_probe() context against 7.4.
+- `patches/0651-soc-qcom-pmic_glink-Report-wakeup-events-on-behalf-o.patch`
+  source: https://lore.kernel.org/all/ba269cfb3839e737218a62404e0c057ea3ff4004.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/ba269cfb3839e737218a62404e0c057ea3ff4004.1798025834.git.tvlad744@gmail.com/
+- `patches/0652-usb-typec-ucsi-glink-Wake-up-the-system-on-connector.patch`
+  source: https://lore.kernel.org/all/687015eade2218a5635482cb0a086162022b1e76.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/687015eade2218a5635482cb0a086162022b1e76.1798025834.git.tvlad744@gmail.com/
+- `patches/0653-power-supply-qcom_battmgr-Allow-charger-changes-to-w.patch`
+  source: https://lore.kernel.org/all/1c7ad1897fab65e1384f69add1b520d835a3c8f5.1798025834.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/1c7ad1897fab65e1384f69add1b520d835a3c8f5.1798025834.git.tvlad744@gmail.com/
+  notes: Refreshed qcom_battmgr.c includes and probe context against 7.4.
 - `patches/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch
   upstream: unknown
@@ -1158,6 +1181,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch`
   source: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
   upstream: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
+- `patches/0645-usb-dwc3-notify-the-glue-of-role-changes-from-the-mode-switch-work.patch`
+  source: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
 - `patches/0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch`
   source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
   upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
@@ -1169,6 +1195,10 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch`
   source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
   upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+
+- `patches/0646-drm-msm-dp-abort-link-training-early-when-AUX-writes-fail.patch`
+  source: armada
+  upstream: local
 
 - `patches/0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/756c208f6cacc35fe09ca490d09a8aa574ec76d6/kernel/sm8250/patches/30-sm8250/1120-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch

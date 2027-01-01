@@ -1,0 +1,229 @@
+From d29902e2380a95978e74e9fe7a0fda01933f169d Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:35 +0200
+Subject: [PATCH 651/653] soc: qcom: pmic_glink: Report wakeup events on behalf
+ of clients
+
+The GLINK interrupt is not a wakeup interrupt, as most PMIC GLINK
+messages must not wake up the system, and the clients get notifications
+only after the system has resumed.
+
+Report the wakeup events in pmic_glink, when a notification arrives: it
+is a wakeup event if the device of the client may wake up the system and
+the optional wakeup filter of the client accepts it. Use a wakeup source
+of pmic_glink, and keep it active until the queued notifications have
+been passed on, so that the system does not go back to sleep before that.
+Messages accepted by the response filter of a client are passed on to it
+immediately and are not wakeup events.
+
+No client enables wakeup yet, so nothing changes for them.
+
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/soc/qcom/pmic_glink.c       | 85 +++++++++++++++++++++++++++++
+ include/linux/soc/qcom/pmic_glink.h |  2 +
+ 2 files changed, 87 insertions(+)
+
+diff --git a/drivers/soc/qcom/pmic_glink.c b/drivers/soc/qcom/pmic_glink.c
+index c018ecb..15e0465 100644
+--- a/drivers/soc/qcom/pmic_glink.c
++++ b/drivers/soc/qcom/pmic_glink.c
+@@ -6,6 +6,7 @@
+ #include <linux/auxiliary_bus.h>
+ #include <linux/cleanup.h>
+ #include <linux/delay.h>
++#include <linux/device.h>
+ #include <linux/list.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -16,6 +17,7 @@
+ #include <linux/soc/qcom/pmic_glink.h>
+ #include <linux/spinlock.h>
+ #include <linux/string.h>
++#include <linux/suspend.h>
+ #include <linux/workqueue.h>
+ 
+ #define PMIC_GLINK_SEND_TIMEOUT (5 * HZ)
+@@ -81,6 +83,8 @@ struct pmic_glink {
+ 	unsigned int num_notifications;
+ 	unsigned int num_dropped;
+ 	struct work_struct deliver_work;
++
++	struct wakeup_source *ws;
+ };
+ 
+ static struct pmic_glink *__pmic_glink;
+@@ -90,11 +94,13 @@ struct pmic_glink_client {
+ 	struct list_head node;
+ 
+ 	struct pmic_glink *pg;
++	struct device *dev;
+ 	unsigned int id;
+ 
+ 	void (*cb)(const void *data, size_t len, void *priv);
+ 	void (*pdr_notify)(void *priv, int state);
+ 	bool (*is_response)(const void *data, size_t len, void *priv);
++	bool (*wakeup_filter)(const void *data, size_t len, void *priv);
+ 	void *priv;
+ };
+ 
+@@ -109,6 +115,25 @@ static void _devm_pmic_glink_release_client(struct device *dev, void *res)
+ 	spin_unlock_irqrestore(&pg->client_lock, flags);
+ }
+ 
++/**
++ * devm_pmic_glink_client_alloc() - allocate a client of the PMIC GLINK service
++ * @dev:	client device, a child of the pmic_glink device
++ * @id:		owner of the messages for the client
++ * @cb:		called, in atomic context, with the messages for the client
++ * @pdr:	called, in atomic context, with the state of the remote service
++ * @priv:	passed to @cb, @pdr and the filters
++ *
++ * A notification for a client whose @dev may wake up the system, see
++ * device_may_wakeup(), is a wakeup event, unless the wakeup filter of the
++ * client rejects it. Notifications that arrive during system sleep reach @cb
++ * once the system has resumed, only the latest one of identical notifications.
++ *
++ * A message that the response filter of the client accepts reaches @cb
++ * immediately and is not a wakeup event.
++ *
++ * Return: the client, to be registered with pmic_glink_client_register(), or
++ * an ERR_PTR() on failure.
++ */
+ struct pmic_glink_client *devm_pmic_glink_client_alloc(struct device *dev,
+ 						       unsigned int id,
+ 						       void (*cb)(const void *, size_t, void *),
+@@ -123,6 +148,7 @@ struct pmic_glink_client *devm_pmic_glink_client_alloc(struct device *dev,
+ 		return ERR_PTR(-ENOMEM);
+ 
+ 	client->pg = pg;
++	client->dev = dev;
+ 	client->id = id;
+ 	client->cb = cb;
+ 	client->pdr_notify = pdr;
+@@ -153,6 +179,22 @@ void pmic_glink_client_set_response_filter(struct pmic_glink_client *client,
+ }
+ EXPORT_SYMBOL_GPL(pmic_glink_client_set_response_filter);
+ 
++/**
++ * pmic_glink_client_set_wakeup_filter() - select the wakeup notifications
++ * @client:	client from devm_pmic_glink_client_alloc(), not registered yet
++ * @filter:	called, in atomic context, with each notification for the client
++ *		that is not a response while its device may wake up the system;
++ *		returns true to wake the system up
++ *
++ * Without a filter, every notification for the client is a wakeup event.
++ */
++void pmic_glink_client_set_wakeup_filter(struct pmic_glink_client *client,
++					 bool (*filter)(const void *, size_t, void *))
++{
++	client->wakeup_filter = filter;
++}
++EXPORT_SYMBOL_GPL(pmic_glink_client_set_wakeup_filter);
++
+ void pmic_glink_client_register(struct pmic_glink_client *client)
+ {
+ 	struct pmic_glink *pg = client->pg;
+@@ -230,6 +272,26 @@ static bool pmic_glink_dispatch_response(struct pmic_glink *pg, const void *data
+ 	return others;
+ }
+ 
++static bool pmic_glink_is_wakeup_event(struct pmic_glink *pg, const void *data, size_t len,
++				       const struct pmic_glink_client *served)
++{
++	const struct pmic_glink_hdr *hdr = data;
++	struct pmic_glink_client *client;
++
++	guard(spinlock_irqsave)(&pg->client_lock);
++
++	list_for_each_entry(client, &pg->clients, node) {
++		if (client == served || client->id != le32_to_cpu(hdr->owner) ||
++		    !device_may_wakeup(client->dev))
++			continue;
++
++		if (!client->wakeup_filter || client->wakeup_filter(data, len, client->priv))
++			return true;
++	}
++
++	return false;
++}
++
+ static void pmic_glink_dispatch(struct pmic_glink *pg, const void *data, size_t len,
+ 				const struct pmic_glink_client *served)
+ {
+@@ -296,6 +358,7 @@ static int pmic_glink_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
+ 	struct pmic_glink_hdr *hdr;
+ 	struct pmic_glink *pg = dev_get_drvdata(&rpdev->dev);
+ 	struct pmic_glink_client *served;
++	bool wakeup;
+ 
+ 	if (len < sizeof(*hdr)) {
+ 		dev_warn(pg->dev, "ignoring truncated message\n");
+@@ -313,8 +376,16 @@ static int pmic_glink_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
+ 	if (!pmic_glink_dispatch_response(pg, data, len, &served))
+ 		return 0;
+ 
++	wakeup = pmic_glink_is_wakeup_event(pg, data, len, served);
++
+ 	guard(spinlock_irqsave)(&pg->event_lock);
+ 
++	/* Keep the system awake until the notification has been passed on */
++	if (wakeup) {
++		__pm_stay_awake(pg->ws);
++		pm_system_wakeup();
++	}
++
+ 	pmic_glink_add_notification(pg, data, len, served);
+ 	queue_work(system_freezable_wq, &pg->deliver_work);
+ 
+@@ -416,6 +487,7 @@ static void pmic_glink_deliver_work(struct work_struct *work)
+ 		if (!event) {
+ 			dropped = pg->num_dropped;
+ 			pg->num_dropped = 0;
++			__pm_relax(pg->ws);
+ 			spin_unlock_irqrestore(&pg->event_lock, flags);
+ 			break;
+ 		}
+@@ -520,6 +592,11 @@ static struct rpmsg_driver pmic_glink_rpmsg_driver = {
+ 	},
+ };
+ 
++static void pmic_glink_unregister_wakeup_source(void *ws)
++{
++	wakeup_source_unregister(ws);
++}
++
+ static int pmic_glink_probe(struct platform_device *pdev)
+ {
+ 	struct pdr_service *service;
+@@ -538,6 +615,14 @@ static int pmic_glink_probe(struct platform_device *pdev)
+ 	spin_lock_init(&pg->client_lock);
+ 	mutex_init(&pg->state_lock);
+ 
++	pg->ws = wakeup_source_register(&pdev->dev, dev_name(&pdev->dev));
++	if (!pg->ws && IS_ENABLED(CONFIG_PM_SLEEP))
++		return -ENOMEM;
++
++	ret = devm_add_action_or_reset(&pdev->dev, pmic_glink_unregister_wakeup_source, pg->ws);
++	if (ret)
++		return ret;
++
+ 	INIT_LIST_HEAD(&pg->events);
+ 	INIT_LIST_HEAD(&pg->state_down.event.node);
+ 	pg->state_down.event.is_state = true;
+diff --git a/include/linux/soc/qcom/pmic_glink.h b/include/linux/soc/qcom/pmic_glink.h
+index 044e3b1..99c6dd2 100644
+--- a/include/linux/soc/qcom/pmic_glink.h
++++ b/include/linux/soc/qcom/pmic_glink.h
+@@ -30,6 +30,8 @@ struct pmic_glink_client *devm_pmic_glink_client_alloc(struct device *dev,
+ 						       void *priv);
+ void pmic_glink_client_set_response_filter(struct pmic_glink_client *client,
+ 					   bool (*filter)(const void *, size_t, void *));
++void pmic_glink_client_set_wakeup_filter(struct pmic_glink_client *client,
++					 bool (*filter)(const void *, size_t, void *));
+ void pmic_glink_client_register(struct pmic_glink_client *client);
+ 
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+
