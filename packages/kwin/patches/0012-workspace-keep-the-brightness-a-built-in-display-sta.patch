@@ -1,0 +1,65 @@
+From fc1f2a4e979255e81b23d592c3bea1535b19189c Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 19:38:20 -0500
+Subject: [PATCH 12/12] workspace: keep the brightness a built-in display
+ starts with
+
+KWin restores its saved brightness when the desktop starts. On Armada
+the desktop follows Game Mode on the same display, so the screen jumps
+to a level the user set some other day.
+
+Take the level of a built-in display as the setting the first time its
+backlight is assigned. Later assignments are left alone, because the
+display may be dimmed by then. The level is not taken from a display
+in HDR mode or at its lowest level.
+---
+ src/workspace.cpp | 13 +++++++++++++
+ src/workspace.h   |  1 +
+ 2 files changed, 14 insertions(+)
+
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+index 9c17c4cd23..b5cbd1cf5e 100644
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -583,6 +583,11 @@ std::expected<void, OutputError> Workspace::applyOutputConfiguration(OutputConfi
+     if (!result) {
+         return result;
+     }
++    for (BackendOutput *output : backendOutputs) {
++        if (output->isInternal() && output->brightnessDevice() && !m_brightnessAdopted.contains(output->name())) {
++            m_brightnessAdopted.push_back(output->name());
++        }
++    }
+     updateOutputs();
+     m_outputConfigStore->storeConfig(backendOutputs, m_lidSwitchTracker->isLidClosed());
+     m_orientationSensor->setEnabled(m_outputConfigStore->isAutoRotateActive(backendOutputs, kwinApp()->tabletModeManager()->effectiveTabletMode()));
+@@ -1600,6 +1605,14 @@ void Workspace::assignBrightnessDevices(OutputConfiguration &outputConfig)
+             if (device != output->brightnessDevice()) {
+                 changeset->currentHardwareBrightness = device->observedBrightness();
+             }
++            // Armada: Game Mode and the desktop share the built-in display, so the desktop
++            // keeps the level it finds at its start. Later assignments may see a dimmed display.
++            if (output->isInternal() && !m_brightnessAdopted.contains(output->name())
++                && !changeset->highDynamicRange.value_or(output->highDynamicRange())) {
++                if (const auto observed = device->observedBrightness(); observed && *observed > 0) {
++                    changeset->brightness = observed;
++                }
++            }
+         }
+     }
+     for (BackendOutput *output : candidates) {
+diff --git a/src/workspace.h b/src/workspace.h
+index 2cabd22d75..4849344fb7 100644
+--- a/src/workspace.h
++++ b/src/workspace.h
+@@ -761,6 +761,7 @@ private:
+     DpmsState m_dpms = DpmsState::On;
+     QList<QString> m_recentlyRemovedDpmsOffOutputs;
+     QList<QString> m_previousBackendOutputs;
++    QList<QString> m_brightnessAdopted;
+     QTimer m_dpmsTimer;
+     std::shared_ptr<FileDescriptor> m_sleepInhibitor;
+     bool m_sleepPending = false;
+-- 
+2.56.1
+
