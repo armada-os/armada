@@ -8,7 +8,7 @@ const chooser = component("touchpadLeftTouchPressure highlightL4Grip eController
 const testDrawing = component("touchpadLeftTouchPressure highlightL4Grip viewBox");
 const launchDrawing = component("ThumbstickMoveAnimation highlightAButton viewBox");
 
-async function register(deviceId: string) {
+async function register(deviceId: string, services = Promise.resolve()) {
   const element = (type: any, props: any) => ({ type, props });
   const SP_JSX = { jsx: element, jsxs: element };
   const warnings: any[][] = [];
@@ -29,7 +29,7 @@ async function register(deviceId: string) {
     window: { SP_JSX },
     document: { styleSheets: [] },
     console: { warn: (...args: any[]) => warnings.push(args) },
-  }).registerDeviceDrawings();
+  }).registerDeviceDrawings(services);
   await new Promise((resolve) => setImmediate(resolve));
   return { SP_JSX, element, warnings, unregister };
 }
@@ -50,6 +50,19 @@ test("a failing replacement leaves Steam's element in place", async () => {
 test("devices without a drawing leave Steam unpatched", async () => {
   const { SP_JSX, element } = await register("ayn-thor");
   assert.equal(SP_JSX.jsx, element);
+});
+
+test("hooks the renderer Steam finishes loading", async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const { SP_JSX, element, unregister } = await register("ayn-odin-3", promise);
+  assert.equal(SP_JSX.jsx, element);
+  const renderer = (type: any, props: any) => ({ type, props });
+  SP_JSX.jsx = renderer;
+  resolve();
+  await new Promise((done) => setImmediate(done));
+  assert.notEqual(SP_JSX.jsx(testDrawing, {}).type, testDrawing);
+  unregister();
+  assert.equal(SP_JSX.jsx, renderer);
 });
 
 test("unregistering restores Steam's renderer", async () => {

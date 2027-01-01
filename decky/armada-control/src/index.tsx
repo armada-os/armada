@@ -29,7 +29,8 @@ export default definePlugin(() => {
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
   const unregisterCommunityLayouts = registerCommunityLayouts();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
-  const unregisterDeviceDrawings = registerDeviceDrawings();
+  const services = (window as any).App?.WaitForServicesInitialized?.();
+  const unregisterDeviceDrawings = registerDeviceDrawings(services);
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -51,7 +52,6 @@ export default definePlugin(() => {
       initializeHandledGames(null);
       return { state: { appids: [] as string[], protonDefault: "" }, loaded: false };
     });
-  const services = (window as any).App?.WaitForServicesInitialized?.();
   Promise.all([getStartupConfig().catch(() => null), handledRequest, services])
     .then(([config, handled]) => {
       if (cancelled) return;
