@@ -214,6 +214,7 @@
 0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch
 0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch
 0908-power-supply-qcom-battmgr-drop-power_now-on-SM8550.patch
+0909-power-supply-qcom-battmgr-hide-the-charge-thresholds-on-SM8550.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
@@ -300,6 +301,7 @@
 0528a-ASoC-qcom-sm8250-suspend-the-card-and-its-streams.patch
 0528b-ASoC-qcom-sm8250-limit-the-headphone-amplifier-to-0-dB.patch
 0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch
+0528d-ASoC-qcom-sc8280xp-limit-the-headphone-gain-to-0-dB.patch
 0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch
 0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch
 0531-ASoC-qcom-sc8280xp-release-the-board-i2s-clock-across-system-suspend.patch
@@ -329,6 +331,7 @@
 0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch
 0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch
 0092-soundwire-qcom-fix-off-by-one-error-in-port-exhaustion-check.patch
+0115-soundwire-qcom-clear-the-attach-interrupt-before-handling-it.patch
 0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
 0098-ASoC-codecs-lpass-tx-macro-keep-the-capture-muted-while-it-settles.patch
 0103-ASoC-codecs-lpass-va-macro-keep-the-capture-muted-while-it-settles.patch
@@ -407,5 +410,6 @@
 1316-input-himax-support-vdd-and-label.patch
 1317-input-rsinput-add-digital-triggers.patch
 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
+1319-power-supply-charging-led-brightness.patch
 1319-input-rsinput-add-report-period-property.patch
 1320-input-rsinput-discard-partial-frame-on-resume.patch

@@ -75,4 +75,24 @@ cmp -s "$package/steam_client_linux_arm64_stable_linuxarm64.manifest" \
 launch --desktop steam://open/games
 expect_args "-steamdeck -clientbeta linux_arm64_stable steam://open/games" "desktop"
 
+# Desktop Mode starts Steam again when it asks for a restart, and only then.
+# Game Mode leaves that to its session.
+cat >"$steam_root/steamrtarm64/steam" <<'STEAM'
+#!/usr/bin/env bash
+echo "$*" >>"$ARGS_FILE"
+(($(wc -l <"$ARGS_FILE") < 3)) && exit 42
+exit "${LAST_STATUS:-0}"
+STEAM
+starts() { wc -l <"$args_file"; }
+launch --desktop steam://open/games
+[[ "$(starts)" == 3 ]] || fail "desktop restart: $(starts) starts, want 3"
+[[ "$(sort -u "$args_file")" == "-steamdeck -clientbeta linux_arm64_stable steam://open/games" ]] \
+    || fail "desktop restart changed the arguments: $(cat "$args_file")"
+status=0
+LAST_STATUS=7 launch --desktop || status=$?
+[[ "$status" == 7 && "$(starts)" == 3 ]] || fail "desktop exit status: got $status after $(starts) starts, want 7 after 3"
+status=0
+launch -gamepadui || status=$?
+[[ "$status" == 42 && "$(starts)" == 1 ]] || fail "Game Mode: got $status after $(starts) starts, want 42 after 1"
+
 echo "steam-client-channel-test: ok"

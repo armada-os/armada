@@ -1,6 +1,5 @@
-"""Follow a state of Steam's interface through its debugging port."""
+"""Talk to Steam's interface through its debugging port."""
 import http.client
-import itertools
 import json
 
 import websocket
@@ -43,38 +42,51 @@ def pages():
     return steam_pages
 
 
-def states(steam_pages, name, watched):
-    """Yield each new state. `watched` is JavaScript for an object with `stores()` to observe and `read(state)`.
+class Connection:
+    """Runs JavaScript in Steam's interface. `name` is the page global that holds the pending answer."""
 
-    `name` is the page global that holds the pending answer.
-    """
-    # Web pages opened in Steam can take the title, but not the address.
-    [url] = [page["webSocketDebuggerUrl"] for page in steam_pages
-             if page["title"] == "SharedJSContext" and page["url"].startswith("https://steamloopback.host/")]
-    # Chromium refuses origins it was not started to allow.
-    steam = websocket.create_connection(url, timeout=5, suppress_origin=True)
-    try:
-        # The answer comes when the state changes, which can take hours.
-        steam.settimeout(None)
+    def __init__(self, steam_pages, name):
+        # Web pages opened in Steam can take the title, but not the address.
+        [url] = [page["webSocketDebuggerUrl"] for page in steam_pages
+                 if page["title"] == "SharedJSContext" and page["url"].startswith("https://steamloopback.host/")]
+        self.name = name
+        self.requests = 0
+        # Chromium refuses origins it was not started to allow.
+        self.socket = websocket.create_connection(url, timeout=5, suppress_origin=True)
+        # An answer can take hours.
+        self.socket.settimeout(None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_error):
+        # close() would wait for a reply that a crashed page never sends.
+        self.socket.shutdown()
+
+    def ask(self, expression):
+        """Answer with the value of the expression, once its promise resolves."""
+        self.requests += 1
+        # Chromium loses the answer if nothing in the page holds the promise.
+        self.socket.send(json.dumps({
+            "id": self.requests,
+            "method": "Runtime.evaluate",
+            "params": {"expression": f"window.{self.name} = {expression}", "awaitPromise": True},
+        }))
+        reply = {}
+        while reply.get("id") != self.requests:
+            reply = json.loads(self.socket.recv())
+        result = reply.get("result", {}).get("result", {})
+        if "value" not in result:
+            raise RuntimeError(result.get("description") or reply)
+        return result["value"]
+
+
+def states(steam_pages, name, watched):
+    """Yield each new state. `watched` is JavaScript for an object with `stores()` to observe and `read(state)`."""
+    with Connection(steam_pages, name) as steam:
         state = None
-        for request in itertools.count(1):
-            # Chromium loses the answer if nothing in the page holds the promise.
-            steam.send(json.dumps({
-                "id": request,
-                "method": "Runtime.evaluate",
-                "params": {"expression": f"window.{name} = {NEXT_STATE}({watched}, {json.dumps(state)})",
-                           "awaitPromise": True},
-            }))
-            reply = {}
-            while reply.get("id") != request:
-                reply = json.loads(steam.recv())
-            result = reply.get("result", {}).get("result", {})
-            if "value" not in result:
-                raise RuntimeError(result.get("description") or reply)
-            state = result["value"]
+        while True:
+            state = steam.ask(f"{NEXT_STATE}({watched}, {json.dumps(state)})")
             if state == "not ready":
                 raise NotReady
             yield state
-    finally:
-        # close() would wait for a reply that a crashed page never sends.
-        steam.shutdown()

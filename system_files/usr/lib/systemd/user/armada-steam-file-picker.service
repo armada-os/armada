@@ -1,0 +1,11 @@
+[Unit]
+Description=Show the desktop's file dialog for Steam
+PartOf=plasma-workspace.target
+
+[Service]
+ExecStart=/usr/libexec/armada/steam-file-picker
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=plasma-workspace.target

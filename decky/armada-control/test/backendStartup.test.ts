@@ -17,6 +17,19 @@ function setup() {
   return { api, calls };
 }
 
+test("charging LED writes can change either setting independently", async () => {
+  const { api, calls } = setup();
+  const dim = api.setChargingLed({ brightness: 0 });
+  const disable = api.setChargingLed({ enabled: false });
+  assert.deepEqual(calls.map(({ name, args }) => ({ name, args })), [
+    { name: "charging_led", args: [null, 0] },
+    { name: "charging_led", args: [false, undefined] },
+  ]);
+  calls[0].resolve({ enabled: true, brightness: 0 });
+  calls[1].resolve({ enabled: false });
+  await Promise.all([dim, disable]);
+});
+
 test("startup shares an overlapping request and releases both success and failure for subsequent reads", async () => {
   const { api, calls } = setup();
   const first = api.getStartupConfig();

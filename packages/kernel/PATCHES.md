@@ -576,6 +576,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0908-power-supply-qcom-battmgr-drop-power_now-on-SM8550.patch`
   source: armada
   upstream: local
+- `patches/0909-power-supply-qcom-battmgr-hide-the-charge-thresholds-on-SM8550.patch`
+  source: armada
+  upstream: local
 - `patches/0910-firmware-qcom-scm-allow-QSEECOM-on-OpenABL-s-platforms.patch`
   source: https://github.com/OpenHandheldCollective/OpenABL/blob/8f09253f8f93e7d9ff0b5baf3bda87976f0c54ac/Linux/0001-firmware-qcom-scm-allow-QSEECOM-on-OpenABL-s-platforms.patch
   upstream: unknown
@@ -844,6 +847,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0528c-ASoC-qcom-sm8250-limit-the-speaker-gain-to-0-dB.patch`
   source: armada
   upstream: local
+- `patches/0528d-ASoC-qcom-sc8280xp-limit-the-headphone-gain-to-0-dB.patch`
+  source: armada
+  upstream: local
 - `patches/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch`
   source: armada
   upstream: local
@@ -1017,11 +1023,12 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Adds the back buttons from the Odin 2 DTS into the Odin 2 Portal DTS
 - `dts/qcs8550-retroidpocket-rp6.dts.patch`
   source: armada
-  notes: Armada switches Pocket 6 from ROCKNIX's Odin 2 fallback to Retroid's own audio firmware, numbers the two amplifiers as Retroid's amplifier file does, and drives its haptics actuator as an LRA with the stock Android values (board-id 0x1001f overlay) instead of the inherited Odin 2 ERM config. It also routes the internal microphone, which Android reads as `DMIC6` on `SWR_MIC10`, instead of the Odin 2 one.
+  reference: https://github.com/RetroidPocket/linux/blob/2209a42da1a891d0d140293f5831c50e4aa9cc61/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
+  notes: The panel uses Retroid's supplies (found by @zrprod9-cmyk) and no PWM backlight, because the panel driver has its own (@cassidyjames). Armada switches Pocket 6 from ROCKNIX's Odin 2 fallback to Retroid's own audio firmware, numbers the two amplifiers as Retroid's amplifier file does, and drives its haptics actuator as an LRA with the stock Android values (board-id 0x1001f overlay) instead of the inherited Odin 2 ERM config. It also routes the internal microphone, which Android reads as `DMIC6` on `SWR_MIC10`, instead of the Odin 2 one.
 - `dts/qcs8550-retroidpocket-rpnova.dts.patch`
   source: armada
   reference: https://github.com/RetroidPocket/linux/blob/2209a42da1a891d0d140293f5831c50e4aa9cc61/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-  notes: Armada disables the inherited Pocket 6 PWM backlight and removes its panel reference so Nova uses its panel driver’s DSI backlight. Matches Retroid’s Nova panel wiring: L11B/L12B/L13B for vdd/vddio/vci, GPIO 70/143 fixed regulators for vdd18/vdd28, and rotation 0. Removes the inherited avdd supply and retains Armada DPU dithering and Nova's own ADSP firmware. The ROCKNIX Nova → RP6 → AYN common inheritance remains unchanged for other systems.
+  notes: Uses Armada's Nova panel driver with DPU dithering and rotation 0, the Pocket 6 panel supplies, and Nova's own ADSP firmware. The ROCKNIX Nova → RP6 → AYN common inheritance remains unchanged for other systems.
 - `dts/qcs8550-ayn-thor.dts.patch`
   source: armada
   notes: Armada fixes the hall-sensor pinctrl, makes only the lid-open edge wake, corrects touch orientation, and enables DPU dithering on the top panel after copying `dts/qcs8550-ayn-thor.dts`. It also sets `lid-switch` on the power key so it can't wake the device with the lid closed (patches 1306 and 1307). The two amplifiers are numbered as AYN's amplifier file does.
@@ -1069,6 +1076,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
   upstream: https://git.kernel.org/pub/scm/linux/kernel/git/vkoul/soundwire.git/commit/?id=14dd733a0ca53afed6e867773856df518f5a8432
   notes: Adapted to 7.4, which has neither the second exhaustion check nor the rollback next to it.
+- `patches/0115-soundwire-qcom-clear-the-attach-interrupt-before-handling-it.patch`
+  source: armada
+  upstream: local
 - `patches/0093-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch`
   source: https://github.com/portare-ch/portareos/blob/0eebe13357cf608c28f406d502c5a4f4af725b36/projects/PortareOS/devices/SM8550/patches/linux/1136-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
   upstream: unknown
@@ -1506,3 +1516,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch
   upstream: local
   notes: Removes a redundant comment from the panel descriptor patch.
+
+- `patches/1319-power-supply-charging-led-brightness.patch`
+  source: armada
+  upstream: local
