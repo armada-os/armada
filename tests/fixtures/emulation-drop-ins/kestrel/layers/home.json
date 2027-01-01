@@ -1,0 +1,14 @@
+{
+  "qt-config.ini": {
+    "[Data%20Storage]": {
+      "nand_directory": "{emulation}/data/kestrel/nand",
+      "sdmc_directory": "{emulation}/data/kestrel/sdmc",
+      "load_directory": "{emulation}/data/kestrel/load"
+    },
+    "[UI]": {
+      "Paths\\gamedirs\\size": "1",
+      "Paths\\gamedirs\\1\\path": "{emulation}/roms/kestrel",
+      "Paths\\gamedirs\\1\\deep_scan": "false"
+    }
+  }
+}

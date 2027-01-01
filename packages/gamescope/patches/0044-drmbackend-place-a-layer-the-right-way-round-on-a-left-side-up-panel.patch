@@ -1,0 +1,59 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 20:10:00 -0800
+Subject: [PATCH] DRMBackend: place a layer the right way round on a left-side-up panel
+
+On a rotated panel a layer's rect is turned into panel space with one
+placement for both turns. It is right for a panel mounted right side up
+(270) and backwards on both axes for left side up (90). Full-screen
+layers don't show it; a cursor on its own plane moved against the
+pointer.
+
+Place the rect for the panel's own turn, and by the texture's full size
+rather than its content: the plane maps the whole texture, and a cursor
+fills only a corner of its surface.
+
+---
+ src/Backends/DRMBackend.cpp | 27 ++++++++++++++++++++-------
+ 1 file changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 4e46bdc..5e45a23 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -2992,13 +2992,26 @@ LiftoffStateCacheEntry FrameInfoToLiftoffStateCacheEntry( struct drm_t *drm, con
+ 
+ 		if (g_bRotated && g_uOutputRotation == 0 && !frameInfo->layers.get( i ).physicalOriented)
+ 		{
+-			int64_t imageH = frameInfo->layers.get( i ).tex->contentHeight() / frameInfo->layers.get( i ).scale.y;
+-
+-			const int32_t x = crtcX;
+-			const uint64_t w = crtcW;
+-			crtcX = g_nOutputHeight - imageH - crtcY;
+-			crtcY = x;
+-			crtcW = crtcH;
++			// The rect in panel space. The plane maps the whole texture, so the rect is placed by
++			// its own size, not the content's (a cursor fills only a corner of its surface). A panel
++			// turned left side up (90) takes the rect the other way round from right side up (270):
++			// with one placement for both, a layer smaller than the output moved against its
++			// content on both axes there.
++			const int64_t x = crtcX;
++			const int64_t y = crtcY;
++			const int64_t w = crtcW;
++			const int64_t h = crtcH;
++			if ( drm->pConnector->GetCurrentOrientation() == GAMESCOPE_PANEL_ORIENTATION_90 )
++			{
++				crtcX = y;
++				crtcY = (int64_t) g_nOutputWidth - w - x;
++			}
++			else
++			{
++				crtcX = (int64_t) g_nOutputHeight - h - y;
++				crtcY = x;
++			}
++			crtcW = h;
+ 			crtcH = w;
+ 		}
+ 
+-- 
+2.56.0
+

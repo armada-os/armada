@@ -1,0 +1,10 @@
+# Transition only: remove with the swap in armada-decky-loader.
+[Unit]
+Description=Watch the Steam UI for Decky Loader compatibility
+
+[Path]
+PathChanged=/var/home/armada/.local/share/Steam/steamui/index.html
+PathChanged=/var/home/armada/.local/share/Steam/steamui/library.js
+
+[Install]
+WantedBy=multi-user.target

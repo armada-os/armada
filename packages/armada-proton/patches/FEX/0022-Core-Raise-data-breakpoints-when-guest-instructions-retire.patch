@@ -1,0 +1,1335 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:34 -0500
+Subject: [PATCH] Core: Deliver data breakpoints at retirement
+
+XCOM: Enemy Unknown exits early if accesses to watched memory fail to
+raise a debug exception. Both Windows frontends need the same x86 trap
+semantics.
+
+Use checked translations only on threads with active data breakpoints.
+Filter out unrelated accesses before testing for overlap. Combine hits
+from a single instruction into one trap after it retires and discard
+pending hits on a fault.
+
+REP can trap between iterations. Keep the bulk operation when the range
+misses all watches and no step is due. Otherwise check each iteration.
+
+The debug shadow after loading SS, masked vector accesses, gathers and
+I/O breakpoints remain unsupported.
+---
+diff --git a/FEXCore/Scripts/json_ir_generator.py b/FEXCore/Scripts/json_ir_generator.py
+--- a/FEXCore/Scripts/json_ir_generator.py
++++ b/FEXCore/Scripts/json_ir_generator.py
+@@ -58,6 +58,7 @@ class OpDefinition:
+     JITDispatch: bool
+     JITDispatchOverride: str
+     TiedSource: int
++    GuestMemory: str
+     Inline: list[str]
+     Arguments: list[OpArgument]
+     EmitValidation: list[str]
+@@ -275,6 +276,8 @@ def parse_ops(ops):
+             if "TiedSource" in op_val:
+                 OpDef.TiedSource = op_val["TiedSource"]
+ 
++            OpDef.GuestMemory = op_val.get("GuestMemory", "")
++
+             # Pad Inline out to the argument count
+             OpDef.Inline = [''] * len(OpDef.Arguments)
+             if "Inline" in op_val:
+@@ -780,6 +783,39 @@ def print_ir_allocator_helpers():
+                 output_file.write(") {\n")
+                 output_file.write("\t\tauto ListDataBegin = DualListData.ListBegin();\n")
+ 
++                if op.GuestMemory:
++                    kinds = {
++                        "Load": ("Addr", "Size", "false"),
++                        "Store": ("Addr", "Size", "true"),
++                        "StoreStack": ("Addr", "StoreSize", "true"),
++                        "LoadPair": ("Add(OpSize::i64Bit, Addr, int32_t(Offset))", "2 * OpSizeToSize(Size)", "false"),
++                        "StorePair": ("Add(OpSize::i64Bit, Addr, int32_t(Offset))", "2 * OpSizeToSize(Size)", "true"),
++                        "Push": ("Sub(OpSize::i64Bit, Addr, OpSizeToSize(ValueSize))", "OpSizeToSize(ValueSize)", "true"),
++                        # Pop can advance InoutAddr before the check runs.
++                        "Pop": ("_Copy(InoutAddr)", "OpSizeToSize(Size)", "false"),
++                        "LoadElement": ("Addr", "OpSizeToSize(ElementSize)", "false"),
++                        "StoreElement": ("Addr", "OpSizeToSize(ElementSize)", "true"),
++                        "Broadcast": ("Address", "OpSizeToSize(ElementSize)", "false"),
++                        "LoadNonTemporal": ("Add(OpSize::i64Bit, Addr, int64_t(Offset))", "OpSizeToSize(RegisterSize)", "false"),
++                        "StoreNonTemporal": ("Add(OpSize::i64Bit, Addr, int64_t(Offset))", "OpSizeToSize(RegisterSize)", "true"),
++                        "StoreNonTemporalPair": ("Add(OpSize::i64Bit, Addr, int64_t(Offset))", "2 * OpSizeToSize(RegisterSize)", "true"),
++                        "LoadX87": ("Addr", "10", "false"),
++                        "StoreX87": ("Addr", "10", "true"),
++                        # Even a failed CMPXCHG writes the destination.
++                        "Atomic": ("Addr", "OpSizeToSize(Size)", "true"),
++                        "AtomicPair": ("Addr", "2 * OpSizeToSize(Size)", "true"),
++                    }
++                    if op.GuestMemory not in kinds:
++                        ExitError(f"Invalid GuestMemory kind {op.GuestMemory} for {op.Name}")
++                    addr, size, write = kinds[op.GuestMemory]
++                    args = f"{addr}, {size}, {write}"
++                    if op.GuestMemory in ("Load", "Store", "StoreStack"):
++                        args += ", Offset, OffsetType, OffsetScale"
++
++                    output_file.write("\t\tif (GuestMemoryChecksEnabled) {\n")
++                    output_file.write(f"\t\t\tCheckGuestMemory({args});\n")
++                    output_file.write("\t\t}\n")
++
+                 idx = 0
+                 for arg in op.Arguments:
+                     if arg.IsSSA:
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -509,13 +509,39 @@ void ContextImpl::ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, boo
+ void ContextImpl::SetDebugRegisters(FEXCore::Core::InternalThreadState* Thread, const uint64_t (&Dr)[4], uint64_t Dr6, uint64_t Dr7) {
+   using CodeKind = CPU::CPUBackend::CodeKind;
+   auto& State = Thread->CurrentFrame->State;
++  auto& DataBP = Thread->CurrentFrame->DataBreakpoints;
+ 
++  DataBP.Pending = 0;
+   State.Dr6 = Dr6;
+   if (Dr7 == State.Dr7 && std::equal(std::begin(Dr), std::end(Dr), State.Dr)) {
+     return;
+   }
+ 
+-  const auto Kind = (Dr7 & 0xff) ? CodeKind::Private : CodeKind::Shared;
++  DataBP.ReadMask = 0;
++  DataBP.WriteMask = 0;
++  for (size_t i = 0; i < Core::CPUState::NUM_DEBUG_ADDRESSES; ++i) {
++    const auto RW = (Dr7 >> (16 + 4 * i)) & 3;
++    if (!((Dr7 >> (2 * i)) & 3) || !(RW & 1)) {
++      continue;
++    }
++    const uint64_t Size = Core::CPUState::BreakpointSize(i, Dr7);
++    const uint64_t Begin = Dr[i] & ~(Size - 1);
++    DataBP.Ranges[i] = {Begin, Begin + Size};
++    DataBP.WriteMask |= 1U << i;
++    if (RW == 3) {
++      DataBP.ReadMask |= 1U << i;
++    }
++  }
++
++  DataBP.ReadFilter = DataBP.MakeFilter(DataBP.ReadMask);
++  DataBP.WriteFilter = DataBP.MakeFilter(DataBP.WriteMask);
++
++  auto Kind = CodeKind::Shared;
++  if (DataBP.WriteMask) {
++    Kind = CodeKind::DataBreakpointChecks;
++  } else if (Dr7 & 0xff) {
++    Kind = CodeKind::Private;
++  }
+   if (Kind != CodeKind::Shared || Thread->CPUBackend->UsesPrivateCodeBuffers()) {
+     auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
+     bool Changed = false;
+@@ -576,6 +602,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+   bool HasCustomIR {};
+ 
+   const bool PrivateCode = Thread->CPUBackend->UsesPrivateCodeBuffers();
++  const bool InstrumentDataBreakpoints = Thread->CPUBackend->ChecksDataBreakpoints();
+   bool WantsDiskCachePatching = !PrivateCode && (DiskCache.IsReadingDiskCache() || DiskCache.IsWritingDiskCache());
+ 
+   if (HasCustomIRHandlers.load(std::memory_order_relaxed)) {
+@@ -669,6 +696,9 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+ #endif
+ 
+         bool IsLocked = DecodedInfo->Flags & FEXCore::X86Tables::DecodeFlags::FLAG_LOCK;
++        if (InstrumentDataBreakpoints) {
++          Thread->OpDispatcher->ResetInstructionRetirement();
++        }
+ 
+         // Do a partial register cache flush before every instruction. This
+         // prevents cross-instruction static register caching, while allowing
+@@ -684,7 +714,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+         // that more explicitly later.
+         Thread->OpDispatcher->FlushRegisterCache(true);
+ 
+-        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {
++        if (ExtendedDebugInfo || InstrumentDataBreakpoints || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {
+           Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);
+         }
+ 
+@@ -720,6 +750,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+           Thread->OpDispatcher->StartNewBlock();
+         }
+ 
++        bool CheckDataBreakpoint = false;
+         if (TableInfo && TableInfo->OpcodeDispatcher.OpDispatch) {
+           auto Fn = TableInfo->OpcodeDispatcher.OpDispatch;
+           Thread->OpDispatcher->ResetHandledLock();
+@@ -736,7 +767,18 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+           }
+ 
+           Thread->OpDispatcher->SetForceTSO(ForceTSO);
++          if (InstrumentDataBreakpoints) {
++            Thread->OpDispatcher->SetGuestMemoryChecks(true);
++          }
+           std::invoke(Fn, Thread->OpDispatcher, DecodedInfo);
++          if (InstrumentDataBreakpoints) {
++            using CheckResult = IR::OpDispatchBuilder::GuestMemoryCheckResult;
++            const auto Result = Thread->OpDispatcher->FinishGuestMemoryChecks();
++            if (Result == CheckResult::InvalidTerminator) {
++              LogMan::Msg::EFmt("Data breakpoint check at {:#x} can't retire with its instruction", InstAddress);
++            }
++            CheckDataBreakpoint = Result == CheckResult::NeedsRetirement;
++          }
+           if (Thread->OpDispatcher->HadDecodeFailure()) {
+             HadDispatchError = true;
+           } else {
+@@ -789,13 +831,12 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+ 
+         if (NeedsBlockEnd) {
+           // We had some instructions. Early exit
+-          Thread->OpDispatcher->ExitFunction(
+-            Thread->OpDispatcher->_InlineEntrypointOffset(GPRSize, Block.Entry + BlockInstructionsLength - GuestRIP));
++          Thread->OpDispatcher->ExitFunction(Thread->OpDispatcher->_InlineEntrypointOffset(GPRSize, Block.Entry + BlockInstructionsLength - GuestRIP),
++                                             IR::BranchHint::None, CheckDataBreakpoint);
+           break;
+         }
+ 
+-
+-        if (Thread->OpDispatcher->FinishOp(DecodedInfo->PC + DecodedInfo->InstSize, i + 1 == InstsInBlock)) {
++        if (Thread->OpDispatcher->FinishOp(DecodedInfo->PC + DecodedInfo->InstSize, i + 1 == InstsInBlock, CheckDataBreakpoint)) {
+           break;
+         }
+       }
+@@ -924,6 +965,11 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     return HostCode;
+   }
+ 
++  if (Thread->CPUBackend->ChecksDataBreakpoints()) {
++    // Per-access checks can multiply the size of the IR.
++    constexpr uint64_t InstrumentedMaxInst = 256;
++    MaxInst = std::min<uint64_t>(MaxInst ? MaxInst : Config.MaxInstPerBlock(), InstrumentedMaxInst);
++  }
+   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
+ 
+   std::optional<ExecutableFileSectionInfo> Region = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -400,11 +400,13 @@ void Dispatcher::EmitDispatcher() {
+     hlt(0);
+   }
+ 
++  ARMEmitter::BackwardLabel SynchronousFault;
+   {
+     // Faultless synchronous signal.
+     // Some games abuse SIGILL/SIGTRAP/SIGSEGV heavily and the fault overhead is visible.
+     // Instead of double faulting, clean up state and jump to the frontend to handle this.
+     // `FEXCore::Core::CpuStateFrame::SynchronousFaultData` needs to be setup at this point.
++    (void)Bind(&SynchronousFault);
+     GuestSignal_SynchronousFault = GetCursorAddress<uint64_t>();
+ 
+     SpillStaticRegs(TMP1);
+@@ -722,6 +724,58 @@ void Dispatcher::EmitDispatcher() {
+   FEXCore::Utils::MemberFunctionToPointerCast PMFCompileSingleStep(&FEXCore::Context::ContextImpl::CompileSingleStep);
+   dc64(PMFCompileSingleStep.GetConvertedPointer());
+ 
++  {
++    using Size = ARMEmitter::Size;
++    using DataBP = Core::CpuStateFrame::DataBreakpointState;
++
++    // TMP2 and TMP3 bound the access. TMP4 selects slots. TMP2 returns hits.
++    DataBreakpointCheckRanges = GetCursorAddress<uint64_t>();
++    for (size_t Slot = 0; Slot < Core::CPUState::NUM_DEBUG_ADDRESSES; ++Slot) {
++      ARMEmitter::ForwardLabel Next;
++      (void)tbz(TMP4, Slot, &Next);
++      const auto Range = offsetof(Core::CpuStateFrame, DataBreakpoints.Ranges) + Slot * sizeof(DataBP::Range);
++      ldr(TMP1, STATE, Range + offsetof(DataBP::Range, Begin));
++      sub(TMP1, TMP1, TMP3);
++      (void)tbz(TMP1, 63, &Next);
++      ldr(TMP1, STATE, Range + offsetof(DataBP::Range, End));
++      sub(TMP1, TMP2, TMP1);
++      (void)tbz(TMP1, 63, &Next);
++      orr(Size::i32Bit, TMP4, TMP4, 1U << (Slot + 4));
++      (void)Bind(&Next);
++    }
++    ldrb(TMP1, STATE_PTR(CpuStateFrame, DataBreakpoints.Pending));
++    orr(Size::i32Bit, TMP2, TMP1, TMP4, ARMEmitter::ShiftType::LSR, 4);
++    ret();
++
++    // The resume RIP must be saved before delivering a data trap.
++    DataBreakpointRetire = GetCursorAddress<uint64_t>();
++    ldrb(TMP2, STATE_PTR(CpuStateFrame, DataBreakpoints.Pending));
++    (void)cbz(Size::i32Bit, TMP2, &LoopTop);
++    strb(ARMEmitter::WReg::zr, STATE_PTR(CpuStateFrame, DataBreakpoints.Pending));
++    ldrb(TMP3, STATE_PTR(CpuStateFrame, State.flags[X86State::RFLAG_TF_RAW_LOC]));
++    // Bit 1 of packed TF maps to bit 14 (BS) in DR6.
++    and_(Size::i32Bit, TMP3, TMP3, 2);
++    orr(Size::i32Bit, TMP2, TMP2, TMP3, ARMEmitter::ShiftType::LSL, 13);
++    LoadConstant(Size::i32Bit, TMP1, Core::CPUState::DR6_RESET);
++    orr(Size::i32Bit, TMP1, TMP1, TMP2);
++    str(TMP1, STATE_PTR(CpuStateFrame, State.Dr6));
++
++    const Core::CpuStateFrame::SynchronousFaultDataStruct Fault = {
++      .FaultToTopAndGeneratedException = 1,
++      .Signal = Core::FAULT_SIGTRAP,
++      .TrapNo = X86State::X86_TRAPNO_DB,
++      .si_code = 2,
++      .err_code = 0,
++      .FaultAddress = 0,
++    };
++    uint64_t Constant {};
++    memcpy(&Constant, &Fault, sizeof(Constant));
++    LoadConstant(Size::i64Bit, TMP1, Constant);
++    str(TMP1, STATE_PTR(CpuStateFrame, SynchronousFaultData));
++    str(ARMEmitter::XReg::zr, STATE, offsetof(Core::CpuStateFrame, SynchronousFaultData) + 8);
++    (void)b(&SynchronousFault);
++  }
++
+   Start = reinterpret_cast<uint64_t>(DispatchPtr);
+   End = GetCursorAddress<uint64_t>();
+   ClearICache(reinterpret_cast<void*>(DispatchPtr), End - reinterpret_cast<uint64_t>(DispatchPtr));
+@@ -2748,6 +2802,8 @@ void Dispatcher::InitThreadPointers(FEXCore::Core::InternalThreadState* Thread)
+     Ptrs.ThreadDispatchCPUIDHandler = ThreadDispatchCPUIDHandler;
+     Ptrs.ThreadDispatchRemoveCodeEntry = ThreadDispatchRemoveCodeEntry;
+     Ptrs.GuestSignal_SynchronousFault = GuestSignal_SynchronousFault;
++    Thread->CurrentFrame->DataBreakpoints.CheckRanges = DataBreakpointCheckRanges;
++    Thread->CurrentFrame->DataBreakpoints.Retire = DataBreakpointRetire;
+     Ptrs.SignalReturnHandler = SignalHandlerReturnAddress;
+     Ptrs.SignalReturnHandlerRT = SignalHandlerReturnAddressRT;
+     Ptrs.F64SinHandler = F64SinHandlerAddress;
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
+@@ -88,6 +88,8 @@ private:
+   uint64_t SignalHandlerReturnAddress {};
+   uint64_t SignalHandlerReturnAddressRT {};
+   uint64_t GuestSignal_SynchronousFault {};
++  uint64_t DataBreakpointCheckRanges {};
++  uint64_t DataBreakpointRetire {};
+ 
+   uint64_t PauseReturnInstruction {};
+   std::array<uint64_t, FallbackABI::FABI_UNKNOWN> ABIPointers {};
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -54,6 +54,28 @@ DEF_OP(ExitFunction) {
+   }
+ 
+   uint64_t NewRIP;
++  const bool Instrumented = ChecksDataBreakpoints();
++  if (Instrumented) {
++    DataBreakpointExitThunk Exit {.Slow = {}, .Hint = Op->Hint, .ConstantRIP = {}, .RIPReg = ARMEmitter::XReg::zr};
++    if (IsInlineConstant(Op->NewRIP, &NewRIP) || IsInlineEntrypointOffset(Op->NewRIP, &NewRIP)) {
++      Exit.ConstantRIP = NewRIP;
++    } else {
++      Exit.RIPReg = GetReg(Op->NewRIP).X();
++    }
++
++    if (Op->Hint == IR::BranchHint::DataBreakpointTrap) {
++      EmitDataBreakpointExit(Exit);
++      return;
++    }
++
++    ldrb(TMP1, STATE_PTR(CpuStateFrame, State.flags[X86State::RFLAG_TF_RAW_LOC]));
++    if (Op->CheckDataBreakpoints) {
++      ldrb(TMP2, STATE_PTR(CpuStateFrame, DataBreakpoints.Pending));
++      orr(ARMEmitter::Size::i32Bit, TMP1, TMP1, TMP2);
++    }
++    auto& SlowExit = DataBreakpointExits.emplace_back(std::move(Exit));
++    cbnz_OrRestart(ARMEmitter::Size::i32Bit, TMP1, &SlowExit.Slow);
++  }
+ 
+   if constexpr (Context::BLOCK_DEBUGGING) {
+     // Skip block linking when BLOCK_DEBUGGING as it adds overhead and is unncessary.
+@@ -174,7 +196,7 @@ DEF_OP(ExitFunction) {
+         } else {
+           stp<ARMEmitter::IndexType::PRE>(ARMEmitter::XReg::zr, ARMEmitter::XReg::zr, REG_CALLRET_SP, -0x10);
+         }
+-      } else if (Op->Hint == IR::BranchHint::CheckTF) {
++      } else if (Op->Hint == IR::BranchHint::CheckTF && !Instrumented) {
+         ARMEmitter::ForwardLabel TFUnset;
+         ldrb(TMP1, STATE_PTR(CpuStateFrame, State.flags[X86State::RFLAG_TF_RAW_LOC]));
+         (void)cbz(ARMEmitter::Size::i32Bit, TMP1, &TFUnset);
+@@ -239,6 +261,24 @@ DEF_OP(ExitFunction) {
+   }
+ }
+ 
++void Arm64JITCore::EmitDataBreakpointExit(const DataBreakpointExitThunk& Exit) {
++  // Redispatch bypasses the usual call and return stack updates.
++  if (Exit.Hint == IR::BranchHint::Call) {
++    stp<ARMEmitter::IndexType::PRE>(ARMEmitter::XReg::zr, ARMEmitter::XReg::zr, REG_CALLRET_SP, -0x10);
++  } else if (Exit.Hint == IR::BranchHint::Return) {
++    ldr<ARMEmitter::IndexType::POST>(TMP1, REG_CALLRET_SP, 0x10);
++  }
++
++  auto RIP = Exit.RIPReg;
++  if (Exit.ConstantRIP) {
++    InsertGuestRIPMove(TMP1, *Exit.ConstantRIP);
++    RIP = TMP1;
++  }
++  str(RIP, STATE_PTR(CpuStateFrame, State.rip));
++  ldr(TMP1, STATE_PTR(CpuStateFrame, DataBreakpoints.Retire));
++  br(TMP1);
++}
++
+ DEF_OP(Jump) {
+   const auto Op = IROp->C<IR::IROp_Jump>();
+ 
+@@ -274,6 +314,9 @@ DEF_OP(CondJump) {
+     } else if (Op->Cond == IR::CondClass::TSTNZ) {
+       LOGMAN_THROW_A_FMT(Const < 64, "CondJump: Expected valid bit source");
+       tbnz_OrRestart(Reg, Const, TrueTargetLabel);
++    } else if (Op->Cond == IR::CondClass::DataBreakpointRead || Op->Cond == IR::CondClass::DataBreakpointWrite) {
++      LOGMAN_THROW_A_FMT(Const && Const <= UINT8_MAX, "CondJump: Expected guest access size");
++      EmitDataBreakpointCheck(Reg.X(), static_cast<uint8_t>(Const), Op->Cond == IR::CondClass::DataBreakpointWrite, TrueTargetLabel);
+     } else {
+       LOGMAN_THROW_A_FMT(false, "CondJump expected simple condition");
+     }
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -894,6 +894,8 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   JumpTargets.clear();
+   CallReturnTargets.clear();
+   PendingJumpThunks.clear();
++  DataBreakpointChecks.clear();
++  DataBreakpointExits.clear();
+   JumpTargets.resize(IR->GetHeader()->BlockCount, {});
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
+   DebugData->GuestOpcodes.clear();
+@@ -1028,6 +1030,12 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   }
+   PendingTargetLabel = nullptr;
+ 
++  EmitDataBreakpointCheckThunks();
++  for (auto& Exit : DataBreakpointExits) {
++    BindOrRestart(&Exit.Slow);
++    EmitDataBreakpointExit(Exit);
++  }
++
+   ARMEmitter::ForwardLabel l_ExitLink;
+   for (auto& PendingJumpThunk : PendingJumpThunks) {
+     // Align as 64-bit atomics are used on the HostCode field.
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -114,6 +114,24 @@ private:
+   };
+   fextl::vector<PendingJumpThunk> PendingJumpThunks;
+ 
++  struct DataBreakpointCheckThunk {
++    ARMEmitter::ForwardLabel Slow;
++    ARMEmitter::BackwardLabel Resume;
++    ARMEmitter::BiDirectionalLabel* Hit;
++    ARMEmitter::XRegister Address;
++    uint8_t Size;
++    bool IsWrite;
++  };
++  fextl::vector<DataBreakpointCheckThunk> DataBreakpointChecks;
++
++  struct DataBreakpointExitThunk {
++    ARMEmitter::ForwardLabel Slow;
++    IR::BranchHint Hint;
++    std::optional<uint64_t> ConstantRIP;
++    ARMEmitter::XRegister RIPReg;
++  };
++  fextl::vector<DataBreakpointExitThunk> DataBreakpointExits;
++
+   Utils::PoolBufferWithTimedRetirement<uint8_t*, 5000, 500> TempCodeBufferAllocator;
+ 
+   static uint64_t ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEXCore::Context::ExitFunctionLinkData* Record);
+@@ -650,6 +668,9 @@ private:
+                            bool MaskAllOnes);
+ 
+   void EmitTFCheck();
++  void EmitDataBreakpointCheckThunks();
++  void EmitDataBreakpointCheck(ARMEmitter::XRegister Addr, uint8_t Size, bool IsWrite, ARMEmitter::BiDirectionalLabel* Hit = nullptr);
++  void EmitDataBreakpointExit(const DataBreakpointExitThunk& Exit);
+ 
+   void EmitDivllu(ARMEmitter::Register Quotient, ARMEmitter::Register Remainder, ARMEmitter::Register Upper, ARMEmitter::Register Lower,
+                   ARMEmitter::Register Divisor);
+diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
+@@ -1478,6 +1478,69 @@ DEF_OP(VBroadcastFromMem) {
+   }
+ }
+ 
++DEF_OP(DataBreakpointRangeHits) {
++  using Size = ARMEmitter::Size;
++  const auto Op = IROp->C<IR::IROp_DataBreakpointRangeHits>();
++  const auto Addr = GetReg(Op->Addr).X();
++  add(Size::i64Bit, TMP3, Addr, GetReg(Op->Length).X());
++  mov(Size::i64Bit, TMP2, Addr);
++  const auto Mask =
++    Op->IsWrite ? offsetof(Core::CpuStateFrame, DataBreakpoints.WriteMask) : offsetof(Core::CpuStateFrame, DataBreakpoints.ReadMask);
++  ldrb(TMP4, STATE, Mask);
++  ldr(TMP1, STATE_PTR(CpuStateFrame, DataBreakpoints.CheckRanges));
++  fmov(Size::i64Bit, VTMP1.D(), ARMEmitter::XReg::x30);
++  blr(TMP1);
++  fmov(Size::i64Bit, ARMEmitter::XReg::x30, VTMP1.D());
++  mov(Size::i64Bit, GetReg(Node).X(), TMP2);
++}
++
++DEF_OP(DataBreakpointCheck) {
++  const auto Op = IROp->C<IR::IROp_DataBreakpointCheck>();
++  EmitDataBreakpointCheck(GetReg(Op->Addr).X(), Op->Size, Op->IsWrite);
++}
++
++void Arm64JITCore::EmitDataBreakpointCheck(ARMEmitter::XRegister Addr, uint8_t Size, bool IsWrite, ARMEmitter::BiDirectionalLabel* Hit) {
++  auto& Check = DataBreakpointChecks.emplace_back(DataBreakpointCheckThunk {{}, {}, Hit, Addr, Size, IsWrite});
++
++  if (Size > Core::CpuStateFrame::DataBreakpointState::MaxAccessSize) {
++    b_OrRestart(&Check.Slow);
++  } else {
++    const auto Offset =
++      IsWrite ? offsetof(Core::CpuStateFrame, DataBreakpoints.WriteFilter) : offsetof(Core::CpuStateFrame, DataBreakpoints.ReadFilter);
++    ldr(TMP1, STATE, Offset);
++    sub(ARMEmitter::Size::i32Bit, TMP2, Addr, TMP1);
++    and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP1, ARMEmitter::ShiftType::LSR, 32);
++    cbz_OrRestart(ARMEmitter::Size::i32Bit, TMP2, &Check.Slow);
++  }
++  (void)Bind(&Check.Resume);
++}
++
++void Arm64JITCore::EmitDataBreakpointCheckThunks() {
++  using Size = ARMEmitter::Size;
++  for (auto& Check : DataBreakpointChecks) {
++    BindOrRestart(&Check.Slow);
++    mov(Size::i64Bit, TMP2, Check.Address);
++    add(Size::i64Bit, TMP3, Check.Address, Check.Size);
++    const auto Mask =
++      Check.IsWrite ? offsetof(Core::CpuStateFrame, DataBreakpoints.WriteMask) : offsetof(Core::CpuStateFrame, DataBreakpoints.ReadMask);
++    ldrb(TMP4, STATE, Mask);
++    ldr(TMP1, STATE_PTR(CpuStateFrame, DataBreakpoints.CheckRanges));
++    // x30 may hold a live guest value across this call.
++    fmov(Size::i64Bit, VTMP1.D(), ARMEmitter::XReg::x30);
++    blr(TMP1);
++    fmov(Size::i64Bit, ARMEmitter::XReg::x30, VTMP1.D());
++    if (Check.Hit) {
++      cbz_OrRestart(Size::i32Bit, TMP2, &Check.Resume);
++    }
++    strb(TMP2, STATE_PTR(CpuStateFrame, DataBreakpoints.Pending));
++    if (Check.Hit) {
++      b_OrRestart(Check.Hit);
++    } else {
++      b_OrRestart(&Check.Resume);
++    }
++  }
++}
++
+ DEF_OP(Push) {
+   const auto Op = IROp->C<IR::IROp_Push>();
+   const auto ValueSize = IR::OpSizeToSize(Op->ValueSize);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -431,6 +431,10 @@ void OpDispatchBuilder::POPSegmentOp(OpcodeArgs, uint32_t SegmentReg) {
+   const auto SrcSize = OpSizeFromSrc(Op);
+   const auto DstSize = OpSizeFromDst(Op);
+ 
++  if (SegmentReg == FEXCore::X86Tables::DecodeFlags::FLAG_SS_PREFIX) {
++    // POP SS delays debug traps until after the next instruction.
++    SetGuestMemoryChecks(false);
++  }
+   auto NewSegment = Pop(SrcSize);
+ 
+   switch (SegmentReg) {
+@@ -1248,9 +1252,14 @@ void OpDispatchBuilder::MOVSegOp(OpcodeArgs, bool ToSeg) {
+   // The loads here also load the selector, NOT the base
+ 
+   if (ToSeg) {
++    const auto SegmentReg = Op->Dest.Data.GPR.GPR;
++    if (SegmentReg == FEXCore::X86State::REG_RDX || SegmentReg == FEXCore::X86State::REG_R10) {
++      // MOV SS delays debug traps until after the next instruction.
++      SetGuestMemoryChecks(false);
++    }
+     Ref Src = LoadSourceGPR_WithOpSize(Op, Op->Src[0], OpSize::i16Bit, Op->Flags);
+ 
+-    switch (Op->Dest.Data.GPR.GPR) {
++    switch (SegmentReg) {
+     case FEXCore::X86State::REG_RAX: // ES
+     case FEXCore::X86State::REG_R8:  // ES
+       _StoreContextGPR(OpSize::i16Bit, Src, offsetof(FEXCore::Core::CPUState, es_idx));
+@@ -2534,6 +2543,15 @@ void OpDispatchBuilder::BTOp(OpcodeArgs, uint32_t SrcIndex, BTAction Action) {
+     // Extract Signed offset
+     Src = Src.Sbfe(3, Size - 3);
+ 
++    const bool CheckBitOperand = GuestMemoryChecksEnabled;
++    if (CheckBitOperand) {
++      // x86 watches the full operand even when FEX reads one byte.
++      const auto OperandBytes = Size / 8;
++      const auto ByteOffset = Src.And(-uint64_t(OperandBytes)).Ref();
++      CheckGuestMemory(_Add(OpSize::i64Bit, Dest, ByteOffset), OperandBytes, Action != BTAction::BTNone);
++      SetGuestMemoryChecks(false);
++    }
++
+     // Get the address offset by shifting out the size of the op (To shift out the bit selection)
+     // Then use that to index in to the memory location by size of op
+     AddressMode Address = {.Base = Dest, .Index = Src.Ref(), .AddrSize = OpSize::i64Bit};
+@@ -2590,6 +2608,8 @@ void OpDispatchBuilder::BTOp(OpcodeArgs, uint32_t SrcIndex, BTAction Action) {
+     }
+     }
+ 
++    SetGuestMemoryChecks(CheckBitOperand);
++
+     // Now shift in to the correct bit location
+     if (!BitSelect.IsDefinitelyZero()) {
+       Value = _Lshr(std::max(OpSize::i32Bit, GetOpSize(Value)), Value, BitSelect.Ref());
+@@ -3307,6 +3327,11 @@ void OpDispatchBuilder::STOSOp(OpcodeArgs) {
+     return;
+   }
+ 
++  if (GuestMemoryChecksEnabled && (Op->Flags & (X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX))) {
++    RepeatedStringOpWithChecks(Op, &OpDispatchBuilder::STOSOp);
++    return;
++  }
++
+   const auto Size = OpSizeFromSrc(Op);
+   const bool Repeat = (Op->Flags & (FEXCore::X86Tables::DecodeFlags::FLAG_REP_PREFIX | FEXCore::X86Tables::DecodeFlags::FLAG_REPNE_PREFIX)) != 0;
+ 
+@@ -3352,6 +3377,11 @@ void OpDispatchBuilder::MOVSOp(OpcodeArgs) {
+     return;
+   }
+ 
++  if (GuestMemoryChecksEnabled && (Op->Flags & (X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX))) {
++    RepeatedStringOpWithChecks(Op, &OpDispatchBuilder::MOVSOp);
++    return;
++  }
++
+   // RA now can handle these to be here, to avoid DF accesses
+   const auto Size = OpSizeFromSrc(Op);
+ 
+@@ -3421,6 +3451,11 @@ void OpDispatchBuilder::CMPSOp(OpcodeArgs) {
+     return;
+   }
+ 
++  if (GuestMemoryChecksEnabled && (Op->Flags & (X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX))) {
++    RepeatedStringOpWithChecks(Op, &OpDispatchBuilder::CMPSOp);
++    return;
++  }
++
+   const auto Size = OpSizeFromSrc(Op);
+   OpSize AddrSize = GetStringOpSize(Op);
+ 
+@@ -3558,6 +3593,11 @@ void OpDispatchBuilder::LODSOp(OpcodeArgs) {
+     return;
+   }
+ 
++  if (GuestMemoryChecksEnabled && (Op->Flags & (X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX))) {
++    RepeatedStringOpWithChecks(Op, &OpDispatchBuilder::LODSOp);
++    return;
++  }
++
+   const auto Size = OpSizeFromSrc(Op);
+   OpSize AddrSize = GetStringOpSize(Op);
+ 
+@@ -3655,6 +3695,11 @@ void OpDispatchBuilder::SCASOp(OpcodeArgs) {
+     return;
+   }
+ 
++  if (GuestMemoryChecksEnabled && (Op->Flags & (X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX))) {
++    RepeatedStringOpWithChecks(Op, &OpDispatchBuilder::SCASOp);
++    return;
++  }
++
+   const auto Size = OpSizeFromSrc(Op);
+   OpSize AddrSize = GetStringOpSize(Op);
+   const bool Repeat = (Op->Flags & (FEXCore::X86Tables::DecodeFlags::FLAG_REPNE_PREFIX | FEXCore::X86Tables::DecodeFlags::FLAG_REP_PREFIX)) != 0;
+@@ -4338,7 +4383,10 @@ void OpDispatchBuilder::UpdatePrefixFromSegment(Ref Segment, uint32_t SegmentReg
+   // Fun quirk, if we mask the selector then it is premultiplied by 8 which we need to do for accessing anyway.
+   auto SegmentOffset = _And(OpSize::i32Bit, Segment, _Constant(0xfff8));
+   Ref SegmentBase = _LoadContextGPRIndexed(GDT, OpSize::i64Bit, offsetof(FEXCore::Core::CPUState, segment_arrays[0]), 8);
++  const bool CheckGuestAccesses = GuestMemoryChecksEnabled;
++  SetGuestMemoryChecks(false); // The descriptor table is FEX state.
+   Ref NewSegment = _LoadMemGPR(OpSize::i64Bit, SegmentBase, SegmentOffset, OpSize::i8Bit, MemOffsetType::UXTW, 1);
++  SetGuestMemoryChecks(CheckGuestAccesses);
+   CheckLegacySegmentWrite(NewSegment, SegmentReg);
+ 
+   // Extract the 32-bit base from the GDT segment.
+@@ -4794,6 +4842,8 @@ void OpDispatchBuilder::ResetWorkingList() {
+   IREmitter::ReownOrClaimBuffer();
+ 
+   JumpTargets.clear();
++  SetGuestMemoryChecks(false);
++  EmittedGuestMemoryCheck = false;
+   BlockSetRIP = false;
+   DecodeFailure = false;
+   ShouldDump = false;
+@@ -4806,6 +4856,127 @@ void OpDispatchBuilder::UnhandledOp(OpcodeArgs) {
+   DecodeFailure = true;
+ }
+ 
++void OpDispatchBuilder::RepeatedStringOpWithChecks(OpcodeArgs, void (OpDispatchBuilder::*Fn)(OpcodeArgs)) {
++  const auto String = Op->OP & ~1;
++  const bool ReadsSource = String == 0xA4 || String == 0xA6 || String == 0xAC;
++  const bool UsesDest = String != 0xAC;
++  const bool WritesDest = String == 0xA4 || String == 0xAA;
++  const bool StopsOnZF = String == 0xA6 || String == 0xAE;
++  const bool REPE = Op->Flags & X86Tables::DecodeFlags::FLAG_REP_PREFIX;
++  const auto ElementSize = IR::OpSizeToSize(OpSizeFromSrc(Op));
++  const auto Shift = FEXCore::ilog2(ElementSize);
++  const auto AddrSize = GetStringOpSize(Op);
++  const auto AddressBits = AddrSize == OpSize::i64Bit ? 63 : 32;
++
++  CalculateDeferredFlags();
++  Ref Count = LoadGPRRegister(X86State::REG_RCX, AddrSize);
++  Ref Length = _Lshl(OpSize::i64Bit, Count, Constant(Shift));
++  // DF holds +1 or -1. The range check must preserve guest flags.
++  Ref Back = _And(OpSize::i64Bit, _Sbfe(OpSize::i64Bit, 1, 7, LoadDF()), _Sub(OpSize::i64Bit, Constant(ElementSize), Length));
++
++  // A wrapped range can hide a hit on the first iteration.
++  Ref MayHit = _Or(OpSize::i64Bit, GetRFLAG(X86State::RFLAG_TF_RAW_LOC), _Lshr(OpSize::i64Bit, Count, Constant(AddressBits - Shift)));
++  auto CheckRange = [&](Ref Address, bool Write) {
++    Ref Start = _Add(OpSize::i64Bit, Address, Back);
++    Ref End = _Add(OpSize::i64Bit, Start, Length);
++    Ref Overflow = _Lshr(OpSize::i64Bit, _Or(OpSize::i64Bit, Start, End), Constant(AddressBits));
++    MayHit = _Or(OpSize::i64Bit, MayHit, _Or(OpSize::i64Bit, Overflow, _DataBreakpointRangeHits(Start, Length, Write)));
++  };
++  if (!Is64BitMode && (String == 0xA4 || String == 0xAA)) {
++    // Bulk MOVS and STOS add segment bases at host pointer width.
++    auto DestBase = GetSegment(0, X86Tables::DecodeFlags::FLAG_ES_PREFIX, true);
++    MayHit = _Or(OpSize::i64Bit, MayHit, DestBase);
++    if (ReadsSource) {
++      auto SourceBase = GetSegment(Op->Flags, X86Tables::DecodeFlags::FLAG_DS_PREFIX);
++      MayHit = _Or(OpSize::i64Bit, MayHit, SourceBase);
++    }
++  }
++  if (ReadsSource) {
++    CheckRange(AppendSegmentOffset(LoadGPRRegister(X86State::REG_RSI, AddrSize), Op->Flags, X86Tables::DecodeFlags::FLAG_DS_PREFIX), false);
++  }
++  if (UsesDest) {
++    CheckRange(AppendSegmentOffset(LoadGPRRegister(X86State::REG_RDI, AddrSize), 0, X86Tables::DecodeFlags::FLAG_ES_PREFIX, true), WritesDest);
++  }
++  if (Is64BitMode && AddrSize == OpSize::i32Bit) {
++    // The bulk handlers use all of RCX even with a 32-bit address size.
++    MayHit = Constant(1);
++  }
++  auto ToSingle = CondJump(MayHit);
++
++  auto Whole = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetFalseJumpTarget(ToSingle, Whole);
++  SetCurrentCodeBlock(Whole);
++  StartNewBlock();
++  SetGuestMemoryChecks(false);
++  std::invoke(Fn, this, Op);
++  SetGuestMemoryChecks(true);
++  CalculateDeferredFlags();
++  auto WholeDone = Jump();
++
++  auto Single = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetTrueJumpTarget(ToSingle, Single);
++  SetCurrentCodeBlock(Single);
++  StartNewBlock();
++  auto NoIterations = CondJump(LoadGPRRegister(X86State::REG_RCX, AddrSize), CondClass::EQ);
++
++  auto Iteration = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetFalseJumpTarget(NoIterations, Iteration);
++  SetCurrentCodeBlock(Iteration);
++  StartNewBlock();
++  auto OneIteration = *Op;
++  OneIteration.Flags &= ~(X86Tables::DecodeFlags::FLAG_REP_PREFIX | X86Tables::DecodeFlags::FLAG_REPNE_PREFIX);
++  std::invoke(Fn, this, &OneIteration);
++  Ref Remaining = Sub(AddrSize, LoadGPRRegister(X86State::REG_RCX, AddrSize), 1);
++  StoreGPRResultWithZExtSemantics(X86State::REG_RCX, Remaining, AddrSize);
++  Ref Repeat = Remaining;
++  if (StopsOnZF) {
++    Repeat = NZCVSelect(OpSize::i64Bit, REPE ? CondClass::EQ : CondClass::NEQ, Remaining, _InlineConstant(0));
++  }
++  CalculateDeferredFlags();
++  auto Again = CondJump(Repeat);
++
++  auto CheckIteration = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetTrueJumpTarget(Again, CheckIteration);
++  SetCurrentCodeBlock(CheckIteration);
++  StartNewBlock();
++  auto Pending = _LoadContextGPR(OpSize::i8Bit, offsetof(Core::CpuStateFrame, DataBreakpoints.Pending));
++  auto Step = GetRFLAG(X86State::RFLAG_TF_RAW_LOC);
++  auto Retire = CondJump(_Or(OpSize::i32Bit, Pending, Step));
++  SetFalseJumpTarget(Retire, Iteration);
++
++  auto ExitToSelf = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetTrueJumpTarget(Retire, ExitToSelf);
++  SetCurrentCodeBlock(ExitToSelf);
++  StartNewBlock();
++  // Resuming REP between iterations must skip its execute breakpoint.
++  SetRFLAG(Constant(1), X86State::RFLAG_RF_LOC);
++  ExitFunction(_InlineEntrypointOffset(GetGPROpSize(), Op->PC - Entry));
++
++  auto Done = CreateNewCodeBlockAfter(GetCurrentBlock());
++  SetJumpTarget(WholeDone, Done);
++  SetTrueJumpTarget(NoIterations, Done);
++  SetFalseJumpTarget(Again, Done);
++  SetCurrentCodeBlock(Done);
++  StartNewBlock();
++}
++
++IREmitter::IRPair<IROp_CondJump> OpDispatchBuilder::CheckDataBreakpointAtRetirement() {
++  if (!SingleGuestMemoryCheck || GuestMemoryCheckBlock != GetCurrentBlock()) {
++    return CondJump(_LoadContextGPR(OpSize::i8Bit, offsetof(Core::CpuStateFrame, DataBreakpoints.Pending)));
++  }
++
++  const auto Check = GetOpHeader(WrapNode(SingleGuestMemoryCheck))->C<IROp_DataBreakpointCheck>();
++  const auto Addr = UnwrapNode(Check->Addr);
++  const auto Size = Check->Size;
++  const auto Cond = Check->IsWrite ? CondClass::DataBreakpointWrite : CondClass::DataBreakpointRead;
++  if (GetWriteCursor() == SingleGuestMemoryCheck) {
++    SetWriteCursorBefore(SingleGuestMemoryCheck);
++  }
++  Remove(SingleGuestMemoryCheck);
++  FlushRegisterCache();
++  return _CondJump(Addr, _InlineConstant(Size), Invalid(), Invalid(), Cond);
++}
++
+ void OpDispatchBuilder::MOVGPROp(OpcodeArgs, uint32_t SrcIndex) {
+   // StoreResult will store with the same size as the input, so we allow upper
+   // garbage on the input. The zero extension would be pointless.
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -200,14 +200,15 @@ public:
+     auto Cond = Set ? CondClass::TSTNZ : CondClass::TSTZ;
+     return _CondJump(Src, InlineConst, InvalidNode, InvalidNode, Cond, OpSize::iInvalid, false);
+   }
+-  IRPair<IROp_ExitFunction> ExitFunction(Ref NewRIP, BranchHint Hint = BranchHint::None) {
++  IRPair<IROp_ExitFunction> ExitFunction(Ref NewRIP, BranchHint Hint = BranchHint::None, bool CheckDataBreakpoints = false) {
+     FlushRegisterCache();
+-    return _ExitFunction(GetOpSize(NewRIP), NewRIP, Hint, InvalidNode, InvalidNode);
++    return _ExitFunction(GetOpSize(NewRIP), NewRIP, Hint, InvalidNode, InvalidNode, 0, 0, CheckDataBreakpoints || EmittedGuestMemoryCheck);
+   }
+   IRPair<IROp_ExitFunction> ExitFunction(Ref NewRIP, BranchHint Hint, Ref CallReturnAddress, Ref CallReturnBlock,
+                                          uint64_t PatchSiteAddress = 0, uint64_t PatchSiteSize = 0) {
+     FlushRegisterCache();
+-    return _ExitFunction(GetOpSize(NewRIP), NewRIP, Hint, CallReturnAddress, CallReturnBlock, PatchSiteAddress, PatchSiteSize);
++    return _ExitFunction(GetOpSize(NewRIP), NewRIP, Hint, CallReturnAddress, CallReturnBlock, PatchSiteAddress, PatchSiteSize,
++                         EmittedGuestMemoryCheck);
+   }
+   IRPair<IROp_Break> Break(BreakDefinition Reason, Ref RelocatedPC = nullptr) {
+     FlushRegisterCache();
+@@ -221,9 +222,25 @@ public:
+     return _Thunk(ArgPtr, ThunkNameHash);
+   }
+ 
+-  bool FinishOp(uint64_t NextRIP, bool LastOp) {
++  bool FinishOp(uint64_t NextRIP, bool LastOp, bool CheckDataBreakpoint) {
+     ++RegCache.Index;
+ 
++    // ExitFunction already checks the fallthrough out of the trace.
++    if (CheckDataBreakpoint && (!LastOp || JumpTargets.contains(NextRIP))) {
++      auto Check = CheckDataBreakpointAtRetirement();
++      auto AccessBlock = GetCurrentBlock();
++      auto TrapBlock = CreateNewCodeBlockAtEnd();
++      SetTrueJumpTarget(Check, TrapBlock);
++      SetCurrentCodeBlock(TrapBlock);
++      StartNewBlock();
++      ExitFunction(_InlineEntrypointOffset(GetGPROpSize(), NextRIP - Entry), BranchHint::DataBreakpointTrap);
++
++      auto NextOpBlock = CreateNewCodeBlockAfter(AccessBlock);
++      SetFalseJumpTarget(Check, NextOpBlock);
++      SetCurrentCodeBlock(NextOpBlock);
++      StartNewBlock();
++    }
++
+     // If we are switching to a new block and this current block has yet to set a RIP
+     // Then we need to insert an unconditional jump from the current block to the one we are going to
+     // This happens most frequently when an instruction jumps backwards to another location
+@@ -241,7 +258,7 @@ public:
+         const auto GPRSize = GetGPROpSize();
+         // If we don't have a jump target to a new block then we have to leave
+         // Set the RIP to the next instruction and leave
+-        ExitFunction(_InlineEntrypointOffset(GPRSize, NextRIP - Entry));
++        ExitFunction(_InlineEntrypointOffset(GPRSize, NextRIP - Entry), BranchHint::None, CheckDataBreakpoint);
+       } else if (it != JumpTargets.end()) {
+         Jump(it->second.BlockEntry);
+         return true;
+@@ -326,6 +343,30 @@ public:
+     return NeedsBlockEnd;
+   }
+ 
++  void RepeatedStringOpWithChecks(X86Tables::DecodedOp Op, void (OpDispatchBuilder::*Fn)(X86Tables::DecodedOp));
++
++  void ResetInstructionRetirement() {
++    BlockSetRIP = false;
++    SingleGuestMemoryCheck = nullptr;
++    GuestMemoryCheckBlock = nullptr;
++  }
++
++  enum class GuestMemoryCheckResult { None, NeedsRetirement, InvalidTerminator };
++
++  GuestMemoryCheckResult FinishGuestMemoryChecks() {
++    SetGuestMemoryChecks(false);
++    if (!std::exchange(EmittedGuestMemoryCheck, false)) {
++      return GuestMemoryCheckResult::None;
++    }
++
++    const auto LastOp = GetWriteCursor()->Op(DualListData.DataBegin())->Op;
++    if (LastOp == OP_EXITFUNCTION || LastOp == OP_BREAK) {
++      return GuestMemoryCheckResult::None;
++    }
++
++    return IsBlockExit(LastOp) ? GuestMemoryCheckResult::InvalidTerminator : GuestMemoryCheckResult::NeedsRetirement;
++  }
++
+   void ResetHandledLock() {
+     HandledLock = false;
+   }
+@@ -1417,6 +1458,8 @@ protected:
+   }
+ 
+ private:
++  IRPair<IROp_CondJump> CheckDataBreakpointAtRetirement();
++
+   FEX_CONFIG_OPT(ReducedPrecisionMode, X87REDUCEDPRECISION);
+   FEX_CONFIG_OPT(RaiseDivideErrors, RAISEDIVIDEERRORS);
+   FEX_CONFIG_OPT(UndefinedFlagAcidTest, UNDEFINEDFLAGACIDTEST);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher/Flags.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher/Flags.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher/Flags.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher/Flags.cpp
+@@ -60,6 +60,13 @@ void OpDispatchBuilder::SetPackedRFLAG(bool Lower8, Ref Src) {
+     } else if (FlagOffset == FEXCore::X86State::RFLAG_PF_RAW_LOC || FlagOffset == FEXCore::X86State::RFLAG_CF_RAW_LOC) {
+       // PF and CF are both stored parity flipped.
+       SetRFLAG(SrcInverted, FlagOffset, FlagOffset, true);
++    } else if (FlagOffset == FEXCore::X86State::RFLAG_TF_RAW_LOC && Thread->CPUBackend->ChecksDataBreakpoints()) {
++      // Clearing TF in POPF or IRET must preserve a pending step trap.
++      const auto Offset = ARRAY_OFFSETOF(FEXCore::Core::CPUState, flags, FlagOffset);
++      auto PackedTF = _LoadContextGPR(OpSize::i8Bit, Offset);
++      auto NewTF = _Bfe(OpSize::i32Bit, 1, FlagOffset, Src);
++      auto NewPackedTF = _Or(OpSize::i32Bit, _And(OpSize::i32Bit, PackedTF, Constant(~1)), NewTF);
++      _StoreContextGPR(OpSize::i8Bit, NewPackedTF, Offset);
+     } else {
+       SetRFLAG(Src, FlagOffset, FlagOffset, true);
+     }
+diff --git a/FEXCore/Source/Interface/IR/IR.h b/FEXCore/Source/Interface/IR/IR.h
+--- a/FEXCore/Source/Interface/IR/IR.h
++++ b/FEXCore/Source/Interface/IR/IR.h
+@@ -523,7 +523,7 @@ enum class ShiftType : uint8_t {
+   ROR,
+ };
+ 
+-enum class BranchHint : uint8_t { None = 0, Call, Return, CheckTF };
++enum class BranchHint : uint8_t { None = 0, Call, Return, CheckTF, DataBreakpointTrap };
+ 
+ 
+ // Converts a size stored as an integer in to an OpSize enum.
+diff --git a/FEXCore/Source/Interface/IR/IR.json b/FEXCore/Source/Interface/IR/IR.json
+--- a/FEXCore/Source/Interface/IR/IR.json
++++ b/FEXCore/Source/Interface/IR/IR.json
+@@ -77,6 +77,8 @@
+       "FGT   = 19, /* float greater */",
+       "FU    = 20, /* float unordered */",
+       "FNU   = 21, /* float not unordered */",
++      "DataBreakpointRead = 22, /* read of Cmp2 bytes at Cmp1 hits a watch */",
++      "DataBreakpointWrite = 23, /* write of Cmp2 bytes at Cmp1 hits a watch */",
+       "",
+       "AL    = 32, /* always */"
+     ],
+@@ -313,7 +315,7 @@
+         "HasSideEffects": true,
+         "RAOverride": "2"
+       },
+-      "ExitFunction OpSize:#Size, GPR:$NewRIP, BranchHint:$Hint, GPR:$CallReturnAddress, SSA:$CallReturnBlock, i64:$PatchSiteAddress{0}, i64:$PatchSiteSize{0}": {
++      "ExitFunction OpSize:#Size, GPR:$NewRIP, BranchHint:$Hint, GPR:$CallReturnAddress, SSA:$CallReturnBlock, i64:$PatchSiteAddress{0}, i64:$PatchSiteSize{0}, i1:$CheckDataBreakpoints{false}": {
+         "Desc": ["Exits the current JIT function with a target RIP - optionally patchable from guest bytes for caching"
+                 ],
+         "Inline": ["Any"],
+@@ -535,18 +537,21 @@
+       },
+ 
+       "SSA = LoadMem RegisterClass:$Class, OpSize:#Size, GPR:$Addr, GPR:$Offset, OpSize:$Align, MemOffsetType:$OffsetType, u8:$OffsetScale": {
++        "GuestMemory": "Load",
+         "HasSideEffects": true,
+         "Inline": ["", "Mem"],
+         "DestSize": "Size"
+       },
+ 
+       "SSA:$Value1, SSA:$Value2 = LoadMemPair RegisterClass:$Class, OpSize:#Size, GPR:$Addr, u32:$Offset": {
++        "GuestMemory": "LoadPair",
+         "Desc": ["Load a pair of values from memory."],
+         "DestSize": "Size",
+         "HasSideEffects": true
+       },
+ 
+       "StoreMem RegisterClass:$Class, OpSize:#Size, SSA:$Value, GPR:$Addr, GPR:$Offset, OpSize:$Align, MemOffsetType:$OffsetType, u8:$OffsetScale": {
++        "GuestMemory": "Store",
+         "Desc": [ "Stores a value to memory.",
+                   "Zero Extends if value's type is too small",
+                   "Truncates if value's type is too large"
+@@ -557,6 +562,7 @@
+       },
+ 
+       "StoreMemPair RegisterClass:$Class, OpSize:#Size, SSA:$Value1, SSA:$Value2, GPR:$Addr, u32:$Offset": {
++        "GuestMemory": "StorePair",
+         "Desc": [ "Stores a pair of values to memory.",
+                   "Zero Extends if value's type is too small",
+                   "Truncates if value's type is too large"
+@@ -567,6 +573,8 @@
+       },
+ 
+       "StoreMemX87SVEOptPredicate OpSize:#RegisterSize, OpSize:#ElementSize, FPR:$Value, GPR:$Addr": {
++
++        "GuestMemory": "StoreX87",
+         "Desc": [ "Stores a value to memory using SVE predicate mask that's designed",
+                   "specifically for use in the X87 SVE Ldst optimization." ],
+         "DestSize": "RegisterSize",
+@@ -574,6 +582,7 @@
+         "ElementSize": "ElementSize"
+       },
+       "FPR = LoadMemX87SVEOptPredicate OpSize:#RegisterSize, OpSize:#ElementSize, GPR:$Addr": {
++        "GuestMemory": "LoadX87",
+         "Desc": [ "Loads a value to memory using SVE predicate mask that's designed",
+                   "specifically for use in the X87 SVE Ldst optimization." ],
+         "DestSize": "RegisterSize",
+@@ -581,6 +590,7 @@
+       },
+ 
+       "SSA = LoadMemTSO RegisterClass:$Class, OpSize:#Size, GPR:$Addr, GPR:$Offset, OpSize:$Align, MemOffsetType:$OffsetType, u8:$OffsetScale": {
++        "GuestMemory": "Load",
+         "HasSideEffects": true,
+         "Desc": ["Does a x86 TSO compatible load from memory. Offset must be Invalid()."
+                 ],
+@@ -589,6 +599,7 @@
+       },
+ 
+       "StoreMemTSO RegisterClass:$Class, OpSize:#Size, SSA:$Value, GPR:$Addr, GPR:$Offset, OpSize:$Align, MemOffsetType:$OffsetType, u8:$OffsetScale": {
++        "GuestMemory": "Store",
+         "Desc": ["Does a x86 TSO compatible store to memory. Offset must be Invalid()."
+                 ],
+         "Inline": ["Zero", "", "Memtso"],
+@@ -647,6 +658,7 @@
+         ]
+       },
+       "FPR = VLoadVectorElement OpSize:#RegisterSize, OpSize:#ElementSize, FPR:$DstSrc, u8:$Index, GPR:$Addr": {
++        "GuestMemory": "LoadElement",
+         "HasSideEffects": true,
+         "Desc": ["Does a memory load to a single element of a vector.",
+                  "Leaves the rest of the vector's data intact.",
+@@ -656,6 +668,7 @@
+         "ElementSize": "ElementSize"
+       },
+       "VStoreVectorElement OpSize:#RegisterSize, OpSize:#ElementSize, FPR:$Value, u8:$Index, GPR:$Addr": {
++        "GuestMemory": "StoreElement",
+         "Desc": ["Does a memory store of a single element of a vector.",
+                  "Matches arm64 st1 semantics"],
+         "HasSideEffects": true,
+@@ -663,11 +676,13 @@
+         "ElementSize": "ElementSize"
+       },
+       "FPR = VBroadcastFromMem OpSize:#RegisterSize, OpSize:#ElementSize, GPR:$Address": {
++        "GuestMemory": "Broadcast",
+         "Desc": ["Broadcasts an ElementSize value from memory into each element of a vector."],
+         "DestSize": "RegisterSize",
+         "ElementSize": "ElementSize"
+       },
+       "GPR = Push OpSize:#Size, OpSize:$ValueSize, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Push",
+         "Desc": [
+           "Pushes a value to the address, returning the new pointer after incrementing.",
+           "The address is decremented by the value size while.",
+@@ -694,6 +709,7 @@
+         "TiedSource": 0
+       },
+       "GPR:$Addr, GPR:$Value = Pop OpSize:$Size, GPR:$Addr": {
++        "GuestMemory": "Pop",
+         "Desc": [
+           "Pops a value from the address, updating the new pointer after incrementing.",
+           "The address is incremented by the size via an RMW source/destintaion."
+@@ -763,6 +779,7 @@
+         "DestSize": "OpSize::i64Bit"
+       },
+       "VStoreNonTemporal OpSize:#RegisterSize, FPR:$Value, GPR:$Addr, i8:$Offset": {
++        "GuestMemory": "StoreNonTemporal",
+         "Desc": ["Does a non-temporal memory store of a vector.",
+                  "Matches arm64 SVE stnt1b semantics.",
+                  "Specifically weak-memory model ordered to match x86 non-temporal stores."
+@@ -775,6 +792,7 @@
+         ]
+       },
+       "VStoreNonTemporalPair OpSize:#RegisterSize, FPR:$ValueLow, FPR:$ValueHigh, GPR:$Addr, i8:$Offset": {
++        "GuestMemory": "StoreNonTemporalPair",
+         "Desc": ["Does a non-temporal memory store of two vector registers.",
+                  "Matches arm64 stnp semantics.",
+                  "Specifically weak-memory model ordered to match x86 non-temporal stores."
+@@ -787,6 +805,7 @@
+         ]
+       },
+       "FPR = VLoadNonTemporal OpSize:#RegisterSize, GPR:$Addr, i8:$Offset": {
++        "GuestMemory": "LoadNonTemporal",
+         "HasSideEffects": true,
+         "Desc": ["Does a non-temporal memory load of a vector.",
+                  "Matches arm64 SVE ldnt1b semantics.",
+@@ -813,6 +832,7 @@
+     },
+     "Atomic": {
+       "GPR = CAS OpSize:#Size, GPR:$Expected, GPR:$Desired, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Does a compare and swap of values to a memory location",
+                  "This mostly matches the C++ atomic_compare_exchange_strong function",
+@@ -830,6 +850,7 @@
+         ]
+       },
+       "GPR:$Lo, GPR:$Hi = CASPair OpSize:#Size, GPR:$ExpectedLo, GPR:$ExpectedHi, GPR:$DesiredLo, GPR:$DesiredHi, GPR:$Addr": {
++        "GuestMemory": "AtomicPair",
+         "Desc": ["Does a compare and exchange with two pairs of values",
+                  "ssa0 is the comparison value",
+                  "ssa1 is the new value",
+@@ -843,6 +864,7 @@
+         ]
+       },
+       "GPR = AtomicSwap OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer swap"
+                 ],
+@@ -852,6 +874,7 @@
+         ]
+       },
+       "GPR = AtomicFetchAdd OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and add",
+                  "Atomically fetches %Addr and adds %value to the memory location",
+@@ -864,6 +887,7 @@
+         ]
+       },
+       "GPR = AtomicFetchSub OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and sub",
+                  "Atomically fetches %Addr and subtracts %value to the memory location",
+@@ -876,6 +900,7 @@
+         ]
+       },
+       "GPR = AtomicFetchAnd OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and binary and",
+                  "Atomically fetches %Addr and binary ands %value to the memory location",
+@@ -888,6 +913,7 @@
+         ]
+       },
+       "GPR = AtomicFetchCLR OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and binary clear",
+                  "Atomically fetches %Addr and binary clears %value to the memory location",
+@@ -902,6 +928,7 @@
+         ]
+       },
+       "GPR = AtomicFetchOr OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and binary or",
+                  "Atomically fetches %Addr and binary ors %value to the memory location",
+@@ -914,6 +941,7 @@
+         ]
+       },
+       "GPR = AtomicFetchXor OpSize:#Size, GPR:$Value, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and binary exclusive or",
+                  "Atomically fetches %Addr and binary exclusive ors %value to the memory location",
+@@ -926,6 +954,7 @@
+         ]
+       },
+       "GPR = AtomicFetchNeg OpSize:#Size, GPR:$Addr": {
++        "GuestMemory": "Atomic",
+         "HasSideEffects": true,
+         "Desc": ["Atomic integer fetch and two's complement negate",
+                  "Dest is the value prior to operating on the value in memory",
+@@ -3094,6 +3123,7 @@
+         "X87": true
+       },
+       "StoreStackMem OpSize:$SourceSize, OpSize:$StoreSize, GPR:$Addr, GPR:$Offset, OpSize:$Align, MemOffsetType:$OffsetType, u8:$OffsetScale": {
++        "GuestMemory": "StoreStack",
+         "Desc": [
+           "Takes the top value off the x87 stack and stores it to memory.",
+           "SourceSize is 128bit for F80 values, 64-bit for low precision.",
+@@ -3465,6 +3495,15 @@
+       }
+     },
+     "Backend": {
++      "DataBreakpointCheck GPR:$Addr, u8:$Size, i1:$IsWrite": {
++        "Desc": ["Accumulates data breakpoint hits for a guest memory access."],
++        "HasSideEffects": true
++      },
++      "GPR = DataBreakpointRangeHits GPR:$Addr, GPR:$Length, i1:$IsWrite": {
++        "Desc": ["Returns nonzero if a watch overlaps Length bytes at Addr, without recording a hit."],
++        "HasSideEffects": true,
++        "DestSize": "OpSize::i64Bit"
++      },
+       "Last": {
+         "HasSideEffects": true
+       }
+diff --git a/FEXCore/Source/Interface/IR/IRDumper.cpp b/FEXCore/Source/Interface/IR/IRDumper.cpp
+--- a/FEXCore/Source/Interface/IR/IRDumper.cpp
++++ b/FEXCore/Source/Interface/IR/IRDumper.cpp
+@@ -48,9 +48,8 @@ static void PrintArg(fextl::ostringstream* out, const IRListView*, CondClass Arg
+     return;
+   }
+ 
+-  static constexpr std::array<std::string_view, 22> CondNames = {"EQ",  "NEQ", "UGE",  "ULT", "MI",  "PL",  "VS",   "VC",
+-                                                                 "UGT", "ULE", "SGE",  "SLT", "SGT", "SLE", "TSTZ", "TSTNZ",
+-                                                                 "FLU", "FGE", "FLEU", "FGT", "FU",  "FNU"};
++  static constexpr std::array<std::string_view, 24> CondNames = {
++    "EQ", "NEQ", "UGE", "ULT", "MI", "PL", "VS", "VC", "UGT", "ULE", "SGE", "SLT", "SGT", "SLE", "TSTZ", "TSTNZ", "FLU", "FGE", "FLEU", "FGT", "FU", "FNU", "DataBreakpointRead", "DataBreakpointWrite"};
+ 
+   *out << CondNames[FEXCore::ToUnderlying(Arg)];
+ }
+@@ -345,6 +344,7 @@ static void PrintArg(fextl::ostringstream* out, const IRListView*, BranchHint Ar
+     case BranchHint::Call: return "Call";
+     case BranchHint::Return: return "Return";
+     case BranchHint::CheckTF: return "CheckTF";
++    case BranchHint::DataBreakpointTrap: return "DataBreakpointTrap";
+     }
+     return "<Unknown Branch Hint>";
+   }();
+diff --git a/FEXCore/Source/Interface/IR/IREmitter.h b/FEXCore/Source/Interface/IR/IREmitter.h
+--- a/FEXCore/Source/Interface/IR/IREmitter.h
++++ b/FEXCore/Source/Interface/IR/IREmitter.h
+@@ -144,6 +144,41 @@ public:
+     return _StoreContextIndexed(Value, Index, ByteSize, BaseOffset, Stride, RegClass::FPR);
+   }
+ 
++  void SetGuestMemoryChecks(bool Enabled) {
++    GuestMemoryChecksEnabled = Enabled;
++  }
++
++protected:
++  bool GuestMemoryChecksEnabled {};
++  bool EmittedGuestMemoryCheck {};
++  Ref SingleGuestMemoryCheck {};
++  Ref GuestMemoryCheckBlock {};
++
++  void CheckGuestMemory(Ref Addr, uint8_t Size, bool IsWrite) {
++    auto Check = _DataBreakpointCheck(Addr, Size, IsWrite);
++    SingleGuestMemoryCheck = EmittedGuestMemoryCheck ? nullptr : Check;
++    GuestMemoryCheckBlock = GetCurrentBlock();
++    EmittedGuestMemoryCheck = true;
++  }
++
++  void CheckGuestMemory(Ref Addr, OpSize Size, bool IsWrite, Ref Offset, MemOffsetType OffsetType, uint8_t OffsetScale) {
++    if (Offset != Invalid()) {
++      uint64_t Displacement;
++      if (OffsetType == MemOffsetType::SXTX && IsValueConstant(WrapNode(Offset), &Displacement)) {
++        Addr = Add(OpSize::i64Bit, Addr, Displacement * OffsetScale);
++      } else {
++        if (OffsetType == MemOffsetType::UXTW) {
++          Offset = _Bfe(OpSize::i64Bit, 32, 0, Offset);
++        } else if (OffsetType == MemOffsetType::SXTW) {
++          Offset = _Sbfe(OpSize::i64Bit, 32, 0, Offset);
++        }
++        Addr = _AddShift(OpSize::i64Bit, Addr, Offset, ShiftType::LSL, FEXCore::ilog2(OffsetScale));
++      }
++    }
++    CheckGuestMemory(Addr, OpSizeToSize(Size), IsWrite);
++  }
++
++public:
+   IRPair<IROp_LoadMem> _LoadMem(RegClass Class, OpSize Size, Ref ssa0, OpSize Align = OpSize::i8Bit) {
+     return _LoadMem(Class, Size, ssa0, Invalid(), Align, MemOffsetType::SXTX, 1);
+   }
+diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
+--- a/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -6,7 +6,9 @@
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Utils/Telemetry.h>
+ 
++#include <algorithm>
+ #include <atomic>
++#include <bit>
+ #include <cstddef>
+ #include <cstring>
+ #include <stdint.h>
+@@ -492,9 +494,50 @@ struct CpuStateFrame {
+ 
+   // Pointers that the JIT needs to load to remove relocations
+   JITPointers Pointers;
++
++  // Cached code embeds the offsets of the preceding fields.
++  struct DataBreakpointState {
++    static constexpr uint8_t MaxAccessSize = 32;
++    struct Range {
++      uint64_t Begin;
++      uint64_t End;
++    };
++    uint64_t ReadFilter {};
++    uint64_t WriteFilter {};
++    uint64_t CheckRanges {};
++    uint64_t Retire {};
++    Range Ranges[CPUState::NUM_DEBUG_ADDRESSES] {};
++    uint8_t ReadMask {};
++    uint8_t WriteMask {};
++    uint8_t Pending {};
++
++    // Low 32-bit aliases still need a full range check.
++    uint64_t MakeFilter(uint8_t Slots) const {
++      uint64_t Base = UINT64_MAX;
++      for (size_t i = 0; i < CPUState::NUM_DEBUG_ADDRESSES; ++i) {
++        if (Slots & (1U << i)) {
++          Base = std::min(Base, Ranges[i].Begin);
++        }
++      }
++      Base -= MaxAccessSize - 1;
++      uint32_t Possible = 0;
++      for (size_t i = 0; i < CPUState::NUM_DEBUG_ADDRESSES; ++i) {
++        if (Slots & (1U << i)) {
++          const uint32_t First = Ranges[i].Begin - (MaxAccessSize - 1) - Base;
++          const uint32_t Last = Ranges[i].End - 1 - Base;
++          Possible |= First | ((1ULL << std::bit_width(First ^ Last)) - 1);
++        }
++      }
++      return (uint64_t {~Possible} << 32) | static_cast<uint32_t>(Base);
++    }
++  } DataBreakpoints;
+ };
+ static_assert(offsetof(CpuStateFrame, State) == 0, "CPUState must be first member in CpuStateFrame");
+ static_assert(offsetof(CpuStateFrame, Pointers) % 8 == 0, "JITPointers need to be aligned to 8 bytes");
++// JIT byte loads and stores use 12-bit unsigned offsets.
++static_assert(offsetof(CpuStateFrame, DataBreakpoints.ReadMask) < 4096);
++static_assert(offsetof(CpuStateFrame, DataBreakpoints.WriteMask) < 4096);
++static_assert(offsetof(CpuStateFrame, DataBreakpoints.Pending) < 4096);
+ static_assert(offsetof(CpuStateFrame, Pointers) + sizeof(CpuStateFrame::Pointers) <= 32760, "JITPointers maximum pointer needs to be less "
+                                                                                             "than architecture maximum 32768");
+ 
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -562,6 +562,7 @@ static ARM64_NT_CONTEXT StoreStateToPackedECContext(FEXCore::Core::InternalThrea
+ 
+ static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& GuestContext) {
+   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
++  Thread->CurrentFrame->DataBreakpoints.Pending = 0;
+ 
+   // X64 Windows always clears TF, DF and AF when handling an exception, restoring after.
+   // Current ARM64EC windows can only restore NZCV+SS when returning from an exception and other flags are left untouched from the handler context.
+@@ -857,6 +858,7 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+           CTX->IsAddressInCurrentBlock(Thread, FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
+         // If we are not patching ourself (single inst block case) and potentially patching the current block, this is inline SMC. Reconstruct the current context (before the SMC write) then single step the write to reduce it to regular SMC.
+         Exception::ReconstructThreadState(Thread, *NativeContext);
++        Thread->CurrentFrame->DataBreakpoints.Pending = 0;
+         LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", NativeContext->Pc,
+                           Thread->CurrentFrame->State.rip, FaultAddress);
+         NativeContext->Pc = CPUArea.DispatcherLoopTopEnterECFillSRA();
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -51,6 +51,7 @@ $end_info$
+ #include "BTInterface.h"
+ #include "Windows/Common/SHMStats.h"
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <type_traits>
+ #include <atomic>
+@@ -545,6 +546,8 @@ static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const PEX
+   auto FrontendData = GetFrontendThreadData(Thread);
+   BOOL FirstChance = TRUE;
+ 
++  Thread->CurrentFrame->DataBreakpoints.Pending = 0;
++
+   // Needs to be stored in not a stack-variable otherwise WINE can overwrite it on NtRaiseException.
+   FrontendData->TmpRecord = FEX::Windows::HandleGuestException(Fault, *Rec, GuestContext->Eip, GuestContext->Eax, GuestContext->Ecx, FirstChance);
+   if (Rec->ExceptionCode == EXCEPTION_SINGLE_STEP) {
+@@ -1010,6 +1013,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+         if (CTX->IsAddressInCodeBuffer(Thread, Context->Pc) && !CTX->IsCurrentBlockSingleInst(Thread) &&
+             CTX->IsAddressInCurrentBlock(Thread, FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
+           Context::ReconstructThreadState(Context);
++          Thread->CurrentFrame->DataBreakpoints.Pending = 0;
+           LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", Context->Pc,
+                             Thread->CurrentFrame->State.rip, FaultAddress);
+ 

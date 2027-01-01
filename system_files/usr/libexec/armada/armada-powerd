@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import configparser
+import math
 import os
 import shutil
 import signal
@@ -13,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/armada")
 import armada_perf
+from armada_fan import FAN_DEFAULTS, discover_fan_hwmon, read_fan_settings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -22,10 +24,20 @@ IFACE = "org.armada.Power1"
 IFACE_PROFILE = "com.steampowered.SteamOSManager1.PerformanceProfile1"
 IFACE_GPU = "com.steampowered.SteamOSManager1.GpuPerformanceLevel1"
 IFACE_CPU = "com.steampowered.SteamOSManager1.CpuScaling1"
+IFACE_LOW_POWER = "com.steampowered.SteamOSManager1.LowPowerMode1"
 LOGIN1_NAME = "org.freedesktop.login1"
 LOGIN1_PATH = "/org/freedesktop/login1"
 LOGIN1_IFACE = "org.freedesktop.login1.Manager"
+LOGIN1_SEAT_PATH = "/org/freedesktop/login1/seat/seat0"
+# Any other graphical seat session, including Armada's unnamed Plasma one, is Desktop Mode.
+GAME_MODE_DESKTOPS = {"gamescope"}
+MODES = ("game", "desktop")
 PROFILES = ["eco", "balanced", "performance"]
+PPD_NAME = "org.freedesktop.UPower.PowerProfiles"
+PPD_PATH = "/org/freedesktop/UPower/PowerProfiles"
+# Plasma labels and cycles profiles by the power-profiles-daemon names.
+PPD_PROFILES = {"power-saver": "eco", "balanced": "balanced", "performance": "performance"}
+PPD_NAMES = {profile: name for name, profile in PPD_PROFILES.items()}
 STATE_FILE = Path("/var/lib/armada/powerd.state")
 FACTORY_CONFIG_FILE = Path("/usr/share/armada/power-profiles.conf")
 CONFIG_FILE = Path("/etc/armada/power-profiles.conf")
@@ -76,6 +88,41 @@ XML = f"""
   <interface name="{IFACE_CPU}">
     <property name="AvailableCpuScalingGovernors" type="as" access="read"/>
     <property name="CpuScalingGovernor" type="s" access="readwrite"/>
+  </interface>
+  <interface name="{IFACE_LOW_POWER}">
+    <method name="EnterDownloadMode">
+      <arg type="s" name="identifier" direction="in"/>
+      <arg type="h" name="handle" direction="out"/>
+    </method>
+    <method name="ListDownloadModeHandles">
+      <arg type="a{{su}}" name="identifiers" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+PPD_XML = f"""
+<node>
+  <interface name="{PPD_NAME}">
+    <method name="HoldProfile">
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="s" name="reason" direction="in"/>
+      <arg type="s" name="application_id" direction="in"/>
+      <arg type="u" name="cookie" direction="out"/>
+    </method>
+    <method name="ReleaseProfile">
+      <arg type="u" name="cookie" direction="in"/>
+    </method>
+    <signal name="ProfileReleased">
+      <arg type="u" name="cookie"/>
+    </signal>
+    <property name="ActiveProfile" type="s" access="readwrite"/>
+    <property name="PerformanceInhibited" type="s" access="read"/>
+    <property name="PerformanceDegraded" type="s" access="read"/>
+    <property name="Profiles" type="aa{{sv}}" access="read"/>
+    <property name="Actions" type="as" access="read"/>
+    <property name="ActiveProfileHolds" type="aa{{sv}}" access="read"/>
+    <property name="Version" type="s" access="read"/>
   </interface>
 </node>
 """
@@ -187,13 +234,48 @@ def parse_fan_curve(value):
     return sorted(curve, reverse=True)
 
 
+def parse_governor_tunables(parser):
+    tunables = {}
+    for section in parser.sections():
+        if not section.startswith("governor."):
+            continue
+        governor = section.removeprefix("governor.")
+        if not governor.isidentifier():
+            continue
+        values = {}
+        for key, value in parser.items(section):
+            value = value.strip()
+            if key.isidentifier() and value.isdigit():
+                values[key] = value
+        if values:
+            tunables[governor] = values
+    return tunables
+
+
 def require_section(parser, section):
     if not parser.has_section(section):
         raise ValueError(f"missing config section [{section}]")
 
 
 def require_ratio(parser, section, key):
-    return clamp(parser.getfloat(section, key), 0.0, 1.0)
+    value = parser.getfloat(section, key)
+    if not math.isfinite(value):
+        raise ValueError(f"{key} must be a finite number")
+    return clamp(value, 0.0, 1.0)
+
+
+def optional_mhz(parser, section, key):
+    value = parser.get(section, key, fallback="").strip()
+    if not value:
+        return None
+    try:
+        mhz = int(value)
+    except ValueError:
+        mhz = 0
+    if mhz <= 0:
+        print(f"armada-powerd: ignoring invalid {key}={value} in [{section}]", file=sys.stderr)
+        return None
+    return mhz
 
 
 def fan_enable_mode(hwmon):
@@ -213,16 +295,7 @@ def external_power_online():
 
 
 def fan_safe_once():
-    fan_hwmon = None
-    for path in Path("/sys/class/hwmon").glob("hwmon*"):
-        if read_text(path / "name") == "pwmfan" and (path / "pwm1").exists():
-            fan_hwmon = path
-            break
-    if not fan_hwmon:
-        for path in Path("/sys/class/hwmon").glob("hwmon*"):
-            if (path / "pwm1").exists():
-                fan_hwmon = path
-                break
+    fan_hwmon = discover_fan_hwmon()
     if not fan_hwmon:
         return
     enable = fan_hwmon / "pwm1_enable"
@@ -244,26 +317,32 @@ class ArmadaPower:
         self.profile = ""
         self.gpu_level = "auto"
         self.manual_gpu_clock = 0
+        self.gpu_manual_shown = {}
         self.smoothed_temp = 0.0
+        self.fan_control_signature = None
         self.last_pwm = 0
         self.suspended = False
         self.suspend_save = {}
         self.connection = None
+        self.download_handles = {}
+        self.mode = "game"
+        self.holds = {}
+        self.next_cookie = 1
+        self.hold_watches = {}
         self.scx_child = None
         self.scx_spec = None
         self.scx_failed = None
         self.scx_warned = set()
         self.load_config()
-        self.profile = self.default_profile
+        self.mode_profiles = {mode: self.default_profile for mode in MODES}
         self.discover()
         self.apply_underclock_refs()
         self.load_state()
+        self.profile = self.mode_profiles[self.mode]
         if self.fan_pwm:
             current = read_text(self.fan_pwm)
             self.last_pwm = int(current) if current.isdigit() else self.fan_config["min_pwm"]
         self.apply_profile()
-        if self.gpu_level == "manual" and self.manual_gpu_clock:
-            self.set_gpu_manual_clock(self.manual_gpu_clock)
         self.apply_irq_affinity()
         self.apply_sleep_charging_pwm()
         self.fan_tick()
@@ -287,14 +366,12 @@ class ArmadaPower:
             return
         for profile in PROFILES:
             config = self.profile_config[profile]
-            if config["cpu_max_policy"]:
-                continue
             level = config.get("cpu_underclock", "none")
-            if level in ("", "none", "stock"):
+            if level in ("", "none", "stock", "custom"):
                 continue
             caps = self.underclock_config.get(device_class, {}).get(level)
             if caps:
-                config["cpu_max_policy"] = dict(caps)
+                config["cpu_max_policy"] = {**caps, **config["cpu_max_policy"]}
 
     def parse_config(self, include_user=True):
         underclock_config = {}
@@ -310,6 +387,13 @@ class ArmadaPower:
         default_profile = parser.get("general", "default_profile").strip().lower()
         if default_profile not in PROFILES:
             raise ValueError(f"invalid default_profile: {default_profile}")
+        require_section(parser, "fan")
+        fan_config = read_fan_settings(parser)
+        fan_config["max_pwm"] = clamp(parser.getint("fan", "max_pwm"), fan_config["min_pwm"], 255)
+        fan_config["pwm_quantum"] = clamp(parser.getint("fan", "pwm_quantum", fallback=1), 1, 255)
+        fan_config["charging_pwm"] = clamp(
+            parser.getint("fan", "charging_pwm", fallback=0), 0, fan_config["max_pwm"]
+        )
         for section in parser.sections():
             if not section.startswith("underclock."):
                 continue
@@ -338,7 +422,7 @@ class ArmadaPower:
                 continue
             curve = parse_fan_curve(parser.get(section, "curve", fallback=""))
             if curve:
-                fan_curves[parts[1]] = curve
+                fan_curves[parts[1]] = {"curve": curve, **read_fan_settings(parser, section, fan_config)}
         if not fan_curves:
             raise ValueError("missing fan curves")
         for profile in PROFILES:
@@ -352,7 +436,9 @@ class ArmadaPower:
                 "cpu_max": require_ratio(parser, section, "cpu_max"),
                 "cpu_underclock": parser.get(section, "cpu_underclock").strip().lower(),
                 "gpu_max": require_ratio(parser, section, "gpu_max"),
+                "gpu_max_mhz": optional_mhz(parser, section, "gpu_max_mhz"),
                 "gpu_min": require_ratio(parser, section, "gpu_min"),
+                "gpu_min_mhz": optional_mhz(parser, section, "gpu_min_mhz"),
                 "fan_curve": fan_curve,
                 "cpu_max_policy": {},
             }
@@ -373,19 +459,6 @@ class ArmadaPower:
                 except ValueError:
                     pass
             profile_config[profile] = config
-        require_section(parser, "fan")
-        fan_config = {
-            key: parser.getint("fan", key)
-            for key in ("min_pwm", "max_pwm", "ramp_up", "ramp_down")
-        }
-        fan_config["smoothing"] = clamp(parser.getfloat("fan", "smoothing"), 0.0, 0.99)
-        fan_config["pwm_quantum"] = clamp(parser.getint("fan", "pwm_quantum", fallback=1), 1, 255)
-        fan_config["min_pwm"] = clamp(fan_config["min_pwm"], 0, 255)
-        fan_config["max_pwm"] = clamp(fan_config["max_pwm"], fan_config["min_pwm"], 255)
-        fan_config["charging_pwm"] = clamp(
-            parser.getint("fan", "charging_pwm", fallback=0), 0, fan_config["max_pwm"]
-        )
-
         fan_safe_above = clamp(
             parser.getint("suspend", "fan_safe_above", fallback=55),
             0,
@@ -408,6 +481,7 @@ class ArmadaPower:
         }
         system_config = {
             "irq_cores": parser.get("system", "irq_cores", fallback="auto").strip(),
+            "governor_tunables": parse_governor_tunables(parser),
         }
         return (default_profile, underclock_config, fan_curves, profile_config,
                 fan_config, suspend_config, system_config)
@@ -430,22 +504,16 @@ class ArmadaPower:
         self.profile_labels = {p: self.profile_config[p].get("label", p) for p in PROFILES}
 
     def discover_gpu(self):
-        for path in Path("/sys/class/devfreq").glob("*.gpu"):
+        for path in sorted(Path("/sys/class/devfreq").glob("*.gpu")):
             if (path / "available_frequencies").exists():
                 return path
-        for path in Path("/sys/class/devfreq").glob("*"):
+        for path in sorted(Path("/sys/class/devfreq").glob("*")):
             if "gpu" in path.name.lower() and (path / "governor").exists() and (path / "available_frequencies").exists():
                 return path
         return None
 
     def discover_fan_hwmon(self):
-        for path in Path("/sys/class/hwmon").glob("hwmon*"):
-            if read_text(path / "name") == "pwmfan" and (path / "pwm1").exists():
-                return path
-        for path in Path("/sys/class/hwmon").glob("hwmon*"):
-            if (path / "pwm1").exists():
-                return path
-        return None
+        return discover_fan_hwmon()
 
     def irq_mask(self):
         choice = self.system_config.get("irq_cores", "auto")
@@ -573,7 +641,9 @@ class ArmadaPower:
                 continue
             key, value = line.split("=", 1)
             if key == "profile" and value in PROFILES:
-                self.profile = value
+                self.mode_profiles["game"] = value
+            elif key == "desktop_profile" and value in PROFILES:
+                self.mode_profiles["desktop"] = value
             elif key == "gpu_level" and value in ("auto", "manual"):
                 self.gpu_level = value
             elif key == "manual_gpu_clock" and value.isdigit():
@@ -582,7 +652,8 @@ class ArmadaPower:
     def save_state(self):
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         STATE_FILE.write_text(
-            f"profile={self.profile}\n"
+            f"profile={self.mode_profiles['game']}\n"
+            f"desktop_profile={self.mode_profiles['desktop']}\n"
             f"gpu_level={self.gpu_level}\n"
             f"manual_gpu_clock={self.manual_gpu_clock}\n"
         )
@@ -605,15 +676,28 @@ class ArmadaPower:
     def closest(self, freqs, target):
         return min(freqs, key=lambda freq: abs(freq - target)) if freqs else 0
 
-    def choose_at_least(self, freqs, target):
-        for freq in freqs:
-            if freq >= target:
-                return freq
-        return freqs[-1] if freqs else 0
-
     def choose_at_most(self, freqs, target):
         below = [freq for freq in freqs if freq <= target]
         return below[-1] if below else freqs[0] if freqs else 0
+
+    def mhz_ceiling(self, mhz, unit):
+        return mhz * unit + unit - 1
+
+    def gpu_stock_max(self, freqs):
+        stock = self.env.get("ARMADA_GPU_STOCK_MAX_MHZ", "").strip()
+        if stock.isdigit() and int(stock) > 0:
+            return self.choose_at_most(freqs, self.mhz_ceiling(int(stock), 1_000_000))
+        return freqs[-1]
+
+    def gpu_max_target(self, settings, freqs):
+        if settings["gpu_max_mhz"]:
+            return self.mhz_ceiling(settings["gpu_max_mhz"], 1_000_000)
+        return int(self.gpu_stock_max(freqs) * settings["gpu_max"])
+
+    def gpu_min_target(self, settings, freqs):
+        if settings["gpu_min_mhz"]:
+            return self.mhz_ceiling(settings["gpu_min_mhz"], 1_000_000)
+        return int(self.gpu_stock_max(freqs) * settings["gpu_min"])
 
     def policy_id(self, policy):
         try:
@@ -622,12 +706,40 @@ class ArmadaPower:
             return -1
 
     def cpu_max_target(self, settings, policy_id, freqs):
+        caps = settings["cpu_max_policy"]
+        if policy_id in caps:
+            return caps[policy_id]
         if self.cpu_device_class() in self.underclock_config:
-            return settings["cpu_max_policy"].get(policy_id, freqs[-1])
+            return freqs[-1]
         return int(freqs[-1] * settings["cpu_max"])
 
     def profile_settings(self):
         return self.profile_config.get(self.profile, self.profile_config["balanced"])
+
+    def active_fan_curve(self):
+        curve = self.profile_settings()["fan_curve"]
+        return self.fan_curves[curve]["curve"] if isinstance(curve, str) else curve
+
+    def active_fan_settings(self):
+        settings = dict(self.fan_config)
+        curve = self.profile_settings()["fan_curve"]
+        if isinstance(curve, str):
+            named = self.fan_curves[curve]
+            settings.update({key: named[key] for key in FAN_DEFAULTS})
+            if min(named["curve"])[1] == 0:
+                settings["min_pwm"] = 0
+        settings["min_pwm"] = min(settings["min_pwm"], settings["max_pwm"])
+        return settings
+
+    def sync_fan_settings(self):
+        settings = self.active_fan_settings()
+        signature = (tuple(sorted(self.active_fan_curve())), *(settings[key] for key in FAN_DEFAULTS),
+                     settings["max_pwm"], settings["pwm_quantum"])
+        # Restart smoothing, but keep the current PWM for a gradual transition.
+        if signature != getattr(self, "fan_control_signature", None):
+            self.smoothed_temp = 0.0
+            self.fan_control_signature = signature
+        return settings
 
     def available_governors(self):
         for policy in self.cpu_policies:
@@ -651,8 +763,29 @@ class ArmadaPower:
             write_text(path / "scaling_governor", "schedutil")
         elif "ondemand" in available:
             write_text(path / "scaling_governor", "ondemand")
+        self.apply_governor_tunables(path)
+
+    def apply_governor_tunables(self, path):
+        # The kernel resets a governor's tunables whenever it is switched in,
+        # so these are rewritten after every governor write.
+        governor = read_text(path / "scaling_governor")
+        tunables = getattr(self, "system_config", {}).get("governor_tunables", {}).get(governor)
+        if not tunables:
+            return
+        directory = path / governor
+        if not directory.is_dir():
+            directory = path.parent / governor
+        failed = []
+        for name, value in tunables.items():
+            target = directory / name
+            if target.exists() and read_text(target) != value and not write_text(target, value):
+                failed.append((target, value))
+        # bounds checks against sibling tunables (up_threshold > down_threshold)
+        for target, value in failed:
+            write_text(target, value)
 
     def apply_profile(self):
+        self.sync_fan_settings()
         settings = self.profile_settings()
         for policy in self.cpu_policies:
             freqs = self.cpu_available_freqs(policy)
@@ -663,7 +796,20 @@ class ArmadaPower:
             target = self.cpu_max_target(settings, self.policy_id(policy), freqs)
             write_text(policy / "scaling_max_freq", self.choose_at_most(freqs, target))
         if self.gpu and self.gpu_level == "auto":
-            self.apply_gpu_auto(settings)
+            self.apply_gpu_auto()
+        elif self.gpu and self.gpu_level == "manual":
+            self.set_gpu_manual_clock()
+        self.publish_gpu_manual()
+
+    def publish_gpu_manual(self):
+        shown = {
+            "ManualGpuClockMax": self.gpu_manual_max() // 1000000,
+            "ManualGpuClock": self.gpu_manual_effective(self.gpu_freqs()) // 1000000,
+        }
+        changed = {prop: value for prop, value in shown.items() if self.gpu_manual_shown.get(prop) != value}
+        self.gpu_manual_shown = shown
+        if changed and self.connection:
+            self.emit_properties({prop: GLib.Variant("u", value) for prop, value in changed.items()})
 
     def resolved_cpu_caps(self):
         settings = self.profile_settings()
@@ -682,9 +828,8 @@ class ArmadaPower:
         if not freqs:
             return (0, 0)
         settings = self.profile_settings()
-        max_freq = self.choose_at_most(freqs, int(freqs[-1] * settings["gpu_max"]))
-        min_target = int(freqs[-1] * settings["gpu_min"])
-        min_freq = self.choose_at_least(freqs, min_target) if min_target else freqs[0]
+        max_freq = self.choose_at_most(freqs, self.gpu_max_target(settings, freqs))
+        min_freq = self.choose_at_most(freqs, self.gpu_min_target(settings, freqs))
         return (min(min_freq, max_freq), max_freq)
 
     def suspend(self):
@@ -720,8 +865,6 @@ class ArmadaPower:
         self.smoothed_temp = 0.0
         if not self.suspend_save:
             self.apply_profile()
-            if self.gpu_level == "manual" and self.manual_gpu_clock:
-                self.set_gpu_manual_clock(self.manual_gpu_clock)
             self.fan_tick()
             return
         for policy, min_freq, max_freq in self.suspend_save.get("cpu", []):
@@ -745,34 +888,36 @@ class ArmadaPower:
                 write_text(self.gpu / "governor", gpu_save["governor"])
         self.suspend_save = {}
         self.apply_profile()
-        if self.gpu_level == "manual" and self.manual_gpu_clock:
-            self.set_gpu_manual_clock(self.manual_gpu_clock)
         self.fan_tick()
 
-    def apply_gpu_auto(self, settings=None):
+    def apply_gpu_auto(self):
         freqs = self.gpu_freqs()
         if not freqs:
             return
-        settings = settings or self.profile_settings()
+        min_freq, max_freq = self.resolved_gpu_auto_limits()
         write_text(self.gpu / "governor", "simple_ondemand")
-        max_freq = self.choose_at_most(freqs, int(freqs[-1] * settings["gpu_max"]))
-        min_target = int(freqs[-1] * settings["gpu_min"])
-        min_freq = self.choose_at_least(freqs, min_target) if min_target else freqs[0]
         write_text(self.gpu / "min_freq", freqs[0])
         write_text(self.gpu / "max_freq", max_freq)
-        write_text(self.gpu / "min_freq", min(min_freq, max_freq))
+        write_text(self.gpu / "min_freq", min_freq)
 
-    def set_gpu_manual_clock(self, mhz):
+    def gpu_manual_max(self):
+        freqs = self.gpu_freqs()
+        return freqs[-1] if freqs else 0
+
+    def gpu_manual_effective(self, freqs):
+        if not self.manual_gpu_clock:
+            return self.resolved_gpu_auto_limits()[1]
+        return self.closest(freqs, self.manual_gpu_clock * 1000000)
+
+    def set_gpu_manual_clock(self):
         freqs = self.gpu_freqs()
         if not freqs:
-            return 0
-        hz = self.closest(freqs, mhz * 1000000)
+            return
+        hz = self.gpu_manual_effective(freqs)
         write_text(self.gpu / "min_freq", freqs[0])
         write_text(self.gpu / "governor", "userspace")
         write_text(self.gpu / "max_freq", hz)
         write_text(self.gpu / "min_freq", hz)
-        self.manual_gpu_clock = hz // 1000000
-        return self.manual_gpu_clock
 
     def read_temps(self):
         values = []
@@ -802,18 +947,16 @@ class ArmadaPower:
         return config["fan_low_pwm"]
 
     def quantize_pwm(self, pwm):
-        quantum = self.fan_config["pwm_quantum"]
+        settings = self.active_fan_settings()
+        quantum = settings["pwm_quantum"]
         if quantum > 1:
             pwm = round(pwm / quantum) * quantum
-        return clamp(int(pwm), self.fan_config["min_pwm"], self.fan_config["max_pwm"])
+        return clamp(int(pwm), settings["min_pwm"], settings["max_pwm"])
 
     def target_pwm(self, temp):
-        curve = self.profile_settings()["fan_curve"]
-        if isinstance(curve, str):
-            curve = self.fan_curves[curve]
-        curve = sorted(curve)
+        curve = sorted(self.active_fan_curve())
         if not curve:
-            return self.fan_config["min_pwm"]
+            return self.active_fan_settings()["min_pwm"]
         if temp <= curve[0][0]:
             return self.quantize_pwm(curve[0][1])
         if temp >= curve[-1][0]:
@@ -827,7 +970,7 @@ class ArmadaPower:
                     return self.quantize_pwm(high_pwm)
                 pwm = low_pwm + (high_pwm - low_pwm) * (temp - low_temp) / span
                 return self.quantize_pwm(pwm)
-        return self.fan_config["min_pwm"]
+        return self.active_fan_settings()["min_pwm"]
 
     def apply_sleep_charging_pwm(self):
         path = self.fan_hwmon / "pwm1_sleep_charging" if self.fan_hwmon else None
@@ -844,6 +987,7 @@ class ArmadaPower:
             if not self.fan_pwm:
                 sd_notify("WATCHDOG=1")
                 return True
+            settings = self.sync_fan_settings()
             if self.fan_enable and self.fan_enable.exists():
                 write_text(self.fan_enable, fan_enable_mode(self.fan_hwmon))
 
@@ -855,17 +999,17 @@ class ArmadaPower:
             else:
                 temp = self.read_temp()
                 if temp:
-                    weight = self.fan_config["smoothing"]
+                    weight = settings["smoothing"]
                     self.smoothed_temp = temp if not self.smoothed_temp else (self.smoothed_temp * weight + temp * (1.0 - weight))
                     target = self.target_pwm(int(self.smoothed_temp))
                 else:
                     target = FAN_SAFE_PWM
-                target = self.charging_floor(target)
+                target = clamp(self.charging_floor(target), settings["min_pwm"], settings["max_pwm"])
                 if target > self.last_pwm:
-                    next_pwm = min(target, self.last_pwm + self.fan_config["ramp_up"])
+                    next_pwm = min(target, self.last_pwm + settings["ramp_up"])
                 else:
-                    next_pwm = max(target, self.last_pwm - self.fan_config["ramp_down"])
-                self.last_pwm = clamp(next_pwm, self.fan_config["min_pwm"], self.fan_config["max_pwm"])
+                    next_pwm = max(target, self.last_pwm - settings["ramp_down"])
+                self.last_pwm = clamp(next_pwm, 0, settings["max_pwm"])
 
             write_text(self.fan_pwm, self.last_pwm)
             if self.connection:
@@ -918,12 +1062,11 @@ class ArmadaPower:
         if prop == "GpuPerformanceLevel":
             return GLib.Variant("s", self.gpu_level)
         if prop == "ManualGpuClock":
-            value = self.manual_gpu_clock or (freqs[-1] // 1000000 if freqs else 0)
-            return GLib.Variant("u", value)
+            return GLib.Variant("u", self.gpu_manual_effective(freqs) // 1000000)
         if prop == "ManualGpuClockMin":
             return GLib.Variant("u", freqs[0] // 1000000 if freqs else 0)
         if prop == "ManualGpuClockMax":
-            return GLib.Variant("u", freqs[-1] // 1000000 if freqs else 0)
+            return GLib.Variant("u", self.gpu_manual_max() // 1000000)
         if prop == "AvailableCpuScalingGovernors":
             return GLib.Variant("as", self.available_governors())
         if prop == "CpuScalingGovernor":
@@ -938,16 +1081,22 @@ class ArmadaPower:
             return GLib.Variant("u", self.read_temp())
         raise KeyError(prop)
 
+    def select_profile(self, profile):
+        if profile not in PROFILES:
+            raise ValueError(profile)
+        self.release_all_holds()
+        self.profile = profile
+        self.mode_profiles[self.mode] = profile
+        self.apply_profile()
+        self.save_state()
+        self.emit_properties({"Profile": GLib.Variant("s", self.label_for(self.profile))})
+
     def set_property(self, prop, value):
         changed = {}
         if prop == "Profile":
-            profile = self.profile_for_label(value.get_string())
-            if profile not in PROFILES:
-                raise ValueError(value.get_string())
-            self.profile = profile
-            self.apply_profile()
-            changed["Profile"] = GLib.Variant("s", self.label_for(self.profile))
-        elif prop == "GpuPerformanceLevel":
+            self.select_profile(self.profile_for_label(value.get_string()))
+            return
+        if prop == "GpuPerformanceLevel":
             level = value.get_string()
             if level not in ("auto", "manual"):
                 raise ValueError(level)
@@ -955,10 +1104,7 @@ class ArmadaPower:
             if level == "auto":
                 self.apply_profile()
             else:
-                freqs = self.gpu_freqs()
-                target = self.manual_gpu_clock or (freqs[-1] // 1000000 if freqs else 0)
-                if target:
-                    self.set_gpu_manual_clock(target)
+                self.set_gpu_manual_clock()
             changed["GpuPerformanceLevel"] = GLib.Variant("s", self.gpu_level)
         elif prop == "CpuScalingGovernor":
             governor = value.get_string()
@@ -970,10 +1116,11 @@ class ArmadaPower:
                 self.write_governor(policy, governor)
             changed["CpuScalingGovernor"] = GLib.Variant("s", self.current_governor())
         elif prop == "ManualGpuClock":
-            mhz = value.get_uint32()
-            self.manual_gpu_clock = mhz
+            self.manual_gpu_clock = value.get_uint32()
             if self.gpu_level == "manual":
-                mhz = self.set_gpu_manual_clock(mhz)
+                self.set_gpu_manual_clock()
+            mhz = self.gpu_manual_effective(self.gpu_freqs()) // 1000000
+            self.gpu_manual_shown["ManualGpuClock"] = mhz
             changed["ManualGpuClock"] = GLib.Variant("u", mhz)
         else:
             raise KeyError(prop)
@@ -1001,6 +1148,8 @@ class ArmadaPower:
         }
 
     def emit_properties(self, changed):
+        if not self.connection:
+            return
         self.emit_on(IFACE, changed)
         for iface, props in REMOTE_PROPS.items():
             mapped = {
@@ -1010,17 +1159,203 @@ class ArmadaPower:
             }
             if mapped:
                 self.emit_on(iface, mapped)
+        if "Profile" in changed:
+            self.emit_on(PPD_NAME, {"ActiveProfile": self.ppd_get_property("ActiveProfile")}, PPD_PATH)
 
-    def emit_on(self, iface, changed):
+    def emit_on(self, iface, changed, path=OBJECT_PATH):
         self.connection.emit_signal(
             None,
-            OBJECT_PATH,
+            path,
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
             GLib.Variant("(sa{sv}as)", (iface, changed, [])),
         )
 
-    def handle_method_call(self, _conn, _sender, _path, iface, method, _params, invocation):
+    def ppd_get_property(self, prop):
+        if prop == "ActiveProfile":
+            return GLib.Variant("s", PPD_NAMES[self.profile])
+        if prop in ("PerformanceInhibited", "PerformanceDegraded"):
+            return GLib.Variant("s", "")
+        if prop == "Profiles":
+            return GLib.Variant("aa{sv}", [
+                {"Profile": GLib.Variant("s", name), "Driver": GLib.Variant("s", "armada-powerd")}
+                for name in PPD_PROFILES
+            ])
+        if prop == "Actions":
+            return GLib.Variant("as", [])
+        if prop == "ActiveProfileHolds":
+            return GLib.Variant("aa{sv}", [
+                {
+                    "Profile": GLib.Variant("s", hold["profile"]),
+                    "Reason": GLib.Variant("s", hold["reason"]),
+                    "ApplicationId": GLib.Variant("s", hold["application_id"]),
+                }
+                for hold in self.holds.values()
+            ])
+        if prop == "Version":
+            return GLib.Variant("s", "armada-powerd")
+        raise KeyError(prop)
+
+    def apply_held_profile(self):
+        held = [hold["profile"] for hold in self.holds.values()]
+        # power-saver holds win over performance holds, as in power-profiles-daemon.
+        target = PPD_PROFILES["power-saver" if "power-saver" in held else "performance"] if held else self.mode_profiles[self.mode]
+        if target != self.profile:
+            self.profile = target
+            self.apply_profile()
+            self.save_state()
+            self.emit_properties({"Profile": GLib.Variant("s", self.label_for(self.profile))})
+
+    def emit_holds(self):
+        if self.connection:
+            self.emit_on(PPD_NAME, {"ActiveProfileHolds": self.ppd_get_property("ActiveProfileHolds")}, PPD_PATH)
+
+    def hold_profile(self, profile, reason, application_id, sender):
+        if profile not in ("power-saver", "performance"):
+            raise ValueError(f"{profile} cannot be held")
+        cookie = self.next_cookie
+        self.next_cookie += 1
+        self.holds[cookie] = {
+            "profile": profile,
+            "reason": reason,
+            "application_id": application_id,
+            "sender": sender,
+        }
+        if self.connection and sender and sender not in self.hold_watches:
+            self.hold_watches[sender] = Gio.bus_watch_name_on_connection(
+                self.connection, sender, Gio.BusNameWatcherFlags.NONE, None, self.holder_vanished)
+        self.apply_held_profile()
+        self.emit_holds()
+        return cookie
+
+    def release_hold(self, cookie):
+        hold = self.holds.pop(cookie, None)
+        if hold is None:
+            raise KeyError(cookie)
+        sender = hold["sender"]
+        if sender in self.hold_watches and not any(h["sender"] == sender for h in self.holds.values()):
+            Gio.bus_unwatch_name(self.hold_watches.pop(sender))
+        if self.connection:
+            self.connection.emit_signal(None, PPD_PATH, PPD_NAME, "ProfileReleased", GLib.Variant("(u)", (cookie,)))
+        self.apply_held_profile()
+        self.emit_holds()
+
+    def release_all_holds(self):
+        released = list(self.holds)
+        self.holds.clear()
+        for watch in self.hold_watches.values():
+            Gio.bus_unwatch_name(watch)
+        self.hold_watches.clear()
+        if not released or not self.connection:
+            return
+        for cookie in released:
+            self.connection.emit_signal(None, PPD_PATH, PPD_NAME, "ProfileReleased", GLib.Variant("(u)", (cookie,)))
+        self.emit_holds()
+
+    def holder_vanished(self, _connection, sender):
+        for cookie, hold in list(self.holds.items()):
+            if hold["sender"] == sender and cookie in self.holds:
+                self.release_hold(cookie)
+
+    def login1_property(self, path, iface, prop):
+        reply = self.connection.call_sync(
+            LOGIN1_NAME, path, "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", (iface, prop)), GLib.VariantType("(v)"),
+            Gio.DBusCallFlags.NONE, 2000, None)
+        return reply.unpack()[0]
+
+    def session_mode(self):
+        try:
+            _session, path = self.login1_property(LOGIN1_SEAT_PATH, "org.freedesktop.login1.Seat", "ActiveSession")
+            if path == "/":
+                return None
+            session = {
+                prop: self.login1_property(path, "org.freedesktop.login1.Session", prop)
+                for prop in ("Class", "Type", "Desktop")
+            }
+        except GLib.Error:
+            return None
+        if session["Class"] != "user" or session["Type"] not in ("wayland", "x11"):
+            return None
+        return "game" if session["Desktop"] in GAME_MODE_DESKTOPS else "desktop"
+
+    def refresh_mode(self, *_args):
+        mode = self.session_mode()
+        if mode is None or mode == self.mode:
+            return
+        self.release_all_holds()
+        self.mode = mode
+        print(f"armada-powerd: {mode} mode, profile {self.mode_profiles[mode]}", file=sys.stderr)
+        if self.mode_profiles[mode] != self.profile:
+            self.profile = self.mode_profiles[mode]
+            self.apply_profile()
+            self.emit_properties({"Profile": GLib.Variant("s", self.label_for(self.profile))})
+
+    def handle_ppd_method_call(self, _conn, sender, _path, _iface, method, params, invocation):
+        try:
+            if method == "HoldProfile":
+                cookie = self.hold_profile(*params.unpack(), sender)
+                invocation.return_value(GLib.Variant("(u)", (cookie,)))
+            elif method == "ReleaseProfile":
+                self.release_hold(params.unpack()[0])
+                invocation.return_value(None)
+            else:
+                invocation.return_dbus_error(f"{PPD_NAME}.Error.UnknownMethod", method)
+        except (KeyError, ValueError) as exc:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", str(exc))
+
+    def handle_ppd_get_property(self, _conn, _sender, _path, _iface, prop):
+        try:
+            return self.ppd_get_property(prop)
+        except Exception:
+            return None
+
+    def handle_ppd_set_property(self, _conn, _sender, _path, _iface, prop, value):
+        if prop != "ActiveProfile" or value.get_string() not in PPD_PROFILES:
+            return False
+        try:
+            self.select_profile(PPD_PROFILES[value.get_string()])
+            return True
+        except Exception as exc:
+            print(f"armada-powerd: set {prop} failed: {exc}", file=sys.stderr)
+            return False
+
+    def enter_download_mode(self, identifier, invocation):
+        # Steam holds the write end; HUP on ours means every copy is closed.
+        rfd, wfd = os.pipe()
+        fds = Gio.UnixFDList.new()
+        fds.append(wfd)
+        os.close(wfd)
+        self.download_handles[identifier] = self.download_handles.get(identifier, 0) + 1
+        GLib.unix_fd_add_full(
+            GLib.PRIORITY_DEFAULT,
+            rfd,
+            GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+            self.download_handle_closed,
+            identifier,
+        )
+        print(f"armada-powerd: download mode handle for {identifier}", file=sys.stderr)
+        invocation.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), fds)
+
+    def download_handle_closed(self, fd, _condition, identifier):
+        os.close(fd)
+        count = self.download_handles.get(identifier, 1) - 1
+        if count > 0:
+            self.download_handles[identifier] = count
+        else:
+            self.download_handles.pop(identifier, None)
+        print(f"armada-powerd: download mode handle for {identifier} closed", file=sys.stderr)
+        return False
+
+    def handle_method_call(self, _conn, _sender, _path, iface, method, params, invocation):
+        if iface == IFACE_LOW_POWER:
+            if method == "EnterDownloadMode":
+                self.enter_download_mode(params.unpack()[0], invocation)
+            elif method == "ListDownloadModeHandles":
+                invocation.return_value(GLib.Variant("(a{su})", (self.download_handles,)))
+            else:
+                invocation.return_dbus_error(f"{BUS_NAME}.Error.UnknownMethod", method)
+            return
         if iface != IFACE:
             invocation.return_dbus_error(f"{BUS_NAME}.Error.UnknownInterface", iface)
             return
@@ -1030,8 +1365,6 @@ class ArmadaPower:
                 self.discover()
                 self.apply_underclock_refs()
                 self.apply_profile()
-                if self.gpu_level == "manual" and self.manual_gpu_clock:
-                    self.set_gpu_manual_clock(self.manual_gpu_clock)
                 self.apply_irq_affinity()
                 self.apply_sleep_charging_pwm()
             except Exception as exc:
@@ -1089,6 +1422,15 @@ class ArmadaPower:
                 self.handle_get_property,
                 self.handle_set_property,
             )
+        self.ppd_node = Gio.DBusNodeInfo.new_for_xml(PPD_XML)
+        connection.register_object(
+            PPD_PATH,
+            self.ppd_node.interfaces[0],
+            self.handle_ppd_method_call,
+            self.handle_ppd_get_property,
+            self.handle_ppd_set_property,
+        )
+        Gio.bus_own_name_on_connection(connection, PPD_NAME, Gio.BusNameOwnerFlags.NONE, None, None)
         connection.signal_subscribe(
             LOGIN1_NAME,
             LOGIN1_IFACE,
@@ -1098,14 +1440,31 @@ class ArmadaPower:
             Gio.DBusSignalFlags.NONE,
             self.handle_prepare_for_sleep,
         )
+        connection.signal_subscribe(
+            LOGIN1_NAME,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            LOGIN1_SEAT_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self.refresh_mode,
+        )
+        connection.signal_subscribe(
+            LOGIN1_NAME,
+            LOGIN1_IFACE,
+            "SessionNew",
+            LOGIN1_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self.refresh_mode,
+        )
+        self.refresh_mode()
 
     def handle_prepare_for_sleep(
         self, _connection, _sender, _path, _iface, _signal, params
     ):
         if not params.unpack()[0]:
             self.apply_profile()
-            if self.gpu_level == "manual" and self.manual_gpu_clock:
-                self.set_gpu_manual_clock(self.manual_gpu_clock)
 
 
 def main():

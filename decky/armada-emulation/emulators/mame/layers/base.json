@@ -1,0 +1,8 @@
+{
+  "mame.ini": {
+    "": {
+      "gl_glsl": "1",
+      "skip_gameinfo": "1"
+    }
+  }
+}

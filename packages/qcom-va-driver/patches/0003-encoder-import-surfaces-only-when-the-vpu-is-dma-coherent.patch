@@ -1,0 +1,61 @@
+From 1c7e06941e439c87b673f33249e6b67268ec95e4 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 21 Dec 2026 16:08:20 -0500
+Subject: [PATCH] encoder: import surfaces only when the VPU is DMA coherent
+
+Surfaces are cached-coherent MSM GEM, which the encoder imports. The
+DMA-BUF sync ioctl does not flush MSM GEM, so that needs a VPU that
+snoops the CPU caches. The SM8250 one does not: it encoded frames
+uploaded by the CPU with stale 64-byte lines, and more than half of
+60-frame 1080p encodes had damaged pictures.
+
+Import only when the encoder's device tree node has dma-coherent, as on
+SM8550 and SM8750. Otherwise copy into the driver's own MMAP buffers,
+the existing fallback. Sandboxes that hide the device tree, such as
+Flatpak, also copy.
+---
+ src/encoder.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+index f599e5d..1cfd0f5 100644
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -3,6 +3,8 @@
+ #include <linux/videodev2.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <glob.h>
+@@ -22,6 +24,13 @@ int call(int fd, unsigned long command, void *arg) {
+     } while (ret < 0 && errno == EINTR);
+     return ret;
+ }
++bool is_dma_coherent(int fd) {
++    struct stat st{};
++    check(fstat(fd, &st) == 0, "stat Iris encoder");
++    const std::string path = "/sys/dev/char/" + std::to_string(major(st.st_rdev)) + ":" +
++                             std::to_string(minor(st.st_rdev)) + "/device/of_node/dma-coherent";
++    return access(path.c_str(), F_OK) == 0;
++}
+ void checked(int fd, unsigned long command, void *arg, const char *name) {
+     if (call(fd, command, arg) < 0)
+         throw Error(VA_STATUS_ERROR_ENCODING_ERROR, std::string(name) + ": " + strerror(errno));
+@@ -593,9 +602,10 @@ Encoder::Encoder(const std::string &device, unsigned width, unsigned height, VAP
+     int probe = irisva_msm_allocate(e.render_fd, 4096, &coherent);
+     check(probe >= 0, "probe encoder shared memory", VA_STATUS_ERROR_ALLOCATION_FAILED);
+     close(probe);
+-    e.import = coherent;
+     e.fd = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+     check(e.fd >= 0, "open Iris encoder");
++    // DMA-BUF sync does not flush MSM GEM, so a VPU must snoop to import it.
++    e.import = coherent && is_dma_coherent(e.fd);
+     v4l2_format fmt{};
+     fmt.type = CAPTURE;
+     fmt.fmt.pix_mp.width = width;
+-- 
+2.56.1
+

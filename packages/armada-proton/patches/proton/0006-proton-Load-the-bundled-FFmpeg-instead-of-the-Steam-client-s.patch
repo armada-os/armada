@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 3 Dec 2026 23:40:41 -0500
+Subject: [PATCH] proton: Load the bundled FFmpeg instead of the Steam client's
+
+The Steam client's video directories come before Proton's library
+directory, so a Steam client FFmpeg with the same sonames would replace
+the bundled one. Leave them off the library path, as Proton-CachyOS does.
+---
+ proton | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/proton b/proton
+index 0e4556b..6182ef5 100755
+--- a/proton
++++ b/proton
+@@ -1283,9 +1283,6 @@ class CompatData:
+             setup_steam_dir_drive()
+             setup_openvr_paths()
+ 
+-            # add Steam ffmpeg libraries to path
+-            prepend_to_env_str(g_session.env, ld_path_var, steam_linux_path + "/ubuntu12_64/video/:" + steam_linux_path + "/ubuntu12_32/video/:" + steam_linux_path + "/steamrtarm64/video/", ":")
+-
+     def sync_appcache(self):
+         sgi = os.environ.get('SteamGameId', '')
+         if sgi == '':
+-- 
+2.56.0
+

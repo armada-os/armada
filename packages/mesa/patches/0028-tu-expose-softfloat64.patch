@@ -1,0 +1,67 @@
+From: Endika Gutierrez <me@endika.net>
+Subject: [PATCH] tu: expose soft-float fp64 behind a driconf option
+
+vkd3d-proton only creates pipelines that use doubles when the device
+reports shaderFloat64 and shaderDenormPreserveFloat64. Turnip already has
+software fp64 lowering (MR 38088, for DOOM Eternal), but reports neither
+feature, so DIRT 5 aborts at startup with trCreatingPipeline.
+
+Add tu_enable_softfloat64, which reports both features, and enable it for
+DIRT5.exe. Use it only when necessary because Turnip's fp64 lowering is
+incomplete. The soft-float library handles subnormals, so fp64 denorms are
+preserved. anv does the same for DIRT 5 with fp64_workaround_enabled.
+
+---
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index 7984458a..4886d5d4 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -131,6 +131,10 @@
+             -->
+             <option name="tu_expose_device_local_only_memory_type" value="true" />
+         </application>
++        <application name="DIRT 5" application_name_match="DIRT5.exe">
++            <!-- vkd3d-proton rejects fp64 pipelines without shaderFloat64. -->
++            <option name="tu_enable_softfloat64" value="true" />
++        </application>
+         <application name="Metal Gear Solid 4" application_name_match="mgs4.exe">
+              <!-- MGS4 with DX12 uses DGC for shadows and some menu text. It seems to have some workarounds for AMD.
+                   TODO: Remove this when/if we add support for DGC.
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 4f15084e..ebed8d7a 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -486,7 +486,8 @@ tu_get_features(struct tu_physical_device *pdevice,
+    features->shaderStorageImageArrayDynamicIndexing = true;
+    features->shaderClipDistance = true;
+    features->shaderCullDistance = true;
+-   features->shaderFloat64 = false;
++   /* fp64 is always lowered to slow soft-float, so only report it on request. */
++   features->shaderFloat64 = pdevice->instance->drirc.misc.enable_softfloat64;
+    features->shaderInt64 = true;
+    features->shaderInt16 = true;
+    features->sparseBinding = pdevice->has_sparse;
+@@ -1056,7 +1057,8 @@ tu_get_physical_device_properties_1_2(struct tu_physical_device *pdevice,
+    p->shaderSignedZeroInfNanPreserveFloat32  = true;
+ 
+    p->shaderDenormFlushToZeroFloat64         = false;
+-   p->shaderDenormPreserveFloat64            = false;
++   /* Soft-float fp64 keeps denorms; vkd3d-proton needs this to allow fp64. */
++   p->shaderDenormPreserveFloat64 = pdevice->instance->drirc.misc.enable_softfloat64;
+    p->shaderRoundingModeRTEFloat64           = false;
+    p->shaderRoundingModeRTZFloat64           = false;
+    p->shaderSignedZeroInfNanPreserveFloat64  = false;
+diff --git a/src/freedreno/vulkan/tu_drirc_gen.py b/src/freedreno/vulkan/tu_drirc_gen.py
+index b46cc2f0..5d4fcaf0 100644
+--- a/src/freedreno/vulkan/tu_drirc_gen.py
++++ b/src/freedreno/vulkan/tu_drirc_gen.py
+@@ -93,6 +93,9 @@ def declare_options():
+         B("tu_enable_softfloat32", False,
+           "Enable software emulation of float32 denorms, which is required for D3D12 SM6.2 support but is not encouraged for native Vulkan apps",
+           c_name="enable_softfloat32"),
++        B("tu_enable_softfloat64", False,
++          "Expose shaderFloat64 backed by software emulation, for apps that refuse to run without it",
++          c_name="enable_softfloat64"),
+         B("tu_emulate_alpha_to_coverage", False,
+           "Enable emulation of alpha-to-coverage in the shader, which provides improved visual quality for many games at the cost of some performance",
+           c_name="emulate_alpha_to_coverage"),

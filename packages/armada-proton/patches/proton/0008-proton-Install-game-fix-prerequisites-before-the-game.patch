@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 7 Dec 2026 23:57:28 -0500
+Subject: [PATCH] proton: Install game fix prerequisites before the game
+
+A game fix can now install a prerequisite into the prefix (the install
+change), such as the WebView2 runtime. Install it only for
+waitforexitandrun, once the prefix is idle and before the game starts,
+so Steam's install scripts never wait on it. prereqs.py bounds every
+step; a failure is logged and the game starts anyway. The fix is logged
+once the install has run.
+---
+ proton | 44 +++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/proton b/proton
+index 280012c..c789c83 100755
+--- a/proton
++++ b/proton
+@@ -1797,10 +1797,14 @@ class Session:
+                 note("Game fixes: " + launch.files_note)
+             # On copies, so a failure leaves the launch as it was.
+             new_env, new_args = game_fixes.apply(plan, self.env, self.cmdlineappend)
+-            # FEX fixes are logged once their config is written.
++            # FEX fixes are logged once their config is written, installs once they ran.
+             lines = [game_fixes.line(fix, status, reason) for fix, status, reason in launched]
+-            lines += [game_fixes.line(fix, status, reason)
+-                      for fix, status, reason in plan if not (status == "applied" and fix["change"].get("fex"))]
++            for fix, status, reason in plan:
++                if status == "applied" and fix["change"].get("install"):
++                    if argv[1] != "waitforexitandrun":
++                        lines.append("Game fix %s: not applied (installs only before the game itself)" % fix["id"])
++                elif not (status == "applied" and fix["change"].get("fex")):
++                    lines.append(game_fixes.line(fix, status, reason))
+         except Exception as e:
+             note("Game fixes skipped: %s" % e)
+             return
+@@ -1813,6 +1817,38 @@ class Session:
+         self.game_fixes = game_fixes
+         self.game_fix_plan = plan
+ 
++    def install_prerequisites(self):
++        """Only before the game itself, once the prefix is idle; a failure is logged and
++        the game starts anyway."""
++        entries = [e for e in getattr(self, "game_fix_plan", []) if e[1] == "applied" and e[0]["change"].get("install")]
++        if not entries:
++            return
++        try:
++            import prereqs
++            outcomes = dict(prereqs.install(self.game_fixes.installs(entries), g_compatdata.base_dir,
++                                            dict(self.env), g_proton.wine_bin, g_proton.wineserver_bin,
++                                            self.log_file))
++            error = "not tried"
++        except Exception as e:
++            outcomes, error = {}, str(e) or type(e).__name__
++        msgs = []
++        for fix, status, reason in entries:
++            names = fix["change"]["install"]
++            results = [outcomes.get(name, "not installed: " + error) for name in names]
++            done = not any(r.startswith("not installed") for r in results)
++            msgs.append("Game fix %s: %s (%s)" % (fix["id"], "applied" if done else "not applied",
++                                                  "; ".join("install %s: %s" % nr for nr in zip(names, results))))
++        for msg in msgs:
++            msg = msg.encode("utf-8", "backslashreplace").decode("utf-8")
++            self.game_fix_log.append(msg)
++            log(msg)
++            if self.log_file:
++                try:
++                    self.log_file.write("Proton: " + msg + "\n")
++                    self.log_file.flush()
++                except OSError:
++                    pass
++
+     def init_session(self, update_prefix_files):
+         self.env["WINEPREFIX"] = g_compatdata.prefix_dir
+ 
+@@ -2354,6 +2390,8 @@ if __name__ == "__main__":
+     elif sys.argv[1] == "waitforexitandrun":
+         #wait for wineserver to shut down
+         g_session.run_proc([g_proton.wineserver_bin, "-w"])
++        # Not with "run", which Steam's install scripts use too.
++        g_session.install_prerequisites()
+         #then run
+         rc = g_session.run()
+     elif sys.argv[1] == "runinprefix":
+-- 
+2.56.0
+

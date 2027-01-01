@@ -1,0 +1,599 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 01:50:42 -0500
+Subject: [PATCH] drm: composite only the overlays when the plane rotates the
+ game
+
+Where the panel is mounted rotated and the scanout plane can rotate,
+gamescope turns every layer through the plane rotation and composites
+the whole frame once a layout is refused. SM8250's offline rotator
+takes one plane per CRTC, so a game under the Steam overlay and
+mangoapp windows always composited: the game, both overlays and the
+rotation went through the GPU on every frame.
+
+Keep trying the direct layout first. When it is refused, composite
+only the overlays into an image in panel orientation, scan that out
+unrotated and leave the game on its rotated plane. The partial overlay
+images are allocated at panel size without the output images' memory,
+and the liftoff cache keys on the per-layer orientation.
+
+Overlays unchanged since the last partial composite (same commits,
+textures, geometry and blending) show its image again without a
+composite. A rotated partial composite is presented at once rather
+than deferred: the deferred fallback scans out a raw overlay, which
+would need the rotator too. If the planes refuse the game beside the
+overlay image, the frame is composited in full, keeping any pending
+mode; once that refusal is cached, later frames skip the partial
+composite and go straight to the full one.
+
+Partial overlays now prefer ARGB8888. ARGB2101010 keeps two alpha
+bits, which bands translucent overlays such as the mangoapp
+background.
+
+On a Retroid Pocket 5 in Hollow Knight, gamescope's GPU time drops from
+66 ms per second to none while the overlays are static. With the
+performance overlay redrawing every frame it is 85 ms per second against
+88, and the game flips at 60 fps through the rotator in both cases.
+
+This applies wherever the scanout plane rotates for the panel, also
+where it rotates inline; there it only runs once the planes refuse a
+layout, which keeps the game on its plane instead of a full composite.
+Planes under AMD color management keep the full composite, since the
+panel-oriented overlay image has not been tested with their color
+properties. Partial composition stays disabled elsewhere, and on a
+PQ-encoded output, where the overlay image would be 8-bit PQ.
+---
+ src/Backends/DRMBackend.cpp | 232 ++++++++++++++++++++++++++++++------
+ src/main.cpp                |   2 +
+ src/main.hpp                |   1 +
+ src/rendervulkan.cpp        |  44 +++----
+ src/rendervulkan.hpp        |   4 +
+ src/steamcompmgr.cpp        |   5 +
+ 6 files changed, 231 insertions(+), 57 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index f554298..b0361fb 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -2344,11 +2344,12 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 
+ 	if (have_overlay_planes(drm)) {
+ 		// ARGB8888 is the Xformat and AFormat here in this function as we want transparent overlay
+-		g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ARGB2101010, DRM_FORMAT_ARGB2101010);
++		// 8-bit alpha first: 2101010 keeps two alpha bits, which bands translucent overlays.
++		g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_ARGB8888);
+ 		if ( g_nDRMFormatOverlay == DRM_FORMAT_INVALID ) {
+-			g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR2101010);
++			g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ARGB2101010, DRM_FORMAT_ARGB2101010);
+ 			if ( g_nDRMFormatOverlay == DRM_FORMAT_INVALID ) {
+-				g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_ARGB8888);
++				g_nDRMFormatOverlay = pick_plane_format(&drm->formats, DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR2101010);
+ 				if ( g_nDRMFormatOverlay == DRM_FORMAT_INVALID ) {
+ 					drm_log.errorf("Overlay plane doesn't support any formats >= 8888");
+ 					return false;
+@@ -2793,6 +2794,7 @@ struct LiftoffStateCacheEntry
+ 		bool applyColorMgmt;
+ 		// AutoHDR needs a LUT plane even when the layer geometry is unchanged.
+ 		bool autoHdr;
++		bool physicalOriented;
+ 	} layerState[ k_nMaxLayers ];
+ 
+ 	bool operator == (const LiftoffStateCacheEntry& entry) const
+@@ -2823,6 +2825,7 @@ struct LiftoffStateCacheEntryKasher
+ 			hash_combine(hash, k.layerState[i].colorspace);
+ 			hash_combine(hash, k.layerState[i].eAlphaBlendingMode);
+ 			hash_combine(hash, k.layerState[i].autoHdr);
++			hash_combine(hash, k.layerState[i].physicalOriented);
+ 		}
+ 
+ 		return hash;
+@@ -2987,7 +2990,7 @@ LiftoffStateCacheEntry FrameInfoToLiftoffStateCacheEntry( struct drm_t *drm, con
+ 		uint64_t crtcW = srcWidth / frameInfo->layers.get( i ).scale.x;
+ 		uint64_t crtcH = srcHeight / frameInfo->layers.get( i ).scale.y;
+ 
+-		if (g_bRotated && g_uOutputRotation == 0)
++		if (g_bRotated && g_uOutputRotation == 0 && !frameInfo->layers.get( i ).physicalOriented)
+ 		{
+ 			int64_t imageH = frameInfo->layers.get( i ).tex->contentHeight() / frameInfo->layers.get( i ).scale.y;
+ 
+@@ -3021,6 +3024,7 @@ LiftoffStateCacheEntry FrameInfoToLiftoffStateCacheEntry( struct drm_t *drm, con
+ 		entry.layerState[i].eAlphaBlendingMode = frameInfo->layers.get( i ).eAlphaBlendingMode;
+ 		entry.layerState[i].applyColorMgmt = frameInfo->layers.get( i ).applyColorMgmt;
+ 		entry.layerState[i].autoHdr = frameInfo->layers.get( i ).autoHdr;
++		entry.layerState[i].physicalOriented = frameInfo->layers.get( i ).physicalOriented;
+ 	}
+ 
+ 	return entry;
+@@ -3783,6 +3787,14 @@ namespace gamescope
+ 	}
+ }
+ 
++// A layout the planes already refused since the last modeset.
++static bool drm_liftoff_layout_refused( struct drm_t *drm, const struct FrameInfo_t *frameInfo )
++{
++	if ( drm->needs_modeset || !is_liftoff_caching_enabled() )
++		return false;
++	return g_LiftoffStateCache.count( FrameInfoToLiftoffStateCacheEntry( drm, frameInfo ) ) != 0;
++}
++
+ static int
+ drm_prepare_liftoff( struct drm_t *drm, const struct FrameInfo_t *frameInfo, bool needs_modeset )
+ {
+@@ -3840,7 +3852,8 @@ drm_prepare_liftoff( struct drm_t *drm, const struct FrameInfo_t *frameInfo, boo
+ 			liftoff_layer_set_property( drm->lo_layers[ i ], "SRC_H", entry.layerState[i].srcH );
+ 
+ 			uint64_t ulOrientation = DRM_MODE_ROTATE_0;
+-			switch ( g_uOutputRotation != 0 ? GAMESCOPE_PANEL_ORIENTATION_0 : drm->pConnector->GetCurrentOrientation() )
++			const bool bPhysical = g_uOutputRotation != 0 || entry.layerState[i].physicalOriented;
++			switch ( bPhysical ? GAMESCOPE_PANEL_ORIENTATION_0 : drm->pConnector->GetCurrentOrientation() )
+ 			{
+ 			default:
+ 			case GAMESCOPE_PANEL_ORIENTATION_0:
+@@ -4765,6 +4778,7 @@ static void drm_unset_mode( struct drm_t *drm, bool force )
+ 
+ 	g_bRotated = false;
+ 	g_uOutputRotation = 0;
++	g_uPartialOverlayRotation = 0;
+ }
+ 
+ // Bitmask of DRM_MODE_ROTATE_* the plane can do at scanout (just ROTATE_0 if it can't rotate).
+@@ -4840,11 +4854,15 @@ bool drm_set_mode( struct drm_t *drm, const drmModeModeInfo *mode )
+ 
+ 	// Rotate in the compositor when the scanout plane can't do the panel's orientation.
+ 	g_uOutputRotation = 0;
++	g_uPartialOverlayRotation = 0;
+ 	if ( uStep )
+ 	{
+ 		const bool bScanoutCanRotate = drm->pPrimaryPlane && ( drm_plane_supported_rotations( drm, drm->pPrimaryPlane ) & ulNeeded );
+ 		if ( g_bForceCompositionRotation || !bScanoutCanRotate )
+ 			g_uOutputRotation = uStep;
++		// The panel-oriented overlay image is untested under AMD plane color management.
++		else if ( !drm_supports_color_mgmt( drm ) )
++			g_uPartialOverlayRotation = uStep;
+ 	}
+ 
+ 	return true;
+@@ -5249,12 +5267,13 @@ namespace gamescope
+ 					bNeedsFullComposite |= !ColorspaceIsHDR( pFrameInfo->layers.get( i ).colorspace );
+ 			}
+ 
++			// Save the pending mode so it can be restored after drm_rollback() and carried
++			// over to the composite path
++			const std::shared_ptr<gamescope::BackendBlob> pPendingModeId = g_DRM.pending.mode_id;
++
+ 			bool bDoComposite = true;
+ 			if ( !bNeedsFullComposite && !bWantsPartialComposite )
+ 			{
+-				// Save the pending mode so it can be restored after drm_rollback() and carried
+-				// over to the composite path
+-				std::shared_ptr<gamescope::BackendBlob> pPendingModeId = g_DRM.pending.mode_id;
+ 				int ret = drm_prepare( &g_DRM, bAsync, pFrameInfo );
+ 				if ( ret == 0 )
+ 					bDoComposite = false;
+@@ -5271,6 +5290,7 @@ namespace gamescope
+ 			{
+ 				// Scanout + Planes Path
+ 				m_bWasPartialCompositing = false;
++				DropLastPartialOverlay();
+ 				m_bWasCompositing = false;
+ 				if ( pFrameInfo->layers.count() == 2 )
+ 					m_nLastSingleOverlayZPos = pFrameInfo->layers.get( 1 ).zpos;
+@@ -5279,8 +5299,13 @@ namespace gamescope
+ 			}
+ 
+ 			// Composition Path
+-			if ( kDisablePartialComposition )
++			// Where the scanout plane rotates the game, composite only the overlays, in
++			// panel orientation, so the game keeps its plane.
++			const bool bRotatedPartial = g_uPartialOverlayRotation != 0;
++			if ( kDisablePartialComposition && !bRotatedPartial )
+ 				bNeedsFullComposite = true;
++			// On a PQ output the 8-bit overlay image would band, so composite in full.
++			bNeedsFullComposite |= bRotatedPartial && pFrameInfo->outputEncodingEOTF == EOTF_PQ;
+ 
+ 			FrameInfo_t compositeFrameInfo = *pFrameInfo;
+ 
+@@ -5316,12 +5341,57 @@ namespace gamescope
+ 				}
+ 			}
+ 
++			// The game on its own plane under one overlay image, as the partial path presents it.
++			const auto PresentPartialComposite = [&]( FrameInfo_t *pPresent, const gamescope::Rc<CVulkanTexture> &pOverlay )
++			{
++				pPresent->applyOutputColorMgmt = g_ColorMgmt.pending.enabled;
++				FrameInfo_t::Layer_t *baseLayer = pPresent->layers.push();
++				assert( baseLayer );
++				*baseLayer = pFrameInfo->layers.get( 0 );
++				baseLayer->zpos = g_zposBase;
++
++				FrameInfo_t::Layer_t *overlayLayer = pPresent->layers.push();
++				assert( overlayLayer );
++				overlayLayer->scale.x = 1.0;
++				overlayLayer->scale.y = 1.0;
++				overlayLayer->opacity = 1.0;
++				overlayLayer->zpos = g_zposOverlay;
++
++				overlayLayer->tex = pOverlay;
++				overlayLayer->physicalOriented = bRotatedPartial;
++				overlayLayer->applyColorMgmt = g_ColorMgmt.pending.enabled;
++
++				overlayLayer->filter = GamescopeUpscaleFilter::NEAREST;
++				// Partial composition stuff has the same colorspace.
++				// So read that from the first overlay
++				overlayLayer->ctm = nullptr;
++				overlayLayer->colorspace = pFrameInfo->layers.get( 1 ).colorspace;
++			};
++
++			if ( !bNeedsFullComposite && bRotatedPartial )
++			{
++				// Every partial image gives the same layout, so a refusal already on record
++				// goes straight to the full composite instead of compositing twice.
++				FrameInfo_t probeFrameInfo = {};
++				probeFrameInfo.allowVRR = pFrameInfo->allowVRR;
++				probeFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
++				probeFrameInfo.outputLuts = pFrameInfo->outputLuts;
++				gamescope::Rc<CVulkanTexture> pAnyPartial = vulkan_get_last_output_image( true, false );
++				if ( pAnyPartial )
++				{
++					PresentPartialComposite( &probeFrameInfo, pAnyPartial );
++					bNeedsFullComposite = drm_liftoff_layout_refused( &g_DRM, &probeFrameInfo );
++				}
++			}
++
+ 			// If we ever promoted from partial -> full, for the first frame
+ 			// do NOT defer this partial composition.
+ 			// We were already stalling for the full composition before, so it's not an issue
+ 			// for latency, we just need to make sure we get 1 partial frame that isn't deferred
+ 			// in time so we don't lose layers.
+-			bool bDefer = !bNeedsFullComposite && ( !m_bWasCompositing || m_bWasPartialCompositing );
++			// A rotated partial composite shows at once: the deferred fallback scans out a
++			// raw overlay, which would need the rotator too.
++			bool bDefer = !bNeedsFullComposite && !bRotatedPartial && ( !m_bWasCompositing || m_bWasPartialCompositing );
+ 
+ 			// If doing a partial composition then remove the baseplane
+ 			// from our frameinfo to composite.
+@@ -5348,7 +5418,14 @@ namespace gamescope
+ 			const bool bReuseLastComposite = pFrameInfo->bRepeatFrame && bNeedsFullComposite &&
+ 				m_bWasCompositing && !m_bWasPartialCompositing && vulkan_get_last_output_image( false, false ) != nullptr;
+ 
+-			if ( !bReuseLastComposite )
++			// Overlays unchanged since the last rotated partial composite show its image again.
++			PartialOverlayKey_t partialKey;
++			if ( bRotatedPartial && !bNeedsFullComposite )
++				partialKey = PartialOverlayKey_t( compositeFrameInfo );
++			const bool bReusePartial = bRotatedPartial && !bNeedsFullComposite &&
++				m_bWasPartialCompositing && m_pLastPartialOverlay != nullptr && partialKey == m_LastPartialOverlayKey;
++
++			if ( !bReuseLastComposite && !bReusePartial )
+ 			{
+ 				std::optional oCompositeResult = vulkan_composite( &compositeFrameInfo, nullptr, !bNeedsFullComposite );
+ 
+@@ -5363,18 +5440,27 @@ namespace gamescope
+ 				}
+ 
+ 				vulkan_wait( *oCompositeResult, true );
++
++				if ( bRotatedPartial && !bNeedsFullComposite )
++				{
++					m_pLastPartialOverlay = vulkan_get_last_output_image( true, false );
++					m_LastPartialOverlayKey = std::move( partialKey );
++				}
+ 			}
+ 
++			if ( bNeedsFullComposite )
++				DropLastPartialOverlay();
++
+ 			FrameInfo_t presentCompFrameInfo = {};
+ 			presentCompFrameInfo.allowVRR = pFrameInfo->allowVRR;
+ 			presentCompFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
+ 			// The composited frame keeps the output LUTs; turning them off would be a modeset.
+ 			presentCompFrameInfo.outputLuts = pFrameInfo->outputLuts;
+ 
+-			if ( bNeedsFullComposite )
++			const auto PresentFullComposite = [&]( FrameInfo_t *pPresent )
+ 			{
+-				presentCompFrameInfo.applyOutputColorMgmt = false;
+-				FrameInfo_t::Layer_t *baseLayer = presentCompFrameInfo.layers.push();
++				pPresent->applyOutputColorMgmt = false;
++				FrameInfo_t::Layer_t *baseLayer = pPresent->layers.push();
+ 				assert( baseLayer );
+ 				baseLayer->scale.x = 1.0;
+ 				baseLayer->scale.y = 1.0;
+@@ -5389,32 +5475,18 @@ namespace gamescope
+ 				baseLayer->colorspace = pFrameInfo->outputEncodingEOTF == EOTF_PQ ? GAMESCOPE_APP_TEXTURE_COLORSPACE_HDR10_PQ : GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB;
+ 
+ 				m_bWasPartialCompositing = false;
++			};
++
++			if ( bNeedsFullComposite )
++			{
++				PresentFullComposite( &presentCompFrameInfo );
+ 			}
+ 			else
+ 			{
+ 				if ( m_bWasPartialCompositing || !bDefer )
+ 				{
+-					presentCompFrameInfo.applyOutputColorMgmt = g_ColorMgmt.pending.enabled;
+-					FrameInfo_t::Layer_t *baseLayer = presentCompFrameInfo.layers.push();
+-					assert( baseLayer );
+-					*baseLayer = pFrameInfo->layers.get( 0 );
+-					baseLayer->zpos = g_zposBase;
+-
+-					FrameInfo_t::Layer_t *overlayLayer = presentCompFrameInfo.layers.push();
+-					assert( overlayLayer );
+-					overlayLayer->scale.x = 1.0;
+-					overlayLayer->scale.y = 1.0;
+-					overlayLayer->opacity = 1.0;
+-					overlayLayer->zpos = g_zposOverlay;
+-
+-					overlayLayer->tex = vulkan_get_last_output_image( true, bDefer );
+-					overlayLayer->applyColorMgmt = g_ColorMgmt.pending.enabled;
+-
+-					overlayLayer->filter = GamescopeUpscaleFilter::NEAREST;
+-					// Partial composition stuff has the same colorspace.
+-					// So read that from the composite frame info
+-					overlayLayer->ctm = nullptr;
+-					overlayLayer->colorspace = compositeFrameInfo.layers.get( 0 ).colorspace;
++					PresentPartialComposite( &presentCompFrameInfo,
++						bRotatedPartial ? m_pLastPartialOverlay : vulkan_get_last_output_image( true, bDefer ) );
+ 				}
+ 				else
+ 				{
+@@ -5450,6 +5522,30 @@ namespace gamescope
+ 
+ 			int ret = drm_prepare( &g_DRM, bAsync, &presentCompFrameInfo );
+ 
++			if ( ret != 0 && ret != -EACCES && bRotatedPartial && !bNeedsFullComposite )
++			{
++				// The planes can't take the game beside the overlay image: composite it all.
++				bNeedsFullComposite = true;
++				DropLastPartialOverlay();
++				compositeFrameInfo = *pFrameInfo;
++				std::optional oCompositeResult = vulkan_composite( &compositeFrameInfo, nullptr, false );
++				if ( !oCompositeResult )
++				{
++					xwm_log.errorf("vulkan_composite failed");
++					return -EINVAL;
++				}
++				vulkan_wait( *oCompositeResult, true );
++
++				presentCompFrameInfo = {};
++				presentCompFrameInfo.allowVRR = pFrameInfo->allowVRR;
++				presentCompFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
++				presentCompFrameInfo.outputLuts = pFrameInfo->outputLuts;
++				PresentFullComposite( &presentCompFrameInfo );
++				if ( g_DRM.needs_modeset )
++					g_DRM.pending.mode_id = pPendingModeId;
++				ret = drm_prepare( &g_DRM, bAsync, &presentCompFrameInfo );
++			}
++
+ 			// Happens when we're VT-switched away
+ 			if ( ret == -EACCES )
+ 				return 0;
+@@ -5655,6 +5751,72 @@ namespace gamescope
+ 		bool m_bWasPartialCompositing = false;
+ 		int m_nLastSingleOverlayZPos = 0;
+ 
++		// What a rotated partial composite drew, to show its image again while that holds.
++		struct PartialOverlayKey_t
++		{
++			struct Layer_t
++			{
++				// Held privately so a freed texture's address can't match a new one,
++				// without keeping the client's buffer locked.
++				gamescope::Rc<CVulkanTexture, false> tex;
++				uint64_t commitID;
++				int zpos;
++				vec2_t offset;
++				vec2_t scale;
++				float opacity;
++				GamescopeUpscaleFilter filter;
++				bool blackBorder;
++				GamescopeAppTextureColorspace colorspace;
++				AlphaBlendingMode_t eAlphaBlendingMode;
++				std::shared_ptr<gamescope::BackendBlob> ctm;
++
++				bool operator==( const Layer_t &o ) const
++				{
++					return tex == o.tex && commitID == o.commitID && zpos == o.zpos &&
++						offset.x == o.offset.x && offset.y == o.offset.y &&
++						scale.x == o.scale.x && scale.y == o.scale.y &&
++						opacity == o.opacity && filter == o.filter && blackBorder == o.blackBorder &&
++						colorspace == o.colorspace && eAlphaBlendingMode == o.eAlphaBlendingMode && ctm == o.ctm;
++				}
++			};
++
++			std::vector<Layer_t> layers;
++			EOTF outputEncodingEOTF = EOTF_Gamma22;
++			uint32_t uCompositeDebug = 0;
++			uint32_t uOutputWidth = 0;
++			uint32_t uOutputHeight = 0;
++			uint32_t uRotation = 0;
++			bool bApplyOutputColorMgmt = false;
++
++			PartialOverlayKey_t() = default;
++			explicit PartialOverlayKey_t( const FrameInfo_t &frameInfo )
++				: outputEncodingEOTF( frameInfo.outputEncodingEOTF )
++				, uCompositeDebug( g_uCompositeDebug )
++				, uOutputWidth( g_nOutputWidth )
++				, uOutputHeight( g_nOutputHeight )
++				, uRotation( g_uPartialOverlayRotation )
++				, bApplyOutputColorMgmt( frameInfo.applyOutputColorMgmt )
++			{
++				for ( int i = 0; i < frameInfo.layers.count(); i++ )
++				{
++					const FrameInfo_t::Layer_t &l = frameInfo.layers.get( i );
++					layers.push_back( { l.tex, l.commitID, l.zpos, l.offset, l.scale, l.opacity, l.filter,
++						l.blackBorder, l.colorspace, l.eAlphaBlendingMode, l.ctm } );
++				}
++			}
++
++			bool operator==( const PartialOverlayKey_t &o ) const = default;
++		};
++		PartialOverlayKey_t m_LastPartialOverlayKey;
++		gamescope::Rc<CVulkanTexture> m_pLastPartialOverlay;
++
++		// Also lets go of the overlay textures the key holds.
++		void DropLastPartialOverlay()
++		{
++			m_pLastPartialOverlay = nullptr;
++			m_LastPartialOverlayKey = {};
++		}
++
+ 		uint32_t m_uNextPresentCtx = 0;
+ 		DRMPresentCtx m_PresentCtxs[3];
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index eee5a02..44d4024 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -398,6 +398,8 @@ static gamescope::GamescopeModeGeneration parse_gamescope_mode_generation( const
+ 
+ bool g_bForceCompositionRotation = false;
+ uint32_t g_uOutputRotation = 0;
++// Panel rotation of the partial overlay image when the scanout plane rotates the rest.
++uint32_t g_uPartialOverlayRotation = 0;
+ 
+ GamescopePanelOrientation g_DesiredInternalOrientation = GAMESCOPE_PANEL_ORIENTATION_AUTO;
+ static GamescopePanelOrientation force_orientation(const char *str)
+diff --git a/src/main.hpp b/src/main.hpp
+index f067da4..b5a68fc 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -31,6 +31,7 @@ extern bool g_bForceInternal;
+ 
+ extern bool g_bForceCompositionRotation;
+ extern uint32_t g_uOutputRotation;
++extern uint32_t g_uPartialOverlayRotation;
+ 
+ extern bool g_bFullscreen;
+ 
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 90072d1..7b6c7ea 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -3516,32 +3516,27 @@ static bool vulkan_make_output_images( VulkanOutput_t *pOutput )
+ 	// Oh no.
+ 	pOutput->temporaryHackyBlankImage = vulkan_create_debug_blank_texture();
+ 
+-	if ( pOutput->uOutputFormatOverlay != VK_FORMAT_UNDEFINED && !kDisablePartialComposition )
++	if ( pOutput->uOutputFormatOverlay != VK_FORMAT_UNDEFINED &&
++	     ( !kDisablePartialComposition || g_uPartialOverlayRotation != 0 ) )
+ 	{
+ 		uint32_t uPartialDRMFormat = pOutput->uOutputFormatOverlay;
+ 
+-		pOutput->outputImagesPartialOverlay[0] = new CVulkanTexture();
+-		bool bSuccess = pOutput->outputImagesPartialOverlay[0]->BInit( uOutputWidth, uOutputHeight, 1u, uPartialDRMFormat, outputImageflags, nullptr, 0, 0, pOutput->outputImages[0].get() );
+-		if ( bSuccess != true )
+-		{
+-			vk_log.errorf( "failed to allocate buffer for KMS" );
+-			return false;
+-		}
+-
+-		pOutput->outputImagesPartialOverlay[1] = new CVulkanTexture();
+-		bSuccess = pOutput->outputImagesPartialOverlay[1]->BInit( uOutputWidth, uOutputHeight, 1u, uPartialDRMFormat, outputImageflags, nullptr, 0, 0, pOutput->outputImages[1].get() );
+-		if ( bSuccess != true )
+-		{
+-			vk_log.errorf( "failed to allocate buffer for KMS" );
+-			return false;
+-		}
++		// Panel-oriented and scanned out unrotated: can't alias the logical-sized outputs.
++		uint32_t uPartialWidth = uOutputWidth;
++		uint32_t uPartialHeight = uOutputHeight;
++		if ( g_uPartialOverlayRotation & 1u )
++			std::swap( uPartialWidth, uPartialHeight );
+ 
+-		pOutput->outputImagesPartialOverlay[2] = new CVulkanTexture();
+-		bSuccess = pOutput->outputImagesPartialOverlay[2]->BInit( uOutputWidth, uOutputHeight, 1u, uPartialDRMFormat, outputImageflags, nullptr, 0, 0, pOutput->outputImages[2].get() );
+-		if ( bSuccess != true )
++		for ( uint32_t i = 0; i < 3; i++ )
+ 		{
+-			vk_log.errorf( "failed to allocate buffer for KMS" );
+-			return false;
++			CVulkanTexture *pAlias = g_uPartialOverlayRotation ? nullptr : pOutput->outputImages[i].get();
++			pOutput->outputImagesPartialOverlay[i] = new CVulkanTexture();
++			bSuccess = pOutput->outputImagesPartialOverlay[i]->BInit( uPartialWidth, uPartialHeight, 1u, uPartialDRMFormat, outputImageflags, nullptr, 0, 0, pAlias );
++			if ( bSuccess != true )
++			{
++				vk_log.errorf( "failed to allocate buffer for KMS" );
++				return false;
++			}
+ 		}
+ 	}
+ 
+@@ -4505,7 +4500,12 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
+ 		compositeImage = partial ? g_output.outputImagesPartialOverlay[ g_output.nOutImage ] : g_output.outputImages[ g_output.nOutImage ];
+ 
+ 	// Overrides (screenshots, upscale cache) are logical-sized, so never rotated.
+-	const uint32_t uOutputRotation = pOutputOverride ? 0u : g_uOutputRotation;
++	// Partial overlay images are panel-oriented even when the plane rotates the game.
++	uint32_t uOutputRotation = g_uOutputRotation;
++	if ( pOutputOverride )
++		uOutputRotation = 0u;
++	else if ( partial && g_uPartialOverlayRotation )
++		uOutputRotation = g_uPartialOverlayRotation;
+ 
+ 	// The pre-emptive upscale is the only caller that brings its own command buffer.
+ 	const bool bPreemptiveUpscale = pOutputOverride != nullptr && pInCommandBuffer != nullptr;
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index fffd4d5..199dea4 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -328,6 +328,10 @@ struct FrameInfo_t
+ 
+ 		bool blackBorder;
+ 		bool autoHdr = false;
++		// Already in panel orientation: scanned out with ROTATE_0.
++		bool physicalOriented = false;
++		// The window commit this layer shows; 0 for compositor-made layers.
++		uint64_t commitID = 0;
+ 		bool applyColorMgmt; // drm only
+ 
+ 		AlphaBlendingMode_t eAlphaBlendingMode = ALPHA_BLENDING_MODE_PREMULTIPLIED;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 44f269e..e15a364 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1183,6 +1183,7 @@ global_focus_t *GetFocusForWindow( steamcompmgr_win_t *w )
+ uint32_t		currentOutputWidth, currentOutputHeight;
+ int 			currentOutputRefresh;
+ uint32_t		currentOutputRotation = 0;
++uint32_t		currentPartialOverlayRotation = 0;
+ bool			currentHDROutput = false;
+ bool			currentHDRCapable = false;
+ bool			currentHDRForce = false;
+@@ -2584,6 +2585,7 @@ paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerIn
+ 	layer->opacity = bOverrideOpacity ? flOpacityScale : base.opacity * flOpacityScale;
+ 
+ 	layer->tex = commit->GetTexture( base.eUpscaleFilter, base.eUpscaleScaler, layer->colorspace );
++	layer->commitID = commit->commitID;
+ 	layer->filter = base.filter;
+ 	if ( layer->tex == commit->vulkanTex )
+ 	{
+@@ -2697,6 +2699,7 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	layer->filter = ( flags & PaintWindowFlag::NoFilter ) ? GamescopeUpscaleFilter::LINEAR : frameInfo->eUpscaleFilter;
+ 
+ 	layer->tex = lastCommit->GetTexture( layer->filter, frameInfo->eUpscaleScaler, layer->colorspace );
++	layer->commitID = lastCommit->commitID;
+ 
+ 	if ( flags & PaintWindowFlag::NoScale )
+ 	{
+@@ -10697,6 +10700,7 @@ steamcompmgr_main(int argc, char **argv)
+ 			 currentOutputHeight != g_nOutputHeight ||
+ 			 currentOutputRefresh != g_nOutputRefresh ||
+ 			 currentOutputRotation != g_uOutputRotation ||
++			 currentPartialOverlayRotation != g_uPartialOverlayRotation ||
+ 			 currentHDROutput != g_bOutputHDREnabled ||
+ 			 currentHDRCapable != bOutputHDRCapable ||
+ 			 currentHDRForce != g_bForceHDRSupportDebug )
+@@ -10749,6 +10753,7 @@ steamcompmgr_main(int argc, char **argv)
+ 			currentOutputHeight = g_nOutputHeight;
+ 			currentOutputRefresh = g_nOutputRefresh;
+ 			currentOutputRotation = g_uOutputRotation;
++			currentPartialOverlayRotation = g_uPartialOverlayRotation;
+ 			currentHDROutput = g_bOutputHDREnabled;
+ 			currentHDRCapable = bOutputHDRCapable;
+ 			currentHDRForce = g_bForceHDRSupportDebug;
+-- 
+2.56.0
+

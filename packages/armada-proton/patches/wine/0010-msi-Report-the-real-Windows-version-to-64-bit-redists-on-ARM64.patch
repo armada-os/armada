@@ -1,0 +1,62 @@
+Subject: [PATCH] msi: Report the real Windows version to 64-bit redists on ARM64.
+
+Valve's Wine reports Windows Server 2003 to the installers of Halo: The
+Master Chief Collection, Company of Heroes 2, Age of Empires: Definitive
+Edition, Warhammer 40,000: Dawn of War III and Injustice 2, so their
+Visual C++ redist installs Microsoft's UCRT, which these games need to
+avoid multiplayer desyncs
+(https://github.com/ValveSoftware/Proton/issues/2907#issuecomment-3168132553).
+For MCC the x64 redist then puts its x64 UCRT into system32. On ARM64
+that replaces the ARM64X ucrtbase.dll that Wine's ARM64 programs load,
+which then fail with c000007b, and the game exits at launch.
+
+Once the package platform is known, give 64-bit packages on ARM64 hosts
+the real version back, so x64 games there use Wine's UCRT and may still
+desync online. 32-bit packages install into syswow64 and keep the older
+one.
+---
+diff --git a/dlls/msi/package.c b/dlls/msi/package.c
+index 6b33cf3..45d7e58 100644
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -1206,6 +1206,32 @@ static BOOL validate_package_platform( enum platform platform )
+     }
+ }
+ 
++/* The older version above makes these games' x64 VC++ redists install their x64 UCRT
++ * into system32. On ARM64 that replaces the ARM64X ucrtbase.dll that Wine's ARM64
++ * programs load, so 64-bit packages there get the version every other package gets. */
++static void restore_winver_on_arm64( MSIPACKAGE *package )
++{
++    RTL_OSVERSIONINFOEXW version = { sizeof(version) };
++    USHORT proc_machine, native_machine;
++    DWORD verval, fixed;
++    WCHAR verstr[16];
++
++    if (!is_platform_64bit( package->platform )) return;
++    if (!IsWow64Process2( GetCurrentProcess(), &proc_machine, &native_machine ) ||
++        native_machine != IMAGE_FILE_MACHINE_ARM64) return;
++
++    RtlGetVersion( &version );
++    verval = version.dwMinorVersion + version.dwMajorVersion * 100;
++    if (verval > 603) verval = 603;
++    fixed = verval;
++    fixup_winver( &fixed );
++    if (fixed == verval) return;
++
++    swprintf( verstr, ARRAY_SIZE(verstr), L"%u", verval );
++    msi_set_property( package->db, L"VersionNT", verstr, -1 );
++    msi_set_property( package->db, L"VersionNT64", verstr, -1 );
++}
++
+ static UINT validate_package( MSIPACKAGE *package )
+ {
+     UINT i;
+@@ -1495,6 +1521,7 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
+         msiobj_release( &package->hdr );
+         return r;
+     }
++    restore_winver_on_arm64( package );
+     msi_set_property( package->db, L"DATABASE", db->path, -1 );
+     set_installed_prop( package );
+     msi_set_context( package );

@@ -1,0 +1,8 @@
+# Transition only: remove with the swap in armada-decky-loader.
+[Unit]
+Description=Match Decky Loader to the Steam UI
+After=plugin_loader.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/decky-loader/armada-decky-loader check

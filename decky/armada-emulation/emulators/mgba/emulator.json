@@ -1,0 +1,51 @@
+{
+  "id": "mgba",
+  "name": "mGBA",
+  "system": "Nintendo Game Boy Advance",
+  "shortSystem": "Nintendo GBA",
+  "summary": "Nintendo Game Boy Advance",
+  "icon": "https://dl.flathub.org/media/io/mgba/mGBA/2f65671469625509ad1786c4cce32b30/icons/128x128/io.mgba.mGBA.png",
+  "apps": [
+    {
+      "install": {
+        "type": "appimage",
+        "url": "https://s3.amazonaws.com/mgba/mGBA-build-latest-appimage-arm64.appimage",
+        "filename": "mGBA.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/mgba/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/mgba/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/mgba/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/mgba/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/mgba/icon.png"
+      },
+      "conflicts": [
+        {
+          "type": "flatpak",
+          "ref": "io.mgba.mGBA"
+        }
+      ]
+    }
+  ],
+  "esde": {
+    "emulator": "MGBA"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "0.11-9204-c4fe856f2"
+  },
+  "configType": "ini",
+  "home": {
+    "roms": ["gb", "gba", "gbah", "gbc", "gbch", "gbh"]
+  },
+  "paths": {
+    "appimage": {
+      "primary": true,
+      "config": ".config/mgba/config.ini"
+    },
+    "flatpak": {
+      "config": ".var/app/io.mgba.mGBA/config/mgba/config.ini"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+[
+  { "path": "dev_hdd0", "by": "setting", "holds": "data", "sync": ["home"], "saves": ["home/*/savedata"] },
+  { "path": "savestates", "by": "link", "holds": "states" }
+]

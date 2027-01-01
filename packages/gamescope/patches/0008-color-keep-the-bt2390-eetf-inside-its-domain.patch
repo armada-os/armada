@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 15 Dec 2026 17:23:04 -0500
+Subject: [PATCH] color: keep the BT.2390 EETF inside its domain
+
+The EETF normalizes input by the source peak but never clamps it, so
+content brighter than the source evaluates the Hermite spline far
+past t = 1, where it diverges. The LUTs sample the whole PQ range, so
+this always happens while they are built: with a 658-nit source on a
+650-nit display the shaper tail goes non-finite, -ffast-math turns it
+into zeros, the inverse shaper then maps every 3D LUT coordinate to
+black and the whole frame goes black. A source peak equal to the
+display peak sets ks to 1 and divides by zero in the spline.
+
+Clamp E1 to 0-1 as BT.2390 defines it, so content above the source
+peak maps to the target peak, and take the spline only above ks, which
+keeps ks == 1 out of it. The tests compare rather than call isfinite,
+which -ffast-math folds to true.
+---
+ src/color_helpers.h          | 12 ++++-----
+ tests/test_color_helpers.cpp | 49 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 55 insertions(+), 6 deletions(-)
+
+diff --git a/src/color_helpers.h b/src/color_helpers.h
+index e3c421f..5f12105 100644
+--- a/src/color_helpers.h
++++ b/src/color_helpers.h
+@@ -127,7 +127,7 @@ struct eetf_2390_t
+ 		m_invSourcePQScale = m_sourcePQScale > 0.f ? 1.f / m_sourcePQScale : 0.f;
+     	m_minLumPQ = ( targetBlackPQ - sourceBlackPQ ) * m_invSourcePQScale;
+     	m_maxLumPQ = ( targetWhitePQ - sourceBlackPQ ) * m_invSourcePQScale;
+-		m_ks = 1.5 * m_maxLumPQ - 0.5;  // TODO : return false if ks == 1.f?
++		m_ks = 1.5 * m_maxLumPQ - 0.5;
+ 	}
+ 
+ 	inline float apply( float inputNits ) const
+@@ -138,11 +138,11 @@ struct eetf_2390_t
+ 	// Raw PQ transfer function
+ 	inline float apply_pq( float valuePQ ) const
+ 	{
+-		// normalize PQ based on the mastering (source) display (E1)
+-		float e1 = ( valuePQ - m_sourceBlackPQ ) * m_invSourcePQScale;
++		// normalize PQ based on the mastering (source) display (E1); the spline diverges outside 0-1
++		float e1 = std::clamp( ( valuePQ - m_sourceBlackPQ ) * m_invSourcePQScale, 0.f, 1.f );
+ 
+-		// Apply high end rolloff
+-		float e2 = e1 < m_ks ? e1 : _eetf_2390_spline( e1, m_ks, m_maxLumPQ );
++		// Apply high end rolloff; at or below ks there is none, which keeps ks == 1 out of the spline
++		float e2 = e1 <= m_ks ? e1 : _eetf_2390_spline( e1, m_ks, m_maxLumPQ );
+ 
+ 		// Apply low end pedestal
+ 		float one_min_e2 = 1.f - e2;
+@@ -189,7 +189,7 @@ struct eetf_2390_t
+ 
+ 	inline float _eetf_2390_spline( float value, float ks, float maxLum ) const
+ 	{
+-		float t = ( value - ks ) / ( 1.f - ks ); // TODO : guard against ks == 1.f?
++		float t = ( value - ks ) / ( 1.f - ks );
+ 		float t_sq = t*t;
+ 		float t_cub = t_sq*t;
+ 		float v1 = ( 2.f * t_cub - 3.f * t_sq + 1.f ) * ks;
+diff --git a/tests/test_color_helpers.cpp b/tests/test_color_helpers.cpp
+index 73c96bf..dbba5fb 100644
+--- a/tests/test_color_helpers.cpp
++++ b/tests/test_color_helpers.cpp
+@@ -52,3 +52,52 @@ TEST_CASE( "SDR saturation targets the panel primaries in an HDR container", "[c
+ 		RequireColor( pq_to_nits( encoded ), sample.nits, 0.02f );
+ 	}
+ }
++
++TEST_CASE( "BT.2390 EETF stays within the target for any source peak", "[color_helpers]" )
++{
++	const float sourceWhite = GENERATE( 400.f, 650.f, 658.f, 900.f, 2000.f );
++	CAPTURE( sourceWhite );
++	eetf_2390_t eetf;
++	eetf.init( tonemap_info_t{ 0.f, sourceWhite }, tonemap_info_t{ 0.f, 650.f } );
++	const float targetPQ = nits_to_pq( 650.f );
++	float previous = 0.f;
++	for ( int i = 0; i <= 1024; ++i )
++	{
++		const float input = i / 1024.f;
++		const float output = eetf.apply_pq( input );
++		CAPTURE( input, output );
++		// Comparisons rather than isfinite, which -ffast-math folds to true.
++		REQUIRE( output >= previous - 1e-6f );
++		REQUIRE( output <= targetPQ + 1e-6f );
++		previous = output;
++	}
++}
++
++TEST_CASE( "PQ to gamma 2.2 tone mapping LUTs keep their range", "[color_helpers]" )
++{
++	const float sourceWhite = GENERATE( 650.f, 658.f, 900.f );
++	CAPTURE( sourceWhite );
++	displaycolorimetry_t source;
++	colormapping_t mapping;
++	buildPQColorimetry( &source, &mapping, displaycolorimetry_709 );
++	tonemapping_t tonemapping;
++	tonemapping.g22_luminance = 650.f;
++	tonemapping.eOperator = ETonemapOperator_EETF2390_Independent;
++	tonemapping.eetf2390.init( tonemap_info_t{ 0.f, sourceWhite }, tonemap_info_t{ 0.f, 650.f } );
++	lut1d_t shaper;
++	lut3d_t lut;
++	calcColorTransform<rendervulkan::s_nLutEdgeSize3d>( &shaper, rendervulkan::s_nLutSize1d, &lut,
++		source, EOTF_PQ, displaycolorimetry_709, EOTF_Gamma22, displaycolorimetry_709,
++		glm::vec2( 0.f ), k_EChromaticAdapatationMethod_XYZ,
++		mapping, nightmode_t{}, tonemapping, nullptr, 1.2927f );
++	REQUIRE( quantize_lut_value_16bit( shaper.dataR.back() ) >= 65534 );
++	const int edge = rendervulkan::s_nLutEdgeSize3d;
++	uint16_t previous = 0;
++	for ( int i = 1; i < edge; ++i )
++	{
++		CAPTURE( i );
++		const uint16_t grey = quantize_lut_value_16bit( lut.data[i + edge * ( i + edge * i )].r );
++		REQUIRE( grey > previous );
++		previous = grey;
++	}
++}

@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:33 -0500
+Subject: [PATCH] Core: Isolate translations for threads with breakpoints
+
+An execute breakpoint compiled into shared code can trap on another
+thread. Reusing a block compiled without the breakpoint can miss the
+trap entirely.
+
+Use private translations while a thread has breakpoints and return to
+shared code when it clears the last one. Keep private buffers available
+for reuse and include them in process-wide code invalidation. Exclude
+private translations from the disk cache and code map.
+
+FEX_DEBUGREGISTERS=0 keeps WOW64 execute breakpoints in shared code and
+disables the ARM64EC callbacks.
+---
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -682,6 +682,15 @@
+           "Turning it off makes such a division return zero, as FEX used to."
+         ]
+       },
++      "DebugRegisters": {
++        "Type": "bool",
++        "Default": "true",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "Emulate x86 debug registers separately for each thread.",
++          "Disabling this option shares 32-bit execute breakpoints across threads and ignores 64-bit debug registers."
++        ]
++      },
+       "StallProcess": {
+         "Type": "bool",
+         "Default": "false",
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -224,6 +224,7 @@ public:
+ 
+   void OnCodeBufferAllocated(const std::shared_ptr<CPU::CodeBuffer>&) override;
+   void ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer = true) override;
++  void SetDebugRegisters(FEXCore::Core::InternalThreadState* Thread, const uint64_t (&Dr)[4], uint64_t Dr6, uint64_t Dr7) override;
+   void InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) override;
+   void InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
+   FEXCore::Utils::WritePriorityMutex::Mutex& GetCodeInvalidationMutex() override {
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.cpp b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -312,7 +312,7 @@ namespace CPU {
+     auto PrevCodeBuffer = CurrentCodeBuffer;
+ 
+     // Resize the code buffer and reallocate our code size
+-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();
++    CurrentCodeBuffer = ActiveCodeBuffers().StartLargerCodeBuffer();
+ 
+     RegisterForSignalHandler(std::move(PrevCodeBuffer));
+     return CurrentCodeBuffer.get();
+@@ -330,7 +330,7 @@ namespace CPU {
+   }
+ 
+   fextl::shared_ptr<CodeBuffer> CPUBackend::CheckCodeBufferUpdate() {
+-    auto NewCodeBuffer = SharedCodeBuffers.GetLatest();
++    auto NewCodeBuffer = ActiveCodeBuffers().GetLatest();
+     if (CurrentCodeBuffer != NewCodeBuffer) {
+       RegisterForSignalHandler(CurrentCodeBuffer);
+       return std::exchange(CurrentCodeBuffer, NewCodeBuffer);
+@@ -338,6 +338,48 @@ namespace CPU {
+     return nullptr;
+   }
+ 
++  bool CPUBackend::UseCodeKind(CodeKind NewKind) {
++    if (NewKind != CodeKind::Shared) {
++      auto& Buffers = PrivateCodeBuffers[ToUnderlying(NewKind) - 1];
++      if (!Buffers) {
++        class PrivateCodeBufferManager final : public SharedCodeBufferManager {
++        public:
++          explicit PrivateCodeBufferManager(SharedCodeBufferManager& Parent)
++            : Parent {Parent} {}
++
++          // Writes on other threads must invalidate private translations too.
++          void OnCodeBufferAllocated(const fextl::shared_ptr<CodeBuffer>& Buffer) override {
++            Parent.OnCodeBufferAllocated(Buffer);
++          }
++
++        private:
++          SharedCodeBufferManager& Parent;
++        };
++        Buffers = fextl::make_unique<PrivateCodeBufferManager>(SharedCodeBuffers);
++      }
++    }
++
++    Kind = NewKind;
++    auto Prev = CheckCodeBufferUpdate();
++    if (!Prev) {
++      return false;
++    }
++    auto lk = Prev->LookupCache->AcquireWriteLock();
++    ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
++    return true;
++  }
++
++  void CPUBackend::InvalidatePrivateCode(uint64_t Address) {
++    if (UsesPrivateCodeBuffers()) {
++      ThreadState->LookupCache->InvalidateCacheRange(Address, 1);
++    }
++    for (auto& Buffers : PrivateCodeBuffers) {
++      if (Buffers) {
++        Buffers->GetLatest()->LookupCache->InvalidateRange(Address, 1);
++      }
++    }
++  }
++
+   bool CPUBackend::IsAddressInCodeBuffer(uintptr_t Address) const {
+     const auto CheckCodeBuffer = [](const CodeBuffer& Buffer, uintptr_t Address) {
+       const auto BufferPtr = reinterpret_cast<uintptr_t>(Buffer.GetBufferBase());
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.h b/FEXCore/Source/Interface/Core/CPUBackend.h
+--- a/FEXCore/Source/Interface/Core/CPUBackend.h
++++ b/FEXCore/Source/Interface/Core/CPUBackend.h
+@@ -8,6 +8,7 @@ $end_info$
+ 
+ #pragma once
+ 
++#include <FEXCore/Utils/EnumUtils.h>
+ #include "Interface/Core/SharedCodeBufferManager.h"
+ 
+ #include <FEXCore/Utils/CompilerDefs.h>
+@@ -138,6 +139,16 @@ namespace CPU {
+     [[nodiscard]]
+     fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
+ 
++    enum class CodeKind { Shared, Private, DataBreakpointChecks };
++    bool UseCodeKind(CodeKind Kind);
++    bool UsesPrivateCodeBuffers() const {
++      return Kind != CodeKind::Shared;
++    }
++    bool ChecksDataBreakpoints() const {
++      return Kind == CodeKind::DataBreakpointChecks;
++    }
++    void InvalidatePrivateCode(uint64_t Address);
++
+   protected:
+     // Max spill slot size in bytes. We need at most 32 bytes
+     // to be able to handle a 256-bit vector store to a slot.
+@@ -160,6 +171,12 @@ namespace CPU {
+ 
+   private:
+     void RegisterForSignalHandler(fextl::shared_ptr<CodeBuffer>);
++    SharedCodeBufferManager& ActiveCodeBuffers() const {
++      return Kind == CodeKind::Shared ? SharedCodeBuffers : *PrivateCodeBuffers[ToUnderlying(Kind) - 1];
++    }
++
++    CodeKind Kind {CodeKind::Shared};
++    fextl::unique_ptr<SharedCodeBufferManager> PrivateCodeBuffers[2];
+   };
+ 
+ } // namespace CPU
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -506,6 +506,45 @@ void ContextImpl::ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, boo
+   Allocator::VirtualDontNeed(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+ }
+ 
++void ContextImpl::SetDebugRegisters(FEXCore::Core::InternalThreadState* Thread, const uint64_t (&Dr)[4], uint64_t Dr6, uint64_t Dr7) {
++  using CodeKind = CPU::CPUBackend::CodeKind;
++  auto& State = Thread->CurrentFrame->State;
++
++  State.Dr6 = Dr6;
++  if (Dr7 == State.Dr7 && std::equal(std::begin(Dr), std::end(Dr), State.Dr)) {
++    return;
++  }
++
++  const auto Kind = (Dr7 & 0xff) ? CodeKind::Private : CodeKind::Shared;
++  if (Kind != CodeKind::Shared || Thread->CPUBackend->UsesPrivateCodeBuffers()) {
++    auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
++    bool Changed = false;
++
++    for (size_t i = 0; i < Core::CPUState::NUM_DEBUG_ADDRESSES; ++i) {
++      const bool Was = Core::CPUState::IsInstructionBPEnabled(i, State.Dr7);
++      const bool Is = Core::CPUState::IsInstructionBPEnabled(i, Dr7);
++      if (Was == Is && (!Is || State.Dr[i] == Dr[i])) {
++        continue;
++      }
++      if (Was) {
++        Thread->CPUBackend->InvalidatePrivateCode(State.Dr[i]);
++      }
++      if (Is) {
++        Thread->CPUBackend->InvalidatePrivateCode(Dr[i]);
++      }
++      Changed = true;
++    }
++
++    Changed |= Thread->CPUBackend->UseCodeKind(Kind);
++    if (Changed) {
++      Allocator::VirtualDontNeed(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
++    }
++  }
++
++  std::copy(std::begin(Dr), std::end(Dr), State.Dr);
++  State.Dr7 = Dr7;
++}
++
+ static void IRDumper(FEXCore::Core::InternalThreadState* Thread, IR::IREmitter* IREmitter, uint64_t GuestRIP) {
+   FEXCore::File::File FD = FEXCore::File::File::GetStdERR();
+   fextl::ostringstream out;
+@@ -529,7 +568,8 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+ 
+   bool HasCustomIR {};
+ 
+-  bool WantsDiskCachePatching = DiskCache.IsReadingDiskCache() || DiskCache.IsWritingDiskCache();
++  const bool PrivateCode = Thread->CPUBackend->UsesPrivateCodeBuffers();
++  bool WantsDiskCachePatching = !PrivateCode && (DiskCache.IsReadingDiskCache() || DiskCache.IsWritingDiskCache());
+ 
+   if (HasCustomIRHandlers.load(std::memory_order_relaxed)) {
+     std::shared_lock lk(CustomIRMutex);
+@@ -882,7 +922,9 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   std::optional<ExecutableFileSectionInfo> Region = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
+   std::optional<DiskCache::CodeHitData> Hit;
+   std::optional<uint64_t> DiskCacheGuestCodeKey;
+-  {
++  // Disk cache keys omit thread-local breakpoints.
++  const bool PrivateCode = Thread->CPUBackend->UsesPrivateCodeBuffers();
++  if (!PrivateCode) {
+     FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedDiskCacheLookupTime);
+     Hit = DiskCache.Lookup(Thread, Region, GuestRIP, DiskCacheGuestCodeKey);
+     if (Hit && !DiskCache.IsValidating()) {
+@@ -1004,7 +1046,7 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+       DiskCache.Store(Thread, Region, GuestRIP, *DiskCacheGuestCodeKey, GuestCode, CompiledCode, Relocations, BlockInfo);
+     }
+ 
+-    if (CodeMapWriter && Region && Region->FileStartVA != 0) {
++    if (!PrivateCode && CodeMapWriter && Region && Region->FileStartVA != 0) {
+       CodeMapWriter->AppendBlock(*Region, GuestRIP);
+     }
+   }
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -754,6 +754,11 @@ void Arm64JITCore::EmitTFCheck() {
+   and_(ARMEmitter::Size::i32Bit, TMP1, TMP1, ~(1 << 1));
+   strb(TMP1, STATE_PTR(CpuStateFrame, State.flags[X86State::RFLAG_TF_RAW_LOC]));
+ 
++  if (UsesPrivateCodeBuffers()) {
++    LoadConstant(ARMEmitter::Size::i64Bit, TMP1, Core::CPUState::DR6_RESET | Core::CPUState::DR6_BS);
++    str(TMP1, STATE_PTR(CpuStateFrame, State.Dr6));
++  }
++
+   Core::CpuStateFrame::SynchronousFaultDataStruct State = {
+     .FaultToTopAndGeneratedException = 1,
+     .Signal = Core::FAULT_SIGTRAP,
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -5308,8 +5308,11 @@ void OpDispatchBuilder::BreakOp(OpcodeArgs, FEXCore::IR::BreakDefinition BreakDe
+ }
+ 
+ void OpDispatchBuilder::BreakpointOp(OpcodeArgs) {
+-  const auto Hits = Thread->CurrentFrame->State.ExecuteBreakpointsAt(Op->PC);
+-  _StoreContextGPR(GetGPROpSize(), _Constant(Hits), offsetof(FEXCore::Core::CPUState, Dr6));
++  uint64_t DR6 = Thread->CurrentFrame->State.ExecuteBreakpointsAt(Op->PC);
++  if (Thread->CPUBackend->UsesPrivateCodeBuffers()) {
++    DR6 |= Core::CPUState::DR6_RESET;
++  }
++  _StoreContextGPR(GetGPROpSize(), _Constant(DR6), offsetof(FEXCore::Core::CPUState, Dr6));
+   BreakOp(Op, FEXCore::IR::BreakDefinition {
+                 .ErrorRegister = 0,
+                 .Signal = Core::FAULT_SIGTRAP,
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -188,6 +188,10 @@ public:
+   FEX_DEFAULT_VISIBILITY virtual void MarkMonoDetected() = 0;
+ 
+   FEX_DEFAULT_VISIBILITY virtual void MarkMonoBackpatcherBlock(uint64_t BlockEntry) = 0;
++
++  // The calling thread must leave JIT code before switching buffers.
++  FEX_DEFAULT_VISIBILITY virtual void
++  SetDebugRegisters(FEXCore::Core::InternalThreadState* Thread, const uint64_t (&Dr)[4], uint64_t Dr6, uint64_t Dr7) = 0;
+ private:
+ };
+ } // namespace FEXCore::Context
+diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
+--- a/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -236,6 +236,8 @@ struct alignas(64) CPUState {
+   // Debug registers 0-3 are addresses.
+   static constexpr size_t NUM_DEBUG_ADDRESSES = 4;
+   uint64_t Dr[NUM_DEBUG_ADDRESSES] {};
++  static constexpr uint64_t DR6_RESET = 0xffff0ff0;
++  static constexpr uint64_t DR6_BS = 1U << 14;
+   // Debug register 6 is a status return register.
+   uint64_t Dr6 {};
+   // Debug register 7 is the control register.
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -146,6 +146,7 @@ fextl::unique_ptr<WowSyscallHandler> SyscallHandler;
+ fextl::unique_ptr<FEX::Windows::StatAlloc> StatAllocHandler;
+ 
+ std::optional<FEX::Windows::InvalidationTracker> InvalidationTracker;
++static bool DebugRegisters {};
+ std::optional<FEX::Windows::CPUFeatures> CPUFeatures;
+ std::optional<FEX::Windows::OvercommitTracker> OvercommitTracker;
+ std::optional<FEX::Windows::ImageTracker> ImageTracker;
+@@ -316,6 +317,12 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread) {
+   State.flags[FEXCore::X86State::X87FLAG_TOP_LOC] = (XSave->StatusWord >> 11) & 0b111;
+   State.AbridgedFTW = XSave->TagWord;
+ 
++  if (DebugRegisters) {
++    const uint64_t Dr[] = {Context->Dr0, Context->Dr1, Context->Dr2, Context->Dr3};
++    CTX->SetDebugRegisters(Thread, Dr, Context->Dr6, Context->Dr7);
++    return;
++  }
++
+   // If any of the debug register state changed then we need to invalidate.
+   const bool Dr0Changed = (Context->Dr0 != State.Dr[0]) || ((Context->Dr7 ^ State.Dr7) & ((0b1111 << 16) | (0b11 << 0)));
+   const bool Dr1Changed = (Context->Dr1 != State.Dr[1]) || ((Context->Dr7 ^ State.Dr7) & ((0b1111 << 20) | (0b11 << 2)));
+@@ -754,6 +761,8 @@ void BTCpuProcessInit() {
+   GetTLS().Wow64Info().CpuFlags = WOW64_CPUFLAGS_SOFTWARE;
+ 
+   FEX_CONFIG_OPT(ProfileStats, PROFILESTATS);
++  FEX_CONFIG_OPT(DebugRegistersOption, DEBUGREGISTERS);
++  DebugRegisters = DebugRegistersOption();
+   FEX_CONFIG_OPT(StartupSleep, STARTUPSLEEP);
+   FEX_CONFIG_OPT(StartupSleepProcName, STARTUPSLEEPPROCNAME);
+ 

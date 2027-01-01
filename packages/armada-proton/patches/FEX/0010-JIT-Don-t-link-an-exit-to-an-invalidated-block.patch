@@ -1,0 +1,25 @@
+Subject: [PATCH] JIT: Don't link an exit to an invalidated block
+
+The target is looked up and linked under separate holds of the
+invalidation mutex. If it was invalidated in between, its links were
+already severed and a new one stays until that address is invalidated
+again. Look it up again and go through the dispatcher if it changed.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index fa9c8c880..f7c9d6096 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -576,6 +576,12 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+   // Guard the LookupCache lock with the code invalidation mutex, to avoid issues with forking
+   auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(static_cast<Context::ContextImpl*>(Thread->CTX)->CodeInvalidationMutex, Thread);
+ 
++  // The target may have been invalidated since the unlocked lookup; a link made now would outlive it.
++  if (Thread->LookupCache->FindBlock(Thread, GuestRip) != HostCode) {
++    Frame->State.rip = GuestRip;
++    return Frame->Pointers.DispatcherLoopTop;
++  }
++
+   // Lock here is necessary to prevent simultaneous linking and delinking
+   auto lk = Thread->LookupCache->AcquireWriteLock();
+ 

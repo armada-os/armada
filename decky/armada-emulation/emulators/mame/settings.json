@@ -1,0 +1,129 @@
+[
+  {
+    "label": "Graphics API",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "video",
+    "options": [
+      { "label": "OpenGL", "value": "opengl" },
+      { "label": "BGFX", "value": "bgfx" },
+      { "label": "Software", "value": "soft" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "mame.ini",
+    "property": "keepaspect",
+    "options": [
+      { "value": "0", "common": "stretch" },
+      { "value": "1", "common": "auto" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "integer_scaling",
+    "file": "mame.ini",
+    "property": "unevenstretch",
+    "options": [
+      { "value": "1", "common": "off" },
+      { "value": "0", "common": "on" }
+    ]
+  },
+  {
+    "label": "Screen Filter",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "filter",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Prescale",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "prescale",
+    "options": [
+      { "label": "Off", "value": "1" },
+      { "label": "2x", "value": "2" },
+      { "label": "3x", "value": "3" },
+      { "label": "4x", "value": "4" },
+      { "label": "5x", "value": "5" },
+      { "label": "6x", "value": "6" },
+      { "label": "7x", "value": "7" },
+      { "label": "8x", "value": "8" },
+      { "label": "9x", "value": "9" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "mame.ini",
+    "property": "waitvsync",
+    "options": [
+      { "value": "0", "common": "off" },
+      { "value": "1", "common": "on" }
+    ]
+  },
+  {
+    "label": "Sync to Refresh Rate",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "syncrefresh",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Match Refresh Speed",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "refreshspeed",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Frame Skip",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "frameskip",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "1 Frame", "value": "1" },
+      { "label": "2 Frames", "value": "2" },
+      { "label": "3 Frames", "value": "3" },
+      { "label": "4 Frames", "value": "4" },
+      { "label": "5 Frames", "value": "5" },
+      { "label": "6 Frames", "value": "6" },
+      { "label": "7 Frames", "value": "7" },
+      { "label": "8 Frames", "value": "8" },
+      { "label": "9 Frames", "value": "9" },
+      { "label": "10 Frames", "value": "10" }
+    ]
+  },
+  {
+    "label": "Auto Frame Skip",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "autoframeskip",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  },
+  {
+    "label": "Reduce Input Latency",
+    "category": "Graphics",
+    "file": "mame.ini",
+    "property": "lowlatency",
+    "options": [
+      { "label": "Off", "value": "0" },
+      { "label": "On", "value": "1" }
+    ]
+  }
+]

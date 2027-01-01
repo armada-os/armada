@@ -1,0 +1,27 @@
+From: Armada <armada@armada.dev>
+Subject: [PATCH] dt-bindings: ufs: allow Eliza legacy doorbell mode
+
+The Retroid Pocket Duo uses the Eliza controller with a UFS 2.2 device
+in single-doorbell mode. Its board description deliberately omits the
+MCQ register range so the existing driver falls back to that mode.
+Allow Eliza to use the common one-or-two-region constraint; keep the
+mandatory MCQ range for Nord.
+
+Reference: RetroidPocket/linux commit 314716524ae09a942064a3dd2008042b3e4b2f85.
+
+---
+ Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
+index f132b1a9ebc2..25af62692acb 100644
+--- a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
++++ b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
+@@ -81,7 +81,6 @@ allOf:
+         compatible:
+           contains:
+             enum:
+-              - qcom,eliza-ufshc
+               - qcom,glymur-ufshc
+               - qcom,maili-ufshc
+               - qcom,nord-ufshc

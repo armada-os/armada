@@ -16,6 +16,9 @@ pkgs=(
     polkit
     sudo
 
+    # Bootloader
+    systemd-boot-unsigned
+
     # Radio 
     bluez
     NetworkManager
@@ -52,6 +55,7 @@ pkgs=(
     rsync
     tailscale
     unzip
+    wireguard-tools
     xz
 
     # Audio
@@ -61,8 +65,10 @@ pkgs=(
     pipewire
     pipewire-alsa
     pipewire-pulseaudio
+    pipewire-utils
     pulseaudio-utils
     wireplumber
+    ladspa-swh-plugins
 
     # Graphics - see 12-armada-packages.sh for mesa
     openal-soft
@@ -77,6 +83,7 @@ pkgs=(
     erofs-fuse
     erofs-utils
     fuse-libs
+    fuse-overlayfs
     squashfs-tools
     squashfuse
 
@@ -85,11 +92,12 @@ pkgs=(
     steam-notif-daemon
 )
 
-dnf5 -y install --nogpgcheck \
+# --refresh: a local build's /var/cache mount can hold stale repo metadata.
+dnf5 -y install --refresh --nogpgcheck \
     --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
     terra-release
 
-dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
+dnf5 -y install --refresh --setopt=install_weak_deps=False "${pkgs[@]}"
 
 
 #
@@ -98,6 +106,8 @@ dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
 # KDE Plasma Desktop
 kde_excludes=(
+    'abrt*'
+    gnome-abrt
     # Login Manager - we use SDDM
     plasma-login-manager
     kcm-plasmalogin
@@ -118,6 +128,11 @@ kde_excludes=(
     cardwire
     switcheroo-control
 
+    # Power profile daemons - armada-powerd owns CPU governors and clocks
+    power-profiles-daemon
+    tuned
+    tuned-ppd
+
     # File indexers
     localsearch
     tinysparql
@@ -128,14 +143,16 @@ kde_excludes=(
     plasma-x11
     plasma-workspace-x11
 
-    # Wallpapers - can be reconsidered when heroic has a flatpak, its over double the wallpaper package size.
+    # Wallpapers
     plasma-workspace-wallpapers
 
     # Unwanted apps
     akonadi-server-mysql
     firewall-config
+    kaccounts-fedora
     kcharselect
     kde-partitionmanager
+    kdebugsettings
     plasma-drkonqi
     plasma-setup
     plasma-welcome
@@ -153,6 +170,7 @@ desktop_pkgs=(
     dbus-broker
     dbus-x11
     desktop-file-utils
+    gtk-update-icon-cache
     xdg-terminal-exec
     xdg-user-dirs
 
@@ -160,8 +178,10 @@ desktop_pkgs=(
     gtk2
     gtk4
     gwenview
+    kcalc
     kio-extras
     libadwaita
+    libappindicator
     libdbusmenu-gtk3
     qt6-qttools
     qt6-qttranslations
@@ -181,7 +201,6 @@ desktop_pkgs=(
     # Miscellaneous
     cage
     firefox
-    heroic-games-launcher
     waydroid
     wl-clipboard
     wlr-randr
@@ -212,7 +231,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gstreamer1-plugin-libav \
     gstreamer1-plugins-ugly \
     libavcodec \
-    libfdk-aac
+    libfdk-aac \
+    libldac
 
 # Install the remaining plugins from Fedora; Negativo17's full -bad package
 # pulls a large soundfont payload that Armada does not need.
@@ -220,7 +240,11 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gstreamer1-plugin-dav1d \
     gstreamer1-plugin-openh264 \
     gstreamer1-plugins-bad-free \
-    gstreamer1-plugins-good
+    gstreamer1-plugins-good \
+    libnice-gstreamer1
+
+# Use the FFmpeg libraries installed above.
+dnf5 -y install --setopt=install_weak_deps=False haruna
 
 #
 # Flatpak setup

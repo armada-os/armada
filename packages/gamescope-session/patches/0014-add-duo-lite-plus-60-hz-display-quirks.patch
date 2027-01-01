@@ -1,0 +1,39 @@
+From fbd3332598f82a07faeb5890261d3c0570f72a9b Mon Sep 17 00:00:00 2001
+From: JPyke3 <github@pyk.ee>
+Date: Sun, 13 Dec 2026 12:25:30 +1000
+Subject: [PATCH] Add 60 Hz display quirks for the Retroid Pocket Duo Lite Plus
+
+Both Duo models use the same panel orientation and connector order.
+Only the OLED Duo supports 120 Hz. Limit Steam and Gamescope to 60 Hz
+on the Lite Plus so they do not offer an unsupported refresh rate.
+---
+ usr/share/gamescope-session-plus/device-quirks | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/usr/share/gamescope-session-plus/device-quirks b/usr/share/gamescope-session-plus/device-quirks
+index c02c6b7f539969c66fff2e6ba2a685a5d88de245..ccf65006c7519984e2bd46a682f25faddb6b669b 100644
+--- a/usr/share/gamescope-session-plus/device-quirks
++++ b/usr/share/gamescope-session-plus/device-quirks
+@@ -377,15 +377,18 @@ if [[ ":Retroid Pocket Nova:" =~ ":$SYS_ID:" ]]; then
+   export STEAM_DISPLAY_REFRESH_LIMITS=60,120
+ fi
+ 
+-if [[ ":Retroid Pocket Duo:" =~ ":$SYS_ID:" ]]; then
++if [[ ":Retroid Pocket Duo:Retroid Pocket Duo Lite Plus:" =~ ":$SYS_ID:" ]]; then
+   ORIENTATION=left
+-  CUSTOM_REFRESH_RATES=60,120
+-  # Prefer top screen
+   OUTPUT_CONNECTOR='*,DSI-2,DSI-1'
+   FAKE_OUTPUT_MM=177x100
+   export GAMESCOPE_NO_BLANK_OVERLAY_LAYER=1
+ 
+-  export STEAM_DISPLAY_REFRESH_LIMITS=60,120
++  if [[ "$SYS_ID" == "Retroid Pocket Duo Lite Plus" ]]; then
++    CUSTOM_REFRESH_RATES=60
++  else
++    CUSTOM_REFRESH_RATES=60,120
++  fi
++  export STEAM_DISPLAY_REFRESH_LIMITS="$CUSTOM_REFRESH_RATES"
+ fi
+ 
+ if [[ ":AYN Odin 3 Portal:" =~ ":$SYS_ID:" ]]; then

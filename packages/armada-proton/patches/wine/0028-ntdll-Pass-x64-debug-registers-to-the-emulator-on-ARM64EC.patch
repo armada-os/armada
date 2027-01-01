@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 12 Dec 2026 13:23:34 -0500
+Subject: [PATCH] ntdll: Preserve x64 debug registers on ARM64EC.
+
+Converting an x64 context to ARM64 loses the debug registers and the
+resume flag. Use the emulator callbacks when available to preserve the
+current thread's breakpoints across exceptions. Leave other threads on
+the native context path.
+
+Check access on real handles before updating the emulator. Pass handler
+changes through NtContinue and NtContinueEx, including RF on
+control-only restores, so a handler can resume past a breakpoint.
+---
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -50,10 +50,12 @@ C_ASSERT( sizeof(struct xcontext) == 0x670 );
+ 
+ /* xtajit64.dll functions */
+ static void     (WINAPI *pBTCpu64FlushInstructionCache)(const void*,SIZE_T);
++static BOOLEAN  (WINAPI *pBTCpu64GetDebugRegisters)(CONTEXT*);
+ static BOOLEAN  (WINAPI *pBTCpu64IsProcessorFeaturePresent)(UINT);
+ static void     (WINAPI *pBTCpu64NotifyMemoryDirty)(void*,SIZE_T);
+ static void     (WINAPI *pBTCpu64NotifyMemoryWrite)(void*,SIZE_T,BOOL,NTSTATUS);
+ static void     (WINAPI *pBTCpu64NotifyReadFile)(HANDLE,void*,SIZE_T,BOOL,NTSTATUS);
++static BOOLEAN  (WINAPI *pBTCpu64SetDebugRegisters)(const CONTEXT*);
+ static void     (WINAPI *pBeginSimulation)(void);
+ static void     (WINAPI *pFlushInstructionCacheHeavy)(const void*,SIZE_T);
+ static NTSTATUS (WINAPI *pNotifyMapViewOfSection)(void*,void*,void*,SIZE_T,ULONG,ULONG);
+@@ -211,10 +213,12 @@ NTSTATUS arm64ec_process_init( HMODULE module )
+ #define GET_PTR(name) p ## name = arm64ec_redirect_ptr( module, \
+                                       RtlFindExportedRoutineByName( module, #name ), metadata )
+     GET_PTR( BTCpu64FlushInstructionCache );
++    GET_PTR( BTCpu64GetDebugRegisters );
+     GET_PTR( BTCpu64IsProcessorFeaturePresent );
+     GET_PTR( BTCpu64NotifyMemoryDirty );
+     GET_PTR( BTCpu64NotifyMemoryWrite );
+     GET_PTR( BTCpu64NotifyReadFile );
++    GET_PTR( BTCpu64SetDebugRegisters );
+     GET_PTR( BeginSimulation );
+     GET_PTR( FlushInstructionCacheHeavy );
+     GET_PTR( NotifyMapViewOfSection );
+@@ -672,12 +676,35 @@ NTSTATUS SYSCALL_API NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE
+     return status;
+ }
+ 
++static BOOL wants_debug_registers( HANDLE handle, ULONG flags )
++{
++    if ((flags & CONTEXT_AMD64_DEBUG_REGISTERS) != CONTEXT_AMD64_DEBUG_REGISTERS) return FALSE;
++    if (!pBTCpu64SetDebugRegisters || !pBTCpu64GetDebugRegisters) return FALSE;
++    return RtlIsCurrentThread( handle );
++}
++
++static BOOL wants_context_callback( HANDLE handle, const CONTEXT *context )
++{
++    if (wants_debug_registers( handle, context->ContextFlags )) return TRUE;
++    return pBTCpu64SetDebugRegisters &&
++           (context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
++           (context->EFlags & 0x10000) && RtlIsCurrentThread( handle );
++}
++
++static void set_debug_registers( const CONTEXT *context )
++{
++    if (!enter_syscall_callback()) return;
++    pBTCpu64SetDebugRegisters( context );
++    leave_syscall_callback();
++}
++
+ NTSTATUS SYSCALL_API NtContinue( CONTEXT *context, BOOLEAN alertable )
+ {
+     ARM64_NT_CONTEXT arm_ctx;
+     NTSTATUS status;
+ 
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
++    if (wants_context_callback( GetCurrentThread(), context )) set_debug_registers( context );
+     return syscall_NtContinue( &arm_ctx, alertable );
+ }
+ 
+@@ -687,6 +714,7 @@ NTSTATUS SYSCALL_API NtContinueEx( CONTEXT *context, KCONTINUE_ARGUMENT *args )
+     NTSTATUS status;
+ 
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
++    if (wants_context_callback( GetCurrentThread(), context )) set_debug_registers( context );
+     return syscall_NtContinueEx( &arm_ctx, args );
+ }
+ 
+@@ -731,8 +759,10 @@ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
+ {
+     ARM64_NT_CONTEXT arm_ctx;
+     NTSTATUS status;
++    ULONG flags;
+ 
+     if (!context) return STATUS_ACCESS_VIOLATION;
++    flags = context->ContextFlags;
+     arm_ctx = (ARM64_NT_CONTEXT){ .ContextFlags = ctx_flags_x64_to_arm( context->ContextFlags ) };
+ 
+     if ((context->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE)
+@@ -750,8 +780,15 @@ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
+     }
+ 
+     status = syscall_NtGetContextThread( handle, &arm_ctx );
+-    if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
+-                                     ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
++    if (status) return status;
++    context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
++                        ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
++
++    if (wants_debug_registers( handle, flags ) && enter_syscall_callback())
++    {
++        if (pBTCpu64GetDebugRegisters( context )) context->ContextFlags |= CONTEXT_AMD64_DEBUG_REGISTERS;
++        leave_syscall_callback();
++    }
+     return status;
+ }
+ 
+@@ -884,6 +921,16 @@ NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
+     NTSTATUS status;
+ 
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
++
++    /* NtSetContextThread can transfer control without returning. */
++    if (wants_context_callback( handle, context ))
++    {
++        ARM64_NT_CONTEXT check = { .ContextFlags = CONTEXT_ARM64 };
++
++        if (handle != GetCurrentThread() && (status = syscall_NtSetContextThread( handle, &check )))
++            return status;
++        set_debug_registers( context );
++    }
+     return syscall_NtSetContextThread( handle, &arm_ctx );
+ }
+ 
+@@ -1395,6 +1442,12 @@ static void * __attribute__((used)) prepare_exception_arm64ec( EXCEPTION_RECORD
+     if (rec->ExceptionCode == STATUS_EMULATION_SYSCALL) dispatch_syscall( arm_ctx );
+     init_xcontext( context, arm_ctx );
+     if (pResetToConsistentState) pResetToConsistentState( rec, &context->c.AMD64_Context, arm_ctx );
++    if (pBTCpu64GetDebugRegisters && enter_syscall_callback())
++    {
++        if (pBTCpu64GetDebugRegisters( &context->c.AMD64_Context ))
++            context->c.AMD64_Context.ContextFlags |= CONTEXT_AMD64_DEBUG_REGISTERS;
++        leave_syscall_callback();
++    }
+     /* call x64 dispatcher if the thunk or the function pointer was modified */
+     if (pWow64PrepareForException || memcmp( KiUserExceptionDispatcher_thunk, KiUserExceptionDispatcher_orig,
+                                              sizeof(KiUserExceptionDispatcher_orig) ))

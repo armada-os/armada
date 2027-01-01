@@ -1,0 +1,233 @@
+From: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Date: Fri, 18 Dec 2026 13:55:29 +0200
+Subject: [PATCH v2 06/26] media: iris: don't wait for the interrupt thread
+ with the core lock held
+
+After a firmware crash on QRB2210 RB1 the system error handler never
+finished: iris_core_deinit() sat in disable_irq() and the interrupt
+thread sat in mutex_lock(&core->lock). Every caller of
+iris_vpu_power_off() holds core->lock, and since disable_irq() replaced
+disable_irq_nosync() there, powering off waits for a pending interrupt
+thread, which needs core->lock before it can do anything. Runtime
+suspend can hit the same deadlock whenever the firmware raises an
+interrupt as the core is being suspended. Not taking the lock in the
+interrupt thread wouldn't be enough either: reading the message queue
+takes core->lock too, and a response may send a command, which resumes
+the device and waits for the suspend in progress.
+
+Go back to disable_irq_nosync() and stop the interrupt thread from
+touching the hardware once it has been powered off instead. The thread
+already takes core->lock before reading the interrupt status, and all
+power on and off paths hold it, so a flag set and cleared there tells
+the thread whether it may access the registers.
+
+The thread can now still be running after the power-off, so don't let it
+report an error for a core that has been shut down, and don't power off
+the core a second time when it reports one for a suspended core. Wait for
+it in iris_core_deinit() once the lock has been dropped, so that it can't
+run into the next firmware boot or the removal of the driver.
+
+Fixes: b9c2215bdedc ("media: qcom: iris: use disable_irq() during power-off")
+Cc: stable@vger.kernel.org
+Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+---
+ drivers/media/platform/qcom/iris/iris_core.c           | 18 ++++++++++++++++++
+ drivers/media/platform/qcom/iris/iris_core.h           |  3 +++
+ drivers/media/platform/qcom/iris/iris_hfi_common.c     |  3 ++-
+ .../media/platform/qcom/iris/iris_hfi_gen1_response.c  | 10 +---------
+ .../media/platform/qcom/iris/iris_hfi_gen2_response.c  | 12 +-----------
+ drivers/media/platform/qcom/iris/iris_probe.c          |  2 +-
+ drivers/media/platform/qcom/iris/iris_vpu_common.c     |  7 ++++++-
+ 7 files changed, 32 insertions(+), 23 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
+index 823ab3e..0e62d01 100644
+--- a/drivers/media/platform/qcom/iris/iris_core.c
++++ b/drivers/media/platform/qcom/iris/iris_core.c
+@@ -3,11 +3,13 @@
+  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/interrupt.h>
+ #include <linux/pm_runtime.h>
+ 
+ #include "iris_core.h"
+ #include "iris_ctrls.h"
+ #include "iris_firmware.h"
++#include "iris_instance.h"
+ #include "iris_state.h"
+ #include "iris_vpu_common.h"
+ 
+@@ -29,10 +31,26 @@ void iris_core_deinit(struct iris_core *core)
+ 	}
+ 	mutex_unlock(&core->lock);
+ 
++	synchronize_irq(core->irq);
++
+ 	if (!ret)
+ 		pm_runtime_put_sync(core->dev);
+ }
+ 
++void iris_core_set_error(struct iris_core *core)
++{
++	struct iris_inst *inst;
++
++	mutex_lock(&core->lock);
++	if (core->state != IRIS_CORE_DEINIT) {
++		core->state = IRIS_CORE_ERROR;
++		list_for_each_entry(inst, &core->instances, list)
++			iris_inst_change_state(inst, IRIS_INST_ERROR);
++		schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
++	}
++	mutex_unlock(&core->lock);
++}
++
+ static int iris_wait_for_system_response(struct iris_core *core)
+ {
+ 	int ret;
+diff --git a/drivers/media/platform/qcom/iris/iris_core.h b/drivers/media/platform/qcom/iris/iris_core.h
+index d42b3b2..e7ad2e4 100644
+--- a/drivers/media/platform/qcom/iris/iris_core.h
++++ b/drivers/media/platform/qcom/iris/iris_core.h
+@@ -77,6 +77,7 @@ struct qcom_ubwc_cfg_data;
+  * @hfi_sys_ops: iris HFI system ops
+  * @core_init_done: structure of signal completion for system response
+  * @intr_status: interrupt status
++ * @hw_powered: the hardware is powered up, its registers can be accessed
+  * @sys_error_handler: a delayed work for handling system fatal error
+  * @instances: a list_head of all instances
+  * @num_sessions: number of instances that opened a firmware session
+@@ -124,6 +125,7 @@ struct iris_core {
+ 	const struct iris_hfi_sys_ops		*hfi_sys_ops;
+ 	struct completion			core_init_done;
+ 	u32					intr_status;
++	bool					hw_powered;
+ 	struct delayed_work			sys_error_handler;
+ 	struct list_head			instances;
+ 	u32					num_sessions;
+@@ -135,6 +137,7 @@ struct iris_core {
+ 
+ int iris_core_init(struct iris_core *core);
+ void iris_core_deinit(struct iris_core *core);
++void iris_core_set_error(struct iris_core *core);
+ int iris_core_get_session(struct iris_core *core);
+ void iris_core_put_session(struct iris_core *core);
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_common.c b/drivers/media/platform/qcom/iris/iris_hfi_common.c
+index dad906d..7ae38a2 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_common.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_common.c
+@@ -106,7 +106,8 @@ irqreturn_t iris_hfi_isr_handler(int irq, void *data)
+ 
+ 	mutex_lock(&core->lock);
+ 	pm_runtime_mark_last_busy(core->dev);
+-	iris_vpu_clear_interrupt(core);
++	if (core->hw_powered)
++		iris_vpu_clear_interrupt(core);
+ 	mutex_unlock(&core->lock);
+ 
+ 	if (core->hfi_sys_ops)
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+index f5cc165..d5813b5 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -246,21 +246,13 @@ static void
+ iris_hfi_gen1_sys_event_notify(struct iris_core *core, void *packet)
+ {
+ 	struct hfi_msg_event_notify_pkt *pkt = packet;
+-	struct iris_inst *instance;
+ 
+ 	if (pkt->event_id == HFI_EVENT_SYS_ERROR)
+ 		dev_err(core->dev, "sys error (type: %x, session id:%x, data1:%x, data2:%x)\n",
+ 			pkt->event_id, pkt->shdr.session_id, pkt->event_data1,
+ 			pkt->event_data2);
+ 
+-	core->state = IRIS_CORE_ERROR;
+-
+-	mutex_lock(&core->lock);
+-	list_for_each_entry(instance, &core->instances, list)
+-		iris_inst_change_state(instance, IRIS_INST_ERROR);
+-	mutex_unlock(&core->lock);
+-
+-	schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
++	iris_core_set_error(core);
+ }
+ 
+ static void
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+index a545410..9428fe1 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+@@ -273,19 +273,10 @@ static int iris_hfi_gen2_handle_session_error(struct iris_inst *inst,
+ static int iris_hfi_gen2_handle_system_error(struct iris_core *core,
+ 					     struct iris_hfi_packet *pkt)
+ {
+-	struct iris_inst *instance;
+-
+ 	if (pkt)
+ 		dev_err(core->dev, "received system error of type %#x\n", pkt->type);
+ 
+-	core->state = IRIS_CORE_ERROR;
+-
+-	mutex_lock(&core->lock);
+-	list_for_each_entry(instance, &core->instances, list)
+-		iris_inst_change_state(instance, IRIS_INST_ERROR);
+-	mutex_unlock(&core->lock);
+-
+-	schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
++	iris_core_set_error(core);
+ 
+ 	return 0;
+ }
+@@ -1054,7 +1045,6 @@ void iris_hfi_gen2_response_handler(struct iris_core *core)
+ 		struct iris_hfi_packet pkt = {.type = HFI_SYS_ERROR_WD_TIMEOUT};
+ 
+ 		dev_err(core->dev, "cpu watchdog error received\n");
+-		core->state = IRIS_CORE_ERROR;
+ 		iris_hfi_gen2_handle_system_error(core, &pkt);
+ 
+ 		return;
+diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platform/qcom/iris/iris_probe.c
+index 343e44c..6f02bb6 100644
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -251,7 +251,7 @@ static void iris_remove(struct platform_device *pdev)
+ 	if (!core)
+ 		return;
+ 
+-	cancel_delayed_work_sync(&core->sys_error_handler);
++	disable_delayed_work_sync(&core->sys_error_handler);
+ 
+ 	iris_core_deinit(core);
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+index fc9ab56..4548e04 100644
+--- a/drivers/media/platform/qcom/iris/iris_vpu_common.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+@@ -234,13 +234,17 @@ void iris_vpu_power_off_hw(struct iris_core *core)
+ 
+ void iris_vpu_power_off(struct iris_core *core)
+ {
++	if (!core->hw_powered)
++		return;
++
++	core->hw_powered = false;
+ 	iris_opp_set_rate(core->dev, 0);
+ 	core->iris_platform_data->vpu_ops->power_off_hw(core);
+ 	core->iris_platform_data->vpu_ops->power_off_controller(core);
+ 	iris_unset_icc_bw(core);
+ 
+ 	if (!iris_vpu_watchdog(core, core->intr_status))
+-		disable_irq(core->irq);
++		disable_irq_nosync(core->irq);
+ }
+ 
+ int iris_vpu_power_on_controller(struct iris_core *core)
+@@ -530,6 +534,7 @@ int iris_vpu_power_on(struct iris_core *core)
+ 
+ 	core->iris_platform_data->vpu_ops->interrupt_init(core);
+ 	core->intr_status = 0;
++	core->hw_powered = true;
+ 	enable_irq(core->irq);
+ 
+ 	return 0;

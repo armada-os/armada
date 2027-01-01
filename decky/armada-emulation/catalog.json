@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "id": "emulators",
+      "name": {
+        "en": "Emulators",
+        "zh-CN": "模拟器",
+        "pt-BR": "Emuladores",
+        "pt-PT": "Emuladores"
+      },
+      "icon": "gamepad-2.svg"
+    },
+    {
+      "id": "frontends",
+      "name": {
+        "en": "Frontends",
+        "zh-CN": "前端",
+        "pt-BR": "Frontends",
+        "pt-PT": "Frontends"
+      },
+      "icon": "library.svg"
+    },
+    {
+      "id": "tools",
+      "name": {
+        "en": "Tools",
+        "zh-CN": "工具",
+        "pt-BR": "Ferramentas",
+        "pt-PT": "Ferramentas"
+      },
+      "icon": "wrench.svg"
+    }
+  ],
+  "apps": [
+    {
+      "id": "es-de",
+      "name": "ES-DE",
+      "summary": "Emulation frontend for ROM collections",
+      "category": "frontends",
+      "desktopCategory": "Game",
+      "icon": "https://gitlab.com/uploads/-/system/project/avatar/18817634/emulationstation_1024x1024.png",
+      "recommended": true,
+      "install": {
+        "type": "appimage",
+        "releases": "https://git.es-de.org/api/v1/repos/application/es-de-frontend/releases?limit=2",
+        "asset": "^ES-DE_aarch64\\.AppImage$",
+        "filename": "ES-DE.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/es-de/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/es-de/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/es-de/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/es-de/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/es-de/icon.png"
+      }
+    },
+    {
+      "id": "steam-rom-manager",
+      "name": "Steam ROM Manager",
+      "summary": "ROM importer and artwork manager",
+      "category": "tools",
+      "desktopCategory": "Game",
+      "icon": "https://github.com/SteamGridDB.png",
+      "desktopOnly": true,
+      "recommended": true,
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/SteamGridDB/steam-rom-manager/releases?per_page=20",
+        "asset": "^Steam-ROM-Manager-[0-9][0-9.]*-arm64\\.AppImage$",
+        "filename": "Steam-ROM-Manager.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/steam-rom-manager/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/steam-rom-manager/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/steam-rom-manager/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/steam-rom-manager/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/steam-rom-manager/icon.png"
+      }
+    }
+  ]
+}

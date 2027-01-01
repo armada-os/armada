@@ -1,0 +1,23 @@
+Subject: [PATCH] OpcodeDispatcher: Leave the block on a jump to itself
+
+A jump to its own address spins until another thread rewrites it, which
+is how HotSpot guards code it patches while other threads may run it. As
+an in-block branch, the loop never sees the invalidation the rewrite
+causes, so the thread spins forever. Take the exit path instead, whose
+link is severed with the block.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 06fde8cec..0b6a771c1 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -862,7 +862,8 @@ void OpDispatchBuilder::JUMPOp(OpcodeArgs) {
+   // This is just an unconditional relative literal jump
+   if (Multiblock) {
+     auto JumpBlock = JumpTargets.find(TargetRIP);
+-    if (JumpBlock != JumpTargets.end()) {
++    // A jump to itself spins until another thread rewrites it, so it must leave the block to see the new code.
++    if (JumpBlock != JumpTargets.end() && TargetRIP != Op->PC) {
+       Jump(GetNewJumpBlock(TargetRIP));
+     } else {
+       // If the block isn't a jump target then we need to create an exit block

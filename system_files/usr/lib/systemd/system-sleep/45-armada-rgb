@@ -10,6 +10,10 @@ case "${1:-}" in
     *) exit 0 ;;
 esac
 
+# The watcher follows the screen as it dims and would turn the light back on.
+watcher=armada-rgb-brightness-watch.service
+[[ "$action" == sleep ]] && systemctl stop "$watcher"
 timeout 5 "$rgb" "$action" ||
     printf 'armada-rgb-sleep: armada-rgb %s failed\n' "$action" >&2
+[[ "$action" == wake ]] && systemctl start --no-block "$watcher"
 exit 0

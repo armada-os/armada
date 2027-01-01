@@ -1,6 +1,6 @@
 //! Command line interface for RGB lighting.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use armada_rgb::{watch_brightness, ColorCorrection, Controller, LightingConfig};
 use clap::{Parser, Subcommand};
 use std::time::Duration;
@@ -18,6 +18,15 @@ enum Command {
     Supported,
     /// Show the saved lighting configuration.
     Get,
+    /// Read or change the automatic charging indicator.
+    ChargingLed {
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: Option<bool>,
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+        brightness: Option<u8>,
+    },
+    /// Restore the charging indicator after device registration.
+    RestoreChargingLed,
     /// Set a solid color and brightness.
     Set {
         /// Whether the RGB lighting is enabled.
@@ -60,6 +69,11 @@ fn main() -> Result<()> {
     let controller: Controller = Controller::from_env();
 
     match cli.command {
+        Command::ChargingLed { enabled, brightness } => {
+            let state = armada_rgb::charging_led::configure(enabled, brightness)?;
+            println!("{}", serde_json::to_string(&state)?);
+        }
+        Command::RestoreChargingLed => armada_rgb::charging_led::restore()?,
         Command::Supported => {
             if !controller.is_supported() {
                 std::process::exit(1);
@@ -117,8 +131,16 @@ fn main() -> Result<()> {
                 watch_brightness(&controller, Duration::from_millis(interval_ms))?;
             }
         }
-        Command::Sleep => controller.sleep()?,
-        Command::Wake => controller.wake()?,
+        Command::Sleep => restore_charging_led_after(controller.sleep())?,
+        Command::Wake => restore_charging_led_after(controller.wake())?,
     }
     Ok(())
+}
+
+fn restore_charging_led_after(stick_lighting: Result<()>) -> Result<()> {
+    let charging = armada_rgb::charging_led::restore().context("restore charging LED");
+    match (stick_lighting, charging) {
+        (Err(sticks), Err(charging)) => anyhow::bail!("stick lighting: {sticks:#}\n{charging:#}"),
+        (sticks, charging) => sticks.and(charging),
+    }
 }

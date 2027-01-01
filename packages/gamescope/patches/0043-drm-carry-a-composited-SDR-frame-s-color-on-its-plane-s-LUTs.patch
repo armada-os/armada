@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 16 Dec 2026 11:54:11 -0500
+Subject: [PATCH] drm: carry a composited SDR frame's color on its plane's LUTs
+
+With per-plane color pipelines the CRTC output LUTs go unused, so a
+fully composited frame ran the gamma 2.2 shaper and 3D LUT in the
+shader. The plane that scans the composite out has the same pipeline as
+any other, so it now takes the gamma 2.2 tables, as the CRTC took them
+without plane pipelines, and the shader leaves them unbound. Layers are
+then blended before the tables rather than after, as on the CRTC path.
+On a Retroid Pocket 5, Hollow Knight under forced composition costs
+gamescope 69 ms of GPU time per second instead of 265, and the encoder
+CRC of the composited frame matches direct scanout for every
+content-independent table in the test set, so the tables are applied
+once. On an AYN Thor (SM8550) the same case costs 232 ms instead of 350.
+
+If the plane will not take the composite with its tables, as it may when
+the other output of a dual-screen device holds the pipes that have them,
+the frame is composited again with the tables bound. The refusal is kept
+in the liftoff state cache, so later composites shade the tables at
+once. An Auto HDR layer keeps the tables in the shader, since its own
+tables would run before the output pair. A composite is reused only
+under the output LUT state it was shaded for.
+---
+ src/Backends/DRMBackend.cpp | 85 ++++++++++++++++++++++++++-----------
+ src/steamcompmgr.cpp        |  6 ++-
+ 2 files changed, 65 insertions(+), 26 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index e73d2eb..4e46bdc 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -77,7 +77,7 @@ gamescope::ConVar<bool> cv_drm_debug_disable_output_tf( "drm_debug_disable_outpu
+ gamescope::ConVar<bool> cv_drm_debug_disable_blend_tf( "drm_debug_disable_blend_tf", false, "Blending chicken bit. (Forces BLEND_TF to DEFAULT, does not affect other logic)" );
+ gamescope::ConVar<bool> cv_drm_debug_disable_ctm( "drm_debug_disable_ctm", false, "CTM chicken bit. (Forces CTM off, does not affect other logic)" );
+ gamescope::ConVar<bool> cv_drm_plane_luts( "drm_plane_luts", true, "Apply color management through per-plane IGC and 3D LUT colorops on msm, so HDR and mixed-encoding frames scan out directly. Read at startup." );
+-gamescope::ConVar<bool> cv_drm_output_luts( "drm_output_luts", true, "Apply SDR color management through the CRTC degamma and 3D LUT when planes lack color management. Off keeps it in the composite shader." );
++gamescope::ConVar<bool> cv_drm_output_luts( "drm_output_luts", true, "Apply SDR color management after blending: through the CRTC degamma and 3D LUT, or the composite's plane LUTs when planes have them. Off keeps it in the composite shader." );
+ gamescope::ConVar<bool> cv_drm_debug_disable_color_encoding( "drm_debug_disable_color_encoding", false, "YUV Color Encoding chicken bit. (Forces COLOR_ENCODING to DEFAULT, does not affect other logic)" );
+ gamescope::ConVar<bool> cv_drm_debug_disable_color_range( "drm_debug_disable_color_range", false, "YUV Color Range chicken bit. (Forces COLOR_RANGE to DEFAULT, does not affect other logic)" );
+ gamescope::ConVar<bool> cv_drm_debug_disable_explicit_sync( "drm_debug_disable_explicit_sync", false, "Force disable explicit sync on the DRM backend." );
+@@ -5413,6 +5413,43 @@ namespace gamescope
+ 				}
+ 			}
+ 
++			const auto AddFullCompositeLayer = [&]( FrameInfo_t *pPresent )
++			{
++				pPresent->applyOutputColorMgmt = false;
++				FrameInfo_t::Layer_t *baseLayer = pPresent->layers.push();
++				assert( baseLayer );
++				baseLayer->scale.x = 1.0;
++				baseLayer->scale.y = 1.0;
++				baseLayer->opacity = 1.0;
++				baseLayer->zpos = g_zposBase;
++
++				baseLayer->tex = vulkan_get_last_output_image( false, false );
++				baseLayer->applyColorMgmt = g_DRM.bPlaneLuts && pPresent->outputLuts;
++
++				baseLayer->filter = GamescopeUpscaleFilter::NEAREST;
++				baseLayer->ctm = nullptr;
++				baseLayer->colorspace = pFrameInfo->outputEncodingEOTF == EOTF_PQ ? GAMESCOPE_APP_TEXTURE_COLORSPACE_HDR10_PQ : GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB;
++			};
++
++			// The composite's plane takes the tables unless a refusal is on record; then the shader does.
++			bool bCompositeOutputLuts = pFrameInfo->outputLuts;
++			const auto ShadeOutputLuts = [&]()
++			{
++				compositeFrameInfo.shaperLut[ EOTF_Gamma22 ] = g_ColorMgmtLuts[ EOTF_Gamma22 ].vk_lut1d;
++				compositeFrameInfo.lut3D[ EOTF_Gamma22 ] = g_ColorMgmtLuts[ EOTF_Gamma22 ].vk_lut3d;
++				bCompositeOutputLuts = false;
++			};
++			if ( bNeedsFullComposite && g_DRM.bPlaneLuts && bCompositeOutputLuts && vulkan_get_last_output_image( false, false ) )
++			{
++				FrameInfo_t probeFrameInfo = {};
++				probeFrameInfo.allowVRR = pFrameInfo->allowVRR;
++				probeFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
++				probeFrameInfo.outputLuts = true;
++				AddFullCompositeLayer( &probeFrameInfo );
++				if ( drm_liftoff_layout_refused( &g_DRM, &probeFrameInfo ) )
++					ShadeOutputLuts();
++			}
++
+ 			// If we ever promoted from partial -> full, for the first frame
+ 			// do NOT defer this partial composition.
+ 			// We were already stalling for the full composition before, so it's not an issue
+@@ -5445,7 +5482,8 @@ namespace gamescope
+ 
+ 			// Only present composites advance the output ring, so the last one is still on screen.
+ 			const bool bReuseLastComposite = pFrameInfo->bRepeatFrame && bNeedsFullComposite &&
+-				m_bWasCompositing && !m_bWasPartialCompositing && vulkan_get_last_output_image( false, false ) != nullptr;
++				m_bWasCompositing && !m_bWasPartialCompositing && vulkan_get_last_output_image( false, false ) != nullptr &&
++				bCompositeOutputLuts == m_bLastCompositeOutputLuts;
+ 
+ 			// Overlays unchanged since the last rotated partial composite show its image again.
+ 			PartialOverlayKey_t partialKey;
+@@ -5467,6 +5505,8 @@ namespace gamescope
+ 					xwm_log.errorf("vulkan_composite failed");
+ 					return -EINVAL;
+ 				}
++				// Reuse is only valid under the same output LUT state.
++				m_bLastCompositeOutputLuts = bCompositeOutputLuts;
+ 
+ 				vulkan_wait( *oCompositeResult, true );
+ 
+@@ -5483,26 +5523,11 @@ namespace gamescope
+ 			FrameInfo_t presentCompFrameInfo = {};
+ 			presentCompFrameInfo.allowVRR = pFrameInfo->allowVRR;
+ 			presentCompFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
+-			// The composited frame keeps the output LUTs; turning them off would be a modeset.
+-			presentCompFrameInfo.outputLuts = pFrameInfo->outputLuts;
++			presentCompFrameInfo.outputLuts = bCompositeOutputLuts;
+ 
+ 			const auto PresentFullComposite = [&]( FrameInfo_t *pPresent )
+ 			{
+-				pPresent->applyOutputColorMgmt = false;
+-				FrameInfo_t::Layer_t *baseLayer = pPresent->layers.push();
+-				assert( baseLayer );
+-				baseLayer->scale.x = 1.0;
+-				baseLayer->scale.y = 1.0;
+-				baseLayer->opacity = 1.0;
+-				baseLayer->zpos = g_zposBase;
+-
+-				baseLayer->tex = vulkan_get_last_output_image( false, false );
+-				baseLayer->applyColorMgmt = false;
+-
+-				baseLayer->filter = GamescopeUpscaleFilter::NEAREST;
+-				baseLayer->ctm = nullptr;
+-				baseLayer->colorspace = pFrameInfo->outputEncodingEOTF == EOTF_PQ ? GAMESCOPE_APP_TEXTURE_COLORSPACE_HDR10_PQ : GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB;
+-
++				AddFullCompositeLayer( pPresent );
+ 				m_bWasPartialCompositing = false;
+ 			};
+ 
+@@ -5551,24 +5576,29 @@ namespace gamescope
+ 
+ 			int ret = drm_prepare( &g_DRM, bAsync, &presentCompFrameInfo );
+ 
+-			if ( ret != 0 && ret != -EACCES && bRotatedPartial && !bNeedsFullComposite )
++			// A refused rotated partial composite, or a full one whose plane would not
++			// take the tables, goes out fully composited with the tables shaded.
++			const bool bPlaneLutComposite = g_DRM.bPlaneLuts && bCompositeOutputLuts;
++			if ( ret != 0 && ret != -EACCES && ( bNeedsFullComposite ? bPlaneLutComposite : bRotatedPartial ) )
+ 			{
+-				// The planes can't take the game beside the overlay image: composite it all.
+ 				bNeedsFullComposite = true;
+ 				DropLastPartialOverlay();
+ 				compositeFrameInfo = *pFrameInfo;
++				if ( bPlaneLutComposite )
++					ShadeOutputLuts();
+ 				std::optional oCompositeResult = vulkan_composite( &compositeFrameInfo, nullptr, false );
+ 				if ( !oCompositeResult )
+ 				{
+ 					xwm_log.errorf("vulkan_composite failed");
+ 					return -EINVAL;
+ 				}
++				m_bLastCompositeOutputLuts = bCompositeOutputLuts;
+ 				vulkan_wait( *oCompositeResult, true );
+ 
+ 				presentCompFrameInfo = {};
+ 				presentCompFrameInfo.allowVRR = pFrameInfo->allowVRR;
+ 				presentCompFrameInfo.outputEncodingEOTF = pFrameInfo->outputEncodingEOTF;
+-				presentCompFrameInfo.outputLuts = pFrameInfo->outputLuts;
++				presentCompFrameInfo.outputLuts = bCompositeOutputLuts;
+ 				PresentFullComposite( &presentCompFrameInfo );
+ 				if ( g_DRM.needs_modeset )
+ 					g_DRM.pending.mode_id = pPendingModeId;
+@@ -5777,6 +5807,7 @@ namespace gamescope
+ 
+ 	private:
+ 		bool m_bWasCompositing = false;
++		bool m_bLastCompositeOutputLuts = false;
+ 		bool m_bWasPartialCompositing = false;
+ 		int m_nLastSingleOverlayZPos = 0;
+ 
+@@ -5858,6 +5889,8 @@ namespace gamescope
+ 		// frame before the backend rebuilds it, as the AMD plane LUTs are.
+ 		virtual bool OutputLUTsReady() const override
+ 		{
++			if ( g_DRM.bPlaneLuts )
++				return g_DRM.pending.shaperlut_id[EOTF_Gamma22] && g_DRM.pending.lut3d_id[EOTF_Gamma22];
+ 			return g_DRM.pending.output_degamma && g_DRM.pending.output_lut3d;
+ 		}
+ 
+@@ -5876,9 +5909,13 @@ namespace gamescope
+ 
+ 		virtual bool SupportsOutputLUTs() const override
+ 		{
++			if ( !cv_drm_output_luts || g_bForceDisableColorMgmt )
++				return false;
++			// A composited frame's plane takes the gamma 2.2 pipeline instead.
++			if ( g_DRM.bPlaneLuts )
++				return true;
+ 			// The kernel exposes DPU_3D_LUT only where the DSPP LUT blocks are driven.
+-			return cv_drm_output_luts && !g_bForceDisableColorMgmt && !drm_supports_color_mgmt( &g_DRM ) &&
+-				!g_DRM.bPlaneLuts &&
++			return !drm_supports_color_mgmt( &g_DRM ) &&
+ 				g_DRM.pCRTC && g_DRM.pCRTC->GetProperties().DEGAMMA_LUT.has_value() &&
+ 				g_DRM.pCRTC->GetProperties().DPU_3D_LUT.has_value();
+ 		}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 4413ff6..ee5644e 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3634,9 +3634,11 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 		frameInfo.layers.count() && !ColorspaceIsHDR( frameInfo.layers.get( 0 ).colorspace ) &&
+ 		g_AutoHdrLuts.HasLuts();
+ 
+-	// The output applies the gamma 2.2 shaper + 3D LUT post-blend, so the shader
+-	// leaves them unbound and a composited frame is not corrected twice.
++	// The output, or a composite's plane, applies the gamma 2.2 shaper + 3D LUT
++	// post-blend, so the shader leaves them unbound and a composited frame is
++	// not corrected twice.
+ 	bool bOutputLUTs = GetBackend()->SupportsOutputLUTs() && GetBackend()->OutputLUTsReady() && !bDoMuraCompensation &&
++		!bAutoHdrFrame &&
+ 		g_ColorMgmt.current.enabled && g_ColorMgmtLuts[EOTF_Gamma22].HasLuts() &&
+ 		g_ColorMgmt.current.outputEncodingEOTF == EOTF_Gamma22 && g_ColorMgmt.current.displayEOTF == EOTF_Gamma22;
+ 	for ( int i = 0; i < frameInfo.layers.count(); i++ )
+-- 
+2.56.0
+

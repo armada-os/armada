@@ -1,0 +1,8 @@
+{
+  "config.ini": {
+    "[ports.qt]": {
+      "savegamePath": "{emulation}/data/mgba/saves",
+      "savestatePath": "{emulation}/data/mgba/states"
+    }
+  }
+}

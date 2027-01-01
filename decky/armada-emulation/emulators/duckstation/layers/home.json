@@ -1,0 +1,16 @@
+{
+  "settings.ini": {
+    "[BIOS]": {
+      "SearchDirectory": "{emulation}/bios"
+    },
+    "[Folders]": {
+      "SaveStates": "{emulation}/data/duckstation/savestates"
+    },
+    "[GameList]": {
+      "RecursivePaths": "{emulation}/roms/psx"
+    },
+    "[MemoryCards]": {
+      "Directory": "{emulation}/data/duckstation/memcards"
+    }
+  }
+}
