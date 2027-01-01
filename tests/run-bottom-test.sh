@@ -33,10 +33,11 @@ printf '%s\n' \
     'printf '\''ARMADA_PANEL_ORIENTATION=%q\n'\'' "${TEST_PANEL_ORIENTATION-right}"' \
     'printf '\''ARMADA_SECONDARY_PANEL_ORIENTATION=%q\n'\'' "${TEST_SECONDARY_PANEL_ORIENTATION-}"' \
     'printf '\''ARMADA_SECONDARY_FORCE_LINEAR=%q\n'\'' "${TEST_SECONDARY_FORCE_LINEAR-0}"' \
+    'printf '\''ARMADA_SECONDARY_GAMESCOPE_DISPLAY_ID=%q\n'\'' "${TEST_SECONDARY_DISPLAY_ID-}"' \
     >"$device_env"
 printf '%s\n' \
     '#!/usr/bin/env bash' \
-    'printf '\''%s\n'\'' "${DISPLAY-unset}" "${WAYLAND_DISPLAY-unset}" "${GAMESCOPE_WAYLAND_DISPLAY-unset}" "${GAMESCOPE_FORCE_LINEAR_OUTPUT-unset}" >"$ENV_FILE"' \
+    'printf '\''%s\n'\'' "${DISPLAY-unset}" "${WAYLAND_DISPLAY-unset}" "${GAMESCOPE_WAYLAND_DISPLAY-unset}" "${GAMESCOPE_INTERNAL_DEVICE_ID-unset}" "${GAMESCOPE_FORCE_LINEAR_OUTPUT-unset}" >"$ENV_FILE"' \
     'printf '\''%s\0'\'' "$@" >"$ARGS_FILE"' \
     >"$gamescope"
 chmod +x "$device_env" "$gamescope"
@@ -77,7 +78,7 @@ expected=(
 for i in "${!expected[@]}"; do
     [[ "${actual[$i]}" == "${expected[$i]}" ]]
 done
-[[ "$(<"$env_file")" == $'unset\nunset\nunset\nunset' ]]
+[[ "$(<"$env_file")" == $'unset\nunset\nunset\nunset\nunset' ]]
 
 # The Duo's landscape bottom panel must not inherit its portrait top rotation.
 env \
@@ -102,6 +103,7 @@ done
 # Linear output must also disable direct scanout, which bypasses that buffer.
 env \
     TEST_SECONDARY_FORCE_LINEAR=1 \
+    TEST_SECONDARY_DISPLAY_ID=duo-bottom \
     ARMADA_DEVICE_ENV="$device_env" \
     ARMADA_GAMESCOPE="$gamescope" \
     GAMESCOPE_LEASE_SOCK="$lease_socket" \
@@ -110,7 +112,7 @@ env \
     "$BOTTOM_GAMESCOPE"
 mapfile -d '' -t actual <"$args_file"
 [[ "${actual[*]}" == *'--force-composition -- /usr/libexec/armada/bottom-gamescope-ready' ]]
-[[ "$(tail -n 1 "$env_file")" == 1 ]]
+[[ "$(tail -n 2 "$env_file")" == $'duo-bottom\n1' ]]
 
 if env \
     TEST_SECONDARY_CONNECTOR= \
@@ -236,6 +238,7 @@ grep -Fxq 'ExecCondition=/usr/libexec/armada/bottom-gamescope --supported' "$GAM
 grep -Fxq 'ExecStart=/usr/libexec/armada/bottom-gamescope' "$GAMESCOPE_SERVICE"
 grep -Fxq 'ExecStopPost=/usr/bin/rm -f %t/armada-bottom-env %t/gamescope-secondary' "$GAMESCOPE_SERVICE"
 grep -Fxq 'Restart=always' "$GAMESCOPE_SERVICE"
+grep -Fxq 'Wants=armada-bottom-screen-color.service' "$GAMESCOPE_SERVICE"
 
 # A gamescope restart must take Plasma with it; KWin outlives a dead X display.
 grep -Fxq 'PartOf=armada-bottom-gamescope.service' "$BOTTOM_SERVICE"

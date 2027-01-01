@@ -1,0 +1,11 @@
+[Unit]
+Description=Match the bottom screen to Steam's color settings
+PartOf=armada-bottom-gamescope.service
+After=armada-bottom-gamescope.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecCondition=/usr/libexec/armada/bottom-screen-color --supported
+ExecStart=/usr/libexec/armada/bottom-screen-color
+Restart=always
+RestartSec=1
