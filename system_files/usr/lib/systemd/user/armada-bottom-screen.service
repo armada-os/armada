@@ -6,6 +6,8 @@ After=armada-bottom-gamescope.service
 StartLimitIntervalSec=0
 
 [Service]
+# Enabled for everyone; only devices with a second screen run it.
+ExecCondition=/usr/libexec/armada/bottom-gamescope --supported
 ExecStartPre=/usr/bin/touch %t/armada-bottom-screen-active
 ExecStart=/usr/bin/armada-run-bottom -- /usr/libexec/armada/armada-plasma-session bottom
 ExecStopPost=/usr/bin/rm -f %t/armada-bottom-screen-active
@@ -14,6 +16,10 @@ RestartSec=1
 RestartSteps=5
 RestartMaxDelaySec=30
 TimeoutStopSec=10
+# Steam starts at the same time and reads first.
+IOWeight=1
+# A busy app on this screen takes only the CPU time the game leaves.
+CPUWeight=idle
 
 [Install]
 WantedBy=gamescope-session-plus@steam.service

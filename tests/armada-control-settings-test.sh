@@ -59,9 +59,9 @@ def fake_session_systemctl(*args, check=True, timeout=30):
     systemctl_calls.append(args)
     if args[:2] == ("is-enabled", "--quiet"):
         return Result(0 if unit_state["enabled"] else 1)
-    if args[0] == "enable":
+    if args[0] == "unmask":
         unit_state["enabled"] = True
-    elif args[0] == "disable":
+    elif args[0] == "mask":
         unit_state["enabled"] = False
     return Result(0)
 
@@ -75,10 +75,10 @@ control.device_env = lambda: {
 }
 assert control.action_get_bottom_screen_enabled({}) == {"enabled": False}
 assert control.action_set_bottom_screen_enabled({"enabled": True}) == {"enabled": True}
-assert ("enable", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
+assert ("unmask", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
 assert bottom_starts == [True]
 assert control.action_set_bottom_screen_enabled({"enabled": False}) == {"enabled": False}
-assert ("disable", "--now", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
+assert ("mask", "--now", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
 
 assert bottom_starts == [True]
 
