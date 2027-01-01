@@ -215,6 +215,85 @@ if armada_wrap extract_app_hash "split APK change tracking"; then
     }
 fi
 
+# Prints the activity an APK's launcher starts, following an activity-alias to its target.
+read -r -d '' ARMADA_LAUNCHER_ACTIVITY <<'EOF' || true
+import struct, sys, zipfile
+
+data = zipfile.ZipFile(sys.argv[1]).read("AndroidManifest.xml")
+strings, package, activity, launchers, matches = [], "", None, [], set()
+offset = 8
+while offset < len(data):
+    kind, header, size = struct.unpack_from("<HHI", data, offset)
+    if size < 8:
+        raise ValueError("chunk smaller than its header")
+    if kind == 0x0001:
+        count, _, flags, start = struct.unpack_from("<IIII", data, offset + 8)
+        for index in range(count):
+            at = offset + start + struct.unpack_from("<I", data, offset + header + 4 * index)[0]
+            if flags & 0x100:
+                at += 2 if data[at] & 0x80 else 1
+                length = data[at]
+                at += 1
+                if length & 0x80:
+                    length = (length & 0x7F) << 8 | data[at]
+                    at += 1
+                strings.append(data[at:at + length].decode("utf-8", "replace"))
+            else:
+                length = struct.unpack_from("<H", data, at)[0]
+                at += 2
+                if length & 0x8000:
+                    length = (length & 0x7FFF) << 16 | struct.unpack_from("<H", data, at)[0]
+                    at += 2
+                strings.append(data[at:at + 2 * length].decode("utf-16-le", "replace"))
+    elif kind == 0x0102:
+        tag = strings[struct.unpack_from("<I", data, offset + 20)[0]]
+        first, width, count = struct.unpack_from("<HHH", data, offset + 24)
+        attributes = {}
+        for index in range(count):
+            _, name, raw, _, _, value_type, value = struct.unpack_from(
+                "<IIIHBBI", data, offset + 16 + first + index * width)
+            if value_type == 0x12:
+                attributes[strings[name]] = value != 0
+            elif raw != 0xFFFFFFFF:
+                attributes[strings[name]] = strings[raw]
+            elif value_type == 0x03:
+                attributes[strings[name]] = strings[value]
+        if tag == "manifest":
+            package = attributes.get("package", "")
+        elif tag in ("activity", "activity-alias"):
+            activity = attributes.get("targetActivity") or attributes.get("name", "")
+            enabled, launcher = attributes.get("enabled", True), False
+        elif tag == "intent-filter":
+            matches = set()
+        elif activity is not None and tag in ("action", "category"):
+            matches.add(attributes.get("name"))
+    elif kind == 0x0103 and activity is not None:
+        tag = strings[struct.unpack_from("<I", data, offset + 20)[0]]
+        if tag == "intent-filter":
+            launcher |= {"android.intent.action.MAIN", "android.intent.category.LAUNCHER"} <= matches
+        elif tag in ("activity", "activity-alias"):
+            if launcher and enabled:
+                launchers.append(activity)
+            activity = None
+    offset += size
+for name in launchers[:1]:
+    print(package + name if name.startswith(".") else name if "." in name else package + "." + name)
+EOF
+
+# Valve's apk-info-extractor skips a launcher declared as an activity-alias, so the launch exits early.
+# Remove once Lepton's extractor follows activity-alias to its targetActivity.
+if armada_wrap extract_app_activity "launchers declared as activity-alias"; then
+    function extract_app_activity()
+    {
+        local APK="${1:-$(get_apk_path)}" ACTIVITY
+        ACTIVITY="$(valve_extract_app_activity "${APK}" || true)"
+        if [[ -z "${ACTIVITY}" ]]; then
+            ACTIVITY="$(python3 -I -c "${ARMADA_LAUNCHER_ACTIVITY}" "${APK}" 2>/dev/null || true)"
+        fi
+        printf '%s\n' "${ACTIVITY}"
+    }
+fi
+
 # Valve installs only base.apk; the package manager takes the splits after it.
 if armada_wrap podman_attach "split APK installation"; then
     function podman_attach()
