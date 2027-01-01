@@ -7,6 +7,8 @@ PartOf=gamescope-session-plus@steam.service
 [Service]
 Type=simple
 ExecStart=/usr/libexec/armada/steam-pinyin
+Restart=on-failure
+RestartSec=5s
 KillMode=control-group
 TimeoutStopSec=5
 
