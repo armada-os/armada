@@ -39,7 +39,8 @@ run "cd output && ${scripts}/copy_vendored_projects.sh >/dev/null &&
      source build/envsetup.sh && apply-waydroid-patches"
 
 git -C "${IMAGE_DIR}/android_hardware_waydroid" apply \
-    /work/patches/android-0001-*.patch /work/patches/android-0004-*.patch
+    /work/patches/android-0001-*.patch /work/patches/android-0004-*.patch \
+    /work/patches/android-0005-*.patch
 git -C "${IMAGE_DIR}/output/hardware/interfaces" apply /work/patches/android-0002-*.patch
 git -C "${IMAGE_DIR}/output/packages/apps/DocumentsUI" apply /work/patches/android-0003-*.patch
 cp -r /work/rro "${IMAGE_DIR}/output/vendor/armada-lepton-overlay"

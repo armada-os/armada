@@ -1,0 +1,45 @@
+From: Eugene Yunak <e.yunak@gmail.com>
+Subject: [PATCH] hwcomposer: ignore the names of Presentation layers
+
+SurfaceFlinger passes a layer's name to IWaydroidDisplay with its z order
+but not its display, and the HAL keeps the names in one map. Each display
+numbers its layers from 0, so when an app opens a Presentation on the
+external display, its window name replaces the name of the app's own layer
+on the primary one.
+
+lepton_active_app_mode_base::classify_layers then finds no layer that
+belongs to the app and drops all of them. The window stays up with its
+last frame, so the top screen freezes while the app keeps running and the
+bottom screen keeps updating.
+
+Nothing reads names for the external display, whose framebuffer target is
+presented as is. Do not store the names of Presentation windows or of the
+SurfaceViews in them. A Presentation that sets its own window title or an
+activity started on the external display can still collide; fixing that
+needs the display in the SurfaceFlinger call.
+---
+ hwcomposer/extension.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/hwcomposer/extension.cpp b/hwcomposer/extension.cpp
+index b8d6b02..7a3493c 100644
+--- a/hwcomposer/extension.cpp
++++ b/hwcomposer/extension.cpp
+@@ -29,7 +29,14 @@ WaydroidDisplay::WaydroidDisplay(struct display *display)
+ 
+ // Methods from ::vendor::waydroid::display::V1_0::IWaydroidDisplay follow.
+ Return<Error> WaydroidDisplay::setLayerName(uint32_t layer, const hidl_string &name) {
+-    mDisplay->layer_names[layer] = std::string(name);
++    // SurfaceFlinger sends no display, and both displays number their layers from 0.
++    // Type 2037 is TYPE_PRESENTATION, which is only ever on the external display. A
++    // SurfaceView in one is named "SurfaceView - Sys2037:...".
++    const std::string layer_name = name;
++    if (layer_name.find("Sys2037:") != std::string::npos) {
++        return Error::NONE;
++    }
++    mDisplay->layer_names[layer] = layer_name;
+     return Error::NONE;
+ }
+ Return<Error> WaydroidDisplay::setLayerHandleInfo(uint32_t layer, uint32_t format, uint32_t stride) {
+-- 
+2.98.0
