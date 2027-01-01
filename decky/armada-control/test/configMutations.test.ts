@@ -97,12 +97,16 @@ test("targeted patches retain inheritance masks and safely delete custom environ
   assert.deepEqual(configChanges(after, { global: {}, games: {} }), [{ path: ["games", "7"], remove: true }]);
 });
 
-test("loaded Controller state distinguishes calibration dates and gates gyro controls", async () => {
+test("loaded Controller state distinguishes calibration dates, gates gyro controls and saves the mouse switch", async () => {
   const orientations: string[] = [];
+  const desktopMouse: boolean[] = [];
   const { Controller } = loadModule("tabs/Controller.tsx", {
     "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
     react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
-    "../backend": { setGyroOrientation: async (value: string) => { orientations.push(value); return value; } }, "../components/Calibration": {},
+    "../backend": {
+      setGyroOrientation: async (value: string) => { orientations.push(value); return value; },
+      setDesktopMouseEnabled: async (enabled: boolean) => { desktopMouse.push(enabled); return enabled; },
+    }, "../components/Calibration": {},
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
     "../lib/configMutation": { createConfigMutation, markConfigFieldChange },
@@ -115,9 +119,13 @@ test("loaded Controller state distinguishes calibration dates and gates gyro con
     assert.equal(rows.some(row => row.props?.label === "settings.enableGyro"), gyroSupported);
     assert.equal(rows.some(row => row.props?.label === "settings.gyroOrientation"), false);
   }
-  const rows = elements(Controller({ config: { gyro: { supported: true, enabled: true, orientation: "custom" } }, setConfig: () => {} }));
+  const rows = elements(Controller({ config: { gyro: { supported: true, enabled: true, orientation: "custom" }, desktopMouseEnabled: true }, setConfig: () => {} }));
   const orientation = rows.find(row => row.props?.label === "settings.gyroOrientation");
   assert.deepEqual(Array.from(orientation.props.options, (option: any) => option.data), ["default", "pitch-roll", "pitch-yaw", "roll-yaw", "custom"]);
   await orientation.props.onChange("pitch-roll");
   assert.deepEqual(orientations, ["pitch-roll"]);
+  const mouse = rows.find(row => row.props?.label === "controller.desktopMouse");
+  assert.equal(mouse.props.value, true);
+  await mouse.props.onChange(false);
+  assert.deepEqual(desktopMouse, [false]);
 });

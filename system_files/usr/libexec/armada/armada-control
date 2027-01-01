@@ -47,6 +47,7 @@ DESKTOP_SESSION_FOR_MODE = {
 BOTTOM_SCREEN_SERVICE = "armada-bottom-screen.service"
 GAME_MODE_SERVICE = "gamescope-session-plus@steam.service"
 PLASMA_SESSION = "/usr/libexec/armada/armada-plasma-session"
+KWIN_CONTROLLER_MOUSE = ("--file", "kwinrc", "--group", "Plugins", "--key", "gamecontrollerEnabled")
 BOTTOM_SCREEN_BRIGHTNESS_PATH = Path("/etc/armada/bottom-screen-brightness")
 BOTTOM_SCREEN_BRIGHTNESS_SYNC_PATH = Path("/etc/armada/bottom-screen-brightness-sync")
 STEAM_BACKLIGHT_HELPER = "/usr/bin/steamos-polkit-helpers/steamos-priv-write"
@@ -437,6 +438,29 @@ def action_set_controller_type(request):
 def action_get_controller_type(request):
     result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
     return {"value": result}
+
+
+def desktop_mouse_enabled():
+    result = subprocess.run(
+        session_user_command("/usr/bin/kreadconfig6", *KWIN_CONTROLLER_MOUSE),
+        check=True, capture_output=True, text=True, timeout=5,
+    )
+    return result.stdout.strip() == "true"
+
+
+def action_get_desktop_mouse_enabled(request):
+    return {"enabled": desktop_mouse_enabled()}
+
+
+def action_set_desktop_mouse_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid desktop mouse enabled state")
+    # KWin reads this when a Plasma session starts.
+    run(session_user_command(
+        "/usr/bin/kwriteconfig6", *KWIN_CONTROLLER_MOUSE, "--type", "bool", str(enabled).lower(),
+    ), timeout=5)
+    return {"enabled": desktop_mouse_enabled()}
 
 
 def action_set_ssh_enabled(request):
@@ -1079,6 +1103,8 @@ ACTIONS = {
     "set_gyro_orientation": action_set_gyro_orientation,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
+    "get_desktop_mouse_enabled": action_get_desktop_mouse_enabled,
+    "set_desktop_mouse_enabled": action_set_desktop_mouse_enabled,
     "get_device_env": action_get_device_env,
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,

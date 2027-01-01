@@ -240,6 +240,7 @@ export interface ControllerConfig {
   gyro: { supported: boolean; enabled: boolean; orientation: GyroOrientation };
   controllerType: string;
   controllerTypes: DropdownChoice[];
+  desktopMouseEnabled: boolean;
   calibratedAt: string | null;
   hasCalibration: boolean;
 }

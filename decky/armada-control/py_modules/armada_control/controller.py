@@ -33,6 +33,17 @@ def set_controller_type(value):
     return str(call("set_controller_type", value=value).get("value") or controller_type())
 
 
+def desktop_mouse_enabled():
+    try:
+        return bool(call("get_desktop_mouse_enabled")["enabled"])
+    except Exception:
+        return True
+
+
+def set_desktop_mouse_enabled(enabled):
+    return bool(call("set_desktop_mouse_enabled", enabled=enabled)["enabled"])
+
+
 def inputplumber_targets(env):
     raw = env.get("ARMADA_IP_TARGETS", "")
     targets = []

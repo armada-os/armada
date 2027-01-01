@@ -351,6 +351,8 @@ export const ptPT = {
   "controller.gyroTitle": "Giroscópio",
   "controller.calibrationTitle": "Calibração",
   "controller.lastCalibrated": "Última calibração",
+  "controller.desktopMouse": "Controller as Mouse",
+  "controller.desktopMouseDescription": "Move the pointer with the right stick and open the keyboard with X while Steam is closed. Applies the next time Desktop Mode starts.",
   "settings.dualScreenTitle": "Recursos de dois ecrãs",
   "settings.dualScreenDescription": "Definições para dispositivos portáteis com dois ecrãs.",
   "settings.desktopDescription": "Escolha Plasma Desktop ou Mobile para o ambiente de trabalho.",
