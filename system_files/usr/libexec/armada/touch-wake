@@ -1,6 +1,4 @@
 #!/usr/bin/bash
-# Apply the double tap to wake setting to the touchscreens that can wake the
-# system.
 set -euo pipefail
 
 config="${ARMADA_TOUCH_WAKE_CONFIG:-/etc/armada/touch-wake.conf}"
