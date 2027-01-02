@@ -105,9 +105,9 @@ export function getCompatPolicyRevision(): number {
 }
 
 // A saved default can name a tool a later release stopped shipping.
-async function effectiveWindowsCompatTool(): Promise<string> {
+async function effectiveWindowsCompatTool(missing?: string): Promise<string> {
   if (windowsCompatTool === FOLLOW_STEAM_COMPAT) return FOLLOW_STEAM_COMPAT;
-  const tools = await getProtonTools();
+  const tools = (await getProtonTools()).filter((tool) => tool.id !== missing);
   if (!tools.length) return "";
   if (windowsCompatTool && tools.some((tool) => tool.id === windowsCompatTool)) return windowsCompatTool;
   return defaultWindowsCompatTool(tools, windowsCompatDefaults);
@@ -757,7 +757,8 @@ export async function reconcileToolPins(
       let target: string;
       if (available(wanted)) {
         // Only from a dangling pin or the default it was moved to; any other tool is a later choice.
-        if (state.priority >= 250 && (state.tool === wanted || state.tool !== fallback)) {
+        // The returned tool may be the default again, so compare with the default picked without it.
+        if (state.priority >= 250 && (state.tool === wanted || state.tool !== await effectiveWindowsCompatTool(wanted))) {
           delete standIns[appid];
           return;
         }

@@ -132,6 +132,21 @@ test("games on a tool Armada Store removed move to the default and back, unless 
   assert.deepEqual(standIns, {});
 });
 
+test("games move back when the removed tool is the global default", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed } = setup([experimental, stable, gone]);
+  game(1, gone, 250);
+  api.configureCompatPolicy(gone, true, [], [stable]);
+  api.initializeHandledGames([]);
+  const standIns: Record<string, string> = {};
+  const reconcile = (pin: string) => api.reconcileToolPins(async () => ({ "1": pin }), standIns, async () => {});
+  removed.proton.add(gone);
+  await reconcile(gone);
+  removed.proton.delete(gone);
+  await reconcile(stable);
+  assert.deepEqual(writes, [[1, stable], [1, gone]]);
+});
+
 test("a game stays put when its stand-in record cannot be saved", async () => {
   const gone = "gone-proton";
   const { api, game, writes, removed } = setup([experimental, stable, gone]);
