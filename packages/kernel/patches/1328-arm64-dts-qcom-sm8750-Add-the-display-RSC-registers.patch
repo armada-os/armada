@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 19:44:02 +0700
+Subject: [PATCH] arm64: dts: qcom: sm8750: Add the display RSC registers
+
+Add the registers of the display RSC to the display controller, so that
+the driver can collapse it, which lets the SoC shut down the crystal in
+suspend.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index 2ca783e32..364fb4385 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -3460,10 +3460,12 @@ mdss_mdp: display-controller@ae01000 {
+ 				compatible = "qcom,sm8750-dpu";
+ 				reg = <0x0 0x0ae01000 0x0 0x93000>,
+ 				      <0x0 0x0aeb0000 0x0 0x3000>,
+-				      <0x0 0x0af80000 0x0 0x7000>;
++				      <0x0 0x0af80000 0x0 0x7000>,
++				      <0x0 0x0af20000 0x0 0x2000>;
+ 				reg-names = "mdp",
+ 					    "vbif",
+-					    "lutdma";
++					    "lutdma",
++					    "rscc";
+ 
+ 				interrupts-extended = <&mdss 0>;
+ 

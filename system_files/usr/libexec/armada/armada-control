@@ -33,6 +33,9 @@ CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5"}
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+TOUCH_WAKE_CONFIG = Path("/etc/armada/touch-wake.conf")
+TOUCH_WAKE_DEVICES = Path("/sys/bus/i2c/drivers/edt_ft5x06")
+TOUCH_WAKE_TOOL = "/usr/libexec/armada/touch-wake"
 SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
@@ -552,6 +555,32 @@ def action_set_swipe_gestures_enabled(request):
             gamescope_swipe_gestures(previous)
         raise
     return {"enabled": enabled}
+
+
+def touch_wake_states():
+    states = []
+    for attr in TOUCH_WAKE_DEVICES.glob("*/power/wakeup"):
+        try:
+            states.append(attr.read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+    return states
+
+
+def action_get_touch_wake(request):
+    states = touch_wake_states()
+    return {"supported": bool(states), "enabled": bool(states) and all(state == "enabled" for state in states)}
+
+
+def action_set_touch_wake_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid double tap to wake state")
+    if not touch_wake_states():
+        raise RuntimeError("double tap to wake is not supported on this device")
+    atomic_write(TOUCH_WAKE_CONFIG, f"enabled={int(enabled)}\n")
+    run([TOUCH_WAKE_TOOL])
+    return action_get_touch_wake({})
 
 
 def action_get_device_env(request):
@@ -1074,6 +1103,8 @@ def action_restart_game_mode(request):
 ACTIONS = {
     "get_swipe_gestures_enabled": action_get_swipe_gestures_enabled,
     "set_swipe_gestures_enabled": action_set_swipe_gestures_enabled,
+    "get_touch_wake": action_get_touch_wake,
+    "set_touch_wake_enabled": action_set_touch_wake_enabled,
     "get_gyro": action_get_gyro,
     "set_gyro_enabled": action_set_gyro_enabled,
     "set_gyro_orientation": action_set_gyro_orientation,

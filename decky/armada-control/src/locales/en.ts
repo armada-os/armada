@@ -75,6 +75,8 @@ export const en = {
   "settings.swipeGestures": "Swipe Gestures",
   "settings.swipeGesturesDescription": "Swipe from the screen edges to open Steam menus.",
   "settings.swipeGesturesError": "Could not change swipe gestures",
+  "settings.touchWake": "Double Tap to Wake",
+  "settings.touchWakeError": "Could not change double tap to wake",
   "settings.enableGyro": "Enable Gyro",
   "settings.gyroOrientation": "Gyro Orientation",
   "settings.gyroOrientationDefault": "Default",

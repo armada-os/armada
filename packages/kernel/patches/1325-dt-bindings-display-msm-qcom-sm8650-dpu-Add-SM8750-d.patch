@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 19:44:02 +0700
+Subject: [PATCH] dt-bindings: display/msm: qcom,sm8650-dpu: Add SM8750 display
+ RSC registers
+
+The display RSC (Resource State Coordinator) of SM8750 has to go through
+its power collapse before the SoC can shut down the crystal in suspend.
+Add its registers, so that the driver can start that. They are optional,
+as the display works without them.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ .../bindings/display/msm/qcom,sm8650-dpu.yaml    | 16 ++++++++++++++++
+ .../bindings/display/msm/qcom,sm8750-mdss.yaml   |  8 ++++++--
+ 2 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/display/msm/qcom,sm8650-dpu.yaml b/Documentation/devicetree/bindings/display/msm/qcom,sm8650-dpu.yaml
+index 2a290765c..8a4ab33fa 100644
+--- a/Documentation/devicetree/bindings/display/msm/qcom,sm8650-dpu.yaml
++++ b/Documentation/devicetree/bindings/display/msm/qcom,sm8650-dpu.yaml
+@@ -34,6 +34,7 @@ properties:
+       - description: Address offset and size for mdp register set
+       - description: Address offset and size for vbif register set
+       - description: Address offset and size for the LUTDMA engine register set
++      - description: Address offset and size for display RSC register set
+ 
+   reg-names:
+     minItems: 2
+@@ -41,6 +42,7 @@ properties:
+       - const: mdp
+       - const: vbif
+       - const: lutdma
++      - const: rscc
+ 
+   clocks:
+     items:
+@@ -65,6 +67,20 @@ required:
+   - clocks
+   - clock-names
+ 
++allOf:
++  - if:
++      not:
++        properties:
++          compatible:
++            contains:
++              const: qcom,sm8750-dpu
++    then:
++      properties:
++        reg:
++          maxItems: 3
++        reg-names:
++          maxItems: 3
++
+ unevaluatedProperties: false
+ 
+ examples:
+diff --git a/Documentation/devicetree/bindings/display/msm/qcom,sm8750-mdss.yaml b/Documentation/devicetree/bindings/display/msm/qcom,sm8750-mdss.yaml
+index 46dc0d28d..97d467042 100644
+--- a/Documentation/devicetree/bindings/display/msm/qcom,sm8750-mdss.yaml
++++ b/Documentation/devicetree/bindings/display/msm/qcom,sm8750-mdss.yaml
+@@ -117,9 +117,13 @@ examples:
+             display-controller@ae01000 {
+                 compatible = "qcom,sm8750-dpu";
+                 reg = <0x0ae01000 0x93000>,
+-                      <0x0aeb0000 0x3000>;
++                      <0x0aeb0000 0x3000>,
++                      <0x0af80000 0x7000>,
++                      <0x0af20000 0x2000>;
+                 reg-names = "mdp",
+-                            "vbif";
++                            "vbif",
++                            "lutdma",
++                            "rscc";
+ 
+                 interrupts-extended = <&mdss 0>;
+ 

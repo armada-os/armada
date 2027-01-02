@@ -712,6 +712,8 @@
 
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
+
+		wakeup-source;
 	};
 };
 
