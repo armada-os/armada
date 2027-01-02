@@ -944,6 +944,31 @@ job = jobs.Job("foo-proton", "uninstall", {"id": "foo-proton", "install": pinsta
 jobs._execute(job)
 assert job.phase == "done", job.error
 assert not dest.exists() and dest.parent.is_dir()
+# Ended jobs are logged in order and only the latest are kept.
+for index in range(jobs._ended.maxlen + 2):
+    with jobs._lock:
+        jobs._finish(jobs.Job("log-{}".format(index), "install"))
+logged = jobs.ended()
+assert len(logged) == jobs._ended.maxlen and logged[-1]["appId"] == "log-{}".format(jobs._ended.maxlen + 1)
+with jobs._lock:
+    older = jobs.Job("older", "uninstall")
+    newer = jobs.Job("newer", "install")
+    newer.phase = "cancelled"
+    jobs._finish(newer)
+    older.phase = "done"
+    jobs._finish(older)
+cancelled, uninstalled = jobs.ended()[-2:]
+assert cancelled["id"] > uninstalled["id"]
+assert cancelled["completionId"] + 1 == uninstalled["completionId"]
+# An install followed by a task is marked, so only the task reports the app.
+jobs._execute = lambda job: setattr(job, "phase", "done")
+jobs._queue_next = lambda job: job.action == "install"
+for action in ("install", "uninstall"):
+    with jobs._lock:
+        jobs._jobs[action] = jobs.Job(action, action)
+        jobs._queue.append(action)
+    jobs._run()
+assert [entry["followUp"] for entry in jobs.ended()[-2:]] == [True, False]
 print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
@@ -1389,6 +1414,10 @@ except ValueError:
     pass
 assert "retroarch" in records.load_state()["entries"], "dropped a moved app's record"
 
+# A snapshot names its app and type from the job's own definition, so a removal outlives the catalog entry.
+snapshot = jobs.Job("p", "uninstall", {"name": "P Proton", "install": {"type": "compattool"}}).snapshot()
+assert (snapshot["name"], snapshot["installType"]) == ("P Proton", "compattool"), snapshot
+
 # A plugin the image ships has a fixed folder, is never removable, and updates
 # by its own version against the release tag.
 plugin = entry("bundled-plugin", category="applications",
@@ -1774,6 +1803,14 @@ assert icons.data_uri("layout-grid.svg").startswith("data:image/svg+xml;base64,"
 assert icons.data_uri("nothing.svg") == ""
 for bad in ("../x.svg", "/x.svg", "https://x/x.svg", "icons/x.svg", "X.svg", "x.png", None):
     assert icons.name_problem(bad), bad
+assert icons.app_icon({"iconFile": "layout-grid.svg", "icon": "https://x/y.png"}) == icons.data_uri("layout-grid.svg") != ""
+assert icons.app_icon({"iconFile": "../x.svg", "icon": "https://x/y.png"}) == "https://x/y.png"
+assert icons.app_icon({}) == ""
+shipped = json.loads((store / "catalog-v1.json").read_text())["apps"]
+for armada_id in ("armada-proton", "armada-turnip"):
+    listed = next(a for a in shipped if a["id"] == armada_id)
+    assert (store / "icons" / listed["iconFile"]).is_file(), armada_id
+    assert icons.app_icon(listed).startswith("data:image/svg+xml;base64,"), armada_id
 
 def svg(mark):
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}" /></svg>'.format(mark).encode()
@@ -1786,7 +1823,9 @@ def sections():
 (remote / "icons" / "evil.svg").write_bytes(b'<!DOCTYPE svg [<!ENTITY a "x">]><svg/>')
 (remote / "icons" / "layout-grid.svg").write_bytes(svg("M9 9"))
 cats = [APPS, {"id": "new", "name": "New", "icon": "new.svg"}, {"id": "evil", "name": "Evil", "icon": "evil.svg"}]
-publish([entry("a"), entry("b", category="new"), entry("c", category="evil")], cats)
+(remote / "icons" / "app.svg").write_bytes(svg("M4 4"))
+publish([entry("a", iconFile="app.svg"), entry("b", category="new"), entry("c", category="evil")], cats)
+assert icons.load("app.svg") == svg("M4 4"), "app icons are fetched with the catalog"
 assert served("new") == svg("M1 1")
 assert sections()["evil"] == ""
 assert served("applications") == svg("M9 9"), "the catalog's copy must win over the shipped one"
@@ -1941,6 +1980,11 @@ assert check_name("Applications", icon="wrench.svg") == ["category applications:
 (work / checker.icons.FOLDER).mkdir(exist_ok=True)
 (work / checker.icons.FOLDER / "wrench.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>')
 assert check_name("Applications", icon="wrench.svg") == []
+assert check(dict(entry("ok"), iconFile="wrench.svg")) == []
+assert check(dict(entry("ok"), iconFile="missing.svg")) == ["app ok: icon file missing: missing.svg"]
+assert check(dict(entry("ok"), iconFile="../wrench.svg")) == ["app ok: bad icon"]
+(work / checker.icons.FOLDER / "broken.svg").write_text("not an SVG <svg")
+assert check(dict(entry("ok"), iconFile="broken.svg")) == ["app ok: not well-formed XML"]
 assert check_name({"pt-BR": "P"}) == ["category applications: bad name"]
 # What Stores pass over silently is caught before publishing.
 def fmt(apps, categories=({"id": "applications", "name": "Applications"},)):

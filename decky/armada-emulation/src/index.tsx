@@ -1,5 +1,6 @@
 import { definePlugin, routerHook } from "@decky/api";
 import { detectLocaleFromEnvironment, setCurrentLocale } from "./armada-apps/i18n";
+import { stopWatchingJobs } from "./armada-apps/lib/jobWatcher";
 import { Content } from "./Content";
 import { patchLibraryContextMenu } from "./emulators/contextMenu";
 import { SettingsApp } from "./app/SettingsApp";
@@ -35,6 +36,7 @@ export default definePlugin(() => {
       </svg>
     ),
     onDismount() {
+      stopWatchingJobs();
       unpatchContextMenu();
       routerHook.removeRoute(SETUP_ROUTE);
       routerHook.removeRoute(SETTINGS_ROUTE_PATTERN);

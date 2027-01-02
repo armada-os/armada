@@ -4,13 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
 import { rememberMenuFocus } from "./components/AppRow";
+import { registeredCompatTools } from "./lib/compatTools";
 import { errorText } from "./lib/errors";
+import { watchJobs } from "./lib/jobWatcher";
+import { captureModalReturnFocus } from "./lib/menuReturn";
+import { flagComponent } from "./lib/removedComponents";
 import { addToSteam, applyArt, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, heldByGame, isActive, isCompatTool, isInstalledRelease, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { stateIcons } from "./icons";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
 import type { Catalog, CatalogApp, CatalogData, Job, Release, Status } from "./types";
-import { catalogText, t, type TranslationKey } from "./i18n";
+import { catalogText, getCurrentLocale, t, type TranslationKey } from "./i18n";
 import { forgetMenuFocus, returnFocusAfterMenu, type PageFocus } from "./lib/focus";
 import { useLocale } from "./hooks/useLocale";
 
@@ -73,6 +77,108 @@ const removalInFlight = new Set<string>();
 const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
+let restartPromptOpen = false;
+// The panel and the plugin's pages each mount the hook.
+let openPanels = 0;
+// Kept for jobs that end with every panel closed.
+let taskNames: Pick<AppManagerOptions, "taskLabel" | "taskDone"> = {};
+// Proton tools installed this session that Steam had not registered when last asked.
+const restartPending = new Set<string>();
+let restartCheck = false;
+// The last ended job reported; jobs that ended before the first status are not reported again.
+let reportedThrough: number | null = null;
+let toasts = Promise.resolve();
+
+function notify(title: string, body?: string) {
+  try {
+    toaster.toast({ title, body });
+  } catch (error) {
+  }
+}
+
+// Keeps job toasts in the order the jobs ended, though one may wait on Steam.
+function report(title: string, body: string | Promise<string>) {
+  toasts = toasts.then(async () => notify(title, await body));
+}
+
+function reportEnded(job: Job & { followUp?: boolean }) {
+  const name = job.name ? catalogText(job.name, getCurrentLocale()) : job.appId;
+  const task = !INSTALL_ACTIONS.includes(job.action);
+  const title = (task && taskNames.taskLabel?.(job.action)) || name;
+  if (job.phase === "error") report(title, job.error || t("common.failed"));
+  // An app with a task left to do is not usable yet; the task has its own toast.
+  if (job.phase !== "done" || job.followUp) return;
+  if (task) {
+    report(title, taskNames.taskDone?.(job.action) || t("jobs.done"));
+  } else if (job.action === "uninstall") {
+    restartPending.delete(job.appId);
+    report(name, t("common.uninstalled"));
+  } else if (job.installType === "compattool") {
+    restartPending.add(job.appId);
+    report(name, registeredCompatTools()
+      .then((tools) => tools.has(job.appId))
+      .catch(() => null)
+      .then((registered) => {
+        // A tool Steam could not be asked about stays pending for the next check.
+        if (registered) restartPending.delete(job.appId);
+        return t(registered === false ? "notifications.restartSteamToUse" : "common.installed");
+      }));
+  } else {
+    report(name, t("common.installed"));
+  }
+}
+
+// Reports jobs that ended since the last status, once each and in order, from the panel
+// or the background watcher alike; an older status reports nothing. The first status only
+// brings the removal flags in line.
+function reportJobs(status: Status) {
+  const first = reportedThrough === null;
+  const fresh = (status.ended ?? []).filter((job) => job.completionId > (reportedThrough ?? 0));
+  reportedThrough = Math.max(reportedThrough ?? 0, ...fresh.map((job) => job.completionId));
+  for (const job of fresh) {
+    if (job.phase === "done" && (job.installType === "compattool" || job.installType === "turnip")) {
+      // Armada Control knows compatibility tools as "proton".
+      flagComponent(job.installType === "turnip" ? "turnip" : "proton", job.appId, job.action === "uninstall");
+    }
+  }
+  if (!first) fresh.forEach(reportEnded);
+}
+
+// With the panel shown, asks once for the tools still waiting on a Steam restart.
+function showPendingRestart() {
+  if (!restartPending.size || restartCheck) return;
+  restartCheck = true;
+  registeredCompatTools()
+    .then((registered) => {
+      if (!openPanels) return;
+      // Read after Steam replies, so jobs that ended meanwhile count.
+      const needed = [...restartPending].some((id) => !registered.has(id));
+      restartPending.clear();
+      if (needed) promptSteamRestart();
+    })
+    .catch(() => {})
+    .finally(() => { restartCheck = false; });
+}
+
+function restartSteam() {
+  const user = window.SteamClient?.User;
+  if (typeof user?.StartRestart === "function") user.StartRestart(false);
+  else notify(t("restart.title"), t("notifications.restartSteamToUse"));
+}
+
+function promptSteamRestart() {
+  if (restartPromptOpen) return;
+  restartPromptOpen = true;
+  const returnFocus = captureModalReturnFocus();
+  showModal(<ConfirmModal
+    strTitle={t("restart.title")}
+    strDescription={t("restart.description")}
+    strOKButtonText={t("restart.now")}
+    strCancelButtonText={t("restart.later")}
+    onOK={restartSteam}
+    onCancel={returnFocus}
+  />, undefined, { fnOnClose: () => { restartPromptOpen = false; } });
+}
 
 function localizeCatalog(data: CatalogData, locale: string): Catalog {
   return {
@@ -130,8 +236,8 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     keptUpdates.clear();
     setViewState(next);
   }, []);
-  const prevJobs = useRef(new Map<string, Job>());
   const unmounted = useRef(false);
+  const seenReported = useRef(reportedThrough);
   const statusInFlight = useRef(false);
   // One fetch at a time, across panel reopenings, so an older reply never lands
   // after a newer one; fresh skips joining a fetch older than a backend change.
@@ -168,6 +274,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
 
   useEffect(() => {
     unmounted.current = false;
+    openPanels++;
     refreshCatalog()
       .catch((error) => {
         if (!unmounted.current) setMessage(errorText(error));
@@ -177,6 +284,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
+      openPanels--;
       window.clearInterval(timer);
     };
   }, [refreshStatus, refreshCatalog]);
@@ -204,49 +312,20 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     return () => window.clearTimeout(retry);
   }, [catalogRevision, catalogRetry, refreshCatalog]);
 
-  const toast = useCallback((title: string, body?: string) => {
-    try {
-      toaster.toast({ title, body });
-    } catch (error) {
-    }
-  }, []);
+  if (options.taskLabel) taskNames = options;
+  const toast = useCallback(notify, []);
 
   useEffect(() => {
-    if (!status || !catalog) return;
-    let finished = false;
-    for (const job of status.jobs) {
-      const prev = prevJobs.current.get(job.appId);
-      // An install with more to do is followed at once by that task. The app is
-      // not usable before the task ends, which has a toast of its own.
-      if (prev && isActive(prev) && !INSTALL_ACTIONS.includes(job.action)
-        && (prev.action === "install" || prev.action === "replace")) {
-        finished = true;
-        continue;
-      }
-      if (!isActive(prev) || isActive(job)) continue;
-      const app = catalog.apps.find((entry) => entry.id === job.appId);
-      if (!app) continue;
-      const task = !INSTALL_ACTIONS.includes(job.action);
-      const title = (task && options.taskLabel?.(job.action)) || app.name;
-      if (job.phase === "error") {
-        toast(title, job.error || t("common.failed"));
-      } else if (job.phase === "done") {
-        if (task) {
-          toast(title, options.taskDone?.(job.action) || t("jobs.done"));
-        } else if (job.action !== "uninstall") {
-          finished = true;
-          // Steam lists compatibility tools only at startup.
-          toast(app.name, isCompatTool(app) ? t("notifications.restartSteamToUse") : t("common.installed"));
-        } else {
-          finished = true;
-          toast(app.name, t("common.uninstalled"));
-        }
-      }
-    }
-    prevJobs.current = new Map(status.jobs.map((job) => [job.appId, job]));
-    // A retired app is listed only while something of it is installed.
-    if (finished) refreshCatalog().catch(() => {});
-  }, [status, catalog, toast]);
+    if (!status || !catalog || status === staleStatus.current) return;
+    reportJobs(status);
+    showPendingRestart();
+    if (status.jobs.some(isActive)) watchJobs(reportJobs);
+    // Compared across ticks, since the watcher may have reported the job first.
+    if (reportedThrough === seenReported.current) return;
+    seenReported.current = reportedThrough;
+    // Joining a fetch in flight avoids queueing one per status tick.
+    refreshCatalog().catch(() => {});
+  }, [status, catalog]);
 
   // Decky reloads a plugin only through its own update path; this is that
   // path's route. It is internal to Decky, and the image installs Decky's
@@ -279,14 +358,20 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     return map;
   }, [status]);
 
+  // For jobs just queued: the watcher reports them if the caller closes first.
+  const followJobs = useCallback(() => {
+    refreshStatus();
+    watchJobs(reportJobs);
+  }, [refreshStatus]);
+
   const run = useCallback((work: Promise<unknown>, onDone?: () => void) => {
     work
       .then(() => {
         onDone?.();
-        refreshStatus();
+        followJobs();
       })
       .catch((error) => toast(title, errorText(error)));
-  }, [refreshStatus, toast]);
+  }, [followJobs, toast]);
 
   const addToSteamFlow = async (app: CatalogApp) => {
     const pending = shortcutAdds.get(app.id);
@@ -596,7 +681,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
 
   return {
     locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView, takePageFocus,
-    run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
+    run, toast, openMenu, refreshCatalog, refreshStatus, followJobs, categoryApps,
     pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };
 }

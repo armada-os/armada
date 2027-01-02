@@ -62,7 +62,11 @@ export interface Catalog {
 export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
 
 export interface Job {
+  // Increases with each job.
+  id?: number;
   appId: string;
+  name?: CatalogText;
+  installType?: string;
   // Or one of the plugin's own tasks.
   action: "install" | "uninstall" | "replace" | (string & {});
   phase: string;
@@ -107,6 +111,9 @@ export type Updates = Record<string, Update>;
 export interface Status {
   catalogRevision?: string;
   jobs: Job[];
+  // Completion IDs follow finish order, even when a queued job is canceled.
+  // followUp: an install whose remaining task was queued, which reports the app.
+  ended?: (Job & { completionId: number; followUp?: boolean })[];
   installed: Record<string, InstalledInfo>;
   shortcuts: Record<string, number>;
   pending: string[];

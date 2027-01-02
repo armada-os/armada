@@ -404,7 +404,7 @@ export function GuidedSetupPage() {
       if (chosen.length) {
         setPhase({ kind: "applying", step: t("setup.stepInstall") });
         queued = byName(await installApps(byName(chosen)));
-        manager.refreshStatus();
+        manager.followJobs();
       }
       setPhase({ kind: "done", queued });
     } catch (error) {

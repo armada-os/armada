@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check Armada Store catalogs the way a Store built from this checkout reads
-them: every category and entry must pass, every category icon must be a
+them: every category and entry must pass, every bundled icon must be a
 usable SVG, and every art slot must be one a device would use, with
 Armada's own art committed. Merging publishes, so a rejected entry would
 vanish from every Store. The Emulation catalog gets the same checks, and
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "decky/armada-store"
@@ -35,7 +36,7 @@ from armada_apps import art, catalog, icons, target  # noqa: E402
 FEATURES = frozenset(("dual-screen", "hdr", "gyro", "npu", "rgb"))
 # Stores skip what they don't know, so a misspelled key would pass unnoticed.
 CATEGORY_KEYS = {"id", "name", "icon", "minStoreVersion"}
-APP_KEYS = {"id", "name", "summary", "category", "icon", "confirmation", "install", "conflicts",
+APP_KEYS = {"id", "name", "summary", "category", "icon", "iconFile", "confirmation", "install", "conflicts",
             "art", "desktopOnly", "desktopCategory", "recommended", "controllerTemplate", "minStoreVersion", "devices"}
 TEXT_KEYS = ("name", "summary", "confirmation")
 # Desktop menus have no section for an entry with any other category.
@@ -179,24 +180,43 @@ def owned_problems(docs):
     return found
 
 
+def icon_file_problem(folder, name):
+    problem = icons.name_problem(name)
+    if problem:
+        return problem
+    try:
+        data = (folder / icons.FOLDER / name).read_bytes()
+    except OSError:
+        return "icon file missing: " + name
+    problem = icons.svg_problem(data)
+    if problem:
+        return problem
+    # Safe to parse: svg_problem refused DTDs and entities.
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError:
+        return "not well-formed XML"
+    return None if root.tag.rpartition("}")[2] == "svg" else "not a plain SVG"
+
+
 def problems(path, devices=None, vocabulary=()):
-    doc = catalog.parse_document(Path(path).read_bytes())
+    path = Path(path)
+    doc = catalog.parse_document(path.read_bytes())
     found, shown = format_problems(doc), set()
     for category in doc["categories"]:
         problem = catalog.category_problem(category)
         if not problem and category.get("icon"):
-            try:
-                data = (Path(path).parent / icons.FOLDER / category["icon"]).read_bytes()
-            except OSError:
-                problem = "icon file missing: " + category["icon"]
-            else:
-                problem = icons.svg_problem(data)
+            problem = icon_file_problem(path.parent, category["icon"])
         if problem:
             found.append("category {}: {}".format(category.get("id"), problem))
         else:
             shown.add(category["id"])
     for app in doc["apps"]:
         problem = catalog.entry_problem(app, shown)
+        if isinstance(app, dict) and "iconFile" in app:
+            icon_problem = icon_file_problem(path.parent, app["iconFile"])
+            if icon_problem:
+                found.append("app {}: {}".format(app.get("id"), icon_problem))
         # System entries point into the image, which this checkout is not.
         if problem and not ((app.get("install") or {}).get("type") == "system"
                             and problem.startswith("not in this image")):

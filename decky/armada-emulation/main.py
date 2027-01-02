@@ -24,7 +24,7 @@ def _catalog():
 
 def _status():
     if not takeover.supported():
-        return {"catalogRevision": "unsupported", "jobs": [], "installed": {}, "shortcuts": {}, "pending": []}
+        return {"catalogRevision": "unsupported", "jobs": [], "ended": [], "installed": {}, "shortcuts": {}, "pending": []}
     esde.follow_emulators()
     status = setup.mark_missing_cores(jobs.status_payload())
     status["homeMissing"] = home.missing_target()
