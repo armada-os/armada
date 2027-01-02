@@ -140,3 +140,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 
 - `patches/0058-wlserver-skip-edge-swipes-while-a-Steam-side-menu-is-open.patch`
   source: armada
+
+- `patches/0059-steamcompmgr-generate-a-frame-between-every-two.patch`
+  source: armada

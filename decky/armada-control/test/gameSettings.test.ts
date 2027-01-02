@@ -422,6 +422,37 @@ test("HDR modes the display or the app does not know show as set by game", () =>
   app.unmount();
 });
 
+test("frame generation is offered on supported devices, inherited, and overridden per game", () => {
+  const app = setup({ frameGenerationSupported: false, tweaks: {
+    global: { windowsCompatTool: FOLLOW_STEAM_COMPAT, frameGeneration: false },
+    games: { "1": { enabled: true, nice: -5 } },
+  } });
+  assert.equal(app.elements().some((node) => node.props.label === "compatibility.frameGeneration"), false);
+  app.setConfig((current: any) => ({ ...current, frameGenerationSupported: true }));
+  app.render();
+  const frameGeneration = (appid: string | null) => app.control(appid, "SelectEdit", "compatibility.frameGeneration").props;
+  app.openDefault();
+  assert.deepEqual(Array.from(frameGeneration(null).options, (option: any) => option.data), ["on", "off"]);
+  assert.equal(frameGeneration(null).value, "off");
+  frameGeneration(null).onChange("on");
+  app.render();
+  assert.equal(app.config.tweaks.global.frameGeneration, true);
+  app.select("1");
+  assert.equal(frameGeneration("1").value, "");
+  assert.equal(frameGeneration("1").options[0].label, "gameSettings.inherit:2x");
+  frameGeneration("1").onChange("off");
+  app.render();
+  assert.equal(frameGeneration("1").value, "off");
+  assert.equal(app.config.tweaks.games["1"].frameGeneration, false);
+  assert.equal(app.config.tweaks.global.frameGeneration, true);
+  frameGeneration("1").onChange("");
+  app.render();
+  assert.equal(frameGeneration("1").value, "");
+  assert.equal("frameGeneration" in app.config.tweaks.games["1"], false);
+  assert.equal(app.config.tweaks.games["1"].nice, -5);
+  app.unmount();
+});
+
 test("Advanced CPU pickers name the inherited default for games", () => {
   const perf = { governors: [], schedulers: ["eevdf", "lavd"], cpuCount: 8, corePresets: [
     { data: "all", label: "All Cores" }, { data: "prime", label: "Prime Cores (6-7)" }] };

@@ -1130,6 +1130,13 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
     ...(!editingDefault ? [{ data: "", label: t("gameSettings.inherit", { value: hdrLabels[hdrSelection(tweaks.global.hdr, config.autoHdrSupported)] }) }] : []),
     ...hdrModes(config.autoHdrSupported).map((mode) => ({ data: mode, label: hdrLabels[mode] })),
   ];
+  const ownFrameGeneration = (editingDefault ? tweaks.global : gameSettings).frameGeneration;
+  const frameGenerationLabels = { on: "2x", off: t("compatibility.frameGenerationOff") };
+  const frameGenerationOptions = [
+    ...(!editingDefault ? [{ data: "", label: t("gameSettings.inherit", { value: frameGenerationLabels[tweaks.global.frameGeneration === true ? "on" : "off"] }) }] : []),
+    { data: "on", label: frameGenerationLabels.on },
+    { data: "off", label: frameGenerationLabels.off },
+  ];
   const inheritedFex = !editingDefault && !Object.prototype.hasOwnProperty.call(gameSettings, "fexProfile")
     && !Object.prototype.hasOwnProperty.call(gameSettings, "fexConfig");
   const fexValue = isCustom ? "custom" : hasPreset ? storedProfile! : "default";
@@ -1562,6 +1569,15 @@ function CompatibilitySettings({ config, setConfig, saveTweaksNow, tweaksRef, ga
               value={inheritedHdr ? "" : hdrValue}
               options={hdrOptions}
               onChange={(mode) => patchSettings({ hdr: mode || undefined })}
+            />
+          ) : null}
+          {config.frameGenerationSupported ? (
+            <SelectEdit
+              label={t("compatibility.frameGeneration")}
+              description={t("compatibility.frameGenerationDescription")}
+              value={!editingDefault && ownFrameGeneration === undefined ? "" : ownFrameGeneration === true ? "on" : "off"}
+              options={frameGenerationOptions}
+              onChange={(choice) => patchSettings({ frameGeneration: choice === "" ? undefined : choice === "on" })}
             />
           ) : null}
           {resolutionMessage ? <Field className="armada-note-error" label={t("common.status")} description={resolutionMessage} bottomSeparator="none" /> : null}
