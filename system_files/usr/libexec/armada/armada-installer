@@ -171,15 +171,26 @@ class Table:
         userdata, tail = self.layout()
         android_gib = (userdata.end - userdata.start) * self.sector_size // GIB
         if tail:
-            return dict(mode="occupied", partition_names=", ".join(
+            info = dict(mode="occupied", partition_names=", ".join(
                             f"{part_node(self.device, p.number)} ({p.name or 'unnamed'})" for p in tail),
                         android_gib=android_gib, linux_gib=sum(p.end - p.start for p in tail) * self.sector_size // GIB)
-        maximum = ((userdata.end * self.sector_size // MIB * MIB)
-                   - align_up(userdata.start * self.sector_size) - RESERVE) // GIB
+            if tuple((p.name, p.type) for p in tail) == (
+                ("ARMADA", ESP_TYPE), ("ARMADA_BOOT", LINUX_TYPE), ("ARMADA_ROOT", LINUX_TYPE)
+            ):
+                available = self.allocation_bytes(userdata, tail[-1].end)
+                maximum = (available - RESERVE) // GIB
+                if maximum >= ANDROID_MIN // GIB:
+                    info.update(android_min_gib=ANDROID_MIN // GIB, android_max_gib=maximum,
+                                allocation_gib=available // GIB)
+            return info
+        maximum = (self.allocation_bytes(userdata, userdata.end) - RESERVE) // GIB
         if maximum < ANDROID_MIN // GIB:
             return dict(mode="toosmall", needed_gib=RESERVE // GIB, android_current_gib=android_gib)
         return dict(mode="fresh", android_min_gib=ANDROID_MIN // GIB, android_max_gib=maximum,
                     android_current_gib=android_gib)
+
+    def allocation_bytes(self, userdata, end):
+        return (end * self.sector_size // MIB * MIB) - align_up(userdata.start * self.sector_size)
 
 
 def align_up(value):
@@ -210,22 +221,24 @@ class Plan:
     create: tuple
 
     @classmethod
-    def make(cls, table, userdata_gib=None):
+    def make(cls, table, userdata_gib=None, *, repartition=False):
         userdata, tail = table.layout()
         sector = table.sector_size
         end = max(p.end for p in (userdata, *tail))
-        if tail:
+        if tail and not repartition:
             if userdata_gib is not None:
-                raise Error("--userdata-gib only applies to a fresh install")
+                raise Error("--userdata-gib requires --repartition for an existing installation")
             operation, ud_end = "replace", userdata.end
             start = align_up(ud_end * sector) // sector
         else:
             info = table.info()
+            if repartition and "allocation_gib" not in info:
+                raise Error("Repartitioning requires a supported existing Armada layout")
             if info["mode"] == "toosmall":
                 raise Error("Not enough space for Android and Armada")
             if type(userdata_gib) is not int or not info["android_min_gib"] <= userdata_gib <= info["android_max_gib"]:
                 raise Error(f"Android size must be {info['android_min_gib']}..{info['android_max_gib']} GiB")
-            operation = "fresh"
+            operation = "repartition" if repartition else "fresh"
             ud_end = (align_up(userdata.start * sector) + userdata_gib * GIB) // sector
             start = ud_end
         end = end * sector // MIB * MIB // sector
@@ -248,6 +261,8 @@ class Plan:
             names = ", ".join(f"{part_node(self.table.device, p.number)} ({p.name or 'unnamed'})" for p in self.remove)
             return f"Erase ALL partitions after Android userdata on {self.table.device} ({names}) and install the running Armada image? All data in these partitions will be lost. Userdata and earlier partitions stay unchanged."
         size = (self.userdata_end - self.userdata.start) * self.table.sector_size // GIB
+        if self.operation == "repartition":
+            return f"Repartition {self.table.device} and reinstall Armada with {size} GiB for Android? All Android user data and the existing Armada installation will be erased."
         return f"Install the running Armada image and resize Android to {size} GiB? All Android user data will be erased."
 
     def script(self):
@@ -656,6 +671,9 @@ def execute(args):
         except BlockingIOError as error:
             raise Error("Another installation is already running") from error
         size = getattr(args, "userdata_gib", None)
+        repartition = getattr(args, "repartition", False)
+        if repartition and size is None:
+            raise Error("Specify --userdata-gib with --repartition")
         if args.command == "install" and table.info()["mode"] == "fresh" and size is None:
             if args.assume_yes:
                 raise Error("Specify --userdata-gib for an unattended fresh install")
@@ -664,7 +682,7 @@ def execute(args):
                 size = int(input(f"New Android size in GiB ({info['android_min_gib']}..{info['android_max_gib']}): "))
             except ValueError as error:
                 raise Error("Android size must be an integer") from error
-        plan = Plan.make(table, size)
+        plan = Plan.make(table, size, repartition=repartition)
         print(plan.describe(), flush=True)
         if not args.assume_yes and input("Proceed? [y/N]: ").strip().lower() not in ("y", "yes"):
             raise Cancelled()
@@ -818,6 +836,8 @@ def main(argv=None):
     commands.add_parser("preflight", help="validate the running source without touching internal storage")
     install = commands.add_parser("install", help="install the running image")
     install.add_argument("--userdata-gib", type=int)
+    install.add_argument("--repartition", action="store_true",
+                         help="erase Android user data and the existing Armada installation to change their sizes")
     install.add_argument("--expect-table", help="require the target fingerprint returned by detect")
     install.add_argument("-y", "--assume-yes", action="store_true")
     args = parser.parse_args(argv)

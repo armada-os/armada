@@ -45,5 +45,32 @@ class DiskTests(unittest.TestCase):
                     self.assertEqual(ud, plan.userdata)
 
 
+    def test_repartition_grows_and_shrinks_userdata_in_place(self):
+        with tempfile.TemporaryDirectory() as work:
+            disk = Path(work) / "disk.img"
+            with disk.open("wb") as stream:
+                stream.truncate(128 * i["GIB"])
+            self.assertTrue(disk.is_file())
+            sector = 512
+            end = 128 * i["GIB"] // sector - 2048
+            run("sgdisk", "--clear", "--new=5:2048:32767", "--change-name=5:vendor",
+                f"--new=17:{i['GIB']//sector}:{end-1}", "--change-name=17:userdata", disk)
+            fresh = i["Plan"].make(i["read_table"](str(disk)), 32)
+            fresh.write()
+            for size in (64, 24):
+                with self.subTest(size=size):
+                    before = i["read_table"](str(disk))
+                    userdata, _ = before.layout()
+                    plan = i["Plan"].make(before, size, repartition=True)
+                    plan.write()
+                    after = i["read_table"](str(disk))
+                    plan.verify(after)
+                    new_userdata, tail = after.layout()
+                    self.assertEqual(new_userdata, replace(userdata, end=plan.userdata_end))
+                    self.assertEqual((new_userdata.end - new_userdata.start) * sector, size * i["GIB"])
+                    self.assertEqual(new_userdata.end, tail[0].start)
+                    self.assertIn("No problems found", output("sgdisk", "--verify", disk))
+
+
 if __name__ == "__main__":
     unittest.main()
