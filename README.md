@@ -85,6 +85,10 @@ $ just disk    # Make a flashable image, output/armada-<version>.img.gz
 $ just --list  # Show every recipe
 ```
 
+The Plasma tests in `just check` require the Python `vdf` module on the host.
+Both `python3` and `/usr/bin/python3` must be able to import it. On Fedora,
+install it with `sudo dnf install python3-vdf`.
+
 Each package builds as a stage in `packages/Containerfile` and is published
 under a tag derived from its own sources, so an unchanged package is never
 rebuilt. `just build` builds only the packages you changed and uses the

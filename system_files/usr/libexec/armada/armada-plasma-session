@@ -87,6 +87,7 @@ export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 [[ "$surface" == bottom ]] || XDG_DATA_DIRS="/usr/share/armada/plasma/switchable:$XDG_DATA_DIRS"
 "${ARMADA_LOGGER:-/usr/bin/logger}" -t armada-plasma-session "starting surface=$surface shell=$shell pid=$$" || true
 armada_plasma_default_wallet || true
+armada_plasma_import_locale "$config_home"
 
 if [[ "$surface" == standalone ]]; then
     "$systemctl" --user stop graphical-session.target || true
@@ -136,7 +137,6 @@ export XDG_MENU_PREFIX=plasma-
 export XDG_SESSION_TYPE=wayland
 export KDE_FULL_SESSION=true
 export KDE_SESSION_VERSION=6
-armada_plasma_load_locale "$config_home/plasma-localerc"
 export QT_QPA_PLATFORMTHEME=KDE
 export DISABLE_GAMESCOPE_WSI=1
 plasmashell=/usr/bin/plasmashell
