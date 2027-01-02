@@ -1456,6 +1456,34 @@ finally:
     child.terminate()
     child.wait()
 
+overrides = gt.OVERRIDES_CONFIG.read_text()
+child = subprocess.Popen(["sleep", "30"])
+try:
+    with gt.OVERRIDES_CONFIG.open("w") as f:
+        json.dump({"games": {"620": {"nice": 5}}}, f)
+    manager.game_launched("620", child.pid)
+    os.setpriority(os.PRIO_PROCESS, child.pid, 6)
+    manager.refresh(keep_override=True)
+    manager.reapply()
+    check("re-apply keeps the priorities Wine set", os.getpriority(os.PRIO_PROCESS, child.pid) == 6)
+    with gt.OVERRIDES_CONFIG.open("w") as f:
+        json.dump({"games": {"620": {"nice": 7}}}, f)
+    manager.reapply()
+    check("re-apply sets a changed priority", os.getpriority(os.PRIO_PROCESS, child.pid) == 7)
+    check("the applied priority is tracked", ap.read_state()["override"]["nice"] == 7)
+finally:
+    gt.OVERRIDES_CONFIG.write_text(overrides)
+    child.terminate()
+    child.wait()
+
+no_raise = [(launch.resource.RLIMIT_NICE, (0, 0))]
+for nice, limits in ((0, []), (-5, no_raise), (5, no_raise)):
+    calls = []
+    with patch.object(launch.resource, "setrlimit", lambda *args: calls.append(args)), \
+            patch.object(launch.os, "setpriority"), patch.object(launch.os, "sched_setaffinity"):
+        launch.apply_perf({"nice": nice}, "620")
+    check(f"Wine may set priorities only without a chosen one ({nice})", calls == limits)
+
 manager.game_exited()
 check("exit restores globals", "override" not in ap.read_state())
 check("pidfd released", manager.pidfd is None)

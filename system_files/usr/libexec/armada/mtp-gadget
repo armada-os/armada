@@ -7,8 +7,23 @@ function="$gadget/functions/ffs.mtp"
 ffs=/dev/ffs-mtp
 runtime=/run/armada-mtp
 role_state="$runtime/previous-role"
+swapped_port="$runtime/swapped-port"
 sd_link="$runtime/sdcard"
 source /usr/lib/armada/storage-lib
+
+request_device_role() {
+    local role
+    for role in /sys/class/typec/port*/data_role; do
+        [[ "$(<"$role")" == *"[host]"* ]] || continue
+        # Without USB PD a swap cuts the power of the attached device.
+        grep -qsx yes /dev/null "${role%/data_role}-partner/supports_usb_power_delivery" || continue
+        # Swapping while DisplayPort is active resets the port.
+        grep -qsx yes /dev/null "${role%/data_role}-partner"/*/active && continue
+        if { echo device > "$role"; } 2>/dev/null; then
+            printf '%s\n' "$role" > "$swapped_port"
+        fi
+    done
+}
 
 unbind() {
     if [[ -e "$gadget/UDC" && -n "$(<"$gadget/UDC")" ]]; then
@@ -21,6 +36,10 @@ unbind() {
             printf '%s' "$previous_role" > "$role_path" || :
         fi
         rm -f "$role_state" || :
+    fi
+    if [[ -s "$swapped_port" ]]; then
+        { echo host > "$(<"$swapped_port")"; } 2>/dev/null || :
+        rm -f "$swapped_port" || :
     fi
 }
 
@@ -97,7 +116,13 @@ case "${1:-}" in
         ;;
     bind)
         shopt -s nullglob
-        udcs=(/sys/class/udc/*)
+        # The controller only exists in the device role and takes a moment to appear.
+        for _ in {1..10}; do
+            request_device_role
+            udcs=(/sys/class/udc/*)
+            ((${#udcs[@]} == 0)) || break
+            sleep 0.5
+        done
         if ((${#udcs[@]} == 0)); then
             printf 'armada-mtp: no USB device controller found\n' >&2
             exit 1

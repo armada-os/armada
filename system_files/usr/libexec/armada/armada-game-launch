@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import resource
 import shutil
 import socket
 import sys
@@ -261,6 +262,9 @@ def apply_perf(settings, game_id):
         os.environ.setdefault("PROTON_CPU_TOPOLOGY", topology)
 
     nice = clean.get("nice", 0)
+    if nice:
+        # Wine would replace the chosen priority with its own.
+        resource.setrlimit(resource.RLIMIT_NICE, (0, 0))
     if nice > 0:
         os.setpriority(os.PRIO_PROCESS, 0, nice)
 

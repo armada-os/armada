@@ -7,3 +7,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0001-audio-group-give-the-group-loopback-a-stereo-channel-layout.patch`
   source: armada
   upstream: local
+
+- `patches/0002-device-add-a-property-to-not-restore-the-stored-profile.patch`
+  source: armada
+  upstream: local

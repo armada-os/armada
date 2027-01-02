@@ -254,6 +254,7 @@
 0642-ASoC-qcom-sm8250-stop-the-DisplayPort-port-when-the-display-goes-off.patch
 0643-drm-msm-dp-turn-audio-off-and-on-with-the-display.patch
 0644-ASoC-qcom-q6afe-dai-stop-the-DisplayPort-port-before-the-codec.patch
+0661-drm-msm-dp-use-the-halved-pixel-clock-to-pick-the-YUV420-bit-depth.patch
 0100-revert-force-16bit-audio.patch
 0300-batocera-fix-headphone-jack-detection.patch
 0102-arm64-dts-qcom-pm8150-Add-nvmem-support-for-PM8150-R.patch

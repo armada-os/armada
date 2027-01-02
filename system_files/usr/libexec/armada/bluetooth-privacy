@@ -1,0 +1,15 @@
+#!/bin/bash
+# Xbox controllers on 5.x firmware only stay paired if the host sends its identity key, which needs privacy.
+# Remove once BlueZ turns privacy on by default.
+conf=/etc/bluetooth/main.conf
+
+grep -q '^[[:space:]]*Privacy[[:space:]]*=' "$conf" && exit 0
+
+# Other LE devices paired without privacy may stop connecting; those with a link key also use classic Bluetooth.
+for info in /var/lib/bluetooth/*/*/info; do
+    grep -Eqs '^\[(Peripheral|Slave)?LongTermKey\]' "$info" || continue
+    grep -q '^\[LinkKey\]' "$info" && continue
+    grep -q '^Vendor=1118$' "$info" && grep -q '^Appearance=0x03c4$' "$info" && continue
+    exit 0
+done
+sed -i --follow-symlinks '/^\[General\]/a Privacy = device' "$conf"

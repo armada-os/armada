@@ -1,0 +1,19 @@
+#!/bin/bash
+# Swap the USB data role to host when a powered dock is attached.
+set -uo pipefail
+
+partner="${1:?usage: usb-host-role /sys/class/typec/portN-partner}"
+role="${partner%-partner}/data_role"
+dual_role="$partner/usb_power_delivery/source-capabilities/1:fixed_supply/dual_role_data"
+
+for _ in {1..20}; do
+    [[ -e "$partner" ]] || exit 0
+    # File transfer needs the device role.
+    [[ -e /run/armada-mtp ]] && exit 0
+    [[ "$(<"$role")" == *"[host]"* ]] && exit 0
+    if [[ -e "$dual_role" ]]; then
+        [[ "$(<"$dual_role")" == 1 ]] || exit 0
+        { echo host > "$role"; } 2>/dev/null
+    fi
+    sleep 0.5
+done
