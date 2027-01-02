@@ -121,6 +121,7 @@ test("stages base changes, protects QAM and retries saves without double submiss
   row("calibration.resetDefaults").onClick();
   shown[1].props.onConfirm();
   assert.equal(row("remapping.base").value, "deck-uhid");
+  assert.equal(row("remapping.base").disabled, false);
   assert.equal(row("remapping.swapSticks").value, false);
   assert.equal(row("A").value, "");
   assert.equal(save().disabled, false);

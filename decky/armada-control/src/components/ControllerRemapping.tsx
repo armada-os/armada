@@ -37,6 +37,8 @@ function RemappingModal({ bases, closeModal }: { bases: DropdownChoice[]; closeM
   const edited = Object.keys({ ...saved, ...bindings }).some((id) => saved[id] !== bindings[id]);
   const dirty = edited || base !== value?.base || (device?.damaged && draft !== undefined);
   const qamWarning = qamRejected || (device?.requiredOutput && !mapping.requiredInputs.length);
+  // A restore has no assignments to lose, so the selectors stay usable.
+  const locked = saving || (edited && Object.keys(bindings).length > 0);
   const canSave = device && dirty && !qamWarning && !saving;
 
   useEffect(() => {
@@ -100,14 +102,14 @@ function RemappingModal({ bases, closeModal }: { bases: DropdownChoice[]; closeM
         navEntryPreferPosition={NavEntryPositionPreferences.FIRST}>
         <DialogControlsSection>
           {value && <SelectEdit label={t("remapping.base")} description={t("remapping.baseHint")}
-            value={base} options={choices} disabled={saving || edited || choices.length < 2}
+            value={base} options={choices} disabled={locked || choices.length < 2}
             onChange={(next: string) => select(next)} />}
           {loading && <SupportingText focusable>{t("common.loading")}</SupportingText>}
           {!loading && !device && <ButtonRow layout="below" onClick={() => void refresh()}>
             {t("common.retry")}
           </ButtonRow>}
           {devices.length > 1 && <SelectEdit label={t("settings.controller")} value={device.name}
-            options={devices.map((item) => item.name)} disabled={saving || edited}
+            options={devices.map((item) => item.name)} disabled={locked}
             onChange={(next: string) => select(base, next)} />}
           {device?.inputs.includes(leftStick) && <ToggleRow label={t("remapping.swapSticks")}
             value={!!mapping.active[leftStick]} disabled={saving}
