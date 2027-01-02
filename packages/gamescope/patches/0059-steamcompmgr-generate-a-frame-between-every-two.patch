@@ -22,9 +22,9 @@ flip as the app's frame time and shows the same rate.
 "gamescopectl frame_generation 1" turns it on. It is off by default and does
 nothing on a GPU without block matching, for HDR content, for Steam itself, for
 frames with child surfaces and below 15 fps on average. With a frame limit from
-30 to 44 that bound is 1.5 of the app's turns instead, or an app held at 15 fps
-would switch back and forth. The log scope frame_generation reports rates, GPU
-times and pacing every 10 seconds.
+30 to 44 it starts at 15 fps too, but only stops below 1.5 of the app's turns, or
+an app held at 15 fps would switch back and forth. The log scope frame_generation
+reports rates, GPU times and pacing every 10 seconds.
 
 clearState() now clears every lookup table: a pass that binds none read the
 pointers of an earlier one.
@@ -841,16 +841,18 @@ index 00000000..087a4fc6
 +    imageStore(dst, cell, vec4(vec2(g_best * u_scale), g_error, 0.0));
 +}
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index b0bca399..156677e7 100644
+index b0bca399..de7090d9 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -1308,6 +1308,19 @@ uint32_t g_uCurrentBasePlaneAppID = 0;
+@@ -1308,6 +1308,22 @@ uint32_t g_uCurrentBasePlaneAppID = 0;
  bool g_bCurrentBasePlaneIsFifo = false;
  
  static int g_nSteamCompMgrTargetFPS = 0;
 +gamescope::ConVar<bool> cv_frame_generation( "frame_generation", false, "Show a generated frame between every two frames of the focused app." );
-+// The focused app's frames are being doubled.
++// The focused app's frames can be doubled.
 +std::atomic<bool> g_bFrameGenerationActive = false;
++// The app is fast enough for it, so the FPS limit counts generated frames too. Kept apart, because apps recreate their swapchain when the other one changes.
++static bool s_bFPSLimitDoubled = false;
 +
 +static void set_frame_generation_active( bool bActive )
 +{
@@ -858,13 +860,14 @@ index b0bca399..156677e7 100644
 +		return;
 +
 +	g_bFrameGenerationActive = bActive;
++	s_bFPSLimitDoubled = false;
 +	update_runtime_info();
 +}
 +
  static uint64_t g_uDynamicRefreshEqualityTime = 0;
  static int g_nDynamicRefreshRate[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { 0, 0 };
  // Delay to stop modes flickering back and forth.
-@@ -7074,7 +7087,8 @@ T bit_cast(const J& src) {
+@@ -7074,7 +7090,8 @@ T bit_cast(const J& src) {
  static void
  update_runtime_info()
  {
@@ -874,7 +877,7 @@ index b0bca399..156677e7 100644
  
  	// The file is a legacy fallback for clients without gamescope_limiter.
  	wlserver_set_frame_limiter_state( limiter_enabled );
-@@ -7139,6 +7153,11 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
+@@ -7139,6 +7156,11 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
  
  static std::optional<uint64_t> s_oLowestFPSLimitScheduleVRR;
  
@@ -886,7 +889,7 @@ index b0bca399..156677e7 100644
  // Display vblank index of the previous vblank pass. The limiter opens when a pass crosses a divisor boundary.
  static uint64_t s_ulPrevVBlankIdx = 0;
  
-@@ -7160,11 +7179,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+@@ -7160,11 +7182,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
  			if ( now + k_ulVRRScheduleFudge < schedule )
  			{
  				bSendCallback = false;
@@ -899,16 +902,16 @@ index b0bca399..156677e7 100644
  			}
  		}
  	}
-@@ -7172,7 +7187,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+@@ -7172,7 +7190,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
  	{
  		if ( g_nSteamCompMgrTargetFPS && bShouldLimitFPS && nRefreshHz > nTargetFPS )
  		{
 -			int nVblankDivisor = nRefreshHz / nTargetFPS;
-+			int nVblankDivisor = nRefreshHz / nTargetFPS * ( g_bFrameGenerationActive ? 2 : 1 );
++			int nVblankDivisor = nRefreshHz / nTargetFPS * ( s_bFPSLimitDoubled ? 2 : 1 );
  
  			if ( vblank_idx / nVblankDivisor == s_ulPrevVBlankIdx / nVblankDivisor )
  				bSendCallback = false;
-@@ -8270,6 +8285,20 @@ static uint64_t window_refresh_cycle( steamcompmgr_win_t *w )
+@@ -8270,6 +8288,20 @@ static uint64_t window_refresh_cycle( steamcompmgr_win_t *w )
  		? g_SteamCompMgrLimitedAppRefreshCycle : g_SteamCompMgrAppRefreshCycle;
  }
  
@@ -929,7 +932,7 @@ index b0bca399..156677e7 100644
  static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, const commit_t &commit, uint64_t now )
  {
  	const uint64_t predicted = predicted_present_time( commit );
-@@ -8295,13 +8324,124 @@ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, c
+@@ -8295,13 +8327,124 @@ static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, c
  	if ( first )
  		present_timing_log.debugf( "hold commit %lu until %lu, next scanout %lu", entry.commitID, target, predicted );
  
@@ -1059,7 +1062,7 @@ index b0bca399..156677e7 100644
  }
  
  static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_win_t *w, CommitDoneEntry_t &entry, uint64_t now )
-@@ -8309,6 +8449,9 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8309,6 +8452,9 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  	const auto [status, selected] = gamescope::CommitQueue::Select( w->commit_queue, entry.commitID );
  	if ( status != gamescope::CommitQueue::SelectionResult::Ready )
  		return status;
@@ -1069,7 +1072,7 @@ index b0bca399..156677e7 100644
  	if ( hold_done_commit( entry, w, **selected, now ) )
  		return gamescope::CommitQueue::SelectionResult::Blocked;
  
-@@ -8330,6 +8473,14 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8330,6 +8476,14 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  		entry.route->last_expected_refresh_grid = s_PredictedRefreshGrid;
  	}
  
@@ -1084,7 +1087,7 @@ index b0bca399..156677e7 100644
  	// Window just got a new available commit, determine if that's worth a repaint
  
  	// If this is a forwarded vr plane, repaint
-@@ -8399,15 +8550,23 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
+@@ -8399,15 +8553,23 @@ static gamescope::CommitQueue::SelectionResult handle_done_commit( steamcompmgr_
  		w->outdatedInteractiveFocus = false;
  	}
  
@@ -1112,7 +1115,7 @@ index b0bca399..156677e7 100644
  
  	// commits that were not ready to be presented based on their display timing.
  	static std::vector< CommitDoneEntry_t > commits_before_their_time;
-@@ -8422,23 +8581,23 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+@@ -8422,23 +8584,23 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
  	uint64_t now = get_time_in_nanos();
  
  	// very fast loop yes
@@ -1149,7 +1152,7 @@ index b0bca399..156677e7 100644
  
  		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
  		{
-@@ -8453,58 +8612,31 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+@@ -8453,58 +8615,31 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
  			fifo_win_seqs.insert(entry.winSeq);
  	}
  
@@ -1226,7 +1229,7 @@ index b0bca399..156677e7 100644
  }
  
  gamescope::ConVar<bool> cv_mangoapp_use_output_timing{ "mangoapp_use_output_timing", true };
-@@ -8673,6 +8805,124 @@ static PooledImage_t *GetOverrideBlitImage( steamcompmgr_win_t *w, CVulkanTextur
+@@ -8673,6 +8808,121 @@ static PooledImage_t *GetOverrideBlitImage( steamcompmgr_win_t *w, CVulkanTextur
  	return GetPooledImage( w->overrideBlitImages, w->uNextOverrideBlitImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "override blit" );
  }
  
@@ -1270,15 +1273,12 @@ index b0bca399..156677e7 100644
 +	const uint64_t ulInterval = commit.present_time - (*previous)->present_time;
 +	// A limited app gets its next image half a turn earlier after a frame without a generated one, so the gap after that is longer.
 +	const uint64_t ulLongestInterval = std::max( 2 * 1'000'000'000ul / k_nMinGeneratedFPS, window_refresh_cycle( w ) * 3 / 2 );
-+	// One refresh late is fine, but not on average.
-+	if ( ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
-+	{
-+		w->ulFrameInterval = ulLongestInterval + g_SteamCompMgrAppRefreshCycle;
-+		return;
-+	}
 +	// Weight 1/8 for the newest, as for TCP round trips (RFC 6298).
 +	w->ulFrameInterval = w->ulFrameInterval ? ( w->ulFrameInterval * 7 + ulInterval ) / 8 : ulInterval;
-+	if ( w->ulFrameInterval > ulLongestInterval )
++	// An app too slow to double must not get only every other turn. Stopping takes one refresh more, or it would switch back and forth.
++	s_bFPSLimitDoubled = w->ulFrameInterval <= ulLongestInterval + ( s_bFPSLimitDoubled ? g_SteamCompMgrAppRefreshCycle : 0 );
++	// One refresh late is fine, but not on average.
++	if ( w->ulFrameInterval > ulLongestInterval || ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
 +		return;
 +
 +	gamescope::Rc<CVulkanTexture> pBefore = (*previous)->vulkanTex;
@@ -1368,7 +1368,7 @@ index b0bca399..156677e7 100644
  				}
 +
 +				// The limit counts the generated frames too, so the app gets every other turn.
-+				if ( g_bFrameGenerationActive )
++				if ( s_bFPSLimitDoubled )
 +					g_SteamCompMgrLimitedAppRefreshCycle *= 2;
  			}
  		}
