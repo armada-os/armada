@@ -10,11 +10,16 @@ frequency. Derive the bandwidths from the downstream memlat tables and
 CPU frequency LUTs on the Retroid Pocket Duo.
 
 ---
+ arch/arm64/boot/dts/qcom/eliza.dtsi | 283 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 283 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
+index 5060d4f82702..709fe0c69e20 100644
 --- a/arch/arm64/boot/dts/qcom/eliza.dtsi
 +++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
-@@ -50,6 +50,10 @@
- 
+@@ -54,6 +54,10 @@ cpu0: cpu@0 {
  			qcom,freq-domain = <&cpufreq_hw 0>;
+ 			#cooling-cells = <2>;
  
 +			operating-points-v2 = <&cpu0_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
@@ -23,7 +28,7 @@ CPU frequency LUTs on the Retroid Pocket Duo.
  			l2_0: l2-cache {
  				compatible = "cache";
  				cache-level = <2>;
-@@ -80,6 +84,10 @@
+@@ -84,6 +88,10 @@ cpu1: cpu@100 {
  			dynamic-power-coefficient = <100>;
  
  			qcom,freq-domain = <&cpufreq_hw 0>;
@@ -31,23 +36,23 @@ CPU frequency LUTs on the Retroid Pocket Duo.
 +			operating-points-v2 = <&cpu0_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
 +					 &epss_l3 SLAVE_EPSS_L3_SHARED>;
+ 			#cooling-cells = <2>;
  		};
  
- 		cpu2: cpu@200 {
-@@ -98,6 +106,10 @@
- 			dynamic-power-coefficient = <100>;
- 
+@@ -105,6 +113,10 @@ cpu2: cpu@200 {
  			qcom,freq-domain = <&cpufreq_hw 0>;
-+
+ 			#cooling-cells = <2>;
+ 
 +			operating-points-v2 = <&cpu0_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
 +					 &epss_l3 SLAVE_EPSS_L3_SHARED>;
- 
++
  			l2_2: l2-cache {
  				compatible = "cache";
-@@ -124,6 +136,10 @@
- 
+ 				cache-level = <2>;
+@@ -131,6 +143,10 @@ cpu3: cpu@300 {
  			qcom,freq-domain = <&cpufreq_hw 1>;
+ 			#cooling-cells = <2>;
  
 +			operating-points-v2 = <&cpu3_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
@@ -56,9 +61,9 @@ CPU frequency LUTs on the Retroid Pocket Duo.
  			l2_3: l2-cache {
  				compatible = "cache";
  				cache-level = <2>;
-@@ -149,6 +165,10 @@
- 
+@@ -157,6 +173,10 @@ cpu4: cpu@400 {
  			qcom,freq-domain = <&cpufreq_hw 1>;
+ 			#cooling-cells = <2>;
  
 +			operating-points-v2 = <&cpu3_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
@@ -67,9 +72,9 @@ CPU frequency LUTs on the Retroid Pocket Duo.
  			l2_4: l2-cache {
  				compatible = "cache";
  				cache-level = <2>;
-@@ -174,6 +194,10 @@
- 
+@@ -183,6 +203,10 @@ cpu5: cpu@500 {
  			qcom,freq-domain = <&cpufreq_hw 1>;
+ 			#cooling-cells = <2>;
  
 +			operating-points-v2 = <&cpu3_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
@@ -78,9 +83,9 @@ CPU frequency LUTs on the Retroid Pocket Duo.
  			l2_5: l2-cache {
  				compatible = "cache";
  				cache-level = <2>;
-@@ -199,6 +223,10 @@
- 
+@@ -209,6 +233,10 @@ cpu6: cpu@600 {
  			qcom,freq-domain = <&cpufreq_hw 1>;
+ 			#cooling-cells = <2>;
  
 +			operating-points-v2 = <&cpu3_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
@@ -89,24 +94,21 @@ CPU frequency LUTs on the Retroid Pocket Duo.
  			l2_6: l2-cache {
  				compatible = "cache";
  				cache-level = <2>;
-@@ -223,6 +251,10 @@
- 			dynamic-power-coefficient = <588>;
- 
+@@ -235,6 +263,10 @@ cpu7: cpu@700 {
  			qcom,freq-domain = <&cpufreq_hw 2>;
-+
+ 			#cooling-cells = <2>;
+ 
 +			operating-points-v2 = <&cpu7_opp_table>;
 +			interconnects = <&epss_l3 MASTER_EPSS_L3_APPS
 +					 &epss_l3 SLAVE_EPSS_L3_SHARED>;
- 
++
  			l2_7: l2-cache {
  				compatible = "cache";
-@@ -315,6 +347,257 @@
- 				exit-latency-us = <4400>;
- 				min-residency-us = <10150>;
- 			};
-+		};
-+	};
-+
+ 				cache-level = <2>;
+@@ -329,6 +361,257 @@ cluster_sleep_1: cluster-sleep-1 {
+ 		};
+ 	};
+ 
 +	/* CPU-to-L3 bandwidths derived from Retroid Pocket Duo firmware. */
 +	cpu0_opp_table: opp-table-cpu0 {
 +		compatible = "operating-points-v2";
@@ -355,6 +357,9 @@ CPU frequency LUTs on the Retroid Pocket Duo.
 +		opp-2803200000 {
 +			opp-hz = /bits/ 64 <2803200000>;
 +			opp-peak-kBps = <(1785600 * 32)>;
- 		};
- 	};
- 
++		};
++	};
++
+ 	firmware {
+ 		scm: scm {
+ 			compatible = "qcom,scm-eliza", "qcom,scm";

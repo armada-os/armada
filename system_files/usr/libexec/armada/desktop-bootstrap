@@ -38,6 +38,7 @@ panel_orientation="${ARMADA_PANEL_ORIENTATION:-normal}"
 
 config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/armada"
 armada_lib_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/armada" && pwd)"
+source "${armada_lib_dir}/plasma-session-lib"
 source "${armada_lib_dir}/desktop-bootstrap-lib"
 armada_desktop_bootstrap_state "${config_dir}"
 
@@ -56,8 +57,10 @@ if [[ "${rotation_complete}" != 1 ]] &&
     fi
 fi
 
+scales=("output.${display_connector}.scale.${desktop_scale}")
+[[ -z "${secondary_scale}" ]] || scales+=("output.${ARMADA_SECONDARY_CONNECTOR}.scale.${secondary_scale}")
 if [[ "${scale_complete}" != 1 ]] &&
-        kscreen-doctor "output.${display_connector}.scale.${desktop_scale}" >/dev/null 2>&1; then
+        kscreen-doctor "${scales[@]}" >/dev/null 2>&1; then
     if armada_write_marker "${scale_done}" "${scale_signature}"; then
         scale_complete=1
     fi

@@ -1,0 +1,74 @@
+[
+  {
+    "category": "Graphics",
+    "common": "aspect_ratio",
+    "file": "settings.xml",
+    "property": "Graphic.FullscreenScaling",
+    "options": [
+      { "value": "0", "common": "auto" },
+      { "value": "1", "common": "stretch" }
+    ]
+  },
+  {
+    "label": "Upscale Filter",
+    "category": "Graphics",
+    "file": "settings.xml",
+    "property": "Graphic.UpscaleFilter",
+    "options": [
+      { "label": "Bilinear", "value": "0" },
+      { "label": "Bicubic", "value": "1" },
+      { "label": "Hermite", "value": "2" },
+      { "label": "Nearest", "value": "3" }
+    ]
+  },
+  {
+    "label": "Downscale Filter",
+    "category": "Graphics",
+    "file": "settings.xml",
+    "property": "Graphic.DownscaleFilter",
+    "options": [
+      { "label": "Bilinear", "value": "0" },
+      { "label": "Bicubic", "value": "1" },
+      { "label": "Hermite", "value": "2" },
+      { "label": "Nearest", "value": "3" }
+    ]
+  },
+  {
+    "category": "Graphics",
+    "common": "vsync",
+    "file": "settings.xml",
+    "property": "Graphic.VSync",
+    "options": [
+      { "value": "0", "common": "off" },
+      { "value": "1", "common": "on" },
+      { "label": "Triple Buffering", "value": "2" }
+    ]
+  },
+  {
+    "label": "Async Shader Compilation",
+    "category": "Graphics",
+    "file": "settings.xml",
+    "property": "Graphic.AsyncCompile",
+    "options": [
+      { "label": "Off", "value": "false" },
+      { "label": "On", "value": "true" }
+    ]
+  },
+  {
+    "label": "Audio Latency",
+    "category": "Audio",
+    "file": "settings.xml",
+    "property": "Audio.delay",
+    "options": [
+      { "label": "0 ms", "value": "0" },
+      { "label": "12 ms", "value": "1" },
+      { "label": "24 ms", "value": "2" },
+      { "label": "36 ms", "value": "3" },
+      { "label": "48 ms", "value": "4" },
+      { "label": "60 ms", "value": "5" },
+      { "label": "72 ms", "value": "6" },
+      { "label": "84 ms", "value": "7" },
+      { "label": "96 ms", "value": "8" }
+    ]
+  }
+]

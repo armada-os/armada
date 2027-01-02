@@ -1,0 +1,5 @@
+[
+  { "path": "saves", "by": "setting", "holds": "saves", "from": null },
+  { "path": "states", "by": "setting", "holds": "states", "from": null },
+  { "path": "cheats", "by": "setting", "holds": "data", "sync": true, "from": null }
+]

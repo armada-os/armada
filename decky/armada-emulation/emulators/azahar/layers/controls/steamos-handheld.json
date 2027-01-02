@@ -1,0 +1,29 @@
+{
+  "qt-config.ini": {
+    "[Controls]": {
+      "profiles\\1\\button_a": "\"api:controller,button:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:B / ●,port:0\"",
+      "profiles\\1\\button_b": "\"api:controller,button:0,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:A / ✖,port:0\"",
+      "profiles\\1\\button_down": "\"api:controller,button:12,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:D-Pad Down,port:0\"",
+      "profiles\\1\\button_home": "\"api:controller,button:5,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Guide/Home,port:0\"",
+      "profiles\\1\\button_l": "\"api:controller,button:9,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:LB,port:0\"",
+      "profiles\\1\\button_left": "\"api:controller,button:13,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:D-Pad Left,port:0\"",
+      "profiles\\1\\button_r": "\"api:controller,button:10,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:RB,port:0\"",
+      "profiles\\1\\button_right": "\"api:controller,button:14,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:D-Pad Right,port:0\"",
+      "profiles\\1\\button_select": "\"api:controller,button:4,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Back/Select,port:0\"",
+      "profiles\\1\\button_start": "\"api:controller,button:6,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Start,port:0\"",
+      "profiles\\1\\button_up": "\"api:controller,button:11,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:D-Pad Up,port:0\"",
+      "profiles\\1\\button_x": "\"api:controller,button:3,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Y / ▲,port:0\"",
+      "profiles\\1\\button_y": "\"api:controller,button:2,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:X / ■,port:0\"",
+      "profiles\\1\\button_zl": "\"api:controller,axis:4,direction:+,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Left Trigger,port:0,threshold:0.500000\"",
+      "profiles\\1\\button_zr": "\"api:controller,axis:5,direction:+,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name:Right Trigger,port:0,threshold:0.500000\"",
+      "profiles\\1\\c_stick": "\"api:controller,axis_x:2,axis_y:3,deadzone:0.050000,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name_x:Right Stick X,name_y:Right Stick Y,port:0\"",
+      "profiles\\1\\circle_pad": "\"api:controller,axis_x:0,axis_y:1,deadzone:0.050000,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:guid+port,name_x:Left Stick X,name_y:Left Stick Y,port:0\""
+    },
+    "[UI]": {
+      "Shortcuts\\Main%20Window\\Quick%20Load\\controller_keyseq": "\"api:controller,button:4,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:Back/Select,port:0||api:controller,button:9,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:LB,port:0\"",
+      "Shortcuts\\Main%20Window\\Quick%20Save\\controller_keyseq": "\"api:controller,button:4,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:Back/Select,port:0||api:controller,button:10,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:RB,port:0\"",
+      "Shortcuts\\Main%20Window\\Swap%20Screens\\controller_keyseq": "\"api:controller,button:8,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:RS Click,port:0\"",
+      "Shortcuts\\Main%20Window\\Toggle%20Screen%20Layout\\controller_keyseq": "\"api:controller,button:7,down:1,engine:sdl,guid:030079f6de280000ff11000001000000,maptype:all,name:LS Click,port:0\""
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { getAboutConfig, getControllerConfig, getDeviceConfig, getExperimentalConfig, getFansState, getProfilesConfig, getRgb, getSleepLogsStatus } from "../backend";
+import { getAboutConfig, getControllerConfig, getDeviceConfig, getExperimentalConfig, getFansState, getProfilesConfig, getRgb, getSleepLogsStatus, getUpdateStatus } from "../backend";
 import { aboutConfigFields, controllerConfigFields, deviceConfigFields, experimentalConfigFields, profilesConfigFields } from "../lib/configSections";
 import type { Config } from "../types";
 import { useBackendState } from "./useBackendState";
@@ -23,7 +23,8 @@ export function useTabData(config: Config | null, setConfig: Dispatch<SetStateAc
   const rgb = useBackendState(readRgb, 0, !config?.rgbSupported, host, active === "RGB");
   const fans = useBackendState(getFansState, 10000, !config, host, active === "Profiles");
   const logs = useBackendState(readLogs, 10000, !config || savingLogs, host, active === "Settings");
+  const update = useBackendState(getUpdateStatus, 10000, !config, host, active === "Settings");
   const game = useGameSettingsState(config, host, active === "Compatibility");
   const library = useBackendState(readInstalledGames, 2000, !config, host, active === "Compatibility");
-  return { library, device, controller, profiles, experimental, about, rgb, fans, logs, game, savingLogs, setSavingLogs };
+  return { library, device, controller, profiles, experimental, about, rgb, fans, logs, update, game, savingLogs, setSavingLogs };
 }

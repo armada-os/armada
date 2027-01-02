@@ -1,0 +1,13 @@
+{
+  "Config.json": {
+    "": {
+      "input_config": [
+        {
+          "id": "0",
+          "button_a": "A",
+          "button_b": "B"
+        }
+      ]
+    }
+  }
+}

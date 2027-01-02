@@ -1,0 +1,10 @@
+[Unit]
+Description=List only formattable drives in Steam
+BindsTo=gamescope-session-plus@steam.service
+After=gamescope-session-plus@steam.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/libexec/armada/steam-storage-list
+Restart=always
+RestartSec=1

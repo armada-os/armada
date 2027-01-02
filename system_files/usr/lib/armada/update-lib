@@ -4,6 +4,7 @@
 ARMADA_CANONICAL_REGISTRY="ghcr.io/armada-os/armada"
 ARMADA_LEGACY_REGISTRY="ghcr.io/virtudude/armada"
 ARMADA_CHANNEL_STATE="/var/lib/armada/update-channel"
+ARMADA_UPDATE_STATUS="/run/armada/update-status"
 ARMADA_CHANNELS="stable beta testing"
 ARMADA_OSTREE_REPO="/ostree/repo"
 ARMADA_UPDATE_RESERVE_GIB=2
@@ -13,6 +14,15 @@ ARMADA_UPDATE_RESERVE_BYTES=$((ARMADA_UPDATE_RESERVE_GIB * 1024 * 1024 * 1024))
 armada_update_log() {
     echo "armada-update: $*" >&2
     logger -t armada-update -- "$*" 2>/dev/null || true
+}
+
+# Arguments: result, version, bytes that must be free. A failed write must not affect the update.
+armada_write_update_status() {
+    local tmp="${ARMADA_UPDATE_STATUS}.$$"
+    {
+        printf 'result=%s\nversion=%s\nneeded=%s\n' "$1" "$2" "$3" > "$tmp" \
+            && mv -f "$tmp" "$ARMADA_UPDATE_STATUS" || rm -f "$tmp"
+    } 2>/dev/null
 }
 
 # Steam's picker speaks Valve's branch tokens; translate to/from our ghcr tags.
@@ -107,6 +117,15 @@ print(" ".join(v or "-" for v in out))
 ' 2>/dev/null || true
 }
 
+# bootc reports no image for a deployment changed with rpm-ostree and refuses to upgrade it.
+armada_rpm_ostree_modified() {
+    bootc status --format json 2>/dev/null | python3 -c '
+import sys, json
+st = json.load(sys.stdin).get("status") or {}
+sys.exit(not any((st.get(slot) or {}).get("incompatible") for slot in ("booted", "staged")))
+' 2>/dev/null
+}
+
 # "<missing-layer-bytes> <digest> <version-label-or-dash>" for a channel's
 # published image. Full skopeo inspection resolves an image index to this host's
 # platform and provides layer sizes without a second registry request.
@@ -178,8 +197,8 @@ armada_filesystem_bytes() {
 }
 
 armada_available_bytes() {
-    # OSTree enforces its reserve against f_bfree, not non-root f_bavail.
-    armada_filesystem_bytes %f
+    # bootc checks f_bavail, which Btrfs reports lower than the f_bfree OSTree checks.
+    armada_filesystem_bytes %a
 }
 
 armada_total_bytes() {

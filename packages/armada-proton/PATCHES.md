@@ -68,6 +68,10 @@ Patches apply in path order: directories by name, then files by name.
   source: armada, based on K11MCH1's diagnosis in https://github.com/K11MCH1/DDO-Mobile/commit/f44e22a6ea523c444138234f5f0d8b33df52a018
 - `patches/FEX/0024-FEXCore-Release-block-link-pages-on-allocator-destruction.patch`
   source: armada
+- `patches/FEX/0025-ARM64EC-Don-t-hold-the-thread-creation-mutex-while-suspending-threads.patch`
+  source: armada
+- `patches/FEX/0026-LookupCache-Unmark-the-overcommit-range-before-freeing-it.patch`
+  source: armada
 - `patches/dxvk-sarek/0001-util-Use-cdecl-calling-convention-for-__wine_dbg_output.patch`
   source: https://github.com/doitsujin/dxvk/commit/9077e5212d65277910ba06e810e46ee902fb5064
   notes: only the calling convention change; the rest does not apply to Sarek and affects only non-Windows builds

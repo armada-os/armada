@@ -209,6 +209,13 @@ export interface ProfilesConfig {
   freqLimits: FreqLimits;
 }
 
+export interface UpdateStatus {
+  result: string;
+  version: string;
+  missing: number;
+  time: number;
+}
+
 export interface AboutConfig {
   osVersion: string;
   ablVersion: string;
@@ -227,7 +234,10 @@ export interface ExperimentalConfig {
   bottomScreenBrightnessSupported: boolean;
   bottomScreenActive: boolean;
   bottomScreenBrightness: number;
+  bottomScreenBrightnessSync: boolean;
   swipeGesturesEnabled: boolean;
+  touchWakeSupported: boolean;
+  touchWakeEnabled: boolean;
   mtpEnabled: boolean;
   desktopMode: string;
   desktopModes: DropdownChoice[];

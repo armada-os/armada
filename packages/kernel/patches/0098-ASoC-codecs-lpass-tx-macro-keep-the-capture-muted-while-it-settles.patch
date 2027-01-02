@@ -1,0 +1,57 @@
+From a03d94eba686d51a5038497d88de213ff7001f10 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:41:06 -0500
+Subject: [PATCH] ASoC: codecs: lpass-tx-macro: keep the capture muted while it
+ settles
+
+A decimator puts out a short full-scale burst when it starts. To hide
+it, the driver starts each one muted and lifts the mute from a delayed
+work, after 40 ms for digital microphones and 100 ms for the others.
+
+The mute_stream callback defeats that. The ASoC core unmutes the DAI at
+the end of prepare, a few milliseconds after the decimators start, so
+the burst is recorded as a loud click at the start of nearly every
+recording: about 120 clipped samples on a WCD938x digital microphone.
+
+Drop the callback. The capture DAIs have no other use for the mute, and
+the decimator events already mute the path on the way up and on the way
+down. The vendor driver has no such callback either.
+
+Fixes: c39667ddcfc5 ("ASoC: codecs: lpass-tx-macro: add support for lpass tx macro")
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/codecs/lpass-tx-macro.c | 15 ---------------
+ 1 file changed, 15 deletions(-)
+
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+index 184b21c..6694f37 100644
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -1175,24 +1175,9 @@ static int tx_macro_get_channel_map(const struct snd_soc_dai *dai,
+ 	return 0;
+ }
+ 
+-static int tx_macro_digital_mute(struct snd_soc_dai *dai, int mute, int stream)
+-{
+-	struct snd_soc_component *component = dai->component;
+-	struct tx_macro *tx = snd_soc_component_get_drvdata(component);
+-	unsigned long decimator;
+-
+-	for_each_set_bit(decimator, &tx->active_ch_mask[dai->id], TX_MACRO_DEC_MAX)
+-		snd_soc_component_write_field(component,
+-					      CDC_TXn_TX_PATH_CTL(decimator),
+-					      CDC_TXn_PGA_MUTE_MASK, mute ? 1 : 0);
+-
+-	return 0;
+-}
+-
+ static const struct snd_soc_dai_ops tx_macro_dai_ops = {
+ 	.hw_params = tx_macro_hw_params,
+ 	.get_channel_map = tx_macro_get_channel_map,
+-	.mute_stream = tx_macro_digital_mute,
+ };
+ 
+ static struct snd_soc_dai_driver tx_macro_dai[] = {
+-- 
+2.56.1
+

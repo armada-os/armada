@@ -15,7 +15,7 @@ async function compileModule(relativePath) {
 }
 
 const localeModuleUrls = Object.fromEntries(await Promise.all(
-  ["en", "zh-CN"].map(async (locale) => [
+  ["en", "zh-CN", "pt-BR", "pt-PT"].map(async (locale) => [
     `./locales/${locale}`,
     await compileModule(`../src/armada-apps/locales/${locale}.ts`),
   ]),
@@ -35,17 +35,20 @@ const {
   getCurrentLocale,
   translate,
   t,
+  catalogText,
 } = await import(moduleUrl);
 
-// Dictionary parity: identical keys and identical {placeholders} in both locales.
-assert.deepEqual(Object.keys(localeStrings["zh-CN"]), Object.keys(localeStrings.en));
+// Dictionary parity: identical keys and identical {placeholders} in every locale.
 const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
-for (const key of Object.keys(localeStrings.en)) {
-  assert.deepEqual(
-    placeholders(localeStrings["zh-CN"][key]),
-    placeholders(localeStrings.en[key]),
-    `placeholder mismatch for ${key}`,
-  );
+for (const locale of ["zh-CN", "pt-BR", "pt-PT"]) {
+  assert.deepEqual(Object.keys(localeStrings[locale]), Object.keys(localeStrings.en), `key mismatch for ${locale}`);
+  for (const key of Object.keys(localeStrings.en)) {
+    assert.deepEqual(
+      placeholders(localeStrings[locale][key]),
+      placeholders(localeStrings.en[key]),
+      `placeholder mismatch for ${locale} ${key}`,
+    );
+  }
 }
 
 // Simplified Chinese aliases, casing, and underscore separators.
@@ -58,6 +61,15 @@ assert.equal(localeFromLanguage("zh-CN"), "zh-CN");
 assert.equal(localeFromLanguage("zh-Hans"), "zh-CN");
 assert.equal(localeFromLanguage("zh_SG"), "zh-CN");
 assert.equal(localeFromLanguage("ZH-cn"), "zh-CN");
+// Portuguese: Steam's brazilian and portuguese plus BCP 47 tags.
+assert.equal(localeFromLanguage("brazilian"), "pt-BR");
+assert.equal(localeFromLanguage("pt_BR"), "pt-BR");
+assert.equal(localeFromLanguage("portuguese"), "pt-PT");
+assert.equal(localeFromLanguage("pt"), "pt-PT");
+assert.equal(localeFromLanguage("pt-PT"), "pt-PT");
+assert.equal(resolveLocale({ steamLanguage: "brazilian", browserLanguages: ["en-US"] }), "pt-BR");
+assert.equal(translate("pt-BR", "android.page", { page: 2 }), "Página 2");
+assert.equal(translate("pt-PT", "jobs.downloading"), "A transferir");
 // Traditional Chinese and unknown languages fall back to English.
 assert.equal(localeFromLanguage("tchinese"), "en");
 assert.equal(localeFromLanguage("klingon"), "en");
@@ -133,9 +145,9 @@ overrideGlobals(
 assert.equal(translate("en", "common.loading"), "Loading");
 assert.equal(translate("zh-CN", "common.failed"), "操作失败");
 assert.equal(translate("zh-CN", "jobs.resolving"), "正在查找版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: "Flatpak" }), "Replace Flatpak Version");
 assert.equal(translate("zh-CN", "actions.replaceVersion", { kind: "Flatpak" }), "替换 Flatpak 版本");
-assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 version");
+assert.equal(translate("en", "actions.replaceVersion", { kind: 0 }), "Replace 0 Version");
 // The Android pager label interpolates the page number in both locales, including zero.
 assert.equal(translate("en", "android.page", { page: 0 }), "Page 0");
 assert.equal(translate("zh-CN", "android.page", { page: 1 }), "第 1 页");
@@ -157,4 +169,9 @@ assert.equal(t("actions.install"), "安装");
 setCurrentLocale("en");
 assert.equal(t("actions.install"), "Install");
 
-console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, and module locale");
+// Catalog text: a plain string, or one per language falling back to English.
+const text = { en: "Yes?", "pt-BR": "Sim?" };
+assert.equal(catalogText("Plain", "pt-BR"), "Plain");
+assert.equal(catalogText(text, "pt-BR"), "Sim?");
+assert.equal(catalogText(text, "zh-CN"), "Yes?");
+console.log("i18n tests passed: dictionary parity, locales, precedence, environment, interpolation, module locale, and catalog text");

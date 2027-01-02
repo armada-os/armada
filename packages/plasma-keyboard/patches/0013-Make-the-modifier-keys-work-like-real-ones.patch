@@ -1,0 +1,618 @@
+From 6107f3a626c1f8d1ecae61cedc6adb303f8707fa Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 25 Dec 2026 00:19:10 -0500
+Subject: [PATCH 13/13] Make the modifier keys work like real ones
+
+Ctrl and Alt apply to one key after a tap, but holding Ctrl and tapping
+S types an "s". Shift only changes letters, so Ctrl+Shift+V, Shift+Tab
+and selecting text with the arrow keys don't work in phone layouts.
+
+Keep modifiers pressed while they are held, and lock Ctrl, Alt, Meta and
+Fn with a second tap. Send Shift with shortcuts and other keys without a
+character, unless it is only active for an automatic capital.
+---
+ autotests/inputenginetest.cpp                 | 89 ++++++++++++++++++
+ src/inputmethodconnection.cpp                 |  3 +-
+ src/kwinfakeinput.cpp                         |  2 +-
+ virtualkeyboard/components/keys/KeysymKey.qml | 36 +++++--
+ virtualkeyboard/components/keys/ShiftKey.qml  | 93 +++++++++++--------
+ virtualkeyboard/inputbackend.cpp              | 39 ++++++++
+ virtualkeyboard/inputbackend.h                | 19 ++++
+ virtualkeyboard/inputengine.cpp               | 61 +++++++++++-
+ virtualkeyboard/inputengine.h                 |  8 ++
+ 9 files changed, 298 insertions(+), 52 deletions(-)
+
+diff --git a/autotests/inputenginetest.cpp b/autotests/inputenginetest.cpp
+index 2d06541..2d95bfe 100644
+--- a/autotests/inputenginetest.cpp
++++ b/autotests/inputenginetest.cpp
+@@ -209,6 +209,95 @@ private Q_SLOTS:
+         QCOMPARE(engine.pressedKeys(), QList<int>{Qt::Key_Control});
+     }
+ 
++    void tapsModifier()
++    {
++        auto *backend = new TestInputBackend;
++        InputEngine engine(backend);
++        const QList<int> control{Qt::Key_Control};
++        const auto tap = [&engine] {
++            engine.pressModifier(Qt::Key_Control);
++            engine.releaseModifier(Qt::Key_Control);
++        };
++
++        // One tap is for the next key
++        tap();
++        QCOMPARE(engine.pressedKeys(), control);
++        backend->releaseUsedModifier(Qt::Key_Control);
++        QVERIFY(engine.pressedKeys().isEmpty());
++
++        // Two taps lock it, a third one releases it
++        tap();
++        tap();
++        backend->releaseUsedModifier(Qt::Key_Control);
++        QCOMPARE(engine.pressedKeys(), control);
++        QCOMPARE(engine.lockedModifiers(), control);
++        tap();
++        QVERIFY(engine.pressedKeys().isEmpty());
++        QVERIFY(engine.lockedModifiers().isEmpty());
++    }
++
++    void holdsModifier()
++    {
++        auto *backend = new TestInputBackend;
++        InputEngine engine(backend);
++
++        // Stays pressed for any number of keys
++        engine.pressModifier(Qt::Key_Control);
++        backend->releaseUsedModifier(Qt::Key_Control);
++        backend->releaseUsedModifier(Qt::Key_Control);
++        QCOMPARE(engine.pressedKeys(), QList<int>{Qt::Key_Control});
++        engine.releaseModifier(Qt::Key_Control);
++        QVERIFY(engine.pressedKeys().isEmpty());
++
++        // A reset ends the hold
++        engine.pressModifier(Qt::Key_Control);
++        backend->reset();
++        engine.releaseModifier(Qt::Key_Control);
++        QVERIFY(engine.pressedKeys().isEmpty());
++    }
++
++    void combinesModifiers()
++    {
++        auto *backend = new TestInputBackend;
++        InputEngine engine(backend);
++        engine.setTextComposer(new DirectTextComposer);
++        const QString shiftDown = QStringLiteral("key:%1:1").arg(Qt::Key_Shift);
++        const QString shiftUp = QStringLiteral("key:%1:0").arg(Qt::Key_Shift);
++
++        // Shift is only sent with the key
++        engine.setShiftActive(true);
++        engine.pressModifier(Qt::Key_Control);
++        engine.releaseModifier(Qt::Key_Control);
++        backend->events.clear();
++        QVERIFY(engine.sendTextComposerKey(Qt::Key_A, QStringLiteral("a")));
++        QCOMPARE(backend->events, QStringList({shiftDown, QStringLiteral("click:%1").arg(Qt::Key_A), shiftUp}));
++        QVERIFY(!engine.shiftActive());
++    }
++
++    void appliesShiftToDirectKeys()
++    {
++        auto *backend = new TestInputBackend;
++        backend->setInputMethodHintsState(Qt::ImhNone);
++        InputEngine engine(backend);
++        engine.setTextComposer(new BasicTextComposer);
++        backend->setActiveState(true);
++
++        // Automatic capitals are not for shortcuts
++        QVERIFY(engine.shiftActive());
++        engine.sendDirectKey(Qt::Key_Left, true);
++        QCOMPARE(engine.pressedKeys(), QList<int>{Qt::Key_Left});
++        engine.sendDirectKey(Qt::Key_Left, false);
++        QVERIFY(engine.shiftActive());
++
++        // Shift pressed by the user applies to one key
++        engine.setShiftActive(true);
++        engine.sendDirectKey(Qt::Key_Left, true);
++        QVERIFY(engine.isKeyPressed(Qt::Key_Shift));
++        engine.sendDirectKey(Qt::Key_Left, false);
++        QVERIFY(engine.pressedKeys().isEmpty());
++        QVERIFY(!engine.shiftActive());
++    }
++
+     // Emoji search
+ 
+     void emojiSearchCapturesQuery()
+diff --git a/src/inputmethodconnection.cpp b/src/inputmethodconnection.cpp
+index 77fb06f..c47c357 100644
+--- a/src/inputmethodconnection.cpp
++++ b/src/inputmethodconnection.cpp
+@@ -240,7 +240,8 @@ InputMethodConnection::InputMethodConnection(QObject *parent)
+     });
+ 
+     const auto sendKeyPressed = [this](int key, bool pressed) {
+-        if (!m_window || !m_window->isExposed()) {
++        // Always release keys, or they stay pressed in KWin
++        if (pressed && (!m_window || !m_window->isExposed())) {
+             return false;
+         }
+ 
+diff --git a/src/kwinfakeinput.cpp b/src/kwinfakeinput.cpp
+index 275e4bc..a82d512 100644
+--- a/src/kwinfakeinput.cpp
++++ b/src/kwinfakeinput.cpp
+@@ -204,7 +204,7 @@ void KWinFakeInput::clearPressedModifiers()
+     const QList<int> keys = m_backend->pressedKeys();
+     for (const int key : keys) {
+         if (isModifier(key)) {
+-            m_backend->sendKeyPressed(key, false);
++            m_backend->releaseUsedModifier(key);
+         }
+     }
+ }
+diff --git a/virtualkeyboard/components/keys/KeysymKey.qml b/virtualkeyboard/components/keys/KeysymKey.qml
+index 2e4cc44..efc6692 100644
+--- a/virtualkeyboard/components/keys/KeysymKey.qml
++++ b/virtualkeyboard/components/keys/KeysymKey.qml
+@@ -16,7 +16,8 @@ AbstractKey {
+     property int key: Qt.Key_unknown
+ 
+     /**
+-     * Whether this key toggles between pressed and released when tapped.
++     * Whether this key is a modifier: a tap applies to the next key, a second
++     * tap locks it, and it can be held while pressing other keys.
+      */
+     property bool sticky: false
+ 
+@@ -30,6 +31,7 @@ AbstractKey {
+     noModifier: true
+     showPreview: false
+     highlighted: keyPressed
++    smallIconName: VirtualKeyboard.inputEngine?.lockedModifiers.includes(root.key) ? "object-locked-symbolic" : ""
+ 
+     function sendPressed(pressed) {
+         if (VirtualKeyboard.inputEngine) {
+@@ -42,12 +44,20 @@ AbstractKey {
+         root.sendPressed(false);
+     }
+ 
++    // A layout change can remove the key while it is held
++    Component.onDestruction: {
++        if (root.sticky) {
++            VirtualKeyboard.inputEngine?.releaseModifier(root.key);
++        }
++    }
++
+     function trigger() {
+         if (!enabled) {
+             return;
+         }
+         if (root.sticky) {
+-            root.sendPressed(!root.keyPressed);
++            VirtualKeyboard.inputEngine?.pressModifier(root.key);
++            VirtualKeyboard.inputEngine?.releaseModifier(root.key);
+         } else {
+             root.sendClick();
+         }
+@@ -60,15 +70,25 @@ AbstractKey {
+ 
+         onRepeatTriggered: root.sendClick()
+ 
++        onPressStarted: {
++            if (root.sticky) {
++                VirtualKeyboard.inputEngine?.pressModifier(root.key);
++            }
++        }
++
+         onReleaseFinished: {
+-            if (!root.repeat) {
+-                if (root.sticky) {
+-                    root.sendPressed(!root.keyPressed);
+-                } else {
+-                    root.sendClick();
+-                }
++            if (root.sticky) {
++                VirtualKeyboard.inputEngine?.releaseModifier(root.key);
++            } else if (!root.repeat) {
++                root.sendClick();
+             }
+             root.clicked()
+         }
++
++        onCancelFinished: {
++            if (root.sticky) {
++                VirtualKeyboard.inputEngine?.releaseModifier(root.key);
++            }
++        }
+     }
+ }
+diff --git a/virtualkeyboard/components/keys/ShiftKey.qml b/virtualkeyboard/components/keys/ShiftKey.qml
+index 24b24f7..7ce4237 100644
+--- a/virtualkeyboard/components/keys/ShiftKey.qml
++++ b/virtualkeyboard/components/keys/ShiftKey.qml
+@@ -4,9 +4,9 @@
+ import QtQuick
+ import org.kde.plasma.keyboard.virtualkeyboard
+ 
+-// Action key that toggles shift and enables caps lock on double tap.
++// Key that toggles shift, enables caps lock on double tap, and keeps shift active while held.
+ 
+-ActionKey {
++AbstractKey {
+     id: shiftKey
+ 
+     /**
+@@ -18,6 +18,9 @@ ActionKey {
+ 
+     property int __doubleTapIntervalMs: 250
+     property double __lastTapTimestamp: 0
++    property bool __held: false
++    property bool __usedWhileHeld: false
++    property bool __activeBeforePress: false
+ 
+     iconName: {
+         if (!VirtualKeyboard.inputEngine) {
+@@ -44,55 +47,69 @@ ActionKey {
+ 
+     Connections {
+         target: VirtualKeyboard.inputEngine
++        enabled: shiftKey.__held
+ 
+-        function onPressedKeysChanged() {
+-            if (!sendDirectKeyEvents || !VirtualKeyboard.inputEngine) {
+-                return;
+-            }
+-            if (VirtualKeyboard.inputEngine.capsLockActive || !VirtualKeyboard.inputEngine.shiftActive) {
+-                return;
+-            }
+-
+-            const pressedKeys = VirtualKeyboard.inputEngine.pressedKeys;
+-            const shiftPressed = pressedKeys.indexOf(Qt.Key_Shift) !== -1;
+-            if (!shiftPressed) {
+-                VirtualKeyboard.inputEngine.shiftActive = false;
+-                return;
+-            }
+-
+-            if (pressedKeys.length === 1 && pressedKeys[0] === Qt.Key_Shift) {
+-                return;
++        // Each key uses up shift
++        function onShiftActiveChanged() {
++            if (!VirtualKeyboard.inputEngine.shiftActive) {
++                shiftKey.__usedWhileHeld = true;
++                VirtualKeyboard.inputEngine.shiftActive = true;
+             }
+         }
+     }
+ 
+-    onClicked: {
+-        if (!VirtualKeyboard.inputEngine) {
++    function press() {
++        const engine = VirtualKeyboard.inputEngine;
++        if (!engine) {
+             return;
+         }
+ 
+-        const now = Date.now();
++        __usedWhileHeld = false;
++        __activeBeforePress = engine.shiftActive;
++        if (!engine.capsLockActive) {
++            engine.shiftActive = true;
++            __held = true;
++        }
++    }
+ 
+-        if (VirtualKeyboard.inputEngine.capsLockActive) {
+-            VirtualKeyboard.inputEngine.capsLockActive = false;
+-            VirtualKeyboard.inputEngine.shiftActive = false;
+-            __lastTapTimestamp = 0;
+-            shiftKey.syncDirectShift();
++    function release() {
++        const engine = VirtualKeyboard.inputEngine;
++        if (!engine) {
+             return;
+         }
+ 
+-        if (VirtualKeyboard.inputEngine.shiftActive) {
+-            if (__lastTapTimestamp > 0 && (now - __lastTapTimestamp) <= __doubleTapIntervalMs) {
+-                VirtualKeyboard.inputEngine.capsLockActive = true;
+-                VirtualKeyboard.inputEngine.shiftActive = false;
+-            } else {
+-                VirtualKeyboard.inputEngine.shiftActive = false;
+-            }
+-            __lastTapTimestamp = 0;
++        __held = false;
++        const doubleTap = Date.now() - __lastTapTimestamp <= __doubleTapIntervalMs;
++        __lastTapTimestamp = 0;
++        if (engine.capsLockActive) {
++            engine.capsLockActive = false;
++        } else if (__usedWhileHeld) {
++            engine.shiftActive = false;
++        } else if (!__activeBeforePress) {
++            __lastTapTimestamp = Date.now();
+         } else {
+-            VirtualKeyboard.inputEngine.shiftActive = true;
+-            __lastTapTimestamp = now;
++            engine.capsLockActive = doubleTap;
++            engine.shiftActive = false;
++        }
++        syncDirectShift();
++    }
++
++    function trigger() {
++        if (enabled) {
++            press();
++            release();
++            clicked();
++        }
++    }
++
++    KeyMouseArea {
++        keyItem: shiftKey
++
++        onPressStarted: shiftKey.press()
++        onReleaseFinished: {
++            shiftKey.release();
++            shiftKey.clicked();
+         }
+-        shiftKey.syncDirectShift();
++        onCancelFinished: shiftKey.release()
+     }
+ }
+diff --git a/virtualkeyboard/inputbackend.cpp b/virtualkeyboard/inputbackend.cpp
+index f8afe2a..ba2c658 100644
+--- a/virtualkeyboard/inputbackend.cpp
++++ b/virtualkeyboard/inputbackend.cpp
+@@ -22,12 +22,50 @@ QList<int> InputBackend::pressedKeys() const
+ 
+ void InputBackend::clearPressedKeys()
+ {
++    m_heldModifiers.clear();
+     const QList<int> keys = m_pressedKeys;
+     for (const int key : keys) {
+         sendKeyPressed(key, false);
+     }
+ }
+ 
++void InputBackend::pressModifier(int key)
++{
++    if (m_lockedModifiers.contains(key)) {
++        sendKeyPressed(key, false);
++        return;
++    }
++
++    if (m_pressedKeys.contains(key)) {
++        m_lockedModifiers.append(key);
++        Q_EMIT pressedKeysChanged();
++    } else if (!sendKeyPressed(key, true)) {
++        return;
++    }
++    m_heldModifiers.insert(key, false);
++}
++
++void InputBackend::releaseModifier(int key)
++{
++    if (m_heldModifiers.take(key)) {
++        sendKeyPressed(key, false);
++    }
++}
++
++void InputBackend::releaseUsedModifier(int key)
++{
++    if (m_heldModifiers.contains(key)) {
++        m_heldModifiers.insert(key, true);
++    } else if (!m_lockedModifiers.contains(key)) {
++        sendKeyPressed(key, false);
++    }
++}
++
++QList<int> InputBackend::lockedModifiers() const
++{
++    return m_lockedModifiers;
++}
++
+ void InputBackend::reset()
+ {
+     clearPressedKeys();
+@@ -46,6 +84,7 @@ void InputBackend::setKeyPressed(int key, bool pressed)
+         if (!m_pressedKeys.removeAll(key)) {
+             return;
+         }
++        m_lockedModifiers.removeAll(key);
+     }
+ 
+     Q_EMIT pressedKeysChanged();
+diff --git a/virtualkeyboard/inputbackend.h b/virtualkeyboard/inputbackend.h
+index 9d8a09e..531a486 100644
+--- a/virtualkeyboard/inputbackend.h
++++ b/virtualkeyboard/inputbackend.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <QHash>
+ #include <QList>
+ #include <QObject>
+ #include <QString>
+@@ -36,6 +37,22 @@ public:
+     virtual bool sendKeyClick(int key) = 0;
+     virtual bool sendKeyPressed(int key, bool pressed) = 0;
+     void clearPressedKeys();
++
++    /**
++     * Presses the modifier @p key: once for the next key, twice to lock it, a third time to release it.
++     * It also stays pressed while the user holds it, until releaseModifier().
++     */
++    void pressModifier(int key);
++    /**
++     * Ends the hold of @p key, and releases it if it was used meanwhile.
++     */
++    void releaseModifier(int key);
++    /**
++     * Releases @p key after it was used with another key, unless it is locked or held.
++     */
++    void releaseUsedModifier(int key);
++    QList<int> lockedModifiers() const;
++
+     void reset();
+ 
+ Q_SIGNALS:
+@@ -50,4 +67,6 @@ protected:
+ 
+ private:
+     QList<int> m_pressedKeys;
++    QList<int> m_lockedModifiers;
++    QHash<int, bool> m_heldModifiers; // Whether each was used while held
+ };
+diff --git a/virtualkeyboard/inputengine.cpp b/virtualkeyboard/inputengine.cpp
+index 5dedfc7..113b1b4 100644
+--- a/virtualkeyboard/inputengine.cpp
++++ b/virtualkeyboard/inputengine.cpp
+@@ -193,6 +193,7 @@ bool InputEngine::shiftActive() const
+ 
+ void InputEngine::setShiftActive(bool active)
+ {
++    m_shiftAutomatic = false;
+     if (m_shiftActive == active) {
+         return;
+     }
+@@ -334,6 +335,11 @@ QList<int> InputEngine::pressedKeys() const
+     return m_backend->pressedKeys();
+ }
+ 
++QList<int> InputEngine::lockedModifiers() const
++{
++    return m_backend->lockedModifiers();
++}
++
+ bool InputEngine::preeditBubbleVisibleHint() const
+ {
+     return m_textComposer && m_textComposer->showsPreeditBubble();
+@@ -363,7 +369,8 @@ bool InputEngine::sendTextComposerKey(int key, const QString &text)
+         return false;
+     }
+ 
+-    if (!m_backend->pressedKeys().isEmpty()) {
++    const bool shiftEnter = key == Qt::Key_Return && m_shiftActive && !m_shiftAutomatic && m_preeditText.isEmpty();
++    if (shiftEnter || !m_backend->pressedKeys().isEmpty()) {
+         return sendDirectKeyClick(key == Qt::Key_unknown ? keyForText(text, m_locale) : key);
+     }
+ 
+@@ -372,7 +379,45 @@ bool InputEngine::sendTextComposerKey(int key, const QString &text)
+ 
+ bool InputEngine::sendDirectKey(int key, bool pressed)
+ {
+-    return m_backend->sendKeyPressed(key, pressed);
++    if (key == Qt::Key_Shift) {
++        return m_backend->sendKeyPressed(key, pressed);
++    }
++
++    if (pressed) {
++        pressShiftForKey();
++    }
++    const bool handled = m_backend->sendKeyPressed(key, pressed);
++    if (!pressed) {
++        releaseShiftForKey();
++    }
++    return handled;
++}
++
++void InputEngine::pressShiftForKey()
++{
++    if (m_shiftActive && !m_shiftAutomatic && !isKeyPressed(Qt::Key_Shift)) {
++        m_backend->sendKeyPressed(Qt::Key_Shift, true);
++    }
++}
++
++void InputEngine::releaseShiftForKey()
++{
++    if (isKeyPressed(Qt::Key_Shift)) {
++        setShiftActive(false);
++    }
++}
++
++void InputEngine::pressModifier(int key)
++{
++    if (m_shiftAutomatic) {
++        setShiftActive(false);
++    }
++    m_backend->pressModifier(key);
++}
++
++void InputEngine::releaseModifier(int key)
++{
++    m_backend->releaseModifier(key);
+ }
+ 
+ bool InputEngine::isKeyPressed(int key) const
+@@ -539,7 +584,12 @@ void InputEngine::updateAutomaticShift()
+     }
+ 
+     const QString textBeforeCursor = surroundingText().left(cursorPosition());
+-    setShiftActive(m_textComposer->shouldAutoCapitalize(textBeforeCursor));
++    if (!m_textComposer->shouldAutoCapitalize(textBeforeCursor)) {
++        setShiftActive(false);
++    } else if (!m_shiftActive) {
++        setShiftActive(true);
++        m_shiftAutomatic = true;
++    }
+ }
+ 
+ void InputEngine::clearCompositionState(bool updateBackend)
+@@ -568,7 +618,10 @@ void InputEngine::clearCompositionState(bool updateBackend)
+ 
+ bool InputEngine::sendDirectKeyClick(int key)
+ {
+-    return m_backend->sendKeyClick(key);
++    pressShiftForKey();
++    const bool handled = m_backend->sendKeyClick(key);
++    releaseShiftForKey();
++    return handled;
+ }
+ 
+ QString InputEngine::clipboardText() const
+diff --git a/virtualkeyboard/inputengine.h b/virtualkeyboard/inputengine.h
+index 45038f4..c6ff326 100644
+--- a/virtualkeyboard/inputengine.h
++++ b/virtualkeyboard/inputengine.h
+@@ -48,6 +48,7 @@ class InputEngine : public QObject
+     Q_PROPERTY(QString surroundingText READ surroundingText NOTIFY surroundingTextChanged)
+     Q_PROPERTY(QString selectedText READ selectedText NOTIFY selectedTextChanged)
+     Q_PROPERTY(QList<int> pressedKeys READ pressedKeys NOTIFY pressedKeysChanged)
++    Q_PROPERTY(QList<int> lockedModifiers READ lockedModifiers NOTIFY pressedKeysChanged)
+     Q_PROPERTY(bool preeditBubbleVisibleHint READ preeditBubbleVisibleHint NOTIFY textComposerChanged)
+     Q_PROPERTY(WordCandidateListModel *wordCandidateListModel READ wordCandidateListModel CONSTANT)
+     Q_PROPERTY(bool wordCandidateListVisibleHint READ wordCandidateListVisibleHint NOTIFY wordCandidateListVisibleHintChanged)
+@@ -80,6 +81,7 @@ public:
+     QString surroundingText() const;
+     QString selectedText() const;
+     QList<int> pressedKeys() const;
++    QList<int> lockedModifiers() const;
+     bool preeditBubbleVisibleHint() const;
+     WordCandidateListModel *wordCandidateListModel() const;
+     bool wordCandidateListVisibleHint() const;
+@@ -90,6 +92,9 @@ public:
+ 
+     /** Sends a key event directly to the backend, bypassing composition. */
+     Q_INVOKABLE bool sendDirectKey(int key, bool pressed);
++    /** Presses and releases a modifier other than Shift, see InputBackend. */
++    Q_INVOKABLE void pressModifier(int key);
++    Q_INVOKABLE void releaseModifier(int key);
+     Q_INVOKABLE bool isKeyPressed(int key) const;
+     Q_INVOKABLE bool selectCandidate(int index);
+     Q_INVOKABLE void commit();
+@@ -126,6 +131,8 @@ private:
+     void resetShiftState();
+     void updateAutomaticShift();
+     bool sendDirectKeyClick(int key);
++    void pressShiftForKey();
++    void releaseShiftForKey();
+     int utf16PositionFromUtf8Offset(uint32_t offset) const;
+     QString clipboardText() const;
+ 
+@@ -134,6 +141,7 @@ private:
+     mutable WordCandidateListModel *m_wordCandidateListModel = nullptr;
+     QString m_locale;
+     bool m_shiftActive = false;
++    bool m_shiftAutomatic = false; // Only for capitals, not for shortcuts
+     bool m_capsLockActive = false;
+     QString m_preeditText;
+     QString m_preeditPrefix;

@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BOOTSTRAP="$ROOT/system_files/usr/libexec/armada/desktop-bootstrap"
 LIB="$ROOT/system_files/usr/lib/armada/desktop-bootstrap-lib"
+SESSION_LIB="$ROOT/system_files/usr/lib/armada/plasma-session-lib"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
@@ -33,7 +34,21 @@ set_pocket_ds() {
 }
 
 # shellcheck source=/dev/null
+source "$SESSION_LIB"
+# shellcheck source=/dev/null
 source "$LIB"
+
+export ARMADA_DRM_PATH="$TEST_ROOT/drm"
+mkdir -p "$ARMADA_DRM_PATH"/card1-{DSI-1,DSI-2,DSI-3,HDMI-A-1}
+printf '1080x1920\n1080x1920\n' >"$ARMADA_DRM_PATH/card1-DSI-1/modes"
+echo 1280x960 >"$ARMADA_DRM_PATH/card1-DSI-2/modes"
+echo 1440x2560 >"$ARMADA_DRM_PATH/card1-DSI-3/modes"
+echo 640x480 >"$ARMADA_DRM_PATH/card1-HDMI-A-1/modes"
+assert_eq "$(armada_plasma_scale DSI-1)" 1.5 '1080p scale'
+assert_eq "$(armada_plasma_scale DSI-2)" 1.33 '960p scale'
+assert_eq "$(armada_plasma_scale DSI-3)" 2 '1440p scale'
+assert_eq "$(armada_plasma_scale HDMI-A-1)" 1 'smallest scale'
+assert_eq "$(armada_plasma_scale '')" 1.5 'unknown panel scale'
 
 fresh="$TEST_ROOT/fresh"
 mkdir -p "$fresh"
@@ -43,8 +58,8 @@ assert_eq "$rotation_complete" 0 'fresh rotation'
 assert_eq "$scale_complete" 0 'fresh scale'
 assert_eq "$dual_complete" 0 'fresh dual layout'
 assert_eq "$rotation_signature" 'v1|ayaneo-pocket-ds|DSI-1|left' 'rotation signature'
-assert_eq "$scale_signature" 'v1|ayaneo-pocket-ds|DSI-1|1.5' 'scale signature'
-assert_eq "$dual_signature" 'v1|ayaneo-pocket-ds|DSI-1|DSI-2|generic ft5x06 (44)|bottom_touchscreen|left|1.5' 'dual signature'
+assert_eq "$scale_signature" 'v1|ayaneo-pocket-ds|DSI-1|1.5|1.33' 'scale signature'
+assert_eq "$dual_signature" 'v1|ayaneo-pocket-ds|DSI-1|DSI-2|generic ft5x06 (44)|bottom_touchscreen|left|1.5|1.33' 'dual signature'
 
 armada_write_marker "$rotation_done" "$rotation_signature"
 armada_write_marker "$scale_done" "$scale_signature"
@@ -67,55 +82,17 @@ assert_eq "$rotation_complete" 0 'orientation change rotation'
 assert_eq "$scale_complete" 1 'orientation change scale'
 assert_eq "$dual_complete" 0 'orientation change dual layout'
 
-legacy_single="$TEST_ROOT/legacy-single"
-mkdir -p "$legacy_single"
-touch "$legacy_single/desktop-rotation.done"
-touch "$legacy_single/desktop-scale.done"
-touch "$legacy_single/desktop-dual-screen.done"
+old_marker="$TEST_ROOT/old-marker"
+mkdir -p "$old_marker"
+printf 'v1|ayaneo-pocket-ds|DSI-1|1.5\n' >"$old_marker/desktop-scale.done"
+touch "$old_marker/desktop-dual-screen.done"
 set_pocket_ds
-armada_desktop_bootstrap_state "$legacy_single"
-assert_eq "$rotation_complete" 0 'single-to-dual rotation'
-assert_eq "$scale_complete" 0 'single-to-dual scale'
-assert_eq "$dual_complete" 0 'single-to-dual layout'
-[[ ! -s "$dual_done" ]]
-
-legacy_thor="$TEST_ROOT/legacy-thor"
-mkdir -p "$legacy_thor"
-ARMADA_DEVICE_ID=ayn-thor
-display_connector=DSI-2
-panel_orientation=right
-ARMADA_SECONDARY_CONNECTOR=DSI-1
-ARMADA_PRIMARY_TOUCHSCREEN=top_touchscreen
-ARMADA_SECONDARY_TOUCHSCREEN=bottom_touchscreen
-touch "$legacy_thor/desktop-rotation-DSI-2.done"
-touch "$legacy_thor/desktop-rotation.done"
-touch "$legacy_thor/desktop-scale.done"
-touch "$legacy_thor/desktop-dual-screen.done"
-armada_desktop_bootstrap_state "$legacy_thor"
-assert_eq "$rotation_complete" 1 'legacy Thor rotation'
-assert_eq "$scale_complete" 0 'legacy Thor missing scale'
-assert_eq "$dual_complete" 1 'legacy Thor dual layout'
-assert_file "$rotation_done" "$rotation_signature"
-assert_file "$dual_done" "$dual_signature"
-
-legacy_handheld="$TEST_ROOT/legacy-handheld"
-mkdir -p "$legacy_handheld"
-ARMADA_DEVICE_ID=ayn-odin-2
-display_connector=DSI-1
-panel_orientation=right
+armada_desktop_bootstrap_state "$old_marker"
+assert_eq "$scale_complete" 0 'marker without a second scale'
+assert_eq "$dual_complete" 0 'empty dual marker'
 ARMADA_SECONDARY_CONNECTOR=
-ARMADA_PRIMARY_TOUCHSCREEN=
-ARMADA_SECONDARY_TOUCHSCREEN=
-touch "$legacy_handheld/desktop-rotation.done"
-touch "$legacy_handheld/desktop-scale.done"
-touch "$legacy_handheld/desktop-dual-screen.done"
-armada_desktop_bootstrap_state "$legacy_handheld"
-assert_eq "$rotation_complete" 1 'legacy single rotation'
-assert_eq "$scale_complete" 1 'legacy single scale'
-assert_eq "$dual_complete" 1 'legacy single layout'
-assert_file "$rotation_done" "$rotation_signature"
-assert_file "$scale_done" "$scale_signature"
-assert_file "$dual_done" "$dual_signature"
+armada_desktop_bootstrap_state "$old_marker"
+assert_eq "$scale_complete" 1 'unchanged single-screen scale'
 
 write_error="$TEST_ROOT/write-error"
 if armada_write_marker /proc/armada-desktop-marker-test value 2>"$write_error"; then
@@ -175,9 +152,10 @@ KSCREEN_FAIL_ROTATION=1 run_bootstrap "$e2e_config"
 
 KSCREEN_FAIL_ROTATION=0 run_bootstrap "$e2e_config"
 assert_file "$e2e_state/desktop-rotation.done" 'v1|test-dual|DSI-1|left'
-assert_file "$e2e_state/desktop-scale.done" 'v1|test-dual|DSI-1|1.5'
-assert_file "$e2e_state/desktop-dual-screen.done" 'v1|test-dual|DSI-1|DSI-2|||left|1.5'
+assert_file "$e2e_state/desktop-scale.done" 'v1|test-dual|DSI-1|1.5|1.33'
+assert_file "$e2e_state/desktop-dual-screen.done" 'v1|test-dual|DSI-1|DSI-2|||left|1.5|1.33'
 assert_eq "$(wc -l < "$SETUP_LOG")" 1 'dual setup count'
+grep -Fxq 'output.DSI-1.scale.1.5 output.DSI-2.scale.1.33' "$KSCREEN_LOG"
 kscreen_calls="$(wc -l < "$KSCREEN_LOG")"
 run_bootstrap "$e2e_config"
 assert_eq "$(wc -l < "$SETUP_LOG")" 1 'dual setup rerun count'

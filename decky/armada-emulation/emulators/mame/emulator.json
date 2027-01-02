@@ -1,0 +1,43 @@
+{
+  "id": "mame",
+  "name": "MAME",
+  "system": "Arcade",
+  "shortSystem": "Arcade",
+  "summary": "Arcade games",
+  "icon": "https://dl.flathub.org/media/org/mamedev/MAME/2f148eb3399537f36adeb744dddcb778/icons/128x128/org.mamedev.MAME.png",
+  "apps": [
+    {
+      "install": {
+        "type": "flatpak",
+        "ref": "org.mamedev.MAME"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/mame/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/mame/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/mame/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/mame/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/mame/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "MAME"
+  },
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "0.289"
+  },
+  "configType": "spaced",
+  "home": {
+    "roms": ["mame"]
+  },
+  "paths": {
+    "flatpak": {
+      "data": ".mame",
+      "primary": true,
+      "config": ".mame/mame.ini",
+      "ui": ".mame/ui.ini"
+    }
+  }
+}

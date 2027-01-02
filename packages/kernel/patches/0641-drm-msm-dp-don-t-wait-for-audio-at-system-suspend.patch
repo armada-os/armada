@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Tue, 29 Dec 2026 11:57:34 -0500
+Subject: [PATCH] drm/msm/dp: don't wait for audio at system suspend
+
+The display is disabled while userspace is already frozen, so nothing
+can close an open stream. Every suspend with sound on the display then
+waits 5 seconds and logs "audio comp timeout".
+
+Skip the wait there. The stream is restarted once the display is back.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 14f4740..4afec06 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/module.h>
+ #include <linux/slab.h>
++#include <linux/suspend.h>
+ #include <linux/uaccess.h>
+ #include <linux/debugfs.h>
+ #include <linux/component.h>
+@@ -721,8 +722,9 @@ static void msm_dp_display_audio_notify_disable(struct msm_dp_display_private *d
+ 	if (msm_dp_display->audio_enabled) {
+ 		/* signal the disconnect event */
+ 		msm_dp_display_handle_plugged_change(msm_dp_display, false);
+-		if (!wait_for_completion_timeout(&dp->audio_comp,
+-				HZ * 5))
++		/* userspace is frozen at system suspend and cannot close the stream */
++		if (!pm_suspend_in_progress() &&
++		    !wait_for_completion_timeout(&dp->audio_comp, HZ * 5))
+ 			DRM_ERROR("audio comp timeout\n");
+ 	}
+ 
+-- 
+2.56.1
+

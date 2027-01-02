@@ -2,7 +2,7 @@
 Description=Apply Armada state fixups
 After=local-fs.target
 RequiresMountsFor=/var/home/armada
-Before=display-manager.service
+Before=display-manager.service rtkit-daemon.service
 
 [Service]
 Type=oneshot

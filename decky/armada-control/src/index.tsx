@@ -16,18 +16,23 @@ import {
 import { factoryDefaultTransition } from "./lib/protonPolicy";
 import { onComponentsChanged } from "./lib/removedComponents";
 import { registerSteamProfileLocalization } from "./lib/steamProfileLocalization";
-import { registerLockWatcher } from "./lib/lockWatcher";
+import { registerUpdateWatcher } from "./lib/updateWatcher";
 import { registerLowPowerDownloadEntry } from "./lib/lowPowerDownloads";
+import { registerCommunityLayouts } from "./lib/communityLayouts";
 import { registerGameSettingsShortcut } from "./lib/gameSettingsShortcut";
 import { runGameSettingsMutation } from "./lib/gameSettingsQueue";
+import { registerDeviceDrawings } from "./glyphs/register";
 
 export default definePlugin(() => {
   let unregisterLibraryWatcher = () => {};
   let unregisterComponentsWatcher = () => {};
   const unregisterProfileLocalization = registerSteamProfileLocalization();
-  const unregisterLockWatcher = registerLockWatcher();
+  const unregisterUpdateWatcher = registerUpdateWatcher();
   const unregisterLowPowerDownloadEntry = registerLowPowerDownloadEntry();
+  const unregisterCommunityLayouts = registerCommunityLayouts();
   const unregisterGameSettingsShortcut = registerGameSettingsShortcut();
+  const services = (window as any).App?.WaitForServicesInitialized?.();
+  const unregisterDeviceDrawings = registerDeviceDrawings(services);
   const persistHandledGames = () => {
     persistCompatHandledGames(saveCompatApplied).catch(() => {});
   };
@@ -49,7 +54,6 @@ export default definePlugin(() => {
       initializeHandledGames(null);
       return { state: { appids: [], protonDefault: "" } as CompatAppliedState, loaded: false };
     });
-  const services = (window as any).App?.WaitForServicesInitialized?.();
   Promise.all([getStartupConfig().catch(() => null), handledRequest, services])
     .then(([config, handled]) => {
       if (cancelled) return;
@@ -139,9 +143,11 @@ export default definePlugin(() => {
       unregisterLibraryWatcher();
       unregisterComponentsWatcher();
       unregisterProfileLocalization();
-      unregisterLockWatcher();
+      unregisterUpdateWatcher();
       unregisterLowPowerDownloadEntry();
+      unregisterCommunityLayouts();
       unregisterGameSettingsShortcut();
+      unregisterDeviceDrawings();
     },
     icon: (
       <svg

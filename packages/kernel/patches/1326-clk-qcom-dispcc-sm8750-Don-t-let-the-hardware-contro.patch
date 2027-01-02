@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 19:44:02 +0700
+Subject: [PATCH] clk: qcom: dispcc-sm8750: Don't let the hardware control the
+ MDSS GDSC
+
+In hardware control mode the display RSC decides whether the MDSS GDSC is
+on. That only works as long as nothing starts the RSC: once it went through
+its power collapse, it keeps asking for the GDSC to be off, also when the
+display is in use.
+
+Drop HW_CTRL to leave the GDSC to Linux, so that the RSC can stay
+collapsed.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ drivers/clk/qcom/dispcc-sm8750.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/clk/qcom/dispcc-sm8750.c b/drivers/clk/qcom/dispcc-sm8750.c
+index 3205ce5c1..abed94c5f 100644
+--- a/drivers/clk/qcom/dispcc-sm8750.c
++++ b/drivers/clk/qcom/dispcc-sm8750.c
+@@ -1759,7 +1759,7 @@ static struct gdsc mdss_gdsc = {
+ 		.name = "mdss_gdsc",
+ 	},
+ 	.pwrsts = PWRSTS_OFF_ON,
+-	.flags = POLL_CFG_GDSCR | HW_CTRL | RETAIN_FF_ENABLE,
++	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+ };
+ 
+ static struct gdsc mdss_int2_gdsc = {

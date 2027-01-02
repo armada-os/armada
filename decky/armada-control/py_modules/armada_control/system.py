@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from .proc import clean_env
 
 
 OS_VERSION_PATH = Path("/usr/lib/armada/version")
+UPDATE_STATUS = Path("/run/armada/update-status")
+UPDATE_REPO = Path("/ostree/repo")
 MEM_SLEEP_PATH = Path("/sys/power/mem_sleep")
 SLEEP_DEBUG_COMMAND = Path("/usr/bin/armada-sleep-debug")
 SLEEP_DEBUG_MODULE = Path("/usr/lib/armada/armada_sleep_debug.py")
@@ -87,6 +90,21 @@ def os_version():
     return read_text(OS_VERSION_PATH) or "unknown"
 
 
+def update_status():
+    """Why the last update run failed, or None. Free space is read live."""
+    try:
+        written = UPDATE_STATUS.stat().st_mtime
+        status = dict(line.split("=", 1) for line in UPDATE_STATUS.read_text(encoding="utf-8").splitlines())
+        missing = 0
+        if status["result"] == "no_space":
+            missing = int(status["needed"]) - shutil.disk_usage(UPDATE_REPO).free
+            if missing <= 0:
+                return None
+        return {"result": status["result"], "version": status["version"], "missing": missing, "time": written}
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def abl_version():
     try:
         return str(call("get_abl_version").get("version") or "unknown")
@@ -110,6 +128,18 @@ def swipe_gestures_enabled():
 
 def set_swipe_gestures_enabled(enabled):
     return bool(call("set_swipe_gestures_enabled", enabled=enabled)["enabled"])
+
+
+def touch_wake_state():
+    try:
+        state = call("get_touch_wake")
+        return {"supported": bool(state["supported"]), "enabled": bool(state["enabled"])}
+    except Exception:
+        return {"supported": False, "enabled": False}
+
+
+def set_touch_wake_enabled(enabled):
+    return bool(call("set_touch_wake_enabled", enabled=enabled)["enabled"])
 
 
 def gyro_state():
@@ -192,9 +222,10 @@ def bottom_screen_status():
             "supported": supported,
             "brightness": int(result.get("brightness", 0)) if supported else 0,
             "active": bool(result.get("active")),
+            "sync": bool(result.get("sync")),
         }
     except Exception:
-        return {"supported": False, "brightness": 0, "active": False}
+        return {"supported": False, "brightness": 0, "active": False, "sync": False}
 
 
 def bottom_screen_brightness():
@@ -210,8 +241,8 @@ def set_bottom_screen_brightness(brightness):
     return int(call("set_bottom_screen_brightness", brightness=brightness).get("brightness", 0))
 
 
-def set_companion_locked(locked):
-    return bool(call("set_companion_locked", locked=bool(locked)).get("locked"))
+def set_bottom_screen_brightness_sync(enabled):
+    return bool(call("set_bottom_screen_brightness_sync", enabled=bool(enabled)).get("enabled"))
 
 
 def desktop_mode() -> str:

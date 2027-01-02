@@ -4,10 +4,16 @@ Subject: [PATCH] media: iris: decode in stage 1 when decode order is requested
 Stage 2 pipelines bitstream parsing and pixel decode across frames, so
 each frame is returned later. Use stage 1 for sessions that ask for
 decode order output.
+
 ---
+ drivers/media/platform/qcom/iris/iris_ctrls.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platform/qcom/iris/iris_ctrls.c
+index c0e2d6868ccc..3ca8e1b1d774 100644
 --- a/drivers/media/platform/qcom/iris/iris_ctrls.c
 +++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
-@@ -548,7 +548,8 @@ int iris_set_stage(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id
+@@ -565,7 +565,8 @@ int iris_set_stage(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id
  	u32 work_mode = STAGE_2;
  
  	if (inst->domain == DECODER) {
@@ -15,5 +21,5 @@ decode order output.
 +		if (iris_res_is_less_than(width, height, 1280, 720) ||
 +		    iris_dec_decode_order(inst))
  			work_mode = STAGE_1;
- 	}
- 
+ 	} else if (inst->domain == ENCODER) {
+ 		if (inst->fw_caps[BITRATE_MODE].value == V4L2_MPEG_VIDEO_BITRATE_MODE_CBR)

@@ -1,0 +1,36 @@
+From 918360d7cebee699a76e9acab05b45ed791e8ed1 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:30:00 -0500
+Subject: [PATCH] dmaengine: qcom: gpi: order ring writes before the doorbell
+
+gpi_issue_pending() writes the transfer ring and then its doorbell with
+writel_relaxed(), so on arm64 the doorbell can reach the engine first.
+It then runs old entries, which point at unmapped buffers. This shows up
+as an SMMU fault or an I2C transfer that times out.
+
+Ring the doorbell with writel(), which orders the two.
+
+Fixes: 5d0c3533a19f ("dmaengine: qcom: Add GPI dma driver")
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/dma/qcom/gpi.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index f2a2f65..396843c 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -717,11 +717,11 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
+ static inline void gpi_write_ch_db(struct gchan *gchan,
+ 				   struct gpi_ring *ring, void *wp)
+ {
+-	struct gpii *gpii = gchan->gpii;
+ 	phys_addr_t p_wp;
+ 
+ 	p_wp = to_physical(ring, wp);
+-	gpi_write_reg(gpii, gchan->ch_cntxt_db_reg, p_wp);
++	/* writel() makes the TREs visible to the hardware before the doorbell */
++	writel(p_wp, gchan->ch_cntxt_db_reg);
+ }
+ 
+ /* program event ring DB register */

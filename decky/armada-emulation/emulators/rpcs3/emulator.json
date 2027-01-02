@@ -1,0 +1,62 @@
+{
+  "id": "rpcs3",
+  "name": "RPCS3",
+  "system": "Sony PlayStation 3",
+  "shortSystem": "Sony PS3",
+  "summary": "Sony PlayStation 3",
+  "icon": "https://dl.flathub.org/media/net/rpcs3/RPCS3/cac28374f8039a48845e19ca130ad837/icons/128x128/net.rpcs3.RPCS3.png",
+  "apps": [
+    {
+      "recommended": true,
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/RPCS3/rpcs3-binaries-linux-arm64/releases?per_page=20",
+        "asset": "^rpcs3-v[0-9].*_linux_aarch64\\.AppImage$",
+        "filename": "rpcs3.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/rpcs3/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/rpcs3/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/rpcs3/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/rpcs3/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/rpcs3/icon.png"
+      },
+      "conflicts": [
+        {
+          "type": "flatpak",
+          "ref": "net.rpcs3.RPCS3"
+        }
+      ]
+    }
+  ],
+  "esde": {
+    "emulator": "RPCS3"
+  },
+  "backup": [
+    ".config/rpcs3/input_configs/**/*"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "build-fd027c99b882"
+  },
+  "configType": "yaml",
+  "home": {
+    "roms": ["ps3"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".config/rpcs3",
+      "primary": true,
+      "config": ".config/rpcs3/config.yml",
+      "controls": ".config/rpcs3/input_configs/**/*",
+      "filesystem": ".config/rpcs3/vfs.yml"
+    },
+    "flatpak": {
+      "data": ".var/app/net.rpcs3.RPCS3/config/rpcs3",
+      "config": ".var/app/net.rpcs3.RPCS3/config/rpcs3/config.yml",
+      "controls": ".var/app/net.rpcs3.RPCS3/config/rpcs3/input_configs/**/*",
+      "filesystem": ".var/app/net.rpcs3.RPCS3/config/rpcs3/vfs.yml"
+    }
+  }
+}

@@ -1,4 +1,6 @@
 import os
+import signal
+import sys
 
 
 # Decky's loader is a PyInstaller bundle that exports its unpack dir as
@@ -13,3 +15,22 @@ def clean_env(extra=None):
     if extra:
         env.update(extra)
     return env
+
+
+# Decky's plugin socket loop spins without yielding once the loader closes the
+# socket, which it does while sending SIGTERM, so asyncio's handler may never run
+# and Decky kills the plugin 5 s later (localsocket.py read loop at EOF).
+# Remove once Decky stops reading after EOF.
+def exit_on_sigterm(cleanup):
+    """Call from _main: only the main thread can set a signal handler."""
+    def handler(signum, frame):
+        try:
+            cleanup()
+        finally:
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except (OSError, ValueError):
+                    pass
+            os._exit(0)
+    signal.signal(signal.SIGTERM, handler)

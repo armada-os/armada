@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Wed, 23 Dec 2026 18:22:39 +0700
+Subject: [PATCH] PCI: qcom: Override the power control of the unused state
+ manager
+
+The PCIe state manager on SM8750 is not used by this driver, but it still
+takes part in the decision to turn off the crystal oscillator (XO). Unless
+its power control is overridden, it is listed as a blocker by the AOP and
+the SoC never reaches XO shutdown in system suspend.
+
+Set the override at probe when the state manager region is described in
+DT, like the downstream driver does.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+---
+ drivers/pci/controller/dwc/pcie-qcom.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index edd1cc962..d209cc855 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -106,6 +106,10 @@
+ #define PARF_DEBUG_CNT_AUX_CLK_IN_L1SUB_L1	0xc84
+ #define PARF_DEBUG_CNT_AUX_CLK_IN_L1SUB_L2	0xc88
+ 
++/* State manager registers */
++#define SM_OVERRIDE_PWR_CTRL_VAL		0x1040
++#define SM_OVERRIDE_PWR_CTRL_MASK		0x1048
++
+ /* PARF_SYS_CTRL register fields */
+ #define MAC_PHY_POWERDOWN_IN_P2_D_MUX_EN	BIT(29)
+ #define OUTBOUND_BLOCKER_EN			BIT(26)
+@@ -2374,6 +2378,21 @@ static int qcom_pcie_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_pm_runtime_put;
+ 
++	/* State manager region is optional */
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "sm");
++	if (res) {
++		void __iomem *sm = devm_ioremap_resource(dev, res);
++
++		if (IS_ERR(sm)) {
++			ret = PTR_ERR(sm);
++			goto err_pm_runtime_put;
++		}
++
++		/* It is unused, but blocks XO shutdown unless overridden */
++		writel(1, sm + SM_OVERRIDE_PWR_CTRL_VAL);
++		writel(1, sm + SM_OVERRIDE_PWR_CTRL_MASK);
++	}
++
+ 	pp->ops = &qcom_pcie_dw_ops;
+ 
+ 	/* PARF_LTSSM is inaccessible after PME_Turn_Off on SM8550. */

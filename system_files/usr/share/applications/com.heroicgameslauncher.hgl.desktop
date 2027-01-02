@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Heroic Games Launcher
+Exec=/usr/lib64/heroic/heroic %u
+Icon=armada-heroic-appimage
+Terminal=false
+NoDisplay=true
+StartupWMClass=heroic
+MimeType=x-scheme-handler/heroic;

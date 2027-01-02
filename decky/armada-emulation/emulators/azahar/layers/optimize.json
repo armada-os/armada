@@ -1,0 +1,26 @@
+{
+  "resolution": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "resolution_factor": "4"
+      }
+    }
+  },
+  "quality": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "texture_filter": "0",
+        "texture_sampling": "0"
+      }
+    }
+  },
+  "latency": {
+    "qt-config.ini": {
+      "[Renderer]": {
+        "use_vsync": "true",
+        "use_skip_duplicate_frames": "true",
+        "async_presentation": "false"
+      }
+    }
+  }
+}

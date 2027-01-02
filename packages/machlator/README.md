@@ -16,10 +16,14 @@ On Armada's build, on an SM8750 device:
 - Dave the Diver
 - Dorfromantik
 - DREDGE
+- Fields of Mistria
 - Hades II
 - Inscryption
+- Lies of P
 - Loddlenaut
 - Neva
+- Nuclear Throne
+- Retro City Rampage DX
 - Sticky Business
 - Stray
 - TUNIC

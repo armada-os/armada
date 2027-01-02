@@ -5,8 +5,8 @@ export const profilesConfigFields = ["power", "powerDefaults", "freqLimits"] as 
 export const controllerConfigFields = ["gyro", "controllerType", "controllerTypes", "calibratedAt", "hasCalibration"] as const;
 export const deviceConfigFields = ["panelCalibrationSupported", "chargingFanSupported", "chargingFanPwm"] as const;
 export const experimentalConfigFields = [
-  "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported", "bottomScreenActive", "bottomScreenBrightness",
-  "swipeGesturesEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
+  "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported", "bottomScreenActive", "bottomScreenBrightness", "bottomScreenBrightnessSync",
+  "swipeGesturesEnabled", "touchWakeSupported", "touchWakeEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
 ] as const;
 export const aboutConfigFields = ["osVersion", "ablVersion", "sshEnabled"] as const;
 
