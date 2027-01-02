@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 01:54:54 +0000
+Subject: [PATCH] drm: don't refuse a lease while the companion's last flip
+ completes
+
+A suspending companion waits on the wlserver thread, with the wlserver
+lock held, for its last present and flip to finish. Both can need that
+lock: the flip thread takes it to report a frame to apps and to release
+a client's buffer. The wait then ran out, and the broker refused its
+client's lease.
+
+Release the lock between checks.
+---
+ src/Backends/DRMBackend.cpp |  6 ++++--
+ src/wlserver.cpp            | 11 ++++++++++-
+ 2 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 218dd18..779203c 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -5082,8 +5082,7 @@ uint32_t drm_lease_connector_id()
+ 
+ bool drm_lease_client_quiesce()
+ {
+-	// Runs on the wlserver thread, which a present's modeset may need, so
+-	// never block; bounded below the broker's wait so a late ack still counts.
++	// Bounded below the broker's wait so a late ack still counts.
+ 	for ( int i = 0; i < 70; i++ )
+ 	{
+ 		if ( g_leasePresentMutex.try_lock() )
+@@ -5094,7 +5093,10 @@ bool drm_lease_client_quiesce()
+ 			if ( bIdle )
+ 				return true;
+ 		}
++		// Runs with the wlserver lock, which a present and its flip may need.
++		wlserver_unlock( false );
+ 		std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
++		wlserver_lock();
+ 	}
+ 	drm_log.errorf( "lease client: could not stop presenting while suspending" );
+ 	return false;
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index ed0161e..8d9a6f4 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2278,10 +2278,15 @@ static void drm_lease_client_dispatch_event()
+ 			wlserver_touchup( g_drmLeaseEvent.touchId, g_drmLeaseEvent.time );
+ 			break;
+ 		case DrmLeaseEventType::Suspend:
++		{
+ 			// Same path as losing the VT: stop presenting, re-modeset on resume.
+ 			g_bDrmLeaseSuspended.store( true, std::memory_order_release );
+ 			GetBackend()->DirtyState( false, false );
+-			if ( drm_lease_client_quiesce() )
++			const bool bQuiesced = drm_lease_client_quiesce();
++			// The wait drops the wlserver lock, so the backend may be gone.
++			if ( !g_pDrmLeaseEventSource )
++				break;
++			if ( bQuiesced )
+ 			{
+ 				send( g_nDrmLeaseSocketFd, "A", 1, MSG_NOSIGNAL );
+ 				wl_log.infof( "DRM lease suspended by the broker" );
+@@ -2293,6 +2298,7 @@ static void drm_lease_client_dispatch_event()
+ 				GetBackend()->DirtyState( true, true );
+ 			}
+ 			break;
++		}
+ 		case DrmLeaseEventType::Resume:
+ 			g_bDrmLeaseSuspended.store( false, std::memory_order_release );
+ 			GetBackend()->DirtyState( true, true );
+@@ -2332,6 +2338,9 @@ static int drm_lease_client_event( int fd, uint32_t mask, void * )
+ 				continue;
+ 			drm_lease_client_dispatch_event();
+ 			g_nDrmLeaseEventBytes = 0;
++			// Closed during a suspend's wait.
++			if ( !g_pDrmLeaseEventSource )
++				return 0;
+ 			continue;
+ 		}
+ 		if ( nRead == 0 )
