@@ -167,7 +167,7 @@ test("late Proton discovery retries with an unchanged library and preserves user
   t.mock.timers.tick(2000);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(app.writes, [[1, experimental]]);
-  assert.deepEqual(startup.saved, [undefined, experimental]);
+  assert.deepEqual(startup.saved, [undefined, experimental, undefined]);
 });
 
 test("local records arriving after migration move only matching pins while the default is unchanged", async (t) => {

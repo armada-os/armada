@@ -101,10 +101,10 @@ export default definePlugin(() => {
           }
         };
         const standIns = { ...handled.state.standIns };
-        const reconcilePins = () => reconcileToolPins(
-          getCompatMappings, standIns,
-          () => persistCompatHandledGames(appids => saveCompatApplied(appids, undefined, standIns)),
-        ).catch(() => "retry" as const);
+        const saveStandIns = handled.loaded
+          ? () => persistCompatHandledGames(appids => saveCompatApplied(appids, undefined, standIns))
+          : undefined;
+        const reconcilePins = () => reconcileToolPins(getCompatMappings, standIns, saveStandIns).catch(() => false);
         // A retry for the pin check must not run the migration again and lose its result.
         let migration: { result: Awaited<ReturnType<typeof applyFactoryDefault>> } | undefined;
         // The watcher polls every 2 s; after a minute the migration result must not wait any longer.
@@ -113,20 +113,20 @@ export default definePlugin(() => {
           const result = migration ? migration.result : await applyFactoryDefault(games);
           if (result === "retry" || cancelled) return result;
           migration = { result };
-          const reconciled = await reconcilePins();
-          if (reconciled === "retry") return --pinChecks > 0 ? reconciled : result;
-          if (reconciled) await persistCompatHandledGames(appids => saveCompatApplied(appids, undefined, standIns)).catch(() => {});
-          return result;
+          if (await reconcilePins()) return result;
+          return --pinChecks > 0 ? "retry" : result;
         }, persist);
+        const repairPins = async () => {
+          for (let attempt = 0; attempt < 30 && !cancelled; attempt++) {
+            await getProtonTools(true);
+            if (await reconcilePins()) return;
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+          }
+        };
         // Armada Store removes or reinstalls a tool while Steam keeps its old list until it restarts.
-        if (handled.loaded) {
-          unregisterComponentsWatcher = onComponentsChanged(() => {
-            if (!migration) return;
-            void getProtonTools(true).then(reconcilePins).then((reconciled) => {
-              if (reconciled === true) persist();
-            });
-          });
-        }
+        unregisterComponentsWatcher = onComponentsChanged(() => {
+          if (migration) void repairPins();
+        });
       }, 3000);
     })
     .catch(() => {});
