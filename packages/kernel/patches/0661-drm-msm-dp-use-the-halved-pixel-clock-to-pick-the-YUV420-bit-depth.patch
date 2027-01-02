@@ -1,0 +1,51 @@
+From 3e02ead024b9e5396f988ea5b5d6b9d7f3a74762 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 13:04:06 -0500
+Subject: [PATCH] drm/msm/dp: use the halved pixel clock to pick the YUV420 bit
+ depth
+
+YUV420 needs half the link bandwidth of RGB at the same pixel clock.
+msm_dp_display_mode_valid() accounts for that, but
+msm_dp_panel_init_panel_info() picks the bit depth from the full pixel
+clock. A 4K60 mode that is YUV420 only then drops to 6 bits per
+component on a two-lane HBR2 link, which shows as heavy colour banding,
+although 8 bits fit.
+
+Halve the clock there too. Limit YUV420 to 8 bits per component, because
+the CDM block that converts to YUV420 is set up for 8-bit output and a
+faster link could now select 10.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_panel.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+index 7f89532..8ccc67f 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -747,6 +747,7 @@ int msm_dp_panel_init_panel_info(struct msm_dp_panel *msm_dp_panel,
+ {
+ 	struct drm_display_mode *drm_mode;
+ 	struct msm_dp_panel_private *panel;
++	u32 link_pclk_khz;
+ 
+ 	panel = container_of(msm_dp_panel, struct msm_dp_panel_private, msm_dp_panel);
+ 
+@@ -783,8 +784,15 @@ int msm_dp_panel_init_panel_info(struct msm_dp_panel *msm_dp_panel,
+ 				drm_mode->clock);
+ 	drm_dbg_dp(panel->drm_dev, "bpp = %d\n", msm_dp_panel->msm_dp_mode.bpp);
+ 
++	link_pclk_khz = drm_mode->clock;
++	if (msm_dp_panel->msm_dp_mode.out_fmt_is_yuv_420) {
++		link_pclk_khz /= 2;
++		/* The CDM block outputs 8 bits per component */
++		msm_dp_panel->msm_dp_mode.bpp = min(msm_dp_panel->msm_dp_mode.bpp, 24);
++	}
++
+ 	msm_dp_panel->msm_dp_mode.bpp = msm_dp_panel_get_mode_bpp(msm_dp_panel, msm_dp_panel->msm_dp_mode.bpp,
+-						      msm_dp_panel->msm_dp_mode.drm_mode.clock);
++						      link_pclk_khz);
+ 
+ 	drm_dbg_dp(panel->drm_dev, "updated bpp = %d\n",
+ 				msm_dp_panel->msm_dp_mode.bpp);

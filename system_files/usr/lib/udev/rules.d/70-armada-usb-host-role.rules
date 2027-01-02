@@ -1,0 +1,2 @@
+# A powered dock attaches with the handheld as USB device, which leaves its display and USB ports off.
+ACTION=="add", SUBSYSTEM=="typec", ENV{DEVTYPE}=="typec_partner", DRIVERS=="qcom,pmic-typec", TAG+="systemd", ENV{SYSTEMD_WANTS}+="armada-usb-host-role@$kernel.service"

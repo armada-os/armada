@@ -1,0 +1,6 @@
+[Unit]
+Description=Become USB host for the dock on %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/armada/usb-host-role /sys/class/typec/%i

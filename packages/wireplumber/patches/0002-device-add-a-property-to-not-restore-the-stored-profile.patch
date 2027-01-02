@@ -1,0 +1,47 @@
+From c01f4c5f8a4e5f80ac9a495b91ac77ef9470ff67 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 14:27:17 -0500
+Subject: [PATCH] device: add a property to not restore the stored profile
+
+A stored profile is restored whenever it is not unavailable, so once the
+speaker profile of a card has been picked by hand, a display or a headset
+plugged in later never takes over, although its profile has a higher
+priority. Restoring can only be turned off for all devices, which also
+drops the profiles picked for Bluetooth and USB devices.
+
+Skip the stored profile for devices with
+session.dont-restore-output-profile, so the best available profile is used
+each time the availability changes. Off and Pro Audio are still restored.
+
+Link: https://gitlab.freedesktop.org/pipewire/wireplumber/-/issues/1076
+---
+ src/scripts/device/state-profile.lua | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/scripts/device/state-profile.lua b/src/scripts/device/state-profile.lua
+index 89e4b12..eaade5c 100644
+--- a/src/scripts/device/state-profile.lua
++++ b/src/scripts/device/state-profile.lua
+@@ -37,6 +37,8 @@ find_stored_profile_hook = SimpleEventHook {
+     local dev_name = device_props["device.name"]
+     local dont_restore_off_profile = cutils.parseBool (
+         device_props["session.dont-restore-off-profile"])
++    local dont_restore_outputs = cutils.parseBool (
++        device_props["session.dont-restore-output-profile"])
+     if not dev_name then
+       log:warning (device, "invalid device.name")
+       return
+@@ -48,7 +50,9 @@ find_stored_profile_hook = SimpleEventHook {
+       for p in device:iterate_params ("EnumProfile") do
+         local profile = cutils.parseParam (p, "EnumProfile")
+         if profile.name == profile_name and profile.available ~= "no" and
+-            (not dont_restore_off_profile or profile.index ~= 0) then
++            (not dont_restore_off_profile or profile.index ~= 0) and
++            (not dont_restore_outputs or profile.name == "off" or
++             profile.name == "pro-audio") then
+           selected_profile = profile
+           break
+         end
+-- 
+2.56.1
+

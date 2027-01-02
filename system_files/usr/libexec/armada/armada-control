@@ -941,7 +941,8 @@ class PerfManager:
             if isinstance(old, dict) and self.pid_alive(old.get("pid")):
                 merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
                 override = self.gamescope_layer(merged)
-                override.update({"appid": old.get("appid"), "pid": old["pid"]})
+                override.update({"appid": old.get("appid"), "pid": old["pid"],
+                                 "nice": old.get("nice", 0)})
                 if self.auto_hdr_requested(merged):
                     override["autoHdr"] = True
                 state["override"] = override
@@ -1046,7 +1047,7 @@ class PerfManager:
         # displace a stale override
         session_pid = self.steam_session_pid(pid, appid)
         override = self.gamescope_layer(merged)
-        override.update({"appid": appid, "pid": session_pid})
+        override.update({"appid": appid, "pid": session_pid, "nice": nice})
         state = armada_perf.read_state()
         if self.arm_pidfd(session_pid):
             if self.auto_hdr_requested(merged):
@@ -1080,13 +1081,16 @@ class PerfManager:
         for pid in pids:
             for tid in armada_perf.process_tids(pid):
                 try:
-                    os.setpriority(os.PRIO_PROCESS, tid, nice)
+                    if nice != override.get("nice", 0):
+                        os.setpriority(os.PRIO_PROCESS, tid, nice)
                     if cores:
                         os.sched_setaffinity(tid, cores)
                     else:
                         os.sched_setaffinity(tid, armada_perf.online_cpus())
                 except OSError:
                     continue
+        override["nice"] = nice
+        armada_perf.write_state(state)
         self.refresh(keep_override=True)
         return {"pids": len(pids)}
 
