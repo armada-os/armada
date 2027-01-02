@@ -103,6 +103,8 @@ test("loaded Controller state distinguishes calibration dates and gates gyro con
     "@decky/api": {}, "@decky/ui": { PanelSection: "Section" },
     react: { useState: () => [false, () => {}], useRef: (current: any) => ({ current }) },
     "../backend": { setGyroOrientation: async (value: string) => { orientations.push(value); return value; } }, "../components/Calibration": {},
+    "../components/ControllerRemapping": { openControllerRemapping: () => {} },
+    "../lib/controller": { controllerError: String },
     "../components/widgets": { ButtonRow: "Button", ReadOnlyRow: "ReadOnly", SelectEdit: "Select", ToggleRow: "Toggle", SectionDescription: "Description" },
     "../i18n": { t: (key: string) => key, translateLabel: (text: string) => text, getCurrentLocale: () => "en" },
     "../lib/configMutation": { createConfigMutation, markConfigFieldChange },
@@ -112,10 +114,17 @@ test("loaded Controller state distinguishes calibration dates and gates gyro con
   ]) {
     const rows = elements(Controller({ config: { hasCalibration, calibratedAt, gyro: { supported: gyroSupported } }, setConfig: () => {} }));
     assert.equal(rows.find(row => row.type === "ReadOnly").props.description, expected);
+    assert.equal(rows.some(row => row.type === "Button" && row.props.children === "remapping.open"), false);
     assert.equal(rows.some(row => row.props?.label === "settings.enableGyro"), gyroSupported);
     assert.equal(rows.some(row => row.props?.label === "settings.gyroOrientation"), false);
   }
-  const rows = elements(Controller({ config: { gyro: { supported: true, enabled: true, orientation: "custom" } }, setConfig: () => {} }));
+  const controllerTypes = [{ data: "ds5", label: "DualSense" }];
+  const rows = elements(Controller({ config: { controllerTypes, gyro: { supported: true, enabled: true, orientation: "custom" } }, setConfig: () => {} }));
+  const emulation = rows.find(row => row.props?.label === "settings.emulation");
+  assert.equal(emulation.props.value, "ds5");
+  assert.deepEqual(Array.from(emulation.props.options, (item: any) => item.data), ["ds5", "custom"]);
+  const custom = elements(Controller({ config: { controllerTypes, controllerType: "custom", gyro: {} }, setConfig: () => {} }));
+  assert.equal(custom.filter(row => row.type === "Button" && row.props.children === "remapping.open").length, 1);
   const orientation = rows.find(row => row.props?.label === "settings.gyroOrientation");
   assert.deepEqual(Array.from(orientation.props.options, (option: any) => option.data), ["default", "pitch-roll", "pitch-yaw", "roll-yaw", "custom"]);
   await orientation.props.onChange("pitch-roll");

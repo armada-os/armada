@@ -15,6 +15,9 @@ Summary:        Input router and remapper daemon for handheld gaming devices
 License:        GPL-3.0-or-later
 URL:            %{forgeurl}
 Source0:        %{forgeurl}/archive/%{commit}/%{name}-%{commit}.tar.gz
+Source1:        catalog.sh
+Source2:        catalog-build.rs
+Source3:        catalog.rs
 Patch1:         0001-fix-gamepad-share-raw-input.patch
 Patch2:         0002-fix-force-feedback-reset-effects-when-replacing-targets.patch
 Patch4:         0004-fix-Hardware-Support-KONKR-Pocket-FIT-MCU-system-buttons.patch
@@ -53,6 +56,7 @@ or suspending virtual targets.
 
 %build
 make build BUILD_TYPE=release
+bash %{SOURCE1} %{SOURCE2} %{SOURCE3} > targets.json
 
 %check
 set -o pipefail
@@ -61,6 +65,7 @@ grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' tests.log
 
 %install
 make install PREFIX=%{buildroot}%{_prefix}
+install -m 0644 targets.json %{buildroot}%{_datadir}/inputplumber/targets.json
 
 %post
 %systemd_post inputplumber.service
@@ -84,6 +89,7 @@ make install PREFIX=%{buildroot}%{_prefix}
 %{_prefix}/lib/udev/hwdb.d/*.hwdb
 %{_prefix}/lib/udev/rules.d/*.rules
 %dir %{_datadir}/inputplumber
+%{_datadir}/inputplumber/targets.json
 %{_datadir}/inputplumber/devices/
 %{_datadir}/inputplumber/schema/
 %{_datadir}/inputplumber/capability_maps/

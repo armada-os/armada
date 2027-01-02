@@ -24,7 +24,8 @@ dnf5 -y remove --no-autoremove \
     python3-botocore \
     python3-s3transfer
 
-dnf5 -y remove --no-autoremove binutils
+# Build tools used for the image and controller index.
+dnf5 -y remove --no-autoremove binutils python3-evdev
 
 for required in \
     qcom-firmware \

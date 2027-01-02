@@ -4,14 +4,16 @@ import { PanelSection } from "@decky/ui";
 import type { Dispatch, SetStateAction } from "react";
 import { getControllerConfig, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType } from "../backend";
 import { openCalibration } from "../components/Calibration";
+import { openControllerRemapping } from "../components/ControllerRemapping";
 import { ButtonRow, ReadOnlyRow, SectionDescription, SelectEdit, ToggleRow } from "../components/widgets";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
+import { controllerError } from "../lib/controller";
 import { createConfigMutation, markConfigFieldChange } from "../lib/configMutation";
 import type { Config, ControllerConfig, GyroOrientation } from "../types";
 
 const saveGyro = createConfigMutation("gyro", async (gyro) => ({ ...gyro, enabled: await applyGyroEnabled(gyro.enabled) }), { optimistic: false, read: getControllerConfig });
 const saveGyroOrientation = createConfigMutation("gyro", async (gyro) => ({ ...gyro, orientation: await applyGyroOrientation(gyro.orientation) }), { optimistic: false, read: getControllerConfig });
-const saveControllerType = createConfigMutation("controllerType", applyControllerType, { read: getControllerConfig });
+const saveControllerType = createConfigMutation("controllerType", applyControllerType, { optimistic: false, read: getControllerConfig });
 
 export function Controller({ config, setConfig }: {
   config: Config & ControllerConfig;
@@ -34,7 +36,18 @@ export function Controller({ config, setConfig }: {
   };
   const setGyroEnabled = (enabled: boolean) => updateGyro({ ...config.gyro, enabled }, saveGyro);
   const setGyroOrientation = (orientation: GyroOrientation) => updateGyro({ ...config.gyro, orientation }, saveGyroOrientation);
-  const setControllerType = (value: string) => saveControllerType(config, setConfig, value);
+  const [switching, setSwitching] = useState(false);
+  const bases = (config.controllerTypes || []).map((option) => ({ ...option, label: translateLabel(option.label) }));
+  const setControllerType = async (value: string) => {
+    setSwitching(true);
+    try {
+      await saveControllerType(config, setConfig, value, (error) => {
+        toaster.toast({ title: t("controller.emulationTitle"), body: controllerError(error) });
+      });
+    } finally {
+      setSwitching(false);
+    }
+  };
   const calibratedAt = config.calibratedAt ? new Date(config.calibratedAt) : null;
   const calibratedDate = calibratedAt && Number.isFinite(calibratedAt.getTime())
     ? new Intl.DateTimeFormat(getCurrentLocale(), { dateStyle: "medium" }).format(calibratedAt)
@@ -49,12 +62,18 @@ export function Controller({ config, setConfig }: {
     <>
       <PanelSection title={t("controller.emulationTitle")}>
         <SectionDescription>{t("controller.emulationDescription")}</SectionDescription>
-        <SelectEdit
+        {bases.length ? <SelectEdit
           label={t("settings.emulation")}
-          value={config.controllerType || "deck-uhid"}
-          options={(config.controllerTypes || []).map((option) => ({ ...option, label: translateLabel(option.label) }))}
+          value={config.controllerType || bases[0].data}
+          options={[...bases, { data: "custom", label: t("common.custom") }]}
+          disabled={switching}
           onChange={setControllerType}
-        />
+        /> : <SectionDescription>{t("remapping.unavailableControls")}</SectionDescription>}
+        {bases.length > 0 && config.controllerType === "custom" && (
+          <ButtonRow layout="below" disabled={switching} onClick={() => openControllerRemapping(bases)}>
+            {t("remapping.open")}
+          </ButtonRow>
+        )}
         <ButtonRow layout="below" onClick={startCalibration}>{t("calibration.start")}</ButtonRow>
         <ReadOnlyRow bottomSeparator="none" label={t("controller.lastCalibrated")} description={calibratedDate} />
       </PanelSection>

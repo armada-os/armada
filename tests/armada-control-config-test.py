@@ -78,8 +78,9 @@ class ConfigLoadingTest(unittest.TestCase):
             "desktop_modes": [{"data": "desktop", "label": "Plasma Desktop"}],
             "sleep_modes": [{"data": "fake", "label": "Fake"}],
             "gyro_state": {"supported": True, "enabled": True},
-            "controller_type": "deck-uhid", "calibration_metadata": {"hasCalibration": False, "calibratedAt": None},
-            "inputplumber_targets": ["deck-uhid"], "os_version": "OS 1", "abl_version": "ABL 1",
+            "controller_config": {"controllerType": "deck-uhid", "controllerTypes": [{"data": "deck-uhid", "label": "Steam Deck"}]},
+            "calibration_metadata": {"hasCalibration": False, "calibratedAt": None},
+            "os_version": "OS 1", "abl_version": "ABL 1",
         }
         self.probes = {name: Mock(return_value=value) for name, value in values.items()}
         self.enterContext(patch.multiple(config, **self.probes))
@@ -93,7 +94,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["perf_info"].assert_called_once_with(self.env)
         for name in (
             "parse_power", "factory_power_defaults", "freq_limits", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
-            "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state", "bottom_screen_status",
+            "controller_config", "calibration_metadata", "gyro_state", "bottom_screen_status",
             "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled", "touch_wake_state",
             "desktop_mode", "desktop_modes", "sleep_modes",
         ):
@@ -102,7 +103,7 @@ class ConfigLoadingTest(unittest.TestCase):
     def test_section_builders_only_read_their_own_settings(self):
         cases = (
             (config.build_profiles_config, PROFILES_KEYS, {"device_env", "freq_limits", "parse_power", "factory_power_defaults"}),
-            (config.build_controller_config, CONTROLLER_KEYS, {"device_env", "controller_type", "calibration_metadata", "inputplumber_targets", "gyro_state"}),
+            (config.build_controller_config, CONTROLLER_KEYS, {"controller_config", "calibration_metadata", "gyro_state"}),
             (config.build_device_config, DEVICE_KEYS, {"parse_power", "charging_fan_supported", "panel_calibration"}),
             (config.build_experimental_config, EXPERIMENTAL_KEYS, {
                 "device_env", "bottom_screen_status", "bottom_screen_enabled",
@@ -137,7 +138,7 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["device_env"].assert_called_once_with()
         self.probes["perf_info"].assert_called_once_with(self.env)
         self.probes["freq_limits"].assert_called_once_with(self.env)
-        self.probes["inputplumber_targets"].assert_called_once_with(self.env)
+        self.probes["controller_config"].assert_called_once_with()
         self.probes["parse_power"].assert_called_once_with()
         self.probes["bottom_screen_status"].assert_called_once_with()
         self.assertEqual(full["installedGames"], [])

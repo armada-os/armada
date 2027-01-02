@@ -10,14 +10,15 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/armada")
 import armada_auto_hdr
+import armada_controller
 import armada_game_tweaks
 import armada_perf
+from armada_files import atomic_write
 
 SOCKET = Path("/run/armada/control.sock")
 SESSION_SOCKET = Path(armada_perf.SESSION_SOCKET)
@@ -29,7 +30,6 @@ ABL_PARTITIONS = (
 )
 MAX_REQUEST = 1024 * 1024
 CLIENT_TIMEOUT = 5
-CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5"}
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
@@ -97,21 +97,6 @@ CALIBRATION_BACKENDS = {
     "rsinput": Path("/sys/module/rsinput/parameters"),
     "retroid": Path("/sys/module/retroid/parameters"),
 }
-
-
-def atomic_write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    finally:
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
 
 
 def run(command, timeout=20):
@@ -429,17 +414,19 @@ def abl_version():
 
 
 def action_set_controller_type(request):
-    value = str(request.get("value", ""))
-    if value not in CONTROLLER_TYPES:
-        raise ValueError("invalid controller type")
-    run(["/usr/libexec/armada/controller-type", "set", value])
-    result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
-    return {"value": result}
+    mode = request.get("value")
+    armada_controller.apply_mode(mode)
+    return {"value": mode}
+
+
+def action_controller_remapping(request):
+    from armada_controller_remap import controller_remapping
+
+    return controller_remapping(request)
 
 
 def action_get_controller_type(request):
-    result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
-    return {"value": result}
+    return armada_controller.configuration()
 
 
 def action_set_ssh_enabled(request):
@@ -1110,6 +1097,7 @@ ACTIONS = {
     "set_gyro_orientation": action_set_gyro_orientation,
     "set_controller_type": action_set_controller_type,
     "get_controller_type": action_get_controller_type,
+    "controller_remapping": action_controller_remapping,
     "get_device_env": action_get_device_env,
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,

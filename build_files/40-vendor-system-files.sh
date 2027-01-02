@@ -2,6 +2,8 @@
 set -euxo pipefail
 
 cp -a /ctx/system_files/. /
+PYTHONPATH=/usr/lib/armada python3 /ctx/build_files/controller_index.py /usr/lib/armada/devices \
+    > /usr/share/armada/integrated-controllers.json
 
 sed -i 's|^export XDG_CONFIG_DIRS="|&/usr/share/armada/plasma/keyboard:|' /usr/bin/startplasmamobile
 grep -q '^export XDG_CONFIG_DIRS="/usr/share/armada/plasma/keyboard:' /usr/bin/startplasmamobile

@@ -84,6 +84,10 @@ export function translate(locale: Locale, key: TranslationKey, variables?: Varia
   return interpolate(localeStrings[locale][key], variables);
 }
 
+export function isTranslationKey(key: string): key is TranslationKey {
+  return Object.prototype.hasOwnProperty.call(en, key);
+}
+
 export function t(key: TranslationKey, variables?: Variables): string {
   return translate(currentLocale, key, variables);
 }

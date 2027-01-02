@@ -1,11 +1,10 @@
 import { ButtonItem, DialogButton, DialogButtonPrimary, DropdownItem, Field, Focusable, PanelSection, PanelSectionRow, SliderField, TextField, ToggleField, gamepadDialogClasses } from "@decky/ui";
 import type { ComponentType, ReactNode } from "react";
-import type { ButtonItemProps, DialogButtonProps, FieldProps, SliderFieldProps, TextFieldProps } from "@decky/ui";
-import type { DropdownChoice } from "../types";
+import type { ButtonItemProps, DialogButtonProps, DropdownOption, FieldProps, SliderFieldProps, TextFieldProps } from "@decky/ui";
 import { t } from "../i18n";
 import { tabIcons } from "../icons";
 
-type Option = string | DropdownChoice;
+type Option = string | DropdownOption;
 type Separator = "standard" | "thick" | "none";
 
 export function ControlRow({ children }: { children: ReactNode }) {
