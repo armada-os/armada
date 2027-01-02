@@ -1,0 +1,141 @@
+From a36d471b77c435336d7460ec726880151a5dc706 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 00:47:30 -0500
+Subject: [PATCH] quicksettings/record: Load the recorder on first use
+
+The quick setting imports its recorder when the shell starts. That
+loads FFmpeg and over 250 more libraries into the shell, about 22 MB,
+for a tile that is rarely tapped.
+
+Show a stand-in tile and load the recorder with the first tap.
+---
+ .../record/package/contents/ui/Recorder.qml   | 49 +++++++++++++++++++
+ .../record/package/contents/ui/main.qml       | 47 +++++------------
+ 2 files changed, 62 insertions(+), 34 deletions(-)
+ create mode 100644 quicksettings/record/package/contents/ui/Recorder.qml
+
+diff --git a/quicksettings/record/package/contents/ui/Recorder.qml b/quicksettings/record/package/contents/ui/Recorder.qml
+new file mode 100644
+index 0000000..041568e
+--- /dev/null
++++ b/quicksettings/record/package/contents/ui/Recorder.qml
+@@ -0,0 +1,49 @@
++// SPDX-FileCopyrightText: 2022-2025 Devin Lin <devin@kde.org>
++// SPDX-License-Identifier: LGPL-2.0-or-later
++
++import QtQuick
++import QtQuick.Window
++
++import org.kde.plasma.private.mobileshell.state as MobileShellState
++import org.kde.taskmanager as TaskManager
++import org.kde.plasma.quicksetting.record
++import org.kde.plasma.private.mobileshell.quicksettingsplugin as QS
++
++QS.QuickSetting {
++    id: root
++
++    text: RecordUtil.quickSettingText
++    status: RecordUtil.quickSettingStatus
++    icon: "camera-video-symbolic"
++    enabled: RecordUtil.isRecording
++    available: true
++
++    function toggle() {
++        if (RecordUtil.isRecording) {
++            RecordUtil.stopRecording();
++            waylandItem.outputName = '';
++        } else {
++            // Start recording only when waylandItem's nodeId updates
++            waylandItem.startRecordingRequest = true;
++            waylandItem.outputName = Screen.name;
++        }
++    }
++
++    TaskManager.ScreencastingRequest {
++        id: waylandItem
++        property bool startRecordingRequest: false
++
++        onNodeIdChanged: {
++            if (startRecordingRequest) {
++                let status = RecordUtil.startRecording(waylandItem.nodeId);
++                if (status) {
++                    MobileShellState.ShellDBusClient.closeActionDrawer();
++                } else {
++                    waylandItem.outputName = '';
++                }
++
++                startRecordingRequest = false;
++            }
++        }
++    }
++}
+diff --git a/quicksettings/record/package/contents/ui/main.qml b/quicksettings/record/package/contents/ui/main.qml
+index 041568e..5f2a2c2 100644
+--- a/quicksettings/record/package/contents/ui/main.qml
++++ b/quicksettings/record/package/contents/ui/main.qml
+@@ -1,49 +1,28 @@
+ // SPDX-FileCopyrightText: 2022-2025 Devin Lin <devin@kde.org>
+ // SPDX-License-Identifier: LGPL-2.0-or-later
+ 
++// Recorder.qml loads FFmpeg and over 250 more libraries into the shell.
++
+ import QtQuick
+-import QtQuick.Window
+ 
+-import org.kde.plasma.private.mobileshell.state as MobileShellState
+-import org.kde.taskmanager as TaskManager
+-import org.kde.plasma.quicksetting.record
+ import org.kde.plasma.private.mobileshell.quicksettingsplugin as QS
+ 
+ QS.QuickSetting {
+-    id: root
+-
+-    text: RecordUtil.quickSettingText
+-    status: RecordUtil.quickSettingStatus
+-    icon: "camera-video-symbolic"
+-    enabled: RecordUtil.isRecording
+-    available: true
++    text: recorder.item ? recorder.item.text : i18nc("@action:button", "Record Screen")
++    status: recorder.item ? recorder.item.status : i18n("Tap to start recording")
++    icon: recorder.item ? recorder.item.icon : "camera-video-symbolic"
++    enabled: recorder.item ? recorder.item.enabled : false
+ 
+     function toggle() {
+-        if (RecordUtil.isRecording) {
+-            RecordUtil.stopRecording();
+-            waylandItem.outputName = '';
+-        } else {
+-            // Start recording only when waylandItem's nodeId updates
+-            waylandItem.startRecordingRequest = true;
+-            waylandItem.outputName = Screen.name;
++        recorder.active = true;
++        if (recorder.item) {
++            recorder.item.toggle();
+         }
+     }
+ 
+-    TaskManager.ScreencastingRequest {
+-        id: waylandItem
+-        property bool startRecordingRequest: false
+-
+-        onNodeIdChanged: {
+-            if (startRecordingRequest) {
+-                let status = RecordUtil.startRecording(waylandItem.nodeId);
+-                if (status) {
+-                    MobileShellState.ShellDBusClient.closeActionDrawer();
+-                } else {
+-                    waylandItem.outputName = '';
+-                }
+-
+-                startRecordingRequest = false;
+-            }
+-        }
++    Loader {
++        id: recorder
++        active: false
++        source: "Recorder.qml"
+     }
+ }
+-- 
+2.56.1
+

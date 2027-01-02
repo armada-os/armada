@@ -2,7 +2,7 @@ import { toaster } from "@decky/api";
 import { useRef, useState } from "react";
 import { PanelSection } from "@decky/ui";
 import type { Dispatch, SetStateAction } from "react";
-import { getControllerConfig, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType } from "../backend";
+import { getControllerConfig, setDesktopMouseEnabled as applyDesktopMouseEnabled, setGyroEnabled as applyGyroEnabled, setGyroOrientation as applyGyroOrientation, setControllerType as applyControllerType } from "../backend";
 import { openCalibration } from "../components/Calibration";
 import { ButtonRow, ReadOnlyRow, SectionDescription, SelectEdit, ToggleRow } from "../components/widgets";
 import { getCurrentLocale, t, translateLabel } from "../i18n";
@@ -12,6 +12,7 @@ import type { Config, ControllerConfig, GyroOrientation } from "../types";
 const saveGyro = createConfigMutation("gyro", async (gyro) => ({ ...gyro, enabled: await applyGyroEnabled(gyro.enabled) }), { optimistic: false, read: getControllerConfig });
 const saveGyroOrientation = createConfigMutation("gyro", async (gyro) => ({ ...gyro, orientation: await applyGyroOrientation(gyro.orientation) }), { optimistic: false, read: getControllerConfig });
 const saveControllerType = createConfigMutation("controllerType", applyControllerType, { read: getControllerConfig });
+const saveDesktopMouse = createConfigMutation("desktopMouseEnabled", applyDesktopMouseEnabled, { read: getControllerConfig });
 
 export function Controller({ config, setConfig }: {
   config: Config & ControllerConfig;
@@ -35,6 +36,9 @@ export function Controller({ config, setConfig }: {
   const setGyroEnabled = (enabled: boolean) => updateGyro({ ...config.gyro, enabled }, saveGyro);
   const setGyroOrientation = (orientation: GyroOrientation) => updateGyro({ ...config.gyro, orientation }, saveGyroOrientation);
   const setControllerType = (value: string) => saveControllerType(config, setConfig, value);
+  const setDesktopMouse = (enabled: boolean) => saveDesktopMouse(config, setConfig, enabled, (error) => {
+    toaster.toast({ title: t("controller.desktopMouseError"), body: String(error) });
+  });
   const calibratedAt = config.calibratedAt ? new Date(config.calibratedAt) : null;
   const calibratedDate = calibratedAt && Number.isFinite(calibratedAt.getTime())
     ? new Intl.DateTimeFormat(getCurrentLocale(), { dateStyle: "medium" }).format(calibratedAt)
@@ -74,6 +78,9 @@ export function Controller({ config, setConfig }: {
           onChange={setGyroOrientation}
         /> : null}
       </PanelSection> : null}
+      <PanelSection title={t("settings.desktopMode")}>
+        <ToggleRow bottomSeparator="none" label={t("controller.desktopMouse")} description={t("controller.desktopMouseDescription")} value={!!config.desktopMouseEnabled} disabled={config.desktopMouseEnabled === null} onChange={setDesktopMouse} />
+      </PanelSection>
     </>
   );
 }

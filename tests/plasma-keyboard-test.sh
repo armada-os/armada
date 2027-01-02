@@ -15,6 +15,12 @@ patches="$(cd "$package/patches" && printf '%s\n' *.patch)"
 grep -Fq -- '--group Script-armada-steam-keyboard' "$ROOT/system_files/usr/libexec/armada/armada-plasma-session"
 grep -Fq 'readConfig("Screen", "")' "$script/contents/code/main.js"
 
+button="$ROOT/system_files/usr/share/plasma/plasmoids/org.armada.keyboardbutton"
+[[ "$(jq -r .KPlugin.Id "$button/metadata.json")" == "$(basename "$button")" && -f "$button/contents/ui/main.qml" ]]
+# The tray adds the icon by itself only with all of these.
+keys='[.KPlugin.EnabledByDefault, ."X-Plasma-NotificationAreaCategory", ."X-Plasma-API-Minimum-Version"]'
+[[ "$(jq -c "$keys" "$button/metadata.json")" == '[true,"SystemServices","6.0"]' ]]
+
 grep -Fq -- '--mount=type=bind,from=plasma-keyboard,source=/rpms,target=/packages/plasma-keyboard' "$ROOT/Containerfile"
 grep -Fq /packages/plasma-keyboard/ "$ROOT/build_files/12-armada-packages.sh"
 

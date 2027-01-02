@@ -66,6 +66,9 @@ pkgs=(
     # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
     /packages/powerdevil/powerdevil-*.fc45.armada.*.rpm
 
+    # Patched Plasma Mobile: until 6.8.5 its task switcher does not load with Qt 6.12.
+    /packages/plasma-mobile/*.rpm
+
     # scx_cosmos/scx_lavd for the Armada Control scheduler setting; without the
     # binaries armada-powerd reports the scheduler choice as unavailable.
     /packages/scx-scheds/scx-scheds-[0-9]*.rpm
@@ -113,9 +116,9 @@ pw_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' pipewire)
 
 dnf5 -y install --setopt=install_weak_deps=False "${pkgs[@]}"
 
-# A stale rebuilt kwin/powerdevil downgrades part of Plasma and KWin fails to start.
+# A stale rebuilt package downgrades part of Plasma, which can keep KWin from starting.
 plasma_ver=$(rpm -q --qf '%{VERSION}' kglobalacceld)
-for pkg in kwin powerdevil; do
+for pkg in kwin powerdevil plasma-mobile; do
     ver=$(rpm -q --qf '%{VERSION}' "$pkg")
     [ "$ver" = "$plasma_ver" ] \
         || { echo "ERROR: $pkg $ver does not match Plasma $plasma_ver; rebase packages/$pkg"; exit 1; }

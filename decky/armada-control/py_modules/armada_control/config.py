@@ -1,5 +1,5 @@
 from .calibration import calibration_metadata
-from .controller import CONTROLLER_TYPES, controller_type, inputplumber_targets
+from .controller import CONTROLLER_TYPES, controller_type, desktop_mouse_enabled, inputplumber_targets
 from .fan_curves import charging_fan_supported
 from .power import factory_power_defaults, parse_power, resolve_limits
 from .rgb import rgb_supported
@@ -72,6 +72,7 @@ def build_controller_config(env=None):
     env = device_env() if env is None else env
     return {
         "controllerType": controller_type(),
+        "desktopMouseEnabled": desktop_mouse_enabled(),
         "gyro": gyro_state(),
         **calibration_metadata(),
         "controllerTypes": [

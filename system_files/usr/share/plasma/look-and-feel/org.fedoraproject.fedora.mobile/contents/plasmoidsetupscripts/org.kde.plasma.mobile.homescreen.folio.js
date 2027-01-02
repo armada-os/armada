@@ -11,4 +11,6 @@ applet.writeConfig("Favourites", `[
     {"storageId": "org.kde.mobile.plasmasettings.desktop", "type": "application"}
 ]`);
 
+applet.writeConfig("showFavoritesBarBackground", false);
+
 applet.reloadConfig();

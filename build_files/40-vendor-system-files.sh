@@ -79,10 +79,9 @@ sed -i '$r /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/arma
 # Terminal-only tools, and a keyboard that is chosen in System Settings
 sed -i '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/{btop,htop,wheekboard-uinput}.desktop
 
-# plasma-mobile's task switcher does not load with Qt 6.12
-# (https://invent.kde.org/plasma/plasma-mobile/-/commit/8e8ad172b10c64f989dff50c34435a0c4988a819).
-# Remove once plasma-mobile 6.8.5 ships.
-sed -i 's/function setTaskOffsetValue(value: int,/function setTaskOffsetValue(value,/' /usr/share/kwin/effects/mobiletaskswitcher/contents/ui/TaskList.qml
+# Fedora's Plasma themes name "Default" as their wallpaper.
+test -L /usr/share/wallpapers/Default
+ln -sfn Armada /usr/share/wallpapers/Default
 
 find /etc/NetworkManager/system-connections -name '*.nmconnection' -exec chmod 0600 {} + -exec chown root:root {} + 2>/dev/null || true
 
@@ -120,6 +119,7 @@ systemctl --global enable steamos-manager-session-cleanup.service
 systemctl --global enable armada-steam-default-session.service
 systemctl --global enable armada-steam-charging-eta.service
 systemctl --global enable armada-steam-file-picker.service
+systemctl --global enable armada-bottom-screen.service
 systemctl enable armada-bootimg-sync.service
 systemctl enable armada-esp-rename.service
 systemctl enable armada-boot-hotkeys.service

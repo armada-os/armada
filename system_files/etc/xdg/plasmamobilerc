@@ -1,2 +1,5 @@
+[General]
+alwaysShowKeyboardToggleOnNavigationPanel=true
+
 [InitialStart]
 wizardRun=true

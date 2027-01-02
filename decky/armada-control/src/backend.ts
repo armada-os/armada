@@ -60,6 +60,7 @@ export const setSleepLogsEnabled = (enabled: boolean) => call<[boolean], boolean
 export const reapplyPerf = () => call<[], { pids?: number }>("reapply_perf");
 export const restartGameMode = () => call<[], boolean>("restart_game_mode");
 export const setControllerType = (value: string) => call<[string], string>("set_controller_type", value);
+export const setDesktopMouseEnabled = (enabled: boolean) => call<[boolean], boolean>("set_desktop_mouse_enabled", enabled);
 export interface ChargingLedState {
   enabled: boolean | null;
   brightness?: number;

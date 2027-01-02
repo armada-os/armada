@@ -6,6 +6,7 @@ After=armada-bottom-gamescope.service
 StartLimitIntervalSec=0
 
 [Service]
+ExecCondition=/usr/libexec/armada/bottom-gamescope --supported
 ExecStartPre=/usr/bin/touch %t/armada-bottom-screen-active
 ExecStart=/usr/bin/armada-run-bottom -- /usr/libexec/armada/armada-plasma-session bottom
 ExecStopPost=/usr/bin/rm -f %t/armada-bottom-screen-active
@@ -14,6 +15,9 @@ RestartSec=1
 RestartSteps=5
 RestartMaxDelaySec=30
 TimeoutStopSec=10
+IOWeight=1
+# systemd's own background weight; idle starves the keyboard during games.
+CPUWeight=30
 
 [Install]
 WantedBy=gamescope-session-plus@steam.service

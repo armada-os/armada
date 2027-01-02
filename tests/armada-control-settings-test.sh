@@ -13,6 +13,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from unittest import mock
 
 root = pathlib.Path(sys.argv[1])
 work = pathlib.Path(sys.argv[2])
@@ -58,9 +59,9 @@ def fake_session_systemctl(*args, check=True, timeout=30):
     systemctl_calls.append(args)
     if args[:2] == ("is-enabled", "--quiet"):
         return Result(0 if unit_state["enabled"] else 1)
-    if args[0] == "enable":
+    if args[0] == "unmask":
         unit_state["enabled"] = True
-    elif args[0] == "disable":
+    elif args[0] == "mask":
         unit_state["enabled"] = False
     return Result(0)
 
@@ -74,10 +75,10 @@ control.device_env = lambda: {
 }
 assert control.action_get_bottom_screen_enabled({}) == {"enabled": False}
 assert control.action_set_bottom_screen_enabled({"enabled": True}) == {"enabled": True}
-assert ("enable", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
+assert ("unmask", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
 assert bottom_starts == [True]
 assert control.action_set_bottom_screen_enabled({"enabled": False}) == {"enabled": False}
-assert ("disable", "--now", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
+assert systemctl_calls[-3:-1] == [("stop", control.BOTTOM_SCREEN_SERVICE), ("mask", control.BOTTOM_SCREEN_SERVICE)]
 
 assert bottom_starts == [True]
 
@@ -117,6 +118,47 @@ assert control.BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text() == "40\n"
 (secondary_backlight / "brightness").write_text("255\n")
 control.restore_bottom_screen_brightness()
 assert (secondary_backlight / "brightness").read_text() == "255\n"
+
+sys.path.insert(0, str(root / "decky/armada-control/py_modules"))
+from armada_control import controller as plugin_controller
+
+kwinrc = {"gamecontrollerEnabled": "true"}
+kconfig_calls = []
+
+
+def fake_kconfig(command, **kwargs):
+    assert kwargs.get("check") is True
+    kconfig_calls.append(command)
+    key = command[command.index("--key") + 1]
+    if command[1] == "/usr/bin/kwriteconfig6":
+        kwinrc[key] = command[-1]
+    return subprocess.CompletedProcess(command, 0, stdout=kwinrc.get(key, "") + "\n")
+
+
+def daemon_call(action, **payload):
+    return control.handle({"action": action, **payload})
+
+
+with mock.patch.object(control, "session_user_command", lambda *command: ["as-user", *command]), \
+        mock.patch.object(subprocess, "run", fake_kconfig), \
+        mock.patch.object(plugin_controller, "call", daemon_call):
+    assert plugin_controller.set_desktop_mouse_enabled(False) is False
+    assert plugin_controller.desktop_mouse_enabled() is False
+    assert plugin_controller.set_desktop_mouse_enabled(True) is True
+    try:
+        plugin_controller.set_desktop_mouse_enabled("false")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid desktop mouse state was accepted")
+    key = ["--file", "kwinrc", "--group", "Plugins", "--key", "gamecontrollerEnabled"]
+    read = ["as-user", "/usr/bin/kreadconfig6", *key]
+    write = ["as-user", "/usr/bin/kwriteconfig6", *key, "--type", "bool"]
+    assert kconfig_calls == [[*write, "false"], read, read, [*write, "true"], read]
+    with mock.patch.object(plugin_controller, "call", side_effect=OSError):
+        assert plugin_controller.desktop_mouse_enabled() is None
+    del kwinrc["gamecontrollerEnabled"]
+    assert control.desktop_mouse_enabled() is False
 
 helper_calls = []
 control.run = lambda command, timeout=20: helper_calls.append(command)

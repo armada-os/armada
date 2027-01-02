@@ -16,7 +16,7 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
 - `patches/0006-Give-the-emoji-and-hide-keys-a-full-key-width.patch`
   source: armada
-- `patches/0007-Hide-the-strip-on-desktops-when-it-is-unused.patch`
+- `patches/0007-Hide-the-strip-when-it-is-unused.patch`
   source: armada
 - `patches/0008-Add-desktop-keys-above-the-phone-layouts.patch`
   source: armada
@@ -29,4 +29,6 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0012-Exit-at-once-on-SIGTERM.patch`
   source: armada; reverts upstream da8f5d59eee00f8303a9a3aff7e4e8d161e1f3d2
 - `patches/0013-Make-the-modifier-keys-work-like-real-ones.patch`
+  source: armada
+- `patches/0014-Build-the-emoji-picker-only-while-it-is-open.patch`
   source: armada

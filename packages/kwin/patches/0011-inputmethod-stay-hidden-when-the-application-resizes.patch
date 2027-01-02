@@ -1,0 +1,61 @@
+From 1a1b6e2edde3c1f64977b97785b3bd690f29cbda Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 21:40:00 -0500
+Subject: [PATCH] inputmethod: stay hidden when the application resizes
+
+Hiding the on-screen keyboard gives its space back to the application.
+Chromium then commits the new position of its cursor, and every commit
+of an enabled text-input-v3 counts as a request for the keyboard. So in
+an Electron application such as Discord the keyboard comes right back.
+
+Commits without a new enable request can't just be ignored, as Chromium
+sends nothing else for a tap on a text field that already has the
+focus. After the keyboard was hidden, take a commit as a request for it
+only when something was pressed since then. A tap on the text field
+still opens it again.
+---
+ src/inputmethod.cpp | 7 +++++++
+ src/inputmethod.h   | 2 ++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/src/inputmethod.cpp b/src/inputmethod.cpp
+index c24d803..687535a 100644
+--- a/src/inputmethod.cpp
++++ b/src/inputmethod.cpp
+@@ -999,6 +999,9 @@ void InputMethod::updateVisible()
+     }
+ 
+     m_visible = visible;
++    if (!visible) {
++        m_hideInteractionSerial = input()->lastInteractionSerial();
++    }
+     Q_EMIT visibleChanged();
+ }
+ 
+@@ -1037,6 +1040,10 @@ void InputMethod::forceActivate()
+ 
+ void InputMethod::textInputInterfaceV3EnableRequested()
+ {
++    // Clients also commit when they resize after the panel was hidden; refreshActive() shows it again.
++    if (!m_visible && input()->lastInteractionSerial() == m_hideInteractionSerial) {
++        return;
++    }
+     refreshActive();
+     auto t3 = waylandServer()->seat()->textInputV3();
+     if (t3->implicitShowPanelRequired()) {
+diff --git a/src/inputmethod.h b/src/inputmethod.h
+index a82a33e..ff48cdf 100644
+--- a/src/inputmethod.h
++++ b/src/inputmethod.h
+@@ -323,6 +323,8 @@ private:
+     bool m_forceShowRequested = false;
+     // The last interaction when the keyboard focus last changed
+     uint32_t m_focusInteractionSerial = 0;
++    // The last interaction when the panel was last hidden
++    uint32_t m_hideInteractionSerial = 0;
+ };
+ 
+ }
+-- 
+2.56.1
+
