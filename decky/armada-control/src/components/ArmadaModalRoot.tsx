@@ -2,7 +2,7 @@ import { DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHead
 import type { ModalRootProps } from "@decky/ui";
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { fieldSelector } from "../lib/steamClasses";
+import { steamSelectors } from "../lib/steamClasses";
 import { SteamNavigation } from "./SteamNavigation";
 import type { NavigationHandle } from "./SteamNavigation";
 import { revealModalFocus } from "../lib/modalScroll";
@@ -49,7 +49,7 @@ export function ArmadaModalRoot({ children, className = "", modalClassName = "",
         tabIndex={-1}
         noFocusRing
         scrollIntoViewWhenChildFocused="force"
-        fnScrollIntoViewHandler={(target) => revealModalFocus(boundary.current, target.Element, fieldSelector)}
+        fnScrollIntoViewHandler={(target) => revealModalFocus(boundary.current, target.Element, steamSelectors.field)}
       >{children}</SteamNavigation>
     </ModalRoot>
   );

@@ -1,13 +1,10 @@
-import { gamepadDialogClasses, quickAccessControlsClasses } from "@decky/ui";
 import { theme } from "./theme";
-import { classSelector } from "./lib/steamClasses";
+import { steamSelectors } from "./lib/steamClasses";
 import { visualStyles } from "./components/visualStyles";
 import { tabNavigationStyles } from "./components/TabNavigation.styles";
 import { disabledButtonStyles } from "./components/buttonStyles";
 
-const nativeSection = classSelector(quickAccessControlsClasses.PanelSection);
-const nativeSectionTitle = classSelector(quickAccessControlsClasses.PanelSectionTitle);
-const nativeDescription = classSelector(gamepadDialogClasses.FieldDescription);
+const { panelSection: nativeSection, panelSectionTitle: nativeSectionTitle, fieldDescription: nativeDescription, sliderTrack } = steamSelectors;
 
 const sectionStyles = `
       .armada-control-tab-content ${nativeSection} {
@@ -168,13 +165,12 @@ export const styles = `
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      /* Steam names the slider track literally; gamepadSliderClasses no longer has it. */
-      .armada-control-tabs .armada-rgb-hue .SliderTrack {
+      .armada-control-tabs .armada-rgb-hue ${sliderTrack} {
         --left-track-color: transparent;
         --colored-toggles-main-color: transparent;
         background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
       }
-      .armada-control-tabs .armada-rgb-saturation .SliderTrack {
+      .armada-control-tabs .armada-rgb-saturation ${sliderTrack} {
         --left-track-color: transparent;
         --colored-toggles-main-color: transparent;
         background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 1));
