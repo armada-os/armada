@@ -143,6 +143,14 @@ def patch_tweaks(changes):
         return load_tweaks()
 
 
+def _clean_stand_ins(value):
+    if not isinstance(value, dict):
+        return {}
+    return {appid: {"tool": entry["tool"], "fallback": entry["fallback"]} for appid, entry in value.items()
+            if str(appid).isdigit() and isinstance(entry, dict)
+            and isinstance(entry.get("tool"), str) and isinstance(entry.get("fallback"), str)}
+
+
 def load_compat_applied():
     # Only a missing file is a fresh install; reading a damaged one as empty would repin every game.
     try:
@@ -156,19 +164,26 @@ def load_compat_applied():
     if not isinstance(appids, list):
         appids = []
     proton_default = loaded.get("protonDefault")
+    stand_ins = loaded.get("standIns")
     return {
         "appids": sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int),
         "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "standIns": _clean_stand_ins(stand_ins),
     }
 
 
-def save_compat_applied(appids, proton_default=None):
+# None keeps the saved value. stand_ins records games moved off a missing tool, and where they went.
+def save_compat_applied(appids, proton_default=None, stand_ins=None):
     clean = sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
+    saved = load_compat_applied() if None in (proton_default, stand_ins) else {}
     if proton_default is None:
-        proton_default = load_compat_applied()["protonDefault"]
+        proton_default = saved["protonDefault"]
+    if stand_ins is None:
+        stand_ins = saved["standIns"]
     state = {
         "appids": clean,
         "protonDefault": proton_default if isinstance(proton_default, str) else "",
+        "standIns": _clean_stand_ins(stand_ins),
     }
     text = json.dumps(state, indent=2, sort_keys=True) + "\n"
     call("write_config", name="compat-applied", text=text)

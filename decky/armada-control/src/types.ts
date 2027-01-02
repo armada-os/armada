@@ -70,6 +70,13 @@ export interface Tweaks {
 export interface CompatAppliedState {
   appids: string[];
   protonDefault: string;
+  standIns?: Record<string, StandIn>;
+}
+
+// A game moved while its tool was missing. tool is empty when a profile already names it.
+export interface StandIn {
+  tool: string;
+  fallback: string;
 }
 
 export interface GameMaintenanceState {

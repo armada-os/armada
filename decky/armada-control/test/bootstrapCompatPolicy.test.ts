@@ -10,6 +10,7 @@ function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, p
   const saved: Array<string | undefined> = [];
   // Run the delayed startup task without waiting on a real timer.
   let start!: () => void;
+  let componentsChanged!: () => void;
   const plugin = loadModule("index.tsx", (id: string) => {
     if (id === "@decky/api") return { definePlugin: (create: () => any) => create() };
     if (id === "./Content") return { Content: "Content" };
@@ -24,6 +25,7 @@ function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, p
       },
     };
     if (id === "./lib/steamCompat") return app.api;
+    if (id === "./lib/removedComponents") return { onComponentsChanged: (listener: () => void) => { componentsChanged = listener; return () => {}; } };
     if (id === "./lib/steamProfileLocalization") return { registerSteamProfileLocalization: () => () => {} };
     if (id === "./lib/updateWatcher") return { registerUpdateWatcher: () => () => {} };
     if (id === "./lib/lowPowerDownloads") return { registerLowPowerDownloadEntry: () => () => {} };
@@ -39,7 +41,7 @@ function bootstrap(t: TestContext, app: ReturnType<typeof setup>, config: any, p
   } });
   return {
     plugin: plugin.default,
-    ready: ready.promise, finished: finished.promise, saved,
+    ready: ready.promise, finished: finished.promise, saved, componentsChanged: () => componentsChanged(),
     start: async () => {
       await ready.promise;
       start();
@@ -106,7 +108,8 @@ test("a factory default replacing a removed tool moves the games still pinned to
     t.mock.timers.tick(2000);
   }
   assert.deepEqual(writes, [[1, stable]]);
-  assert.deepEqual(startup.saved, [stable, undefined]);
+  // The moved game is recorded before it moves, then the pass is saved.
+  assert.deepEqual(startup.saved, [stable, undefined, undefined]);
 });
 
 test("bootstrap checks the revision inside its queue even when a choice changes away and back", async (t) => {
@@ -166,7 +169,7 @@ test("late Proton discovery retries with an unchanged library and preserves user
   t.mock.timers.tick(2000);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(app.writes, [[1, experimental]]);
-  assert.deepEqual(startup.saved, [undefined, experimental]);
+  assert.deepEqual(startup.saved, [undefined, experimental, undefined]);
 });
 
 test("local records arriving after migration move only matching pins while the default is unchanged", async (t) => {
@@ -228,4 +231,21 @@ test("a plugin Decky loads later has its declared wrapper removed, until dismoun
   assert.doesNotMatch(app.details.get(1).strLaunchOptions, /lsfg/);
   startup.plugin.onDismount();
   assert.equal(listeners.size, 0);
+});
+
+test("a tool Armada Store removes after startup moves its games without a restart", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const gone = "gone-proton";
+  const app = setup([experimental, stable, gone]);
+  app.game(1, gone, 250);
+  const pins: Record<string, string> = { "1": gone };
+  const startup = bootstrap(t, app, { tweaks: { global: { windowsCompatTool: experimental }, games: {} }, protonDefaults: [experimental] },
+    experimental, undefined, undefined, pins);
+  await startup.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.writes, []);
+  app.removed.proton.add(gone);
+  startup.componentsChanged();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(app.writes, [[1, experimental]]);
 });

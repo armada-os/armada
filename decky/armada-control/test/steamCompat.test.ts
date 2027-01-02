@@ -101,9 +101,70 @@ test("games pinned to a missing tool move to the default, and a profile keeps na
   api.configureCompatPolicy(experimental, true, [], [stable], profiles);
   api.initializeHandledGames([]);
   const pins = { "1": "removed-proton", "2": "steamlinuxruntime", "3": stable, "4": "removed-proton", "5": "removed-proton" };
-  assert.equal(await api.reconcileToolPins(async () => pins), true);
+  assert.equal(await api.reconcileToolPins(async () => pins, {}, async () => {}), true);
   assert.deepEqual(writes, [[1, experimental], [4, experimental]]);
   assert.deepEqual(profiles["4"], { enabled: true, steamCompatTool: "removed-proton" });
+});
+
+test("games on a tool Armada Store removed move to the default and back, unless they moved on", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed, publish } = setup([experimental, stable, gone]);
+  for (const id of [1, 2, 3, 4]) game(id, id === 3 ? stable : gone, 250);
+  api.configureCompatPolicy(experimental, true, [], [stable]);
+  api.initializeHandledGames([]);
+  const pins: Record<string, string> = { "1": gone, "2": gone, "3": stable, "4": gone };
+  const standIns: Record<string, { tool: string; fallback: string }> = {};
+  const saved: string[] = [];
+  let clearedAfterLoad = "";
+  const loadPins = async () => {
+    const snapshot = { ...pins };
+    delete pins[clearedAfterLoad];
+    return snapshot;
+  };
+  const reconcile = () => api.reconcileToolPins(loadPins, standIns, async () => { saved.push(JSON.stringify(standIns)); });
+  removed.proton.add(gone);
+  assert.equal(await reconcile(), true);
+  assert.deepEqual(writes, [[1, experimental], [2, experimental], [4, experimental]]);
+  // Each move is recorded first, then the pass is saved.
+  assert.deepEqual(saved.map((entry) => Object.keys(JSON.parse(entry))), [["1"], ["1", "2"], ["1", "2", "4"], ["1", "2", "4"]]);
+  Object.assign(pins, { "1": experimental, "2": experimental, "4": experimental });
+  removed.proton.delete(gone);
+  publish(2, stable, 250);
+  // Game 4's pin is cleared after the pass has read the mappings.
+  clearedAfterLoad = "4";
+  publish(4, "", 0);
+  assert.equal(await reconcile(), true);
+  assert.deepEqual(writes, [[1, experimental], [2, experimental], [4, experimental], [1, gone]]);
+  assert.deepEqual(standIns, {});
+});
+
+test("games move back when the removed tool is the global default", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed } = setup([experimental, stable, gone]);
+  game(1, gone, 250);
+  api.configureCompatPolicy(gone, true, [], [stable]);
+  api.initializeHandledGames([]);
+  const standIns: Record<string, { tool: string; fallback: string }> = {};
+  const reconcile = (pin: string) => api.reconcileToolPins(async () => ({ "1": pin }), standIns, async () => {});
+  removed.proton.add(gone);
+  await reconcile(gone);
+  removed.proton.delete(gone);
+  // The default can change in between; the recorded fallback still identifies the move.
+  api.setWindowsCompatTool(experimental);
+  await reconcile(stable);
+  assert.deepEqual(writes, [[1, stable], [1, gone]]);
+});
+
+test("a game stays put when its stand-in record cannot be saved", async () => {
+  const gone = "gone-proton";
+  const { api, game, writes, removed } = setup([experimental, stable, gone]);
+  game(1, gone, 250);
+  api.configureCompatPolicy(experimental, true, [], [stable]);
+  api.initializeHandledGames([]);
+  removed.proton.add(gone);
+  const standIns = {};
+  assert.equal(await api.reconcileToolPins(async () => ({ "1": gone }), standIns, async () => { throw new Error("disk"); }), false);
+  assert.deepEqual([writes, standIns], [[], {}]);
 });
 
 test("a profile gets its tool back once installed, unless the game moved to another tool", async () => {
@@ -118,7 +179,7 @@ test("a profile gets its tool back once installed, unless the game moved to anot
   api.configureCompatPolicy(experimental, true, [], [stable], { "1": profile, "2": profile, "3": profile, "5": profile });
   api.initializeHandledGames([]);
   const pins = { "1": experimental, "2": stable, "3": returned, "4": experimental, "5": "removed-proton" };
-  assert.equal(await api.reconcileToolPins(async () => pins), true);
+  assert.equal(await api.reconcileToolPins(async () => pins, {}, async () => {}), true);
   assert.deepEqual(writes.sort(), [[1, returned], [5, returned]]);
 });
 
@@ -131,7 +192,7 @@ test("pins to a missing tool are repaired whatever the new-game setting, and cle
     game(1, "", 0);
     api.configureCompatPolicy(tool, autoApply, [], [stable]);
     api.initializeHandledGames([]);
-    assert.equal(await api.reconcileToolPins(async () => ({ "1": "removed-proton" })), true);
+    assert.equal(await api.reconcileToolPins(async () => ({ "1": "removed-proton" }), {}, async () => {}), true);
     assert.deepEqual(writes, expected);
   }
 });
@@ -141,10 +202,10 @@ test("Steam's own default naming a missing tool moves to the image default befor
   game(1, "", 0);
   api.configureCompatPolicy(api.FOLLOW_STEAM_COMPAT, true, [], [stable, experimental]);
   api.initializeHandledGames([]);
-  assert.equal(await api.reconcileToolPins(async () => ({ "0": "removed-proton", "1": "removed-proton" })), true);
+  assert.equal(await api.reconcileToolPins(async () => ({ "0": "removed-proton", "1": "removed-proton" }), {}, async () => {}), true);
   assert.deepEqual(writes, [[0, stable], [1, ""]]);
   writes.length = 0;
-  assert.equal(await api.reconcileToolPins(async () => ({ "0": experimental })), false);
+  assert.equal(await api.reconcileToolPins(async () => ({ "0": experimental })), true);
   assert.deepEqual(writes, []);
 });
 
@@ -153,7 +214,7 @@ test("pins wait while Steam lists only some tools", async () => {
   game(1, "", 0);
   api.configureCompatPolicy("", true, [], [stable, experimental]);
   api.initializeHandledGames([]);
-  assert.equal(await api.reconcileToolPins(async () => ({ "1": stable })), "retry");
+  assert.equal(await api.reconcileToolPins(async () => ({ "1": stable })), false);
   assert.deepEqual(writes, []);
 });
 

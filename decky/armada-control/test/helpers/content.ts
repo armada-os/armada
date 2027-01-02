@@ -89,6 +89,7 @@ export function createContentFixture({ games = [], autoLoad = false }: { games?:
       getConfig: () => request("full"), getInitialConfig: () => request("initial"), getStartupConfig: () => request("startup"),
     },
     "./lib/configSections": configSections,
+    "./lib/removedComponents": { onComponentsChanged: () => () => {} },
     "./lib/configMutation": { configFieldRevision },
     "./components/widgets": { SupportingText: "SupportingText", ButtonRow: "ButtonRow" },
     "./hooks/useDebouncedSave": { useDebouncedSave: (options: any) => { saveOptions = options; } },
