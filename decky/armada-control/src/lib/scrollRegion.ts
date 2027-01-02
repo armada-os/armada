@@ -1,7 +1,3 @@
-export function steamFieldSelector(classMap: ReadonlyArray<{ Field?: string }>) {
-  return [...new Set(classMap.map(({ Field }) => Field).filter(Boolean))].map((name) => `.${name}`).join(", ");
-}
-
 export function findDeckyTitle(element: HTMLElement | null | undefined, titleClass: string | undefined) {
   return titleClass ? element?.closest('[role="tabpanel"]')?.querySelector<HTMLElement>(`.${titleClass}`) : undefined;
 }

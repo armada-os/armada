@@ -1,16 +1,14 @@
-import { classMap, DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, Focusable, ModalRoot } from "@decky/ui";
+import { DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, Focusable, ModalRoot } from "@decky/ui";
 import type { ModalRootProps } from "@decky/ui";
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { steamFieldSelector } from "../lib/scrollRegion";
+import { fieldSelector } from "../lib/steamClasses";
 import { SteamNavigation } from "./SteamNavigation";
 import type { NavigationHandle } from "./SteamNavigation";
 import { revealModalFocus } from "../lib/modalScroll";
 import { ArmadaStyles } from "./ArmadaStyles";
 import { useModalReturnFocus } from "./modalFocusView";
 import { registerModalFocusScope } from "../lib/modalFocus";
-
-const fieldSelector = steamFieldSelector(classMap);
 
 export function ArmadaDialogFooter({ children }: { children: ReactNode }) {
   return <DialogFooter>

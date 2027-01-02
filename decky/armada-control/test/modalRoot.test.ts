@@ -4,8 +4,8 @@ import { loadModule } from "./helpers/loadModule.ts";
 
 const modal = loadModule("components/ArmadaModalRoot.tsx", {
   "./SteamNavigation": { SteamNavigation: "Focusable" },
-  "../lib/scrollRegion": { steamFieldSelector: () => "" },
-  "@decky/ui": { classMap: [], DialogBody: "Body", DialogButton: "Cancel", DialogButtonPrimary: "Confirm" },
+  "../lib/steamClasses": { fieldSelector: ".native-field" },
+  "@decky/ui": { DialogBody: "Body", DialogButton: "Cancel", DialogButtonPrimary: "Confirm" },
   react: {}, "./modalFocusView": {}, "../lib/modalFocus": {}, "../lib/modalScroll": {}, "./ArmadaStyles": {},
 });
 

@@ -1,48 +1,40 @@
-import { classMap, gamepadSliderClasses } from "@decky/ui";
+import { gamepadDialogClasses, quickAccessControlsClasses } from "@decky/ui";
 import { theme } from "./theme";
+import { classSelector } from "./lib/steamClasses";
 import { visualStyles } from "./components/visualStyles";
 import { tabNavigationStyles } from "./components/TabNavigation.styles";
 import { disabledButtonStyles } from "./components/buttonStyles";
 
-// Steam has several section styles, so one class module may not match the rendered section.
-const sectionStyles = classMap
-  .filter((classes) => classes.PanelSection && classes.PanelSectionTitle)
-  .map((classes) => `
-      .armada-control-tab-content .${classes.PanelSection} {
+const nativeSection = classSelector(quickAccessControlsClasses.PanelSection);
+const nativeSectionTitle = classSelector(quickAccessControlsClasses.PanelSectionTitle);
+const nativeDescription = classSelector(gamepadDialogClasses.FieldDescription);
+
+const sectionStyles = `
+      .armada-control-tab-content ${nativeSection} {
         margin-block-end: 0;
       }
-      .armada-control-tab-content .${classes.PanelSection} ~ .${classes.PanelSection}:has(> .${classes.PanelSectionTitle}) {
+      .armada-control-tab-content ${nativeSection} ~ ${nativeSection}:has(> ${nativeSectionTitle}) {
         border-block-start: ${theme.separatorWidth} solid ${theme.separator};
         padding-block-start: ${theme.spaceLarge};
       }
-      .armada-control-tab-content .${classes.PanelSectionTitle}:has(+ .armada-section-description, + * .armada-section-description) {
+      .armada-control-tab-content ${nativeSectionTitle}:has(+ .armada-section-description, + * .armada-section-description) {
         padding-block-end: 0;
       }
-  `).join("");
+`;
 
-const descriptionStyles = classMap
-  .filter((classes) => classes.FieldDescription)
-  .map((classes) => `
-      .armada-control-tabs .${classes.FieldDescription},
-      .armada-control-dialog .${classes.FieldDescription} {
+const descriptionStyles = `
+      .armada-control-tabs ${nativeDescription},
+      .armada-control-dialog ${nativeDescription} {
         color: ${theme.supportingText};
       }
-      .armada-control-tabs .armada-notice .${classes.FieldDescription} {
+      .armada-control-tabs .armada-notice ${nativeDescription} {
         margin-block-start: 0;
       }
-      .armada-control-tabs .armada-note-error .${classes.FieldDescription},
-      .armada-control-dialog .armada-note-error .${classes.FieldDescription} {
+      .armada-control-tabs .armada-note-error ${nativeDescription},
+      .armada-control-dialog .armada-note-error ${nativeDescription} {
         color: ${theme.error};
       }
-  `).join("");
-
-const nativeSelector = (key: string) => {
-  const names = [...new Set(classMap
-    .filter((classes) => key !== "PanelSection" || classes.PanelSectionTitle)
-    .map((classes) => classes[key]).filter(Boolean))];
-  return names.length ? `:is(${names.map((name) => `.${name}`).join(", ")})` : ":not(*)";
-};
-const nativeSection = nativeSelector("PanelSection");
+`;
 
 export const styles = `
       .armada-section-divider { border-block-start: ${theme.separatorWidth} solid ${theme.separator}; padding-block-start: ${theme.spaceLarge}; }
@@ -176,12 +168,13 @@ export const styles = `
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .armada-control-tabs .armada-rgb-hue .${gamepadSliderClasses.SliderTrack} {
+      /* Steam names the slider track literally; gamepadSliderClasses no longer has it. */
+      .armada-control-tabs .armada-rgb-hue .SliderTrack {
         --left-track-color: transparent;
         --colored-toggles-main-color: transparent;
         background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
       }
-      .armada-control-tabs .armada-rgb-saturation .${gamepadSliderClasses.SliderTrack} {
+      .armada-control-tabs .armada-rgb-saturation .SliderTrack {
         --left-track-color: transparent;
         --colored-toggles-main-color: transparent;
         background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 1));

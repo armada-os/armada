@@ -1,9 +1,8 @@
-import { classMap, staticClasses } from "@decky/ui";
+import { staticClasses } from "@decky/ui";
 import { useLayoutEffect } from "react";
 import type { RefObject } from "react";
-import { bindScrollPadding, findDeckyTitle, findScrollParent, isEdgeFocusableRegion, revealScrollRegion, steamFieldSelector } from "../lib/scrollRegion";
-
-const fieldSelector = steamFieldSelector(classMap);
+import { bindScrollPadding, findDeckyTitle, findScrollParent, isEdgeFocusableRegion, revealScrollRegion } from "../lib/scrollRegion";
+import { fieldSelector } from "../lib/steamClasses";
 
 export function useStickyHeader(root: RefObject<HTMLDivElement | null>, header: RefObject<HTMLDivElement | null>) {
   useLayoutEffect(() => {
@@ -72,7 +71,7 @@ export function useStickyHeader(root: RefObject<HTMLDivElement | null>, header: 
     if (navigation.contains(target)) {
       scroller.scrollTo({ top: 0, behavior: "instant" });
     } else {
-      const field = fieldSelector ? target.closest<HTMLElement>(fieldSelector) : null;
+      const field = target.closest<HTMLElement>(fieldSelector);
       const region = field && element.contains(field) ? field : target;
       const panel = target.closest<HTMLElement>(".armada-control-tab-content");
       const revealEnd = !!panel && element.contains(panel) && isEdgeFocusableRegion(panel, region, "end");
