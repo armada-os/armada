@@ -358,15 +358,20 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
     return map;
   }, [status]);
 
+  // For jobs just queued: the watcher reports them if the caller closes first.
+  const followJobs = useCallback(() => {
+    refreshStatus();
+    watchJobs(reportJobs);
+  }, [refreshStatus]);
+
   const run = useCallback((work: Promise<unknown>, onDone?: () => void) => {
     work
       .then(() => {
         onDone?.();
-        refreshStatus();
-        watchJobs(reportJobs);
+        followJobs();
       })
       .catch((error) => toast(title, errorText(error)));
-  }, [refreshStatus, toast]);
+  }, [followJobs, toast]);
 
   const addToSteamFlow = async (app: CatalogApp) => {
     const pending = shortcutAdds.get(app.id);
@@ -676,7 +681,7 @@ export function useAppManager(title: string, options: AppManagerOptions = {}) {
 
   return {
     locale, fontClass, menuText, catalog, status, updates, message, jobs, view, setView, takePageFocus,
-    run, toast, openMenu, refreshCatalog, refreshStatus, categoryApps,
+    run, toast, openMenu, refreshCatalog, refreshStatus, followJobs, categoryApps,
     pendingUpdates, listed, startable, running, updateAll, cancelAll, checkForUpdates,
   };
 }
