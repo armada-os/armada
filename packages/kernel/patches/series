@@ -441,3 +441,5 @@
 0658-phy-qcom-qmp-combo-don-t-lose-Type-C-mode-changes.patch
 0659-ASoC-qcom-q6apm-lpass-dais-stop-DisplayPort-graphs-before-the-codec-shuts-down.patch
 0660-ASoC-qcom-sc8280xp-don-t-start-DisplayPort-audio-without-a-display.patch
+0662-drm-msm-dp-power-off-the-PHY-when-the-link-clock-fails-to-start.patch
+0663-soc-qcom-pmic_glink_altmode-Report-HPD-low-when-leaving-DP-alt-mode.patch

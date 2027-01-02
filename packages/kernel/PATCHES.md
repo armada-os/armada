@@ -1599,3 +1599,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0660-ASoC-qcom-sc8280xp-don-t-start-DisplayPort-audio-without-a-display.patch`
   source: armada
   upstream: local
+- `patches/0662-drm-msm-dp-power-off-the-PHY-when-the-link-clock-fails-to-start.patch`
+  source: armada
+  upstream: local
+- `patches/0663-soc-qcom-pmic_glink_altmode-Report-HPD-low-when-leaving-DP-alt-mode.patch`
+  source: https://lore.kernel.org/all/20261129232915.468-1-26rote@gmail.com/
+  upstream: https://lore.kernel.org/all/20261129232915.468-1-26rote@gmail.com/

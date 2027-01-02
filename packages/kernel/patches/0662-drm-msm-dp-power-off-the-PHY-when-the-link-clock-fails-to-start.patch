@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sat, 2 Jan 2027 00:30:00 -0500
+Subject: [PATCH] drm/msm/dp: power off the PHY when the link clock fails to
+ start
+
+msm_dp_ctrl_enable_mainlink_clocks() powers on the PHY before it starts
+the link clock. If the clock fails, msm_dp_ctrl_on_link() returns with
+the PHY still powered on. Every later phy_power_on() then only raises
+the power count and programs nothing, so DisplayPort stays dead until a
+restart.
+
+Power the PHY off in that case. If the clock fails during a training
+retry, the teardown already does that, but it also writes to the link
+registers. Skip those writes while the link clock is off.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -2112,11 +2112,11 @@ static int msm_dp_ctrl_deinitialize_mainlink(struct msm_dp_ctrl_private *ctrl,
+ 
+ 	phy = ctrl->phy;
+ 
+-	msm_dp_ctrl_mainlink_disable(ctrl);
+-
+-	msm_dp_ctrl_reset(&ctrl->msm_dp_ctrl, panel);
+-
+-	msm_dp_ctrl_link_clk_disable(&ctrl->msm_dp_ctrl);
++	if (ctrl->link_clks_on) {
++		msm_dp_ctrl_mainlink_disable(ctrl);
++		msm_dp_ctrl_reset(&ctrl->msm_dp_ctrl, panel);
++		msm_dp_ctrl_link_clk_disable(&ctrl->msm_dp_ctrl);
++	}
+ 
+ 	phy_power_off(phy);
+ 
+@@ -2465,8 +2465,10 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 		pixel_rate);
+ 
+ 	rc = msm_dp_ctrl_enable_mainlink_clocks(ctrl, panel);
+-	if (rc)
++	if (rc) {
++		phy_power_off(ctrl->phy);
+ 		return rc;
++	}
+ 
+ 	while (--link_train_max_retries) {
+ 		training_step = DP_TRAINING_NONE;
