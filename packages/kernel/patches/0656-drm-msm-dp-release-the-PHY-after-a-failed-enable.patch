@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 21:30:00 -0500
+Subject: [PATCH] drm/msm/dp: release the PHY after a failed enable
+
+If a display is unplugged during system sleep, resume still tries to
+enable it, and link training fails. The teardown after a failed enable
+skips the PHY, which stays initialized until the controller suspends.
+
+On a combo PHY, USB then can't start when the port is used again:
+
+  qcom-qmp-combo-phy 88e8000.phy: phy initialization timed-out
+  xhci-hcd xhci-hcd.0.auto: probe with driver xhci-hcd failed with error -110
+
+Release the PHY in that case too.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index ca21de9..06f6edc 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1624,8 +1624,12 @@ static void msm_dp_display_unprepare(struct msm_dp_display_private *dp)
+ 	 * link registers after a failed enable, but still release the
+ 	 * runtime-PM reference below.
+ 	 */
+-	if (!msm_dp_display->power_on)
++	if (!msm_dp_display->power_on) {
++		/* USB can't restart on a combo PHY that DisplayPort still holds */
++		if (dp->link->sink_count)
++			msm_dp_display_host_phy_exit(dp);
+ 		goto out;
++	}
+ 
+ 	/* dongle is still connected but sinks are disconnected */
+ 	if (dp->link->sink_count == 0)
+-- 
+2.52.0

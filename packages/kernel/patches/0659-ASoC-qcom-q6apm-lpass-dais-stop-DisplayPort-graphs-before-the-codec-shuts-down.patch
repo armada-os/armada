@@ -1,0 +1,105 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] ASoC: qcom: q6apm-lpass-dais: stop DisplayPort graphs before
+ the codec shuts down
+
+The ADSP's DisplayPort endpoint feeds the DP controller's audio engine.
+When a DisplayPort stream closes, soc_pcm_clean() shuts the DAIs of the
+back-end link down in reverse order, codec first. hdmi-codec's
+.shutdown then calls the display driver's .audio_shutdown, which turns
+the DP controller's audio engine off (on msm, msm_dp_audio_shutdown()
+clears bit 0 of MMSS_DP_AUDIO_CFG) while the DSP graph is still
+running: q6apm-lpass-dais leaves the graph running on the stop trigger
+and, on close, stops it only in its own .shutdown, which comes after
+the codec's.
+
+On a Huawei MateBook E Go (SC8280XP), a start on DISPLAY_PORT_RX_0 that
+follows a stream that ran and was closed this way often fails in the
+DSP, about 500 ms after the graph start (34 of 86 such starts in one
+test):
+
+  qcom-apm gprsvc:service:2:1: DSP returned error[1001002] 1
+  q6apm-lpass-dais ...: Failed to start APM port 104
+
+Whether the state that makes these starts fail is left in the DSP or in
+the DP controller is not known. In that test, the start after a failed
+one always succeeded (33 of 33), and the failure rate was about the
+same with 0.2 s, 1 s and 3 s between streams. The second controller
+(DISPLAY_PORT_RX_1) did not fail in the same test (0 of 39 starts). On
+Android, the audio HAL keeps writing to the stream after such a
+failure, and the output stays silent until the HAL closes the stream.
+
+Stop DisplayPort graphs in .hw_free, which runs before the shutdown of
+either DAI, so that the DSP stops feeding the DP controller before its
+audio engine goes away. This is the order a stream was torn down in
+before commit 31a70a71b3a7 ("ASoC: pcm: Reverse iterate DAIs when
+shutting them down"), when the CPU DAI was shut down first, and the one
+Qualcomm's downstream kernels have: the AFE port is closed before the
+display driver tears its audio down. The stop trigger is not used: on
+an XRUN it is called from q6apm-dai's period callback, which runs in
+the GPR receive workqueue, and q6apm_graph_stop() would then wait for a
+reply that only this single-threaded workqueue can deliver, until its
+5 s timeout.
+
+The stop needs the DP link to still run: issued while the engine is
+enabled but the link is idle, it fails after about 500 ms. On msm, a
+stream that is still open when the display is disabled is therefore
+closed before the link goes idle ("drm/msm/dp: let DisplayPort audio
+close before the main link goes idle").
+
+Tested on that tablet with a monitor on the first USB-C port, starting
+and stopping 0.5 s streams on DISPLAY_PORT_RX_0. On a kernel that also
+carried an msm DP change from outside this queue, which does not touch
+the audio register writes, 34 of 120 starts failed before this change
+and none of 80 with it. With this queue and this change, none of 140
+failed, among them ten series of 10 starts that each began about 2 s
+after the display had been turned off and on again (5) or HPD had
+dropped (5).
+
+Assisted-by: Claude:claude-opus-5-5
+Origin: local
+Upstream-Status: Pending
+---
+ sound/soc/qcom/qdsp6/q6apm-lpass-dais.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+index db62a4c..e9bc659 100644
+--- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
++++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+@@ -207,6 +207,26 @@ static void q6apm_lpass_dai_shutdown(struct snd_pcm_substream *substream, struct
+ 	dai_data->is_restored[dai->id] = false;
+ }
+ 
++/*
++ * Stop DisplayPort graphs at hw_free: the codec's shutdown, which runs before
++ * this DAI's, turns the DP controller's audio engine off, and the DSP must stop
++ * feeding the controller before that happens.
++ */
++static int q6hdmi_hw_free(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
++{
++	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(dai->dev);
++	int rc;
++
++	if (dai_data->is_port_started[dai->id]) {
++		rc = q6apm_graph_stop(dai_data->graph[dai->id]);
++		dai_data->is_port_started[dai->id] = false;
++		if (rc < 0)
++			dev_err(dai->dev, "failed to stop APM port (%d)\n", rc);
++	}
++
++	return 0;
++}
++
+ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+ 				   struct snd_soc_dai *dai)
+ {
+@@ -483,6 +503,7 @@ static const struct snd_soc_dai_ops q6i2s_ops = {
+ 
+ static const struct snd_soc_dai_ops q6hdmi_ops = {
+ 	.prepare	= q6apm_lpass_dai_prepare,
++	.hw_free	= q6hdmi_hw_free,
+ 	.startup	= q6apm_lpass_dai_startup,
+ 	.shutdown	= q6apm_lpass_dai_shutdown,
+ 	.hw_params	= q6hdmi_hw_params,
+-- 
+2.52.0

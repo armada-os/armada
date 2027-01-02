@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 21:30:00 -0500
+Subject: [PATCH] phy: qcom: qmp-combo: power up the USB PCS in usb_power_on
+
+qmp_combo_usb_power_off() powers the USB PCS down, but only
+qmp_combo_com_init() powers it up again. That function does nothing
+while the DisplayPort PHY is still initialized, so USB can't be turned
+off and on again during that time, and the PHY initialization times out.
+
+Power the PCS up in qmp_combo_usb_power_on().
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 7942311..11665f5 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4374,6 +4374,9 @@ static int qmp_combo_usb_power_on(struct phy *phy)
+ 		tx_tbl_num = cfg->tx_tbl_num;
+ 	}
+ 
++	/* qmp_combo_com_init() is skipped while DisplayPort holds the PHY */
++	qphy_setbits(pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL], SW_PWRDN);
++
+ 	qmp_configure(qmp->dev, serdes, serdes_tbl, serdes_tbl_num);
+ 
+ 	/* Tx, Rx, and PCS configurations */
+-- 
+2.52.0

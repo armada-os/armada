@@ -99,6 +99,7 @@
 0630-usb-dwc3-qcom-restore-UTMI-PIPE-clock-on-resume.patch
 0631-usb-dwc3-qcom-use-the-UTMI-clock-as-PIPE-clock-in-DisplayPort-only-modes.patch
 0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch
+0645-usb-dwc3-notify-the-glue-of-role-changes-from-the-mode-switch-work.patch
 
 # ============== Haptics ==============
 1000-input-misc-qcom-hv-haptics-sm8750.patch
@@ -126,6 +127,7 @@
 0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
 0634-drm-msm-dp-handle-hotplug-after-system-sleep-not-dur.patch
 0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch
+0646-drm-msm-dp-abort-link-training-early-when-AUX-writes-fail.patch
 0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
 0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch
 0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch
@@ -283,6 +285,10 @@
 0509-soc-qcom-pmic_glink_altmode-defer-until-mux-switch-ready.patch
 0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch
 0519-usb-typec-ucsi-clear-USB-role.patch
+0647-usb-typec-ucsi-Clear-the-connector-state-on-unregist.patch
+0648-usb-typec-ucsi-Disable-notifications-after-unregiste.patch
+0649-usb-typec-ucsi-glink-Handle-a-restart-of-the-remote-.patch
+0650-soc-qcom-pmic_glink-Deliver-notifications-from-a-fre.patch
 0603-ASoC-codecs-wcd939x-keep-the-codec-resumed-while-a-ja.patch
 0060-ASoC-qcom-sc8280xp-enable-MI2S-bit-clock-on-BE-startup.patch
 0072-ASoC-lpass-rx-macro-add-HPH-PCM-mode.patch
@@ -426,3 +432,14 @@
 1329-usb-typec-mux-wcd939x-Enter-standby-in-system-suspen.patch
 1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch
 1331-Input-edt-ft5x06-wake-the-system-with-a-double-tap.patch
+
+# ============== USB-C display unplug, replug and sleep ==============
+0654-drm-msm-dp-hold-one-runtime-PM-reference-per-plugged-state.patch
+0655-drm-msm-dp-do-not-record-a-failed-phy-init-as-done.patch
+0656-drm-msm-dp-release-the-PHY-after-a-failed-enable.patch
+0657-phy-qcom-qmp-combo-power-up-the-USB-PCS-in-usb_power_on.patch
+0658-phy-qcom-qmp-combo-don-t-lose-Type-C-mode-changes.patch
+0659-ASoC-qcom-q6apm-lpass-dais-stop-DisplayPort-graphs-before-the-codec-shuts-down.patch
+0660-ASoC-qcom-sc8280xp-don-t-start-DisplayPort-audio-without-a-display.patch
+0662-drm-msm-dp-power-off-the-PHY-when-the-link-clock-fails-to-start.patch
+0663-soc-qcom-pmic_glink_altmode-Report-HPD-low-when-leaving-DP-alt-mode.patch

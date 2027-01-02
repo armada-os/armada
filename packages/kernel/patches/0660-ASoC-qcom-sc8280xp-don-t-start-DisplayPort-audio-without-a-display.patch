@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Fri, 1 Jan 2027 21:30:00 -0500
+Subject: [PATCH] ASoC: qcom: sc8280xp: don't start DisplayPort audio without a display
+
+The DisplayPort port runs on the clock of the display, and the DSP
+refuses to start it while the display is off. This happens when a stream
+is resumed before the display is back, or after it was unplugged. The
+start fails, and the display stays silent after it is plugged in again:
+
+  q6apm-lpass-dais: Failed to start APM port 104
+
+Tell the port whether a display is on before it is triggered, and skip
+the start if there is none. hdmi-codec restarts the stream when the
+display is back.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/qdsp6/q6apm-lpass-dais.c | 14 ++++++++++++++
+ sound/soc/qcom/sc8280xp.c               | 26 ++++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+index e9bc659..b212e47 100644
+--- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
++++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+@@ -32,6 +32,7 @@ struct q6apm_lpass_dai_data {
+ 	bool is_port_started[APM_PORT_MAX];
+ 	bool is_prepared[APM_PORT_MAX];
+ 	bool is_restored[APM_PORT_MAX];
++	bool no_display_clk[APM_PORT_MAX];
+ 	struct audioreach_module_config module_config[APM_PORT_MAX];
+ 	struct q6apm_dai_priv_data priv[APM_PORT_MAX];
+ };
+@@ -227,6 +228,15 @@ static int q6hdmi_hw_free(struct snd_pcm_substream *substream, struct snd_soc_da
+ 	return 0;
+ }
+ 
++static int q6hdmi_set_sysclk(struct snd_soc_dai *dai, int clk_id, unsigned int freq, int dir)
++{
++	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(dai->dev);
++
++	dai_data->no_display_clk[dai->id] = !freq;
++
++	return 0;
++}
++
+ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+ 				   struct snd_soc_dai *dai)
+ {
+@@ -242,6 +252,9 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
+ 			dev_err(dai->dev, "No graph for APM port %d\n", dai->id);
+ 			return -EINVAL;
+ 		}
++		/* The DSP refuses the start of a port that has no clock. */
++		if (dai_data->no_display_clk[dai->id])
++			break;
+ 		if (!dai_data->is_port_started[dai->id]) {
+ 			ret = q6apm_graph_start(dai_data->graph[dai->id]);
+ 			if (ret < 0)
+@@ -507,6 +520,7 @@ static const struct snd_soc_dai_ops q6hdmi_ops = {
+ 	.startup	= q6apm_lpass_dai_startup,
+ 	.shutdown	= q6apm_lpass_dai_shutdown,
+ 	.hw_params	= q6hdmi_hw_params,
++	.set_sysclk	= q6hdmi_set_sysclk,
+ 	.set_fmt	= q6i2s_set_fmt,
+ 	.trigger	= q6apm_lpass_dai_trigger,
+ };
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index 55f79d1..f62e319 100644
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -557,6 +557,31 @@ static int sc8280xp_snd_prepare(struct snd_pcm_substream *substream)
+ 	return qcom_snd_sdw_prepare(substream, &data->stream_prepared[cpu_dai->id]);
+ }
+ 
++static int sc8280xp_snd_trigger(struct snd_pcm_substream *substream, int cmd)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct snd_soc_jack *dp_jack;
++
++	switch (cpu_dai->id) {
++	case DISPLAY_PORT_RX_0:
++		dp_jack = &data->dp_jack[0];
++		break;
++	case DISPLAY_PORT_RX_1 ... DISPLAY_PORT_RX_7:
++		dp_jack = &data->dp_jack[cpu_dai->id - DISPLAY_PORT_RX_1 + 1];
++		break;
++	default:
++		return 0;
++	}
++
++	/* Runs before the port's trigger, which skips the start without a clock */
++	return snd_soc_dai_set_sysclk(cpu_dai, 0,
++				      dp_jack->status & SND_JACK_AVOUT ?
++				      substream->runtime->rate : 0,
++				      SND_SOC_CLOCK_IN);
++}
++
+ static int sc8280xp_snd_hw_free(struct snd_pcm_substream *substream)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+@@ -585,6 +610,7 @@ static const struct snd_soc_ops sc8280xp_be_ops = {
+ 	.hw_params = sc8280xp_snd_hw_params,
+ 	.hw_free = sc8280xp_snd_hw_free,
+ 	.prepare = sc8280xp_snd_prepare,
++	.trigger = sc8280xp_snd_trigger,
+ };
+ 
+ static void sc8280xp_add_be_ops(struct snd_soc_card *card)
+-- 
+2.52.0
