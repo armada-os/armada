@@ -1,0 +1,13 @@
+{
+  "xenia-edge.config.toml": {
+    "[General]": {
+      "controller_hotkeys": "true"
+    },
+    "[HID]": {
+      "guide_button": true,
+      "hid": "sdl",
+      "left_stick_deadzone_percentage": 0,
+      "right_stick_deadzone_percentage": 0
+    }
+  }
+}

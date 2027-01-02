@@ -1,9 +1,38 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and LRA haptics
+Subject: [PATCH] arm64: dts: qcom: rp6: use Retroid's panel wiring, audio firmware and LRA haptics
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-@@ -131,6 +131,64 @@
+@@ -13,19 +13,6 @@
+ 	qcom,board-id = <0x1001f 0x00>;
+ 	qcom,msm-id = <0x25b 0x20000>;
+ 
+-	backlight: backlight {
+-		compatible = "pwm-backlight";
+-		pwms = <&pmk8550_pwm 0 860000>;
+-		brightness-levels = <1023 0>;
+-		num-interpolated-steps = <1023>;
+-		default-brightness-level = <600>;
+-		power-supply = <&vph_pwr>;
+-		enable-gpios = <&pmk8550_gpios 5 GPIO_ACTIVE_HIGH>;
+-		pinctrl-names = "default";
+-		pinctrl-0 = <&pwm_backlight_default>;
+-		status = "okay";
+-	};
+-
+ 	vdd_disp_1v8: vdd-disp-1v8-regulator {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "vdd_disp_1v8";
+@@ -44,7 +31,7 @@
+ 		regulator-min-microvolt = <2800000>;
+ 		regulator-max-microvolt = <2800000>;
+ 
+-		gpio = <&tlmm 142 GPIO_ACTIVE_HIGH>;
++		gpio = <&tlmm 143 GPIO_ACTIVE_HIGH>;
+ 		enable-active-high;
+ 	};
+ 
+@@ -131,6 +118,64 @@
  	axis-range = <1024>;
  };
  
@@ -68,9 +97,33 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &{/gpio-keys} {
  	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
  
-@@ -377,15 +435,19 @@
+@@ -171,13 +216,14 @@
+ 		pinctrl-1 = <&dsi_p_rst_suspend>, <&dsi_p_te_suspend>;
+ 		pinctrl-names = "default", "sleep";
+ 
+-		vddio-supply = <&vdd_disp_1v8>;
+-		avdd-supply = <&vdd_disp_2v8>;
++		vdd-supply = <&vreg_l11b_1p2>;
++		vddio-supply = <&vreg_l12b_1p8>;
++		vci-supply = <&vreg_l13b_3p0>;
++		vdd18-supply = <&vdd_disp_1v8>;
++		vdd28-supply = <&vdd_disp_2v8>;
+ 
+ 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+ 
+-		backlight = <&backlight>;
+-
+ 		rotation = <270>;
+ 
+ 		port {
+@@ -372,20 +418,22 @@
+         };
  };
  
+-&pmk8550_pwm {
+-	status = "okay";
+-};
+-
  &remoteproc_adsp {
 -	firmware-name = "qcom/sm8550/ayn/odin2/adsp.mbn",
 -			"qcom/sm8550/ayn/odin2/adsp_dtb.mbn";
@@ -82,11 +135,13 @@ Subject: [PATCH] arm64: dts: qcom: rp6: use device-specific audio firmware and L
  &spk_amp_l {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
++	awinic,audio-channel = <1>;
  };
  
  &spk_amp_r {
 -	firmware-name = "qcom/sm8550/ayn/odin2/aw883xx_acf.bin";
 +	firmware-name = "qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin";
++	awinic,audio-channel = <0>;
 +};
 +
 +&wcd938x {

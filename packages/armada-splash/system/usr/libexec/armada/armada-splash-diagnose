@@ -1,0 +1,32 @@
+#!/usr/bin/bash
+# Print the failure screen: what is wrong and what to do, then details.
+# Usage: armada-splash-diagnose PROBLEM [DETAIL...]; a known cause replaces PROBLEM.
+set -u
+
+LOW_SPACE_MB="${ARMADA_SPLASH_LOW_SPACE_MB:-250}" # Steam does not update, or start, with less
+problem="${1:-}"; shift
+cause=""
+
+# Requests the kernel gave up on this boot, when the system runs from an SD card.
+if [[ "$(findmnt -no SOURCE /sysroot 2>/dev/null)" =~ ^/dev/(mmcblk[0-9]+) ]]; then
+    cause="$(dmesg 2>/dev/null | grep -o "I/O error, dev ${BASH_REMATCH[1]}, sector [0-9]*" | tail -n 1)"
+fi
+free_kb="$(df -k --output=avail "${ARMADA_SPLASH_DIAG_HOME:-/var/home}" 2>/dev/null | tail -n 1 | tr -d ' ')"
+
+if [[ -n "$cause" ]]; then
+    echo "!The SD card has errors. Try another card."
+elif [[ "$free_kb" =~ ^[0-9]+$ ]] && (( free_kb < LOW_SPACE_MB * 1024 )); then
+    cause="$(( free_kb / 1024 )) MB free"
+    echo "!Storage is almost full. Hold Select during startup for Desktop Mode and delete some files."
+elif [[ -n "$problem" ]]; then
+    echo "!${problem} Restart the device. If it happens again, hold Select during startup for Desktop Mode."
+else
+    exit 0
+fi
+
+# The splash cuts what does not fit, so the details go last.
+echo " "
+version="$(. "${ARMADA_SPLASH_OS_RELEASE:-/etc/os-release}" 2>/dev/null && echo "${PRETTY_NAME:-}")"
+for detail in "$version" "$cause" "$@"; do
+    [[ -z "$detail" ]] || printf '%s\n' "$detail"
+done

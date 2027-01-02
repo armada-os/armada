@@ -1,0 +1,11 @@
+{
+  "latency": {
+    "Ymir.toml": {
+      "[Video]": {
+        "UseFullRefreshRateWithVideoSync": "false",
+        "SyncInFullscreenMode": "false",
+        "SyncInWindowedMode": "false"
+      }
+    }
+  }
+}

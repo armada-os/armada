@@ -1,0 +1,54 @@
+{
+  "_version": "0.0.1",
+  "cores": {
+    "blastem": {"name": "BlastEm", "primary": false},
+    "bluemsx": {"name": "blueMSX", "primary": true},
+    "bsnes": {"name": "bsnes", "primary": true},
+    "cemu": {"name": "Cemu", "primary": false},
+    "fbneo": {"name": "FinalBurn Neo", "primary": true},
+    "flycast": {"name": "Flycast", "primary": true},
+    "gambatte": {"name": "Gambatte", "primary": true},
+    "gearboy": {"name": "Gearboy", "primary": false},
+    "geargrafx": {"name": "Geargrafx", "primary": true},
+    "gearlynx": {"name": "Gearlynx", "primary": true},
+    "gearsystem": {"name": "Gearsystem", "primary": true},
+    "genesis_plus_gx": {"name": "Genesis Plus GX", "primary": true},
+    "geolith": {"name": "Geolith", "primary": true},
+    "hakux-lr": {
+      "name": "hakuX-lr",
+      "primary": true,
+      "github": {
+        "repo": "portare-ch/hakuX-lr",
+        "release": "latest",
+        "asset": "-aarch64\\.tar\\.gz$",
+        "files": {
+          "hakux-lr_libretro.so": "cores",
+          "hakux-lr_libretro.info": "info"
+        }
+      }
+    },
+    "handy": {"name": "Handy", "primary": false},
+    "mame": {"name": "MAME", "primary": true},
+    "mednafen_lynx": {"name": "Beetle Lynx", "primary": false},
+    "mednafen_ngp": {"name": "Beetle NeoPop", "primary": true},
+    "mednafen_pce": {"name": "Beetle PCE", "primary": false},
+    "mednafen_pce_fast": {"name": "Beetle PCE Fast", "primary": false},
+    "mednafen_psx": {"name": "Beetle PSX", "primary": false},
+    "mednafen_saturn": {"name": "Beetle Saturn", "primary": false},
+    "mednafen_supergrafx": {"name": "Beetle SuperGrafx", "primary": false},
+    "mednafen_wswan": {"name": "Beetle WonderSwan", "primary": true},
+    "melondsds": {"name": "melonDS DS", "primary": false},
+    "mesen": {"name": "Mesen", "primary": true},
+    "mgba": {"name": "mGBA", "primary": true},
+    "mupen64plus_next": {"name": "Mupen64Plus-Next", "primary": true},
+    "neocd": {"name": "NeoCD", "primary": true},
+    "picodrive": {"name": "PicoDrive", "primary": true},
+    "ppsspp": {"name": "PPSSPP", "primary": false},
+    "smsplus": {"name": "SMS Plus GX", "primary": false},
+    "snes9x": {"name": "Snes9x", "primary": false},
+    "stella": {"name": "Stella", "primary": true},
+    "swanstation": {"name": "SwanStation", "primary": true},
+    "yabasanshiro": {"name": "YabaSanshiro", "primary": false},
+    "yabause": {"name": "Yabause", "primary": false}
+  }
+}

@@ -39,6 +39,18 @@ source_devices:
       handler: event*
     capability_map_id: ayaneo_pocket_dmg
 
+  - group: imu
+    fastrpc:
+      name: fastrpc-adsp
+    config:
+      imu:
+        # ICM-4x6xx orientation
+        mount_matrix:
+          x: [0, 1, 0]
+          y: [0, 0, 1]
+          z: [1, 0, 0]
+        gyro_auto_calibration: true
+
 # Optional configuration for the composite device
 options:
   # If true, InputPlumber will automatically try to manage the input device. If

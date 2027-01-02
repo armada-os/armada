@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Teguh Sobirin <teguh@sobir.in>
+Date: Mon, 28 Dec 2026 06:13:01 +0700
+Subject: [PATCH] Input: edt-ft5x06 - wake the system with a double tap
+
+The controllers can look for gestures on their own. If the touchscreen may
+wake the system, let the controller only look for a double tap during
+system suspend.
+
+Signed-off-by: Teguh Sobirin <teguh@sobir.in>
+
+[armada: switch to gestures in system suspend instead of whenever the
+panel is off, as that also hides the touches from userspace, which may
+turn the panel back on by itself; drop the wakeup key, which that no
+longer needs; only enable the double tap, as every enabled gesture wakes
+the system]
+---
+ drivers/input/touchscreen/edt-ft5x06.c | 44 ++++++++++++++++++++++++++++++++--
+ 1 file changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
+index 5c277ef96..bcd82889f 100644
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -64,6 +64,10 @@
+ #define FACTORY_REGISTER_OPMODE		0x01
+ #define PMOD_REGISTER_OPMODE		0xa5
+ 
++#define GESTURE_REGISTER_ENABLE		0xd0
++#define GESTURE_REGISTER_MASK		0xd1
++#define GESTURE_MASK_DOUBLE_TAP		0x10
++
+ #define TOUCH_EVENT_DOWN		0x00
+ #define TOUCH_EVENT_UP			0x01
+ #define TOUCH_EVENT_ON			0x02
+@@ -127,6 +131,7 @@ struct edt_ft5x06_ts_data {
+ 
+ 	struct mutex mutex;
+ 	bool factory_mode;
++	bool gesture_mode;
+ 	enum edt_pmode suspend_mode;
+ 	int threshold;
+ 	int gain;
+@@ -336,6 +341,9 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+ 	int i, type, x, y, id;
+ 	int error;
+ 
++	if (tsdata->gesture_mode)
++		goto out;
++
+ 	memset(rdbuf, 0, sizeof(rdbuf));
+ 	if(tsdata->no_regmap_bulk_read) {
+ 		error = edt_bulk_read(tsdata->regmap, tsdata->tdata_cmd, rdbuf,
+@@ -1395,6 +1403,34 @@ static void edt_ft5x06_ts_remove(struct i2c_client *client)
+ 	edt_ft5x06_ts_teardown_debugfs(tsdata);
+ }
+ 
++/* In gesture mode, the controller only interrupts for a double tap */
++static void edt_ft5x06_set_gesture_mode(struct edt_ft5x06_ts_data *tsdata,
++					bool enable)
++{
++	int error, i;
++
++	disable_irq(tsdata->client->irq);
++
++	error = regmap_write(tsdata->regmap, GESTURE_REGISTER_MASK,
++			     GESTURE_MASK_DOUBLE_TAP);
++	if (!error)
++		error = regmap_write(tsdata->regmap, GESTURE_REGISTER_ENABLE,
++				     enable);
++	if (error)
++		dev_warn(&tsdata->client->dev,
++			 "Failed to set gesture mode, error: %d\n", error);
++
++	for (i = 0; i < tsdata->max_support_points; i++) {
++		input_mt_slot(tsdata->input, i);
++		input_mt_report_slot_inactive(tsdata->input);
++	}
++	input_mt_report_pointer_emulation(tsdata->input, true);
++	input_sync(tsdata->input);
++
++	tsdata->gesture_mode = enable && !error;
++	enable_irq(tsdata->client->irq);
++}
++
+ static int edt_ft5x06_ts_suspend(struct device *dev)
+ {
+ 	struct i2c_client *client = to_i2c_client(dev);
+@@ -1402,8 +1438,10 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
+ 	struct gpio_desc *reset_gpio = tsdata->reset_gpio;
+ 	int ret;
+ 
+-	if (device_may_wakeup(dev))
++	if (device_may_wakeup(dev)) {
++		edt_ft5x06_set_gesture_mode(tsdata, true);
+ 		return 0;
++	}
+ 
+ 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
+ 		return 0;
+@@ -1444,8 +1482,10 @@ static int edt_ft5x06_ts_resume(struct device *dev)
+ 	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
+ 	int ret = 0;
+ 
+-	if (device_may_wakeup(dev))
++	if (device_may_wakeup(dev)) {
++		edt_ft5x06_set_gesture_mode(tsdata, false);
+ 		return 0;
++	}
+ 
+ 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
+ 		return 0;
+-- 
+2.54.0

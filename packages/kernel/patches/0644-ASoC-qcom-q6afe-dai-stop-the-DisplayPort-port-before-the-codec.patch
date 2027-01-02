@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 30 Dec 2026 22:12:55 -0500
+Subject: [PATCH] ASoC: qcom: q6afe-dai: stop the DisplayPort port before the
+ codec
+
+At the end of a stream the codec's shutdown runs before the port's. It
+turns the display's audio engine off while the DSP still sends to it. On
+SM8250 about one in three of the next starts then never gets an answer,
+and the display stays silent:
+
+  qcom-q6afe aprsvc:service:4:4: AFE enable for port 0x6020 failed -110
+
+Stop the port in .hw_free, which runs before any shutdown. The same
+change was proposed for q6apm-lpass-dais:
+https://github.com/gaokun3-dev/linux-patches/pull/20
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/qdsp6/q6afe-dai.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index 86b3ea3..25b9a1e 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -401,6 +401,19 @@ static int q6hdmi_set_sysclk(struct snd_soc_dai *dai, int clk_id,
+ 	return 0;
+ }
+ 
++/*
++ * Stop the port before the codec's shutdown, which comes before ours, turns
++ * the display's audio engine off. An engine that goes off under a running port
++ * can leave the DSP waiting forever at the next start.
++ */
++static int q6hdmi_hw_free(struct snd_pcm_substream *substream,
++			  struct snd_soc_dai *dai)
++{
++	q6afe_dai_shutdown(substream, dai);
++
++	return 0;
++}
++
+ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 		struct snd_soc_dai *dai)
+ {
+@@ -753,6 +766,7 @@ static const struct snd_soc_dai_ops q6hdmi_ops = {
+ 	.remove			= msm_dai_q6_dai_remove,
+ 	.prepare		= q6afe_dai_prepare,
+ 	.hw_params		= q6hdmi_hw_params,
++	.hw_free		= q6hdmi_hw_free,
+ 	.shutdown		= q6afe_dai_shutdown,
+ 	.set_sysclk		= q6hdmi_set_sysclk,
+ };
+-- 
+2.56.1
+

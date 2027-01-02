@@ -130,6 +130,18 @@ def set_swipe_gestures_enabled(enabled):
     return bool(call("set_swipe_gestures_enabled", enabled=enabled)["enabled"])
 
 
+def touch_wake_state():
+    try:
+        state = call("get_touch_wake")
+        return {"supported": bool(state["supported"]), "enabled": bool(state["enabled"])}
+    except Exception:
+        return {"supported": False, "enabled": False}
+
+
+def set_touch_wake_enabled(enabled):
+    return bool(call("set_touch_wake_enabled", enabled=enabled)["enabled"])
+
+
 def gyro_state():
     try:
         state = call("get_gyro")

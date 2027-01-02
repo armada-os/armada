@@ -1,0 +1,21 @@
+{
+  "resolution": {
+    "melonDS.toml": {
+      "[3D.GL]": {
+        "ScaleFactor": {
+          "1240x1080": "5",
+          "1280x960": "4",
+          "1920x1080": "5",
+          "2560x1440": "6"
+        }
+      }
+    }
+  },
+  "latency": {
+    "melonDS.toml": {
+      "[Screen]": {
+        "VSync": "true"
+      }
+    }
+  }
+}

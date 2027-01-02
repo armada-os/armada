@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 30 Dec 2026 21:30:00 -0500
+Subject: [PATCH] ASoC: codecs: aw88166: start the amplifier before the stream
+
+The start is queued on a workqueue, so the amplifier powers up while the
+stream already plays. After a pause the beginning of a sound is missing
+and crackles as the amplifier fades in.
+
+Start it in the DAPM event itself. aw88261 did the same in caea99ac809d
+("ASoC: codecs: aw88261: remove async start").
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/codecs/aw88166.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/aw88166.c b/sound/soc/codecs/aw88166.c
+--- a/sound/soc/codecs/aw88166.c
++++ b/sound/soc/codecs/aw88166.c
+@@ -1637,7 +1637,7 @@
+ 	guard(mutex)(&aw88166->lock);
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
+-		aw88166_start(aw88166, AW88166_ASYNC_START);
++		aw88166_start(aw88166, AW88166_SYNC_START);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		aw88166_stop(aw88166->aw_pa);

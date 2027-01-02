@@ -229,6 +229,8 @@ export interface ExperimentalConfig {
   bottomScreenBrightness: number;
   bottomScreenBrightnessSync: boolean;
   swipeGesturesEnabled: boolean;
+  touchWakeSupported: boolean;
+  touchWakeEnabled: boolean;
   mtpEnabled: boolean;
   desktopMode: string;
   desktopModes: DropdownChoice[];

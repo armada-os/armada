@@ -14,7 +14,7 @@ function harness() {
   const steam = { registered: new Set(), fails: false, gate: null };
   const out = { toasts: [], flags: new Map(), prompts: 0 };
   const context = vm.createContext({
-    reportedThrough: null, panelOpen: true, restartPending: new Set(), restartCheck: false,
+    reportedThrough: null, openPanels: 1, taskNames: {}, INSTALL_ACTIONS: ["install", "uninstall", "replace"], restartPending: new Set(), restartCheck: false,
     notify: (...args) => out.toasts.push(args),
     flagComponent: (kind, id, removed) => out.flags.set(id, removed),
     promptSteamRestart: () => { out.prompts++; },
@@ -77,13 +77,13 @@ const ended = (appId, installType, action, phase = "done", id = nextCompletionId
   const installed = (value) => ({ installed: { p: { installed: value } } });
   const ask = async (value = true) => { context.showPendingRestart(installed(value)); await flush(); };
   context.reportJobs({ ended: [] });
-  context.panelOpen = false;
+  context.openPanels = 0;
   context.reportJobs({ ended: [ended("p", "compattool", "install")] });
   await flush();
   assert.deepEqual(out.toasts.at(-1), ["P", "notifications.restartSteamToUse"]);
   await ask();
   assert.equal(out.prompts, 0, "a closed panel waits");
-  context.panelOpen = true;
+  context.openPanels = 1;
   steam.fails = true;
   await ask();
   assert.equal(out.prompts, 0, "an unreadable tool list waits for a later status");
@@ -102,4 +102,13 @@ const ended = (appId, installType, action, phase = "done", id = nextCompletionId
   assert.deepEqual(out.toasts.at(-1), ["P", "common.installed"]);
   assert.equal(context.restartPending.size, 0);
 }
-console.log("job notification tests passed: each ended job once, removal flags, jobs before load, restart prompt");
+// An install with a task left says nothing; the task reports under its own name.
+{
+  const { context, out } = harness();
+  context.taskNames = { taskLabel: () => "Cores", taskDone: () => "Downloaded" };
+  context.reportJobs({ ended: [] });
+  assert.equal(context.reportJobs({ ended: [{ ...ended("r", "flatpak", "install"), followUp: true }] }), true);
+  context.reportJobs({ ended: [ended("r", "flatpak", "download")] });
+  assert.deepEqual(out.toasts, [["Cores", "Downloaded"]]);
+}
+console.log("job notification tests passed: each ended job once, removal flags, jobs before load, restart prompt, follow-up tasks");

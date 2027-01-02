@@ -1,0 +1,13 @@
+{
+  "qt-config.ini": {
+    "[Renderer]": {
+      "fullscreen_mode": "0",
+      "gpu_accuracy": "0",
+      "use_asynchronous_shaders": "true"
+    },
+    "[UI]": {
+      "fullscreen": "true",
+      "check_for_updates": "false"
+    }
+  }
+}

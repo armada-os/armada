@@ -1,0 +1,30 @@
+{
+  "Dolphin.ini": {
+    "[Analytics]": {
+      "PermissionAsked": "True"
+    },
+    "[Core]": {
+      "InitialPrimeHackRun": "True",
+      "PromptPrimeHackTab": "True",
+      "CPUThread": "True",
+      "GFXBackend": "Vulkan"
+    },
+    "[Display]": {
+      "Fullscreen": "True",
+      "RenderToMain": "True"
+    },
+    "[DSP]": {
+      "DSPThread": "True"
+    },
+    "[Interface]": {
+      "ConfirmStop": "False"
+    }
+  },
+  "GFX.ini": {
+    "[Settings]": {
+      "WaitForShadersBeforeStarting": "True",
+      "HiresTextures": "True",
+      "CacheHiresTextures": "False"
+    }
+  }
+}

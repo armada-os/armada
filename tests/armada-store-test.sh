@@ -183,7 +183,7 @@ try:
     resolve(sidecar, r"App\.AppImage")
     raise AssertionError("matched a sidecar file")
 except RuntimeError as error:
-    assert "No release asset matched" in str(error), error
+    assert "No download for this device" in str(error), error
 
 # Prereleases lose to any stable build, whatever the dates say.
 mixed = [
@@ -960,6 +960,15 @@ with jobs._lock:
 cancelled, uninstalled = jobs.ended()[-2:]
 assert cancelled["id"] > uninstalled["id"]
 assert cancelled["completionId"] + 1 == uninstalled["completionId"]
+# An install followed by a task is marked, so only the task reports the app.
+jobs._execute = lambda job: setattr(job, "phase", "done")
+jobs._queue_next = lambda job: job.action == "install"
+for action in ("install", "uninstall"):
+    with jobs._lock:
+        jobs._jobs[action] = jobs.Job(action, action)
+        jobs._queue.append(action)
+    jobs._run()
+assert [entry["followUp"] for entry in jobs.ended()[-2:]] == [True, False]
 print("components: checksums, Turnip and compatibility tool layouts, fixed names, refusals, plugin reload, staging sweep OK")
 PY
 
@@ -1311,6 +1320,22 @@ for app_id, action in (("gamepad", "install"), ("desk", "install"), ("desk", "re
     assert job.phase == "done", job.error
 assert records.pending_shortcuts() == ["gamepad"], records.pending_shortcuts()
 records.clear_pending_shortcut("gamepad")
+# Replace removes the packaging the app was installed as, though the install
+# records the new one first.
+(home / "Applications/Moved.AppImage").write_text("#!/bin/sh\n")
+records.record_appimage("moved", "Moved.AppImage", "v1")
+records.record_entry("moved", entry("moved", install={"type": "appimage", "releases": "https://example.org/r",
+                                                      "asset": "^M.*$", "filename": "Moved.AppImage"}))
+publish([entry("moved", install={"type": "flatpak", "ref": "org.example.Moved"})])
+assert catalog.present_conflicts(catalog.find_app("moved"), set()) == [{"type": "appimage", "filename": "Moved.AppImage"}]
+job = jobs.Job("moved", "replace", catalog.find_app("moved"))
+jobs._execute(job)
+assert job.phase == "done", job.error
+assert not (home / "Applications/Moved.AppImage").exists(), "left the earlier packaging behind"
+assert records.load_state()["entries"]["moved"]["install"]["type"] == "flatpak"
+assert "moved" not in (records.load_state().get("appimages") or {})
+records.clear_entry("moved")
+records.clear_pending_shortcut("moved")
 installers.install_flatpak, installers.override_flatpak, catalog.invalidate_flatpak_cache = saved_flatpak
 
 # Installs from before entries existed are adopted on the first status poll,
@@ -1470,7 +1495,7 @@ batch = {"p": {"type": "compattool"}, "plug": {"type": "deckyplugin"}, "a": {"ty
          "b": {"type": "appimage"}, "blocked": {"type": "appimage"}, "rival": {"type": "appimage"}}
 updates.known = lambda current=None: {app_id: {"latest": "2"} for app_id in batch if app_id != "b"}
 catalog.find_app = lambda app_id: {"id": app_id, "install": batch[app_id], "canInstall": app_id != "blocked"}
-real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs: [1] if app["id"] == "rival" else []
+real_conflicts, catalog.present_conflicts = catalog.present_conflicts, lambda app, refs, state=None: [1] if app["id"] == "rival" else []
 class Idle:
     def __init__(self, **kwargs): pass
     def start(self): pass
@@ -1488,6 +1513,13 @@ jobs._jobs["plug"].action = "uninstall"
 assert jobs.cancel_updates(["a", "plug", "p", "gone"]) == ["a", "p"]
 assert jobs._jobs["a"].cancel.is_set() and jobs._jobs["a"].phase == "downloading"
 assert jobs._jobs["p"].phase == "cancelled" and jobs._queue == ["plug"]
+# Bulk installs: only what is not installed, can install and has no rival.
+real_info, catalog.installed_info = catalog.installed_info, lambda app, state, refs: {"installed": app["id"] == "b"}
+jobs._jobs.clear(); jobs._queue.clear()
+assert jobs.start_installs(["a", "b", "blocked", "rival", "a"]) == ["a"]
+assert jobs._queue == ["a"] and not jobs._jobs["a"].batch
+assert jobs.start_installs(["a"]) == []
+catalog.installed_info = real_info
 jobs._jobs.clear(); jobs._queue.clear(); jobs._worker = None
 assert jobs.status_payload()["reload"] == ["Some Plugin"]
 records.clear_pending_reload("Some Plugin")
@@ -1624,7 +1656,7 @@ sent = []
 def urlopen(request, timeout=None, context=None):
     sent.append(request)
     return replies.pop(0)() if callable(replies[0]) else replies.pop(0)
-rc.urllib.request.urlopen = urlopen
+rc.https._open = urlopen
 def raise_(error):
     def fn():
         raise error
@@ -1647,6 +1679,95 @@ try:
     raise AssertionError("oversized response accepted")
 except rc.Unavailable:
     pass
+# Redirects must stay on HTTPS at every hop, not only the last.
+from armada_apps import https as http_fetch
+redirect = http_fetch._HttpsRedirects(http_fetch.time.monotonic() + 60)
+try:
+    redirect.redirect_request(None, None, 302, "Found", {}, "http://example.org/x")
+    raise AssertionError("followed a redirect to HTTP")
+except http_fetch.Unavailable:
+    pass
+# A URL urllib can't parse and a server's garbled reply are only unavailable.
+import http.client
+saved_open = http_fetch._open
+try:
+    def garbled(request, timeout, deadline):
+        raise http.client.BadStatusLine("garbage")
+    http_fetch._open = garbled
+    # The first fails building the request, before anything is opened.
+    for url in ("https://[::1/x", "https://example.org/x"):
+        try:
+            http_fetch.get(url, 100)
+            raise AssertionError("no error")
+        except http_fetch.Unavailable:
+            pass
+finally:
+    http_fetch._open = saved_open
+
+# Shortcut art.
+import base64
+from armada_apps import art
+png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+assert art.slots({"art": {"capsule": "https://a/c.png", "hero": "http://a/h.jpg", "logo": 5}}) == ["capsule"]
+assert art.slots({"icon": "https://a/i.png"}) == ["icon"]
+assert art.slots({"icon": "https://a/i.png", "art": {"icon": "https://a/j.png"}}) == ["icon"]
+assert art.slots({"art": "https://a/c.png"}) == [] and art.slots({}) == []
+assert art.image_type(png) == "png" and art.image_type(b"\xff\xd8\xff\xe0") == "jpg"
+assert art.image_type(b"<svg/>") is None and art.image_type(b"") is None
+offered = {"id": "arty", "art": {"capsule": "https://a/c.png", "logo": "https://a/l.png"}}
+fetched = {"https://a/c.png": png, "https://a/l.png": b"<svg/>"}
+saved = art.catalog.offered_app, art.https.get
+art.catalog.offered_app = lambda app_id: offered if app_id == offered["id"] else None
+art.https.get = lambda url, limit, etag=None, accept=None: (fetched[url], None)
+try:
+    assert art.image("arty", "capsule") == {"data": base64.b64encode(fetched["https://a/c.png"]).decode(), "ext": "png"}
+    assert art.image("arty", "logo") is None  # not an image
+    assert art.image("arty", "hero") is None and art.image("arty", "icon") is None
+    assert art.image("gone", "capsule") is None
+    offered["icon"] = "https://a/i.png"
+    fetched["https://a/i.png"] = png
+    icon_file = home / ".local/state/armada/icons/arty.png"
+    records.record_shortcut("arty", 77)
+    saved_icon = art.image("arty", "icon")
+    assert saved_icon == {"path": str(icon_file)} and icon_file.read_bytes() == fetched["https://a/i.png"], saved_icon
+    offered["icon"] = "https://a/i.svg"
+    fetched["https://a/i.svg"] = b"<svg/>"
+    assert art.image("arty", "icon") is None and icon_file.exists()
+    art.drop_icon("arty")
+    assert icon_file.exists()
+    records.clear_shortcut("arty")
+    art.drop_icon("arty")
+    assert not icon_file.exists()
+    offered["id"], offered["icon"] = "android:org.example", "https://a/i.png"
+    assert art.image("android:org.example", "icon") == {"path": str(icon_file.with_name("android_org.example.png"))}
+    offered["id"] = "arty"
+    def offline(url, limit, etag=None, accept=None):
+        raise http_fetch.Unavailable("offline")
+    art.https.get = offline
+    assert art.image("arty", "capsule") is None
+finally:
+    art.catalog.offered_app, art.https.get = saved
+# The panel gets slot names only, never URLs.
+publish([entry("arty", art={"capsule": "https://a/c.png", "hero": "ftp://a/h.jpg"})])
+assert next(app for app in catalog.catalog_payload()["apps"] if app["id"] == "arty")["art"] == ["capsule"]
+publish([entry("demo")])
+assert art.problems({}) == [] and art.problems({"art": {"capsule": "https://a/c.png"}}) == []
+assert art.problems({"art": "https://a/c.png"}) == ["art is not an object"]
+assert art.problems({"art": {"icon": "https://a/i.png"}}) == []
+assert art.problems({"art": {"cover": "https://a/c.png", "hero": "http://a/h.jpg"}}) == [
+    "art cover: unknown slot", "art hero: not an https URL"]
+# Armada's own art must be committed, and published under the right type.
+hosted = home / "art"
+(hosted / "arty").mkdir(parents=True)
+(hosted / "arty/capsule.png").write_bytes(png)
+(hosted / "arty/hero.jpg").write_bytes(png)
+(hosted / "arty/wide.png").write_bytes(png + b"\0" * art.MAX_BYTES)
+url = art.HOSTED + "arty/"
+assert art.hosted_problems({"icon": url + "capsule.png", "art": {"capsule": "https://a/c.png"}}, hosted) == []
+assert [p.split(":")[0] for p in art.hosted_problems({"art": {
+    "capsule": url + "missing.png", "hero": url + "hero.jpg", "wide": url + "wide.png",
+    "logo": art.HOSTED + "arty/../arty/capsule.png"}}, hosted)] == ["art capsule", "art hero", "art logo", "art wide"]
+
 # A catalog change to a release feed is looked up within the update TTL.
 looked_up = []
 def resolve(releases, asset, checksum=None):
@@ -1763,7 +1884,7 @@ def tags(model="none"):
 assert tags("AYN Odin 3") == ["ayn", "ayn-odin-3", "SM8750", "hdr", "gyro", "npu"]
 assert tags("AYN Odin 3 Portal") == ["ayn", "ayn-odin-3-portal", "SM8750", "hdr", "rgb"]
 assert tags("AYN Thor") == ["ayn", "ayn-thor", "SM8550", "dual-screen", "hdr", "gyro", "rgb"]
-assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "gyro"]
+assert tags("Retroid Pocket Duo") == ["retroid", "retroid-pocket-duo", "SM7750", "dual-screen", "hdr", "gyro"]
 assert tags("Retroid Pocket Duo Lite Plus") == ["retroid", "retroid-pocket-duo-lite-plus", "SM7750", "dual-screen"]
 # A model only partly matching a listed one is not that board.
 assert tags("AYN Odin") == []
@@ -1877,6 +1998,91 @@ assert fmt([dict(flat("f", "org.F"), desktopCategory="Game")]) == ["app f: deskt
 docs = [{"apps": [flat("a", "org.A"), flat("a", "org.A"), flat("b", "org.B")]}, {"apps": [flat("c", "org.A"), flat("b", "org.C")]}]
 assert checker.owned_problems(docs) == ["app c: ref org.A is also app a's", "app b: in more than one catalog"]
 print("device targeting: device-env tags, matching, fallback and catalog checks OK")
+PY
+
+# Catalog files a user drops in ~/.local/share/armada/store add to the Store,
+# replace what it offers by id unless the plugin depends on it, and their
+# installs outlive the file.
+python3 - "$STORE" "$WORK" <<'PY'
+import contextlib, io, json, os, pathlib, sys
+store, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+home = work / "drop-in-home"
+(home / "Applications").mkdir(parents=True)
+os.environ.update({"DECKY_USER_HOME": str(home), "DECKY_USER": os.environ.get("USER", "nobody"),
+                   "DECKY_PLUGIN_DIR": str(store), "ARMADA_STORE_STATE_DIR": str(work / "drop-in-state")})
+sys.path.insert(0, str(store / "py_modules"))
+import armada_store
+from armada_apps import catalog, records, user_catalogs
+from armada_apps.profile import profile
+
+def listed():
+    return {app["id"]: app for app in catalog.catalog_payload()["apps"]}
+shipped = listed()
+assert user_catalogs.folder() == home / ".local/share/armada/store"
+mine = {"id": "my-tool", "name": "My Tool", "summary": "A tool", "category": "community", "icon": "https://example.com/tool.png",
+        "art": {"capsule": "https://example.com/tool-capsule.png"},
+        "install": {"type": "appimage", "releases": "https://api.github.com/repos/example/tool/releases/latest",
+                    "asset": "^tool-arm64\\.AppImage$", "filename": "MyTool.AppImage"}}
+raw = {app["id"]: app for app in catalog.catalog_apps(profile.source.active())}
+taken = {**mine, "id": next(i for i, app in raw.items() if not user_catalogs.protected(app)), "name": "Not the shipped one"}
+plugin = {**mine, "id": next(i for i, app in raw.items() if user_catalogs.protected(app))}
+order = list(shipped)
+fixed = {"id": "my-plugin", "name": "My Plugin", "summary": "A plugin", "category": "plugins", "icon": "https://example.com/p.png",
+         "install": {"type": "deckyplugin", "dir": "armada-control", "releases": mine["install"]["releases"], "asset": "^p\\.zip$"}}
+community = {"id": "community", "name": {"en": "Community"}, "icon": "layout-grid.svg"}
+def drop(name, apps, categories=(), raw=None):
+    path = user_catalogs.folder() / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(raw if raw is not None else json.dumps({"schemaVersion": catalog.SCHEMA_VERSION, "apps": apps, "categories": list(categories)}))
+    return path
+
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    added = drop("mine.json", [mine, taken, fixed, plugin], [community])
+    drop("other.json", [dict(mine, name="Second")])
+    # Sorted first: a broken entry neither claims its id nor removes Armada's.
+    fallback = next(i for i, app in raw.items() if not user_catalogs.protected(app) and i != taken["id"])
+    drop("a-broken.json", [dict(mine, category="nope"), {**mine, "id": fallback, "install": {"type": "flatpak", "ref": "--all"}}])
+    drop("broken.json", [], raw="{not json")
+    (user_catalogs.folder() / "linked.json").symlink_to(added)
+    found = listed()
+assert found["my-tool"]["category"] == "community" and "community" in {c["id"] for c in catalog.catalog_payload()["categories"]}
+assert found[taken["id"]]["name"] == "Not the shipped one", found[taken["id"]]
+assert list(found)[:len(order)] == order, "a replacement moved"
+assert found[fallback] == shipped[fallback], found[fallback]
+assert found[plugin["id"]] == shipped[plugin["id"]] and found["my-tool"]["name"] == "My Tool"
+assert "my-plugin" not in found, "a drop-in installed into a fixed plugin folder"
+assert set(found) == set(shipped) | {"my-tool"}, set(found) ^ set(shipped)
+text = log.getvalue()
+assert "broken.json skipped" in text and "linked.json skipped" in text, text
+assert "already in use" in text and "a fixed plugin folder" in text and f"Armada's own {plugin['id']} cannot be replaced" in text, text
+assert f"entry {taken['id']} replaces the one offered" in text, text
+# A drop-in's art reaches its shortcut, from any https host.
+import base64
+from armada_apps import art
+assert found["my-tool"]["art"] == ["capsule", "icon"]
+capsule = b"\x89PNG\r\n\x1a\n"
+saved_get, art.https.get = art.https.get, lambda url, limit, etag=None, accept=None: (capsule, None)
+try:
+    assert art.image("my-tool", "capsule") == {"data": base64.b64encode(capsule).decode(), "ext": "png"}
+finally:
+    art.https.get = saved_get
+
+# An install keeps its entry; once the file is gone the app can still be removed.
+(home / "Applications/MyTool.AppImage").write_text("")
+records.record_appimage("my-tool", "MyTool.AppImage", "v1")
+records.record_entry("my-tool", catalog.find_app("my-tool"))
+added.unlink()
+(user_catalogs.folder() / "linked.json").unlink()
+(user_catalogs.folder() / "other.json").unlink()
+(user_catalogs.folder() / "a-broken.json").unlink()
+gone = listed()["my-tool"]
+assert gone["retired"] and gone["removable"] and gone["category"] == catalog.OTHER_CATEGORY, gone
+(home / "Applications/MyTool.AppImage").unlink()
+records.clear_appimage("my-tool")
+records.clear_entry("my-tool")
+assert "my-tool" not in listed() and listed() == shipped
+print("store drop-ins: added, shipped ids replaced unless protected, bad files and fixed plugin folders skipped, installs outlive the file")
 PY
 
 printf 'Armada Store test passed\n'

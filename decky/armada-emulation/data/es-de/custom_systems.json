@@ -1,0 +1,128 @@
+{
+  "bundled": "usr/bin/resources/systems/linuxarm",
+  "es_systems.xml": {
+    "atarijaguar": {
+      "default": "BigPEmu"
+    },
+    "atarilynx": {
+      "default": "Gearlynx"
+    },
+    "gamegear": {
+      "default": "Gearsystem"
+    },
+    "gc": {
+      "default": "Dolphin (Standalone)"
+    },
+    "mastersystem": {
+      "default": "Gearsystem"
+    },
+    "n3ds": {
+      "default": [
+        "Azahar (Standalone)",
+        "Azahar RF (Standalone)"
+      ]
+    },
+    "nds": {
+      "default": [
+        "melonDS (Standalone)",
+        "melonDS DS"
+      ]
+    },
+    "neogeo": {
+      "default": "Geolith"
+    },
+    "pcengine": {
+      "default": "Geargrafx"
+    },
+    "pcenginecd": {
+      "default": "Geargrafx"
+    },
+    "ps2": {
+      "default": "ARMSX2 (Standalone)"
+    },
+    "psp": {
+      "default": [
+        "PPSSPP (Standalone)",
+        "PPSSPP"
+      ]
+    },
+    "psx": {
+      "default": [
+        "DuckStation (Standalone)",
+        "SwanStation"
+      ]
+    },
+    "saturn": {
+      "default": [
+        "Ymir (Standalone)",
+        "Beetle Saturn"
+      ]
+    },
+    "sfc": {
+      "default": "bsnes"
+    },
+    "snes": {
+      "default": "bsnes"
+    },
+    "snesna": {
+      "default": "bsnes"
+    },
+    "supergrafx": {
+      "default": "Geargrafx"
+    },
+    "tg-cd": {
+      "default": "Geargrafx"
+    },
+    "tg16": {
+      "default": "Geargrafx"
+    },
+    "wii": {
+      "default": "Dolphin (Standalone)"
+    },
+    "wiiu": {
+      "default": [
+        "Cemu (Standalone)",
+        "Cemu"
+      ]
+    },
+    "xbox": {
+      "extension": ".chd .CHD .iso .ISO .xiso .XISO"
+    },
+    "xbox360": {
+      "fullname": "Microsoft Xbox 360",
+      "extension": ". .desktop .iso .ISO .sh .xex .XEX .zar .ZAR",
+      "default": "Xenia Edge (Standalone)",
+      "commands": {
+        "Shortcut or script": "%ENABLESHORTCUTS% %EMULATOR_OS-SHELL% %ROM%"
+      }
+    },
+    "gbh": {
+      "from": "gb",
+      "fullname": "Nintendo Game Boy (Hacks)"
+    },
+    "gbch": {
+      "from": "gbc",
+      "fullname": "Nintendo Game Boy Color (Hacks)"
+    },
+    "gbah": {
+      "from": "gba",
+      "fullname": "Nintendo Game Boy Advance (Hacks)"
+    },
+    "psxh": {
+      "from": "psx",
+      "fullname": "Sony PlayStation (Hacks)",
+      "default": [
+        "DuckStation (Standalone)",
+        "SwanStation"
+      ]
+    },
+    "pspminis": {
+      "from": "psp",
+      "fullname": "Sony PlayStation Portable Minis",
+      "default": [
+        "PPSSPP (Standalone)",
+        "PPSSPP"
+      ]
+    }
+  }
+}

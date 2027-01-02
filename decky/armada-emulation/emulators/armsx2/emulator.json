@@ -1,0 +1,51 @@
+{
+  "id": "armsx2",
+  "name": "ARMSX2",
+  "system": "Sony PlayStation 2",
+  "shortSystem": "Sony PS2",
+  "summary": "Sony PlayStation 2",
+  "icon": "https://raw.githubusercontent.com/ARMSX2/ARMSX2/refs/heads/master/pcsx2-qt/resources/icons/AppIcon64.png",
+  "apps": [
+    {
+      "icon": "https://github.com/ARMSX2.png",
+      "recommended": true,
+      "install": {
+        "type": "appimage",
+        "releases": "https://api.github.com/repos/ARMSX2/ARMSX2/releases?per_page=15",
+        "asset": "^ARMSX2-.*-Linux-arm64(-4K-pages)?\\.AppImage$",
+        "filename": "ARMSX2.AppImage"
+      },
+      "art": {
+        "capsule": "https://downloads.armadaos.dev/store/art/armsx2/capsule.png",
+        "hero": "https://downloads.armadaos.dev/store/art/armsx2/hero.png",
+        "logo": "https://downloads.armadaos.dev/store/art/armsx2/logo.png",
+        "wide": "https://downloads.armadaos.dev/store/art/armsx2/wide.png",
+        "icon": "https://downloads.armadaos.dev/store/art/armsx2/icon.png"
+      }
+    }
+  ],
+  "esde": {
+    "emulator": "ARMSX2"
+  },
+  "backup": [
+    ".config/ARMSX2/inputprofiles/*.ini"
+  ],
+  "stock": {
+    "captured": "2026-11-30",
+    "device": "ayn-odin-3",
+    "version": "2.9.5"
+  },
+  "configType": "ini",
+  "home": {
+    "folder": "pcsx2",
+    "roms": ["ps2"]
+  },
+  "paths": {
+    "appimage": {
+      "data": ".config/ARMSX2",
+      "primary": true,
+      "config": ".config/ARMSX2/inis/PCSX2.ini",
+      "controls": ".config/ARMSX2/inputprofiles/*.ini"
+    }
+  }
+}

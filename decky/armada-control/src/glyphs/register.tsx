@@ -90,11 +90,12 @@ function patchDrawings(svg: string) {
   return () => patches.forEach((patch) => patch.unpatch());
 }
 
-export function registerDeviceDrawings() {
+export function registerDeviceDrawings(services: Promise<unknown>) {
   let cancelled = false;
   let unpatch = () => {};
-  getDeviceId()
-    .then((id) => {
+  // Wait for Steam's renderer before installing the drawing hooks.
+  Promise.all([getDeviceId(), services])
+    .then(([id]) => {
       const svg = deviceDrawings[id];
       if (svg && !cancelled) unpatch = patchDrawings(svg);
     })

@@ -3,11 +3,13 @@ import { ConfirmModal, Menu, MenuGroup, MenuItem, Router, showContextMenu, showM
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as backend from "./backend";
+import { rememberMenuFocus } from "./components/AppRow";
 import { registeredCompatTools } from "./lib/compatTools";
+import { errorText } from "./lib/errors";
 import { watchJobs } from "./lib/jobWatcher";
 import { captureModalReturnFocus } from "./lib/menuReturn";
-import { addToSteam, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { flagComponent } from "./lib/removedComponents";
+import { addToSteam, applyArt, launchShortcut, removeFromSteam } from "./lib/shortcuts";
 import { displayVersion, heldByGame, isActive, isCompatTool, isInstalledRelease, listedUpdates, runningUpdates, startableUpdates } from "./lib/updates";
 import { stateIcons } from "./icons";
 import { SIMPLIFIED_CHINESE_FONT_FAMILY } from "./styles";
@@ -25,6 +27,9 @@ const NOTE_LABELS: Record<string, TranslationKey> = {
   "Paid apps are not supported": "notes.paidAppsUnsupported",
   "Unavailable for this device or anonymous session": "notes.deviceOrSessionUnavailable",
 };
+
+// Any other job action is one of the plugin's own tasks.
+const INSTALL_ACTIONS: string[] = ["install", "uninstall", "replace"];
 
 // The QAM unmounts the panel whenever a menu or modal takes focus, so
 // per-render state cannot survive a drill-down.
@@ -73,7 +78,10 @@ const reloadsInFlight = new Set<string>();
 const shortcutAdds = new Map<string, Promise<void>>();
 const createdShortcuts = new Map<string, number>();
 let restartPromptOpen = false;
-let panelOpen = false;
+// The panel and the plugin's pages each mount the hook.
+let openPanels = 0;
+// Kept for jobs that end with every panel closed.
+let taskNames: Pick<AppManagerOptions, "taskLabel" | "taskDone"> = {};
 // Proton tools installed this session that Steam had not registered when last asked.
 const restartPending = new Set<string>();
 let restartCheck = false;
@@ -87,11 +95,16 @@ function notify(title: string, body?: string) {
   }
 }
 
-function reportEnded(job: Job) {
+function reportEnded(job: Job & { followUp?: boolean }) {
   const name = job.name ? catalogText(job.name, getCurrentLocale()) : job.appId;
-  if (job.phase === "error") notify(name, job.error || t("common.failed"));
-  if (job.phase !== "done") return;
-  if (job.action === "uninstall") {
+  const task = !INSTALL_ACTIONS.includes(job.action);
+  const title = (task && taskNames.taskLabel?.(job.action)) || name;
+  if (job.phase === "error") notify(title, job.error || t("common.failed"));
+  // An app with a task left to do is not usable yet; the task has its own toast.
+  if (job.phase !== "done" || job.followUp) return;
+  if (task) {
+    notify(title, taskNames.taskDone?.(job.action) || t("jobs.done"));
+  } else if (job.action === "uninstall") {
     notify(name, t("common.uninstalled"));
   } else if (job.installType === "compattool") {
     restartPending.add(job.appId);
@@ -133,7 +146,7 @@ function showPendingRestart(status: Status) {
   const tools = [...restartPending];
   registeredCompatTools()
     .then((registered) => {
-      if (!panelOpen) return;
+      if (!openPanels) return;
       const needed = tools.some((id) => !registered.has(id) && status.installed[id]?.installed !== false);
       for (const id of tools) restartPending.delete(id);
       if (needed) promptSteamRestart();
@@ -177,7 +190,18 @@ function localizeCatalog(data: CatalogData, locale: string): Catalog {
 // Steam's minimum menu width; CSS cannot follow the menu, a sibling of the title.
 const MENU_WIDTH = "280px";
 
-export function useAppManager(title: string) {
+export interface AppManagerOptions {
+  // Extra entries for an app's menu, just before Reset Settings.
+  menuItems?: (app: CatalogApp, state: { installed: boolean; menuText: (text: string) => ReactNode }) => ReactNode[];
+  // Runs after a shortcut is added and recorded; a failure is shown but keeps the shortcut.
+  onShortcutAdded?: (app: CatalogApp, appid: number) => Promise<void> | void;
+  // Names the plugin's own queued tasks (profile.tasks) for their result toast.
+  taskLabel?: (action: string) => string;
+  // The body of that toast when the task succeeds.
+  taskDone?: (action: string) => string;
+}
+
+export function useAppManager(title: string, options: AppManagerOptions = {}) {
   const locale = useLocale();
   const fontClass = locale === "zh-CN" ? "armada-store-zh-cn" : undefined;
   // Context menus render outside this tree, and the QAM unmounts Content while
@@ -244,17 +268,17 @@ export function useAppManager(title: string) {
 
   useEffect(() => {
     unmounted.current = false;
-    panelOpen = true;
+    openPanels++;
     refreshCatalog()
       .catch((error) => {
-        if (!unmounted.current) setMessage(String(error));
+        if (!unmounted.current) setMessage(errorText(error));
       });
     refreshStatus();
     backend.checkUpdates().catch(() => {});
     const timer = window.setInterval(refreshStatus, 1000);
     return () => {
       unmounted.current = true;
-      panelOpen = false;
+      openPanels--;
       window.clearInterval(timer);
     };
   }, [refreshStatus, refreshCatalog]);
@@ -282,6 +306,7 @@ export function useAppManager(title: string) {
     return () => window.clearTimeout(retry);
   }, [catalogRevision, catalogRetry, refreshCatalog]);
 
+  if (options.taskLabel) taskNames = options;
   const toast = useCallback(notify, []);
 
   useEffect(() => {
@@ -331,7 +356,7 @@ export function useAppManager(title: string) {
         refreshStatus();
         watchJobs(reportJobs);
       })
-      .catch((error) => toast(title, String(error)));
+      .catch((error) => toast(title, errorText(error)));
   }, [refreshStatus, toast]);
 
   const addToSteamFlow = async (app: CatalogApp) => {
@@ -341,6 +366,13 @@ export function useAppManager(title: string) {
       const appid = await addToSteam(app.launch, status?.shortcuts?.[app.id] ?? createdShortcuts.get(app.id),
         (id) => createdShortcuts.set(app.id, id));
       await backend.recordShortcut(app.id, appid);
+      // Not awaited: art can take a while to download.
+      void applyArt(appid, app.art || [], (slot) => backend.shortcutArt(app.id, slot));
+      try {
+        await options.onShortcutAdded?.(app, appid);
+      } catch (error) {
+        toast(app.name, errorText(error));
+      }
     })();
     shortcutAdds.set(app.id, work);
     try {
@@ -395,6 +427,12 @@ export function useAppManager(title: string) {
     removeFromSteam(appid);
     createdShortcuts.delete(app.id);
     await backend.clearShortcutRecord(app.id);
+  };
+
+  const refreshArtFlow = async (app: CatalogApp, appid: number) => {
+    if (!await applyArt(appid, app.art || [], (slot) => backend.shortcutArt(app.id, slot))) {
+      throw new Error(t("errors.artworkUnavailable"));
+    }
   };
 
   // Best-effort shortcut removal: on failure the record survives, so the menu
@@ -493,7 +531,7 @@ export function useAppManager(title: string) {
               try {
                 launchShortcut(shortcut);
               } catch (error) {
-                toast(title, String(error));
+                toast(title, errorText(error));
               }
             }}
           >
@@ -545,6 +583,36 @@ export function useAppManager(title: string) {
           </MenuItem>,
         );
       }
+      items.push(...(options.menuItems?.(app, { installed, menuText }) ?? []));
+      if (installed && app.hasConfig) {
+        items.push(
+          <MenuItem
+            key="reset-config"
+            tone="destructive"
+            onSelected={() => showModal(
+              <ConfirmModal
+                strTitle={t("reset.title", { name: app.name })}
+                strDescription={<div style={{ whiteSpace: "pre-wrap" }}>{t("reset.description", { name: app.name })}</div>}
+                strOKButtonText={t("actions.reset")}
+                strCancelButtonText={t("common.cancel")}
+                onOK={() => run(backend.resetConfig(app.id), () => toast(app.name, t("notifications.configurationReset")))}
+              />,
+            )}
+          >
+            {menuText(t("actions.resetConfiguration"))}
+          </MenuItem>,
+        );
+      }
+      if (shortcut != null && launchable && app.art?.length) {
+        items.push(
+          <MenuItem
+            key="refresh-art"
+            onSelected={() => run(refreshArtFlow(app, shortcut), () => toast(app.name, t("notifications.artworkRefreshed")))}
+          >
+            {menuText(t("actions.refreshArtwork"))}
+          </MenuItem>,
+        );
+      }
       if (shortcut != null) {
         // Offered whenever a shortcut record exists, even after uninstall,
         // so a stranded shortcut can always be cleaned up.
@@ -557,17 +625,6 @@ export function useAppManager(title: string) {
           </MenuItem>,
         );
       }
-      if (installed && app.hasConfig) {
-        items.push(
-          <MenuItem
-            key="reset-config"
-            tone="destructive"
-            onSelected={() => run(backend.resetConfig(app.id), () => toast(app.name, t("notifications.configurationReset")))}
-          >
-            {menuText(t("actions.resetConfiguration"))}
-          </MenuItem>,
-        );
-      }
       if (installed && app.removable) {
         items.push(
           <MenuItem key="uninstall" tone="destructive" onSelected={() => run(uninstallFlow(app, shortcut), () => { refreshCatalog().catch(() => {}); })}>
@@ -576,6 +633,7 @@ export function useAppManager(title: string) {
         );
       }
     }
+    rememberMenuFocus(app.id);
     const label = app.summary ? (
       <>
         {app.name}

@@ -19,7 +19,7 @@ from armada_control.config import (
 )
 from armada_control.controller import set_controller_type
 from armada_control.power import save_power_config, save_power_profile
-from armada_control.rgb import get_rgb, set_rgb
+from armada_control.rgb import charging_led, get_rgb, set_rgb
 from armada_control.steam import (
     clear_fex_cache,
     clear_shader_cache,
@@ -52,6 +52,7 @@ from armada_control.system import (
     set_sleep_logs_enabled,
     set_ssh_enabled,
     set_swipe_gestures_enabled,
+    set_touch_wake_enabled,
     update_status,
 )
 from armada_control.tweaks import load_compat_applied, patch_tweaks, save_compat_applied, save_tweaks
@@ -130,6 +131,9 @@ class Plugin:
     async def set_swipe_gestures_enabled(self, enabled):
         return await asyncio.to_thread(set_swipe_gestures_enabled, enabled)
 
+    async def set_touch_wake_enabled(self, enabled):
+        return await asyncio.to_thread(set_touch_wake_enabled, enabled)
+
     async def set_ssh_enabled(self, enabled):
         return await asyncio.to_thread(set_ssh_enabled, enabled)
 
@@ -195,6 +199,9 @@ class Plugin:
 
     async def set_controller_type(self, value):
         return await asyncio.to_thread(set_controller_type, value)
+
+    async def charging_led(self, enabled=None, brightness=None):
+        return await asyncio.to_thread(charging_led, enabled, brightness)
 
     async def get_rgb(self):
         return await asyncio.to_thread(get_rgb)

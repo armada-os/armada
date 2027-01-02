@@ -36,6 +36,7 @@ export const getCompatApplied = () => call<[], CompatAppliedState>("get_compat_a
 export const saveCompatApplied = (appids: string[], protonDefault: string | null = null) =>
   call<[string[], string | null], CompatAppliedState>("save_compat_applied", [...appids], protonDefault);
 export const setSwipeGesturesEnabled = (enabled: boolean) => call<[boolean], boolean>("set_swipe_gestures_enabled", enabled);
+export const setTouchWakeEnabled = (enabled: boolean) => call<[boolean], boolean>("set_touch_wake_enabled", enabled);
 export const setSshEnabled = (enabled: boolean) => call<[boolean], boolean>("set_ssh_enabled", enabled);
 export const setGyroEnabled = (enabled: boolean) => call<[boolean], boolean>("set_gyro_enabled", enabled);
 export const setGyroOrientation = (orientation: GyroOrientation) =>
@@ -59,6 +60,14 @@ export const setSleepLogsEnabled = (enabled: boolean) => call<[boolean], boolean
 export const reapplyPerf = () => call<[], { pids?: number }>("reapply_perf");
 export const restartGameMode = () => call<[], boolean>("restart_game_mode");
 export const setControllerType = (value: string) => call<[string], string>("set_controller_type", value);
+export interface ChargingLedState {
+  enabled: boolean | null;
+  brightness?: number;
+}
+
+export const getChargingLed = () => call<[], ChargingLedState>("charging_led");
+export const setChargingLed = ({ enabled, brightness }: Partial<ChargingLedState>) =>
+  call<[boolean | null, number?], ChargingLedState>("charging_led", enabled ?? null, brightness);
 export const getRgb = () => call<[], RgbConfig | null>("get_rgb");
 export const setRgb = (
   enabled: boolean,
