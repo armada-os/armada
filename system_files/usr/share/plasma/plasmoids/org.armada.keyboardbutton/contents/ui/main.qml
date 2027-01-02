@@ -1,3 +1,9 @@
+/*
+ *    SPDX-FileCopyrightText: 2021 Aleix Pol Gonzalez <aleixpol@kde.org>
+ *    SPDX-FileCopyrightText: 2026 Kristen McWilliam <kristen@kde.org>
+ *
+ *    SPDX-License-Identifier: GPL-2.0-or-later
+ */
 import QtQuick
 import org.kde.kcmutils as KCMUtils
 import org.kde.kirigami as Kirigami

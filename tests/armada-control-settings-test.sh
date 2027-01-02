@@ -78,7 +78,7 @@ assert control.action_set_bottom_screen_enabled({"enabled": True}) == {"enabled"
 assert ("unmask", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
 assert bottom_starts == [True]
 assert control.action_set_bottom_screen_enabled({"enabled": False}) == {"enabled": False}
-assert ("mask", "--now", control.BOTTOM_SCREEN_SERVICE) in systemctl_calls
+assert systemctl_calls[-3:-1] == [("stop", control.BOTTOM_SCREEN_SERVICE), ("mask", control.BOTTOM_SCREEN_SERVICE)]
 
 assert bottom_starts == [True]
 

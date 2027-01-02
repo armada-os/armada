@@ -735,7 +735,9 @@ def action_set_bottom_screen_enabled(request):
         session_systemctl("unmask", BOTTOM_SCREEN_SERVICE)
         start_bottom_screen()
     else:
-        session_systemctl("mask", "--now", BOTTOM_SCREEN_SERVICE)
+        # "mask --now" would skip the unit's ExecStopPost.
+        session_systemctl("stop", BOTTOM_SCREEN_SERVICE)
+        session_systemctl("mask", BOTTOM_SCREEN_SERVICE)
 
     return {"enabled": bottom_screen_enabled()}
 
