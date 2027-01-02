@@ -1,0 +1,54 @@
+From 0cd6de689a141302d9649b3372e60b21dd8a7d46 Mon Sep 17 00:00:00 2001
+From: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+Date: Wed, 23 Dec 2026 13:44:32 +0200
+Subject: [PATCH 648/653] usb: typec: ucsi: Disable notifications after
+ unregistering the connectors
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ucsi_unregister() disables notifications while connector work or a
+partner task may be waiting for its command to complete. The command then
+times out, and canceling the work or unregistering the connector waits
+for it.
+
+Connector changes are ignored once ucsi->ntfy is cleared, so disable
+notifications after tearing down the connectors.
+
+Fixes: 74ce3e412748 ("usb: typec: ucsi: Optimise ucsi_unregister()")
+Reviewed-by: Iván Ezequiel Rodriguez <ivanrwcm25@gmail.com>
+Signed-off-by: Vladyslav Tymoshchuk <tvlad744@gmail.com>
+---
+ drivers/usb/typec/ucsi/ucsi.c | 11 ++++-------
+ 1 file changed, 4 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
+index b2b538c..512932e 100644
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -2468,18 +2468,15 @@ void ucsi_unregister(struct ucsi *ucsi)
+ 
+ 	ucsi_debugfs_unregister(ucsi);
+ 
+-	/* Disable notifications */
+-	ucsi->ops->async_control(ucsi, cmd);
+-
+-	if (!ucsi->connector)
+-		return;
+-
+-	for (i = 0; i < ucsi->cap.num_connectors; i++) {
++	for (i = 0; ucsi->connector && i < ucsi->cap.num_connectors; i++) {
+ 		cancel_work_sync(&ucsi->connector[i].work);
+ 		ucsi_unregister_port(&ucsi->connector[i]);
+ 		lockdep_unregister_key(&ucsi->connector[i].lock_key);
+ 	}
+ 
++	/* Disable notifications, no command waits for one any more */
++	ucsi->ops->async_control(ucsi, cmd);
++
+ 	scoped_guard(spinlock_irqsave, &ucsi->ntfy_lock) {
+ 		connector = ucsi->connector;
+ 		ucsi->connector = NULL;
+-- 
+2.54.0 (Apple Git-157)
+

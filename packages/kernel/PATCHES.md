@@ -780,6 +780,19 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0519-usb-typec-ucsi-clear-USB-role.patch`
   source: https://github.com/ROCKNIX/distribution/commit/c9629c95a5655dcfb68e8f3aaf75f9967a9e9656
   upstream: unknown
+- `patches/0647-usb-typec-ucsi-Clear-the-connector-state-on-unregist.patch`
+  source: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/a4d060a57849c9830981217edbd5e6ec203a349e.1798025833.git.tvlad744@gmail.com/
+- `patches/0648-usb-typec-ucsi-Disable-notifications-after-unregiste.patch`
+  source: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/e3e6175614d3b51ae83f81de942a016692b6fc32.1798025833.git.tvlad744@gmail.com/
+- `patches/0649-usb-typec-ucsi-glink-Handle-a-restart-of-the-remote-.patch`
+  source: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/2bda33da3cbcb4e0a0452027c801bf1cf661b795.1798025833.git.tvlad744@gmail.com/
+- `patches/0650-soc-qcom-pmic_glink-Deliver-notifications-from-a-fre.patch`
+  source: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/f858301c7c31644b9a5da7bf21afd5d997beb38b.1798025833.git.tvlad744@gmail.com/
+  notes: Refreshed qcom_battmgr_probe() context against 7.4.
 - `patches/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch`
   source: https://github.com/ROCKNIX/distribution/blob/bcf3b5bc574990b96543484575b06f912153a715/projects/ROCKNIX/devices/SM8750/patches/linux/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch
   upstream: unknown
@@ -1158,6 +1171,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch`
   source: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
   upstream: https://lore.kernel.org/all/20261125181116.121-1-26rote@gmail.com/
+- `patches/0645-usb-dwc3-notify-the-glue-of-role-changes-from-the-mode-switch-work.patch`
+  source: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
+  upstream: https://lore.kernel.org/all/20261111090122.134-1-tvlad744@gmail.com/
 - `patches/0633-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch`
   source: https://github.com/darknagel/oneplus-instantnoodlep-nura-unofficial/blob/246dbe0967e26b9255f3faaa9505f49b4cf98d69/kernel-patches/0144-drm-msm-dp-shut-the-PHY-down-when-the-controller-is-.patch
   upstream: https://lore.kernel.org/r/20261225232936.23323-4-gianfranco.mariotti94@gmail.com
@@ -1169,6 +1185,9 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/0635-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch`
   source: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
   upstream: https://github.com/torvalds/linux/commit/190629f1cdcd980652030435df917bd394109b1b
+- `patches/0646-drm-msm-dp-abort-link-training-early-when-AUX-writes-fail.patch`
+  source: armada
+  upstream: local
 
 - `patches/0636-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch`
   source: https://github.com/shuuri-labs/pocknix-os/blob/756c208f6cacc35fe09ca490d09a8aa574ec76d6/kernel/sm8250/patches/30-sm8250/1120-usb-typec-qcom-pmic-typec-recheck-the-port-on-resume.patch
@@ -1556,3 +1575,27 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   source: https://github.com/AYNTechnologies/linux/commit/c7146d9278aaaf2882cf858dacc05dcbcfae89c3
   upstream: unknown
   notes: The controller only looks for a double tap during system suspend instead of whenever the panel is off, because KWin needs the touches to turn the panel back on, and only the double tap is enabled, because any enabled gesture wakes the system.
+
+- `patches/0654-drm-msm-dp-hold-one-runtime-PM-reference-per-plugged-state.patch`
+  source: https://github.com/gaokun3-dev/linux-patches/blob/1462d7ae8dff08c10226b09cfbeb1f1171c1de5a/patches/drm/0047-drm-msm-dp-hold-one-runtime-PM-reference-per-plugged-state.patch
+  upstream: https://patch.msgid.link/20261024051952.2006-1-26rote@gmail.com
+  notes: Also drops the second reference that `msm_dp_hpd_plug_handle()` takes, which follows https://github.com/portare-ch/portareos/blob/53dff73a2690ff2fbd1c74a3ea069eae26fe1307/projects/PortareOS/devices/SM8550/patches/linux/1126-drm-msm-dp-one-runtime-pm-reference-while-plugged.patch.
+- `patches/0655-drm-msm-dp-do-not-record-a-failed-phy-init-as-done.patch`
+  source: https://github.com/portare-ch/portareos/blob/53dff73a2690ff2fbd1c74a3ea069eae26fe1307/projects/PortareOS/devices/SM8550/patches/linux/1093-drm-msm-dp-do-not-record-a-failed-phy-init-as-done.patch
+  upstream: unknown
+- `patches/0656-drm-msm-dp-release-the-PHY-after-a-failed-enable.patch`
+  source: armada
+  upstream: local
+- `patches/0657-phy-qcom-qmp-combo-power-up-the-USB-PCS-in-usb_power_on.patch`
+  source: armada
+  upstream: local
+- `patches/0658-phy-qcom-qmp-combo-don-t-lose-Type-C-mode-changes.patch`
+  source: armada
+  upstream: local
+- `patches/0659-ASoC-qcom-q6apm-lpass-dais-stop-DisplayPort-graphs-before-the-codec-shuts-down.patch`
+  source: https://github.com/gaokun3-dev/linux-patches/blob/1462d7ae8dff08c10226b09cfbeb1f1171c1de5a/patches/audio/0009-ASoC-qcom-q6apm-lpass-dais-stop-DisplayPort-graphs-before-the-codec-shuts-down.patch
+  upstream: unknown
+  notes: Context adjusted to this series.
+- `patches/0660-ASoC-qcom-sc8280xp-don-t-start-DisplayPort-audio-without-a-display.patch`
+  source: armada
+  upstream: local

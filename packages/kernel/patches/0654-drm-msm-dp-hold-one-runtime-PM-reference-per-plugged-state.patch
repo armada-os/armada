@@ -1,0 +1,94 @@
+From: Joonhoe Kim <26rote@gmail.com>
+Subject: [PATCH] drm/msm/dp: hold one runtime PM reference per plugged state
+
+msm_dp_bridge_detect() takes a runtime PM reference and keeps it when
+it leaves the sink plugged, so that the plugged state keeps the
+controller on. If the sink was plugged already, the plugged state holds
+a reference, and the new one is leaked. If the sink was plugged and
+detect() finds it gone, it drops only its own reference and clears the
+plugged state, so the unplug handler skips the put and the plugged
+state's reference is leaked as well.
+
+detect() runs on every probe of the connector. When HPD comes from a
+later bridge, such as a USB-C connector, nothing else keeps the
+controller on, and the leaked references keep it and the MDSS core GDSC
+powered after the display is unplugged.
+
+Hold the function's own reference for the duration of the call, take
+the plugged state's reference when detect() sets the plugged state and
+drop it when detect() clears it.
+
+Fixes: 3ea2d1c3d154 ("drm/msm/dp: turn link_ready into plugged")
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+[Akisaira: context adjusted for "drm/msm/dp: keep AUX transfers disabled when detect finds no sink"]
+Origin: other, https://patch.msgid.link/20261024051952.2006-1-26rote@gmail.com
+Upstream-Status: Submitted [v3, https://patch.msgid.link/20261024051952.2006-1-26rote@gmail.com]
+
+[armada: also drop the second reference msm_dp_hpd_plug_handle() takes when
+detect() found the sink first, like PortareOS does]
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 4d03156..1cd285c 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -416,6 +416,7 @@ static int msm_dp_display_handle_irq_hpd(struct msm_dp_display_private *dp)
+ static int msm_dp_hpd_plug_handle(struct msm_dp_display_private *dp)
+ {
+ 	int ret;
++	bool was_plugged = dp->plugged;
+ 	struct platform_device *pdev = dp->msm_dp_display.pdev;
+ 
+ 	drm_dbg_dp(dp->drm_dev, "Before, type=%d sink_count=%d\n",
+@@ -442,6 +443,10 @@ static int msm_dp_hpd_plug_handle(struct msm_dp_display_private *dp)
+ 
+ 	dp->plugged = true;
+ 
++	/* detect() may have taken the plugged state's reference already */
++	if (was_plugged)
++		pm_runtime_put_noidle(&pdev->dev);
++
+ 	return ret;
+ };
+ 
+@@ -914,6 +919,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 	u8 dpcd[DP_RECEIVER_CAP_SIZE];
+ 	struct drm_dp_desc desc;
+ 	bool phy_deinit;
++	bool was_plugged;
+ 	int ret;
+ 
+ 	dp = to_dp_bridge(bridge)->msm_dp_display;
+@@ -924,12 +930,14 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 	if (priv->suspended)
+ 		return connector->status;
+ 
+-	ret = pm_runtime_resume_and_get(&dp->pdev->dev);
++	PM_RUNTIME_ACQUIRE_IF_ENABLED(&dp->pdev->dev, pm);
++	ret = PM_RUNTIME_ACQUIRE_ERR(&pm);
+ 	if (ret) {
+ 		DRM_ERROR("failed to pm_runtime_resume\n");
+ 		return status;
+ 	}
+ 
++	was_plugged = priv->plugged;
+ 	phy_deinit = msm_dp_display_host_phy_init(priv);
+ 
+ 	msm_dp_aux_enable_xfers(priv->aux, true);
+@@ -979,7 +987,10 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 			msm_dp_display_host_phy_exit(priv);
+ 		}
+ 
+-		pm_runtime_put_sync(&dp->pdev->dev);
++		if (was_plugged)
++			pm_runtime_put_noidle(&dp->pdev->dev);
++	} else if (!was_plugged) {
++		pm_runtime_get_noresume(&dp->pdev->dev);
+ 	}
+ 
+ 	return status;
+-- 
+2.52.0
