@@ -36,3 +36,5 @@ pinned to a commit, or `armada` if it is original; a URL source with no `notes` 
   source: armada
 - `patches/0015-add-missing-refresh-rates.patch`
   source: armada
+- `patches/0016-add-ayaneo-pocket-s-mini-quirks.patch`
+  source: armada

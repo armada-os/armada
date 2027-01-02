@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+version: 1
+kind: CompositeDevice
+name: AYANEO Pocket S Mini
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: AYANEO Pocket S Mini
+
+single_source: false
+
+source_devices:
+  - group: gamepad
+    evdev:
+      vendor_id: "1c4f"
+      product_id: "0002"
+      handler: event*
+    capability_map_id: ayaneo_mcu_japanese
+  - group: gamepad
+    evdev:
+      vendor_id: "045e"
+      product_id: "028e"
+      handler: event*
+    capability_map_id: ayaneo_mcu_japanese
+  - group: gamepad
+    evdev:
+      vendor_id: "4001"
+      product_id: "0428"
+      handler: event*
+    capability_map_id: ayaneo_mcu_japanese
+  - group: gamepad
+    evdev:
+      name: gpio-keys-pocket-s-mini
+      handler: event*
+    capability_map_id: ayaneo_pocketsmini_gpio
+
+options:
+  auto_manage: true
+
+target_devices:
+  - xb360
+  - keyboard

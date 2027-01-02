@@ -126,6 +126,7 @@ CONFIG_DRM_PANEL_AYANEO_WT0600_2K=y         # AYANEO Pocket S 2K and Pocket S2
 # Upstream driver for the same 2K panels
 # CONFIG_DRM_PANEL_RENESAS_R63419 is not set
 CONFIG_DRM_PANEL_AYANEO_WT0600_1K=y         # AYANEO Pocket S 1K
+CONFIG_DRM_PANEL_AYANEO_AR16_4INCH=y        # AYANEO Pocket S Mini
 CONFIG_DRM_PANEL_MANGMI_AIR_Y_PRO=y         # MANGMI Air Y Pro
 CONFIG_DRM_PANEL_AYANEO_AR18=y              # AYANEO Pocket MICRO 2
 

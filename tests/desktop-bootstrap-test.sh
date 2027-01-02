@@ -82,6 +82,15 @@ assert_eq "$rotation_complete" 0 'orientation change rotation'
 assert_eq "$scale_complete" 1 'orientation change scale'
 assert_eq "$dual_complete" 0 'orientation change dual layout'
 
+(
+    eval "$(ARMADA_MODEL='AYANEO Pocket S Mini' ARMADA_DEVICE_DIR="$ROOT/system_files/usr/lib/armada/devices" \
+        "$ROOT/system_files/usr/libexec/armada/device-env")"
+    display_connector=$ARMADA_PRIMARY_CONNECTOR
+    panel_orientation=$ARMADA_PANEL_ORIENTATION
+    armada_desktop_bootstrap_state "$fresh"
+    assert_eq "$rotation_signature" 'v1|ayaneo-pocket-s-mini|DSI-1|inverted' 'Pocket S Mini desktop rotation'
+)
+
 old_marker="$TEST_ROOT/old-marker"
 mkdir -p "$old_marker"
 printf 'v1|ayaneo-pocket-ds|DSI-1|1.5\n' >"$old_marker/desktop-scale.done"
