@@ -104,6 +104,10 @@ for i in "${!sources[@]}"; do
     cp -f "${sources[i]}" "${target}.new" || die "could not stage ${sources[i]} at ${target}.new"
     sync "${target}.new" || die "could not sync ${target}.new"
     mv -f "${target}.new" "${target}" || die "could not install ${target}"
+    # A power cut can break the file just replaced. Write it out here, and the
+    # next file's sync flushes the disk before replacing another, so one menu
+    # entry always stays readable.
+    sync -f "${target}" || die "could not write out ${target}"
 done
 
 # OpenABL 1.4+ starts BOOTAA64.EFI ahead of the BLS entries, so no other loader can stay.

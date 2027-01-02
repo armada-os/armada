@@ -14,12 +14,15 @@ Type=oneshot
 RemainAfterExit=yes
 # Must outlast the lock wait plus a slow-card regen, or systemd kills it mid-write.
 TimeoutStopSec=300
-# Completes a regen that died in the previous shutdown. '-' is load-bearing: a
+# The mark counts for one start only: without a clean shutdown,
+# armada-boot-check.service runs at the next start. '-' is load-bearing: a
 # failed start would fail the unit and skip ExecStop.
-ExecStart=-/usr/bin/ionice -c 2 -n 7 /usr/libexec/armada/armada-boot-update
+ExecStart=-/usr/bin/rm -rf /run/armada-boot-files-synced
+ExecStart=-/usr/bin/mv -T /var/lib/armada/boot-files-synced /run/armada-boot-files-synced
 # Keep manual rollback and other non-staged BLS changes in sync. Staged-update
 # failure handling belongs to the OSTree finalization hook.
 ExecStop=/usr/libexec/armada/armada-boot-update
+ExecStop=-/usr/bin/mkdir -p /var/lib/armada/boot-files-synced/%B
 
 [Install]
 WantedBy=multi-user.target

@@ -121,6 +121,7 @@ systemctl --global enable armada-steam-default-session.service
 systemctl --global enable armada-steam-charging-eta.service
 systemctl --global enable armada-steam-file-picker.service
 systemctl enable armada-bootimg-sync.service
+systemctl enable armada-boot-check.service
 systemctl enable armada-esp-rename.service
 systemctl enable armada-boot-hotkeys.service
 systemctl enable armada-flatpak-setup.service
