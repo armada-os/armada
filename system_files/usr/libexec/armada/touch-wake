@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+config="${ARMADA_TOUCH_WAKE_CONFIG:-/etc/armada/touch-wake.conf}"
+devices="${ARMADA_TOUCH_WAKE_DEVICES:-/sys/bus/i2c/drivers/edt_ft5x06}"
+
+state=disabled
+if grep -Eqs '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${config}"; then
+    state=enabled
+fi
+
+for attr in "${devices}"/*/power/wakeup; do
+    [[ -e "${attr}" ]] || continue
+    echo "${state}" > "${attr}"
+done

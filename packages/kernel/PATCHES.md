@@ -996,7 +996,7 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
   notes: Maintained directly by Armada with later ROCKNIX updates, including haptics from commit `81a31e3d0f`. Carries Odin 3 peripherals and Armada display, audio, gamepad and suspend settings.
 - `dts/qcs8550-ayaneo-pocket-common.dtsi.patch`
   source: armada
-  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, routes the microphone bias to DMIC2 and DMIC3 for the Pocket EVO's second microphone, idles the codec rail in LPM during s2idle, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
+  notes: Armada keeps volume-up from waking the system, removes the SDHCI capability mask, drops the unused IPA node and PCIe WAKE#, since the PCI core arms it as a wakeup interrupt that can end suspend, uses the SoC's UART11 node, routes the microphone bias to DMIC2 and DMIC3 for the Pocket EVO's second microphone, idles the codec rail in LPM during s2idle, loads the combined ADSP images, and marks `usb_1` as a Type-C mode switch for patch 0631 after copying `dts/qcs8550-ayaneo-pocket-common.dtsi`. The WAKE# removal follows Kettle Linux, https://github.com/kettlelinux/kettlelinux/commit/80becb9a74697f00f052441f17c414c7bc7bb29c.
 - `dts/qcs8550-ayaneo-pocketace.dts.patch`
   source: armada
   notes: Armada applies this local patch after copying `dts/qcs8550-ayaneo-pocketace.dts`.
@@ -1514,3 +1514,45 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
 - `patches/1319-power-supply-charging-led-brightness.patch`
   source: armada
   upstream: local
+- `patches/1320-soc-qcom-llcc-qcom-Fix-SM8750-settings.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/56a10a50bc1e01026ad6f301a07efbe75b28fa8c
+  upstream: https://patch.msgid.link/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+- `patches/1321-dt-bindings-PCI-qcom-pcie-sm8550-Add-state-manager-r.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/210cbcc46a7a0b146dd799a4937a8091dd554b8d
+  upstream: unknown
+- `patches/1322-PCI-qcom-Override-the-power-control-of-the-unused-st.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/4d1bbfe61f25d501c10460fe9f63755ab83eae20
+  upstream: unknown
+- `patches/1323-arm64-dts-qcom-sm8750-Add-the-PCIe-state-manager-reg.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/841bb41b20fe257160d1c43fb082106778e76366
+  upstream: unknown
+- `patches/1324-drm-msm-dsi-phy-Release-the-interface-clock-in-syste.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/96cdd6a4e445bbb1d34e770c42c76fbbceaf156d
+  upstream: unknown
+- `patches/1325-dt-bindings-display-msm-qcom-sm8650-dpu-Add-SM8750-d.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/dc2c56a19304c5de78f1966bdcc3972609ad784f
+  upstream: unknown
+  notes: The display RSC registers follow the LUTDMA region that 0069 adds, so they are the fourth entry and the other chipsets keep three.
+- `patches/1326-clk-qcom-dispcc-sm8750-Don-t-let-the-hardware-contro.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/06b916e098c88ea0c7b26466240a213432601f5b
+  upstream: unknown
+- `patches/1327-drm-msm-dpu-Collapse-the-display-RSC-on-SM8750.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/badde38ecabeb12712ca35768a425710aeb12613
+  upstream: unknown
+  notes: The AXI port is halted after the offline rotator is suspended and released before it resumes.
+- `patches/1328-arm64-dts-qcom-sm8750-Add-the-display-RSC-registers.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/f3ee62aebc7c047120993b161ea472056b858e3d
+  upstream: unknown
+  notes: Added after the LUTDMA region from 0070.
+- `patches/1329-usb-typec-mux-wcd939x-Enter-standby-in-system-suspen.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/1322df229eafe5d40d92cf6972d99ca8d3bb07a4
+  upstream: unknown
+  notes: Resume leaves standby and sets the switches also when a cable was plugged in during suspend.
+- `patches/1330-Bluetooth-qca-set-up-the-Peripheral-subsystem-of-the.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/d768da36f87377eca621ee01a56c17ccbe441903
+  upstream: unknown
+  notes: Only the Peripheral subsystem setup is taken, applied to the WCN7860 chip type from 0045 instead of a new Peach type; the device trees keep their compatibles, and the pre-shutdown command is skipped, because it keeps the audio DSP awake while Bluetooth is off.
+- `patches/1331-Input-edt-ft5x06-wake-the-system-with-a-double-tap.patch`
+  source: https://github.com/AYNTechnologies/linux/commit/c7146d9278aaaf2882cf858dacc05dcbcfae89c3
+  upstream: unknown
+  notes: The controller only looks for a double tap during system suspend instead of whenever the panel is off, because KWin needs the touches to turn the panel back on, and only the double tap is enabled, because any enabled gesture wakes the system.

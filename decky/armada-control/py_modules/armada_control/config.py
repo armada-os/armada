@@ -19,6 +19,7 @@ from .system import (
     sleep_modes,
     ssh_enabled,
     swipe_gestures_enabled,
+    touch_wake_state,
 )
 from .tweaks import (
     auto_hdr_supported,
@@ -96,6 +97,8 @@ def build_device_config(power=None):
 def build_experimental_config(env=None):
     env = device_env() if env is None else env
     secondary = bottom_screen_status()
+    touch_wake = touch_wake_state()
+    sleep_mode = env.get("ARMADA_SUSPEND_MODE", "s2idle")
     return {
         "bottomScreenSupported": bool(
             env.get("ARMADA_SECONDARY_CONNECTOR") and env.get("ARMADA_SECONDARY_TOUCHSCREEN")
@@ -106,10 +109,13 @@ def build_experimental_config(env=None):
         "bottomScreenBrightness": secondary["brightness"],
         "bottomScreenBrightnessSync": secondary["sync"],
         "swipeGesturesEnabled": swipe_gestures_enabled(),
+        # Fake sleep only wakes on the power key
+        "touchWakeSupported": touch_wake["supported"] and sleep_mode != "fake",
+        "touchWakeEnabled": touch_wake["enabled"],
         "mtpEnabled": mtp_enabled(),
         "desktopMode": desktop_mode(),
         "desktopModes": desktop_modes(),
-        "sleepMode": env.get("ARMADA_SUSPEND_MODE", "s2idle"),
+        "sleepMode": sleep_mode,
         "sleepModes": sleep_modes(),
     }
 

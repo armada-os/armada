@@ -32,7 +32,7 @@ DEVICE_KEYS = {"panelCalibrationSupported", "chargingFanPwm", "chargingFanSuppor
 EXPERIMENTAL_KEYS = {
     "bottomScreenSupported", "bottomScreenEnabled", "bottomScreenBrightnessSupported",
     "bottomScreenActive", "bottomScreenBrightness", "bottomScreenBrightnessSync",
-    "swipeGesturesEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
+    "swipeGesturesEnabled", "touchWakeSupported", "touchWakeEnabled", "mtpEnabled", "desktopMode", "desktopModes", "sleepMode", "sleepModes",
 }
 ABOUT_KEYS = {"osVersion", "ablVersion", "sshEnabled"}
 
@@ -74,7 +74,7 @@ class ConfigLoadingTest(unittest.TestCase):
             "factory_power_defaults": self.factory,
             "bottom_screen_status": {"supported": True, "brightness": 25, "active": False, "sync": True},
             "bottom_screen_enabled": True, "ssh_enabled": False, "mtp_enabled": False,
-            "swipe_gestures_enabled": True, "desktop_mode": "desktop",
+            "swipe_gestures_enabled": True, "touch_wake_state": {"supported": True, "enabled": False}, "desktop_mode": "desktop",
             "desktop_modes": [{"data": "desktop", "label": "Plasma Desktop"}],
             "sleep_modes": [{"data": "fake", "label": "Fake"}],
             "gyro_state": {"supported": True, "enabled": True},
@@ -95,8 +95,8 @@ class ConfigLoadingTest(unittest.TestCase):
         for name in (
             "parse_power", "factory_power_defaults", "freq_limits", "os_version", "abl_version", "charging_fan_supported", "panel_calibration",
             "controller_type", "desktop_mouse_enabled", "calibration_metadata", "inputplumber_targets", "gyro_state",
-            "bottom_screen_status",
-            "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled",
+            "bottom_screen_status", "bottom_screen_enabled", "ssh_enabled", "mtp_enabled", "swipe_gestures_enabled",
+            "touch_wake_state",
             "desktop_mode", "desktop_modes", "sleep_modes",
         ):
             self.probes[name].assert_not_called()
@@ -110,7 +110,7 @@ class ConfigLoadingTest(unittest.TestCase):
             (config.build_device_config, DEVICE_KEYS, {"parse_power", "charging_fan_supported", "panel_calibration"}),
             (config.build_experimental_config, EXPERIMENTAL_KEYS, {
                 "device_env", "bottom_screen_status", "bottom_screen_enabled",
-                "swipe_gestures_enabled", "mtp_enabled", "desktop_mode", "desktop_modes", "sleep_modes",
+                "swipe_gestures_enabled", "touch_wake_state", "mtp_enabled", "desktop_mode", "desktop_modes", "sleep_modes",
             }),
             (config.build_about_config, ABOUT_KEYS, {"os_version", "abl_version", "ssh_enabled"}),
         )
@@ -145,6 +145,10 @@ class ConfigLoadingTest(unittest.TestCase):
         self.probes["parse_power"].assert_called_once_with()
         self.probes["bottom_screen_status"].assert_called_once_with()
         self.assertEqual(full["installedGames"], [])
+
+    def test_touch_wake_is_not_offered_in_fake_sleep(self):
+        self.assertTrue(config.build_experimental_config({})["touchWakeSupported"])
+        self.assertFalse(config.build_experimental_config({"ARMADA_SUSPEND_MODE": "fake"})["touchWakeSupported"])
 
     def test_section_reloads_observe_external_settings_changes(self):
         self.assertEqual(config.build_initial_config()["tweaks"]["global"]["nice"], -1)

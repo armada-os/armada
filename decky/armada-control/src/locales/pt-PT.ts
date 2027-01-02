@@ -77,6 +77,8 @@ export const ptPT = {
   "settings.swipeGestures": "Gestos de deslize",
   "settings.swipeGesturesDescription": "Deslize a partir das margens do ecrã para abrir os menus da Steam.",
   "settings.swipeGesturesError": "Não foi possível alterar os gestos de deslize",
+  "settings.touchWake": "Double Tap to Wake",
+  "settings.touchWakeError": "Could not change double tap to wake",
   "settings.enableGyro": "Ativar giroscópio",
   "settings.gyroOrientation": "Orientação do giroscópio",
   "settings.gyroOrientationDefault": "Predefinição",

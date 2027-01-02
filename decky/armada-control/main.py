@@ -52,6 +52,7 @@ from armada_control.system import (
     set_sleep_logs_enabled,
     set_ssh_enabled,
     set_swipe_gestures_enabled,
+    set_touch_wake_enabled,
     update_status,
 )
 from armada_control.tweaks import load_compat_applied, patch_tweaks, save_compat_applied, save_tweaks
@@ -129,6 +130,9 @@ class Plugin:
 
     async def set_swipe_gestures_enabled(self, enabled):
         return await asyncio.to_thread(set_swipe_gestures_enabled, enabled)
+
+    async def set_touch_wake_enabled(self, enabled):
+        return await asyncio.to_thread(set_touch_wake_enabled, enabled)
 
     async def set_ssh_enabled(self, enabled):
         return await asyncio.to_thread(set_ssh_enabled, enabled)
