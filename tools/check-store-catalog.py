@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "decky/armada-store"
@@ -187,7 +188,15 @@ def icon_file_problem(folder, name):
         data = (folder / icons.FOLDER / name).read_bytes()
     except OSError:
         return "icon file missing: " + name
-    return icons.svg_problem(data)
+    problem = icons.svg_problem(data)
+    if problem:
+        return problem
+    # Safe to parse: svg_problem refused DTDs and entities.
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError:
+        return "not well-formed XML"
+    return None if root.tag.rpartition("}")[2] == "svg" else "not a plain SVG"
 
 
 def problems(path, devices=None, vocabulary=()):

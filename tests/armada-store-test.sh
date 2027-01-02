@@ -1823,7 +1823,9 @@ def sections():
 (remote / "icons" / "evil.svg").write_bytes(b'<!DOCTYPE svg [<!ENTITY a "x">]><svg/>')
 (remote / "icons" / "layout-grid.svg").write_bytes(svg("M9 9"))
 cats = [APPS, {"id": "new", "name": "New", "icon": "new.svg"}, {"id": "evil", "name": "Evil", "icon": "evil.svg"}]
-publish([entry("a"), entry("b", category="new"), entry("c", category="evil")], cats)
+(remote / "icons" / "app.svg").write_bytes(svg("M4 4"))
+publish([entry("a", iconFile="app.svg"), entry("b", category="new"), entry("c", category="evil")], cats)
+assert icons.load("app.svg") == svg("M4 4"), "app icons are fetched with the catalog"
 assert served("new") == svg("M1 1")
 assert sections()["evil"] == ""
 assert served("applications") == svg("M9 9"), "the catalog's copy must win over the shipped one"
@@ -1981,6 +1983,8 @@ assert check_name("Applications", icon="wrench.svg") == []
 assert check(dict(entry("ok"), iconFile="wrench.svg")) == []
 assert check(dict(entry("ok"), iconFile="missing.svg")) == ["app ok: icon file missing: missing.svg"]
 assert check(dict(entry("ok"), iconFile="../wrench.svg")) == ["app ok: bad icon"]
+(work / checker.icons.FOLDER / "broken.svg").write_text("not an SVG <svg")
+assert check(dict(entry("ok"), iconFile="broken.svg")) == ["app ok: not well-formed XML"]
 assert check_name({"pt-BR": "P"}) == ["category applications: bad name"]
 # What Stores pass over silently is caught before publishing.
 def fmt(apps, categories=({"id": "applications", "name": "Applications"},)):
