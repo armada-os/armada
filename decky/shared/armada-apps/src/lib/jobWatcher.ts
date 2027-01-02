@@ -29,7 +29,9 @@ export function watchJobs(onStatus: (status: Status) => void): void {
           if (unloaded) return;
           failures = 0;
           onStatus(status);
-          if (!status.jobs.some(isActive) && revision === watchRevision) return;
+          // A job can show as finished just before it reaches the ended log.
+          const logged = new Set(status.ended?.map((job) => job.id));
+          if (status.jobs.every((job) => !isActive(job) && logged.has(job.id)) && revision === watchRevision) return;
         } catch {
           failures++;
         }
