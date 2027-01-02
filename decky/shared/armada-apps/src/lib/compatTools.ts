@@ -46,8 +46,19 @@ class CompatToolsResponse {
   }
 }
 
-// Internal names of the tools Steam has registered in this session.
-export async function registeredCompatTools(): Promise<Set<string>> {
+const TIMEOUT_MS = 10000;
+
+// Internal names of the tools Steam has registered in this session. Callers queue
+// on the answer, so a call Steam never answers has to fail.
+export function registeredCompatTools(): Promise<Set<string>> {
+  return Promise.race([
+    askSteam(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Steam compatibility tool discovery timed out")), TIMEOUT_MS)),
+  ]);
+}
+
+async function askSteam(): Promise<Set<string>> {
   await (window as any).App.WaitForServicesInitialized();
   const target = transportStoreOf(findModuleExport((value: any) => !!transportStoreOf(value)))?.GetDefaultTransport();
   const messageClass: any = findModuleExport((value: any) =>
