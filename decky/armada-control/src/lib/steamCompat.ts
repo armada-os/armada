@@ -6,7 +6,7 @@ import { readCompatTools } from "./compatTools";
 import { isRemovedComponent } from "./removedComponents";
 import { getCompatManagerTools } from "./compatManager";
 import { runGameSettingsMutation } from "./gameSettingsQueue";
-import type { GameTweak, InstalledGame, LaunchPlugin } from "../types";
+import type { GameTweak, InstalledGame, LaunchPlugin, StandIn } from "../types";
 import { isManagedType, isShortcutType, localGameById, readLibrary } from "./steamLibrary";
 export { isManagedType, isShortcutType };
 export {
@@ -116,6 +116,8 @@ async function effectiveWindowsCompatTool(missing?: string): Promise<string> {
 // Steam keeps reporting stale details for an app whose tool went missing, so a write
 // to one can never be confirmed; take the call at its word.
 async function repinToTool(appid: string, tool: string): Promise<boolean> {
+  // The tool can be removed while the write waits its turn.
+  if (isRemovedComponent("proton", tool)) return false;
   try {
     await specifyCompatTool(appid, tool);
   } catch (error) {
@@ -716,7 +718,7 @@ function profileTool(appid: string): string | undefined {
 // A game moved to the default while its pin was missing is remembered in standIns and moves back when the tool returns.
 export async function reconcileToolPins(
   loadPins: () => Promise<Record<string, string>>,
-  standIns: Record<string, string> = {},
+  standIns: Record<string, StandIn> = {},
   saveStandIns?: () => Promise<unknown>,
 ): Promise<boolean> {
   const [pins, found] = await Promise.all([loadPins(), listProtonTools(false)]);
@@ -752,29 +754,40 @@ export async function reconcileToolPins(
       if (!state || !fallback) { finished = false; return; }
       // Choosing Follow Steam, here or by clearing the pin in Steam, ends the stand-in.
       const followsSteam = explicitCompatAppids.has(appid) && gameCompatProfiles.get(appid)?.steamCompatTool === FOLLOW_STEAM_COMPAT;
-      if (followsSteam || state.priority < 250 && !pins[appid] && fallback !== FOLLOW_STEAM_COMPAT) delete standIns[appid];
-      const wanted = profileTool(appid) ?? standIns[appid];
+      // The startup mappings can predate a clear made since, so an unpinned game is read again.
+      const saved = state.priority < 250 ? (await loadPins())[appid] : undefined;
+      if (followsSteam || state.priority < 250 && !saved && fallback !== FOLLOW_STEAM_COMPAT) delete standIns[appid];
+      const wanted = profileTool(appid) ?? (standIns[appid]?.tool || undefined);
       let target: string;
       if (available(wanted)) {
-        // Only from a dangling pin or the default it was moved to; any other tool is a later choice.
-        // The returned tool may be the default again, so compare with the default picked without it.
-        if (state.priority >= 250 && (state.tool === wanted || state.tool !== await effectiveWindowsCompatTool(wanted))) {
+        // Only from a dangling pin, the recorded fallback or today's default; any other tool is a later choice.
+        // The returned tool may be the default again, so today's default is picked without it.
+        if (state.priority >= 250 && (state.tool === wanted
+            || state.tool !== standIns[appid]?.fallback && state.tool !== await effectiveWindowsCompatTool(wanted))) {
           delete standIns[appid];
           return;
         }
         target = wanted!;
       } else {
-        if (state.priority >= 250 || !pins[appid] || runtime(pins[appid]) || available(pins[appid])) return;
-        if (!wanted) {
-          // Without a saved record the game could never move back.
-          if (!saveStandIns) return;
+        if (state.priority >= 250 || !saved || runtime(saved) || available(saved)) return;
+        // Without a saved record a game with no profile could never move back.
+        if (!wanted && !saveStandIns) return;
+        target = fallback;
+        if (saveStandIns) {
           // Saved before the game moves, so an interrupted pass still knows where it came from.
-          standIns[appid] = pins[appid];
-          await saveStandIns().catch((error) => { delete standIns[appid]; throw error; });
+          const previous = standIns[appid];
+          standIns[appid] = {
+            tool: profileTool(appid) ? "" : wanted ?? saved,
+            fallback: target === FOLLOW_STEAM_COMPAT ? "" : target,
+          };
+          await saveStandIns().catch((error) => {
+            if (previous) standIns[appid] = previous;
+            else delete standIns[appid];
+            throw error;
+          });
           // A tool picked in Steam during the save wins.
           if (((await resolveCompatState(appid))?.priority ?? 0) >= 250) { delete standIns[appid]; return; }
         }
-        target = fallback;
       }
       // A named default is pinned: left unset, Steam would send a game with a Linux build to a new download.
       if (!(await repinToTool(appid, target === FOLLOW_STEAM_COMPAT ? "" : target))) finished = false;

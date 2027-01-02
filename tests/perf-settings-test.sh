@@ -1805,13 +1805,13 @@ check("legacy compat state has no recorded factory default",
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
     "appids": ["620", 620, "bad"],
     "protonDefault": "proton-cachyos-11.0-arm64",
-    "standIns": {"620": "armada-proton", "bad": "x", "7": "", "8": 5},
+    "standIns": {"620": {"tool": "armada-proton", "fallback": ""}, "bad": {"tool": "x", "fallback": "y"}, "7": "x", "8": {"tool": 5}},
 }), encoding="utf-8")
 loaded_state = plugin_tweaks.load_compat_applied()
 check("compat state loads appids, factory default and valid stand-ins",
       loaded_state == {"appids": ["620"],
                        "protonDefault": "proton-cachyos-11.0-arm64",
-                       "standIns": {"620": "armada-proton"}})
+                       "standIns": {"620": {"tool": "armada-proton", "fallback": ""}}})
 for damaged in ("{", "[]"):
     plugin_tweaks.COMPAT_APPLIED_STATE.write_text(damaged, encoding="utf-8")
     try:
@@ -1822,7 +1822,7 @@ for damaged in ("{", "[]"):
 plugin_tweaks.COMPAT_APPLIED_STATE.write_text(json.dumps({
     "appids": ["620", 620, "bad"],
     "protonDefault": "proton-cachyos-11.0-arm64",
-    "standIns": {"620": "armada-proton"},
+    "standIns": {"620": {"tool": "armada-proton", "fallback": ""}},
 }), encoding="utf-8")
 compat_writes = []
 real_plugin_call = plugin_tweaks.call
@@ -1834,7 +1834,7 @@ try:
           saved_state == saved_payload == {
               "appids": ["2", "9"],
               "protonDefault": "proton-cachyos-11.0-arm64",
-              "standIns": {"620": "armada-proton"},
+              "standIns": {"620": {"tool": "armada-proton", "fallback": ""}},
           })
     saved_state = plugin_tweaks.save_compat_applied(["9"], "proton-experimental-arm64")
     saved_payload = json.loads(compat_writes[-1][1]["text"])
@@ -1842,14 +1842,14 @@ try:
           saved_state == saved_payload == {
               "appids": ["9"],
               "protonDefault": "proton-experimental-arm64",
-              "standIns": {"620": "armada-proton"},
+              "standIns": {"620": {"tool": "armada-proton", "fallback": ""}},
           })
     saved_state = plugin_tweaks.save_compat_applied(["9"], None, {"9": "armada-proton", "x": "y"})
     check("a save records stand-ins and keeps the factory default",
           saved_state == json.loads(compat_writes[-1][1]["text"]) == {
               "appids": ["9"],
               "protonDefault": "proton-cachyos-11.0-arm64",
-              "standIns": {"9": "armada-proton"},
+              "standIns": {"9": {"tool": "armada-proton", "fallback": ""}},
           })
 finally:
     plugin_tweaks.call = real_plugin_call

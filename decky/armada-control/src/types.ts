@@ -70,8 +70,13 @@ export interface Tweaks {
 export interface CompatAppliedState {
   appids: string[];
   protonDefault: string;
-  // Games moved to a fallback while their tool was missing, with that tool; they move back when it returns.
-  standIns?: Record<string, string>;
+  standIns?: Record<string, StandIn>;
+}
+
+// A game moved while its tool was missing. tool is empty when a profile already names it.
+export interface StandIn {
+  tool: string;
+  fallback: string;
 }
 
 export interface GameMaintenanceState {

@@ -113,19 +113,25 @@ test("games on a tool Armada Store removed move to the default and back, unless 
   api.configureCompatPolicy(experimental, true, [], [stable]);
   api.initializeHandledGames([]);
   const pins: Record<string, string> = { "1": gone, "2": gone, "3": stable, "4": gone };
-  const standIns: Record<string, string> = {};
+  const standIns: Record<string, { tool: string; fallback: string }> = {};
   const saved: string[] = [];
-  const reconcile = () => api.reconcileToolPins(async () => pins, standIns, async () => { saved.push(JSON.stringify(standIns)); });
+  let clearedAfterLoad = "";
+  const loadPins = async () => {
+    const snapshot = { ...pins };
+    delete pins[clearedAfterLoad];
+    return snapshot;
+  };
+  const reconcile = () => api.reconcileToolPins(loadPins, standIns, async () => { saved.push(JSON.stringify(standIns)); });
   removed.proton.add(gone);
   assert.equal(await reconcile(), true);
   assert.deepEqual(writes, [[1, experimental], [2, experimental], [4, experimental]]);
   // Each move is recorded first, then the pass is saved.
   assert.deepEqual(saved.map((entry) => Object.keys(JSON.parse(entry))), [["1"], ["1", "2"], ["1", "2", "4"], ["1", "2", "4"]]);
-  Object.assign(pins, { "1": experimental, "2": experimental });
+  Object.assign(pins, { "1": experimental, "2": experimental, "4": experimental });
   removed.proton.delete(gone);
   publish(2, stable, 250);
-  // Follow Steam picked for game 4: no pin, and no saved mapping.
-  delete pins["4"];
+  // Game 4's pin is cleared after the pass has read the mappings.
+  clearedAfterLoad = "4";
   publish(4, "", 0);
   assert.equal(await reconcile(), true);
   assert.deepEqual(writes, [[1, experimental], [2, experimental], [4, experimental], [1, gone]]);
@@ -138,11 +144,13 @@ test("games move back when the removed tool is the global default", async () => 
   game(1, gone, 250);
   api.configureCompatPolicy(gone, true, [], [stable]);
   api.initializeHandledGames([]);
-  const standIns: Record<string, string> = {};
+  const standIns: Record<string, { tool: string; fallback: string }> = {};
   const reconcile = (pin: string) => api.reconcileToolPins(async () => ({ "1": pin }), standIns, async () => {});
   removed.proton.add(gone);
   await reconcile(gone);
   removed.proton.delete(gone);
+  // The default can change in between; the recorded fallback still identifies the move.
+  api.setWindowsCompatTool(experimental);
   await reconcile(stable);
   assert.deepEqual(writes, [[1, stable], [1, gone]]);
 });
@@ -154,7 +162,7 @@ test("a game stays put when its stand-in record cannot be saved", async () => {
   api.configureCompatPolicy(experimental, true, [], [stable]);
   api.initializeHandledGames([]);
   removed.proton.add(gone);
-  const standIns: Record<string, string> = {};
+  const standIns = {};
   assert.equal(await api.reconcileToolPins(async () => ({ "1": gone }), standIns, async () => { throw new Error("disk"); }), false);
   assert.deepEqual([writes, standIns], [[], {}]);
 });

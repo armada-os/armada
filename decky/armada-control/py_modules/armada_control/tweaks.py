@@ -146,8 +146,9 @@ def patch_tweaks(changes):
 def _clean_stand_ins(value):
     if not isinstance(value, dict):
         return {}
-    return {appid: tool for appid, tool in value.items()
-            if str(appid).isdigit() and isinstance(tool, str) and tool}
+    return {appid: {"tool": entry["tool"], "fallback": entry["fallback"]} for appid, entry in value.items()
+            if str(appid).isdigit() and isinstance(entry, dict)
+            and isinstance(entry.get("tool"), str) and isinstance(entry.get("fallback"), str)}
 
 
 def load_compat_applied():
@@ -171,7 +172,7 @@ def load_compat_applied():
     }
 
 
-# None keeps the saved value. stand_ins maps a game to the tool it was moved off while that tool was missing.
+# None keeps the saved value. stand_ins records games moved off a missing tool, and where they went.
 def save_compat_applied(appids, proton_default=None, stand_ins=None):
     clean = sorted({str(appid) for appid in appids if str(appid).isdigit()}, key=int)
     saved = load_compat_applied() if None in (proton_default, stand_ins) else {}
