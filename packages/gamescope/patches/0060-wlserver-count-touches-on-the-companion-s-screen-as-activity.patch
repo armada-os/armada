@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FeralAI <13342258+FeralAI@users.noreply.github.com>
+Date: Sat, 02 Jan 2027 04:48:46 -0000
+Subject: [PATCH] wlserver: count touches on the companion's screen as activity
+
+Steam watches GAMESCOPE_INPUT_COUNTER on the main session to tell
+whether the device is in use. Touches on the companion's screen only
+raised the companion's own counter, so the screens dimmed during use.
+---
+ src/wlserver.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 92f5793..2002de4 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -625,6 +625,8 @@ static void wlserver_handle_touch_down(struct wl_listener *listener, void *data)
+ 	if ( touch->bIgnoreWhileLeased )
+ 	{
+ 		drm_lease_send_touch( DrmLeaseEventType::Down, event->x, event->y, event->touch_id, event->time_msec );
++		// Steam only watches this session's counter for activity.
++		bump_input_counter();
+ 		return;
+ 	}
+ 
+@@ -640,6 +642,7 @@ static void wlserver_handle_touch_up(struct wl_listener *listener, void *data)
+ 	if ( touch->bIgnoreWhileLeased )
+ 	{
+ 		drm_lease_send_touch( DrmLeaseEventType::Up, 0.0, 0.0, event->touch_id, event->time_msec );
++		bump_input_counter();
+ 		return;
+ 	}
+ 
+@@ -654,6 +657,7 @@ static void wlserver_handle_touch_motion(struct wl_listener *listener, void *dat
+ 	if ( touch->bIgnoreWhileLeased )
+ 	{
+ 		drm_lease_send_touch( DrmLeaseEventType::Motion, event->x, event->y, event->touch_id, event->time_msec );
++		bump_input_counter();
+ 		return;
+ 	}
+ 
+-- 
+2.53.0
+
