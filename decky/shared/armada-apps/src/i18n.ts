@@ -1,5 +1,6 @@
 import type { CatalogText } from "./types";
 import { en, type TranslationKey } from "./locales/en";
+import { ru } from "./locales/ru";
 import { ptBR } from "./locales/pt-BR";
 import { ptPT } from "./locales/pt-PT";
 import { zhCN } from "./locales/zh-CN";
@@ -9,6 +10,7 @@ type Variables = Record<string, string | number>;
 
 export const localeStrings = {
   en,
+  ru,
   "zh-CN": zhCN,
   "pt-BR": ptBR,
   "pt-PT": ptPT,
@@ -20,6 +22,7 @@ export function localeFromLanguage(language: unknown): Locale | null {
   if (typeof language !== "string") return null;
   const normalized = language.trim().toLowerCase().split("_").join("-");
   if (["schinese", "steamchina-schinese", "zh", "zh-cn", "zh-hans", "zh-sg"].includes(normalized)) return "zh-CN";
+  if (normalized === "ru" || normalized === "russian" || normalized.startsWith("ru-")) return "ru";
   if (["pt-br", "brazilian", "pt-brasil"].includes(normalized)) return "pt-BR";
   if (["pt", "pt-pt", "portuguese"].includes(normalized)) return "pt-PT";
   return normalized ? "en" : null;
