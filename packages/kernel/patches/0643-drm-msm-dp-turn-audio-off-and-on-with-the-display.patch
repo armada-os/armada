@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Wed, 30 Dec 2026 23:15:46 -0500
+Subject: [PATCH] drm/msm/dp: turn audio off and on with the display
+
+On SM8250 the DSP answers the start of its DisplayPort port only once
+the display's audio engine is on. The engine is turned on when a stream
+is set up. A stream that stays open across system suspend is only
+prepared again, and the codec's prepare runs after the port's. The start
+then times out, and the display stays silent:
+
+  qcom-q6afe aprsvc:service:4:4: AFE enable for port 0x6020 failed -110
+
+Turn the engine off when the display goes off, and on again together
+with the display if a stream is still open. The stream and the display
+now both switch the engine, so a mutex serializes them.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ drivers/gpu/drm/msm/dp/dp_audio.c   | 74 +++++++++++++++++++++--------
+ drivers/gpu/drm/msm/dp/dp_audio.h   |  5 ++
+ drivers/gpu/drm/msm/dp/dp_display.c |  4 +-
+ 3 files changed, 61 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_audio.c b/drivers/gpu/drm/msm/dp/dp_audio.c
+index 8960f01..0e9e956 100644
+--- a/drivers/gpu/drm/msm/dp/dp_audio.c
++++ b/drivers/gpu/drm/msm/dp/dp_audio.c
+@@ -6,6 +6,7 @@
+ 
+ #define pr_fmt(fmt)	"[drm-dp] %s: " fmt, __func__
+ 
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ 
+ #include <drm/display/drm_dp_helper.h>
+@@ -23,6 +24,8 @@ struct msm_dp_audio_private {
+ 	struct drm_device *drm_dev;
+ 	void __iomem *link_base;
+ 
++	/* serializes the engine's state between the stream and the display */
++	struct mutex lock;
+ 	u32 channels;
+ 
+ 	struct msm_dp_audio msm_dp_audio;
+@@ -265,16 +268,59 @@ static struct msm_dp_audio_private *msm_dp_audio_get_data(struct msm_dp *msm_dp_
+ 	return container_of(msm_dp_audio, struct msm_dp_audio_private, msm_dp_audio);
+ }
+ 
++static void msm_dp_audio_start(struct msm_dp_audio_private *audio,
++			       struct msm_dp *msm_dp_display)
++{
++	msm_dp_audio_setup_sdp(audio);
++	msm_dp_audio_setup_acr(audio);
++	msm_dp_audio_safe_to_exit_level(audio);
++	msm_dp_audio_enable(audio, true);
++	msm_dp_display_signal_audio_start(msm_dp_display);
++	msm_dp_display->audio_enabled = true;
++}
++
++/* The display is on again: carry on with a stream that stayed open. */
++void msm_dp_audio_resume(struct msm_dp_audio *msm_dp_audio,
++			 struct msm_dp *msm_dp_display)
++{
++	struct msm_dp_audio_private *audio;
++
++	audio = container_of(msm_dp_audio, struct msm_dp_audio_private, msm_dp_audio);
++
++	guard(mutex)(&audio->lock);
++
++	if (audio->channels && msm_dp_display->power_on)
++		msm_dp_audio_start(audio, msm_dp_display);
++}
++
++/* The display goes off, but its link clocks still run. */
++void msm_dp_audio_suspend(struct msm_dp_audio *msm_dp_audio,
++			  struct msm_dp *msm_dp_display)
++{
++	struct msm_dp_audio_private *audio;
++
++	audio = container_of(msm_dp_audio, struct msm_dp_audio_private, msm_dp_audio);
++
++	guard(mutex)(&audio->lock);
++	msm_dp_audio_enable(audio, false);
++	msm_dp_display->audio_enabled = false;
++}
++
+ int msm_dp_audio_prepare(struct drm_bridge *bridge,
+ 			 struct drm_connector *connector,
+ 			 struct hdmi_codec_daifmt *daifmt,
+ 			 struct hdmi_codec_params *params)
+ {
+-	int rc = 0;
+ 	struct msm_dp_audio_private *audio;
+ 	struct msm_dp *msm_dp_display;
+ 
+ 	msm_dp_display = to_dp_bridge(bridge)->msm_dp_display;
++	audio = msm_dp_audio_get_data(msm_dp_display);
++	if (IS_ERR(audio))
++		return PTR_ERR(audio);
++
++	guard(mutex)(&audio->lock);
++	audio->channels = params->channels;
+ 
+ 	/*
+ 	 * there could be cases where sound card can be opened even
+@@ -284,26 +330,10 @@ int msm_dp_audio_prepare(struct drm_bridge *bridge,
+ 	 * such cases check for connection status and bail out if not
+ 	 * connected.
+ 	 */
+-	if (!msm_dp_display->power_on)
+-		goto end;
+-
+-	audio = msm_dp_audio_get_data(msm_dp_display);
+-	if (IS_ERR(audio)) {
+-		rc = PTR_ERR(audio);
+-		goto end;
+-	}
++	if (msm_dp_display->power_on)
++		msm_dp_audio_start(audio, msm_dp_display);
+ 
+-	audio->channels = params->channels;
+-
+-	msm_dp_audio_setup_sdp(audio);
+-	msm_dp_audio_setup_acr(audio);
+-	msm_dp_audio_safe_to_exit_level(audio);
+-	msm_dp_audio_enable(audio, true);
+-	msm_dp_display_signal_audio_start(msm_dp_display);
+-	msm_dp_display->audio_enabled = true;
+-
+-end:
+-	return rc;
++	return 0;
+ }
+ 
+ void msm_dp_audio_shutdown(struct drm_bridge *bridge,
+@@ -319,6 +349,9 @@ void msm_dp_audio_shutdown(struct drm_bridge *bridge,
+ 		return;
+ 	}
+ 
++	guard(mutex)(&audio->lock);
++	audio->channels = 0;
++
+ 	/*
+ 	 * if audio was not enabled there is no need
+ 	 * to execute the shutdown and we can bail out early.
+@@ -354,6 +387,7 @@ struct msm_dp_audio *msm_dp_audio_get(struct platform_device *pdev,
+ 		goto error;
+ 	}
+ 
++	mutex_init(&audio->lock);
+ 	audio->pdev = pdev;
+ 	audio->link_base = link_base;
+ 
+diff --git a/drivers/gpu/drm/msm/dp/dp_audio.h b/drivers/gpu/drm/msm/dp/dp_audio.h
+index ce23428..e5a2866 100644
+--- a/drivers/gpu/drm/msm/dp/dp_audio.h
++++ b/drivers/gpu/drm/msm/dp/dp_audio.h
+@@ -11,6 +11,7 @@
+ #include <sound/hdmi-codec.h>
+ 
+ struct drm_bridge;
++struct msm_dp;
+ 
+ /**
+  * struct msm_dp_audio
+@@ -51,6 +52,10 @@ int msm_dp_audio_prepare(struct drm_bridge *bridge,
+ 			 struct hdmi_codec_params *params);
+ void msm_dp_audio_shutdown(struct drm_bridge *bridge,
+ 			   struct drm_connector *connector);
++void msm_dp_audio_resume(struct msm_dp_audio *msm_dp_audio,
++			 struct msm_dp *msm_dp_display);
++void msm_dp_audio_suspend(struct msm_dp_audio *msm_dp_audio,
++			  struct msm_dp *msm_dp_display);
+ 
+ #endif /* _DP_AUDIO_H_ */
+ 
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index d21162d..4d03156 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -703,6 +703,7 @@ static int msm_dp_display_post_enable(struct msm_dp *msm_dp_display)
+ 	if (dp->audio_supported) {
+ 		dp->audio->bw_code = drm_dp_link_rate_to_bw_code(rate);
+ 		dp->audio->lane_count = dp->link->link_params.num_lanes;
++		msm_dp_audio_resume(dp->audio, msm_dp_display);
+ 	}
+ 
+ 	/* signal the connect event late to synchronize video and display */
+@@ -726,9 +727,8 @@ static void msm_dp_display_audio_notify_disable(struct msm_dp_display_private *d
+ 		if (!pm_suspend_in_progress() &&
+ 		    !wait_for_completion_timeout(&dp->audio_comp, HZ * 5))
+ 			DRM_ERROR("audio comp timeout\n");
++		msm_dp_audio_suspend(dp->audio, msm_dp_display);
+ 	}
+-
+-	msm_dp_display->audio_enabled = false;
+ }
+ 
+ static int msm_dp_display_disable(struct msm_dp_display_private *dp,
+-- 
+2.56.1
+

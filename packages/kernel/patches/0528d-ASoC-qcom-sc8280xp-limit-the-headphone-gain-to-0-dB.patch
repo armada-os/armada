@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 00:33:59 -0500
+Subject: [PATCH] ASoC: qcom: sc8280xp: limit the headphone gain to 0 dB
+
+The RX macro digital gain goes up to +40 dB and the WCD938x and WCD939x
+headphone amplifier up to +6 dB. Nothing keeps a mixer or a restored
+state from playing that into someone's ears.
+
+Limit both to 0 dB, as sm8250 does. The profiles set the same values.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/sc8280xp.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index 08c1cde..55f79d1 100644
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -258,6 +258,17 @@ static int sc8280xp_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 		snd_soc_limit_volume(card, "SpkrLeft PA Volume", 17);
+ 		snd_soc_limit_volume(card, "SpkrRight PA Volume", 17);
+ 		break;
++	case RX_CODEC_DMA_RX_0:
++		/*
++		 * The headphone path goes up to +40 dB in the RX macro and
++		 * +6 dB in the amplifier. Stop both at 0 dB, as sm8250 does.
++		 */
++		snd_soc_limit_volume(card, "RX_RX0 Digital Volume", 84);
++		snd_soc_limit_volume(card, "RX_RX1 Digital Volume", 84);
++		snd_soc_limit_volume(card, "RX_RX2 Digital Volume", 84);
++		snd_soc_limit_volume(card, "HPHL Volume", 20);
++		snd_soc_limit_volume(card, "HPHR Volume", 20);
++		break;
+ 	case DISPLAY_PORT_RX_0:
+ 		/* DISPLAY_PORT dai ids are not contiguous */
+ 		dp_pcm_id = 0;
+-- 
+2.56.1
+

@@ -1,0 +1,64 @@
+From 6c397da8ecfe8e021a6af2cac4faaf5892acac0b Mon Sep 17 00:00:00 2001
+From: Lin Tzu Yang <rongh7426@gmail.com>
+Date: Mon, 30 Nov 2026 11:47:59 +0800
+Subject: [PATCH] ASoC: hdmi-codec: Clear the parsed ELD on unplug
+
+When the sink goes away, plugged_cb() clears the raw ELD but leaves
+hcp->eld_parsed as it was. The eld#N procfs file prints eld_parsed, so
+after an unplug it keeps showing the monitor that was last connected
+until something is plugged in again.
+
+On a Raspberry Pi 5 (vc4 HDMI), forcing the connector off through
+/sys/class/drm/card1-HDMI-A-1/status leaves /proc/asound/card0/eld#0
+at:
+
+  monitor_name		WaveShare
+  eld_version		[0x2] CEA-861D or below
+  sad_count		1
+
+Clear eld_parsed together with the raw ELD, as hdmi_codec_startup()
+already does when it finds an empty ELD. eld_parsed is only used for the
+procfs file and the log message in plugged_cb(), so nothing else
+changes.
+
+While at it, clear both before reporting the jack change rather than
+after, so that userspace reacting to the unplug event doesn't read the
+old ELD. The plug path already updates the ELD before reporting.
+
+Tested on a Raspberry Pi 5 (Raspberry Pi OS kernel 6.18.39, with this
+change applied to its snd-soc-hdmi-codec module), forcing HDMI-A-1 off
+and back on twice:
+- before: eld#0 still shows WaveShare after each unplug
+- after: eld#0 shows an empty ELD (eld_version [0x0], sad_count 0) after
+  each unplug and WaveShare again after each replug
+- HDMI audio playback still works
+
+This change and its description were written with the help of an AI
+coding assistant (Claude); the testing above was done on real hardware.
+
+Fixes: 0ecd24a6d8b2 ("ASoC: hdmi-codec: dump ELD through procfs")
+Signed-off-by: Lin Tzu Yang <rongh7426@gmail.com>
+Link: https://patch.msgid.link/20261130034800.824934-2-rongh7426@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/codecs/hdmi-codec.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/hdmi-codec.c b/sound/soc/codecs/hdmi-codec.c
+index bc59da295..7946f610a 100644
+--- a/sound/soc/codecs/hdmi-codec.c
++++ b/sound/soc/codecs/hdmi-codec.c
+@@ -971,8 +971,9 @@ static void plugged_cb(struct device *dev, bool plugged)
+ 		}
+ 		hdmi_codec_jack_report(hcp, SND_JACK_AVOUT);
+ 	} else {
+-		hdmi_codec_jack_report(hcp, 0);
+ 		memset(hcp->eld, 0, sizeof(hcp->eld));
++		memset(&hcp->eld_parsed, 0, sizeof(hcp->eld_parsed));
++		hdmi_codec_jack_report(hcp, 0);
+ 	}
+ }
+ 
+-- 
+2.56.1
+

@@ -712,6 +712,8 @@
 
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
+
+		wakeup-source;
 	};
 };
 
@@ -729,7 +731,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 128 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <1>;
-		awinic,sync-flag;
 		sound-name-prefix = "SPK_L";
 	};
 
@@ -739,7 +740,6 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 126 GPIO_ACTIVE_LOW>;
 		awinic,audio-channel = <0>;
-		awinic,sync-flag;
 		sound-name-prefix = "SPK_R";
 	};
 };

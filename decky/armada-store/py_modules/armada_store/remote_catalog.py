@@ -205,7 +205,12 @@ def active():
 
 
 def refresh():
-    """Fetch once now. True when the active catalog changed."""
+    """Fetch once now, after any background fetch. True when the active catalog changed."""
+    with _refreshing:
+        return _refresh()
+
+
+def _refresh():
     base = source()
     cache = _read_cache()
     # The file name too: after an image moves to a new schema, a 304 must not
@@ -260,7 +265,7 @@ def maybe_refresh(interval):
 
     def run():
         try:
-            refresh()
+            _refresh()
         except Throttled as error:
             with _lock:
                 _gate["until"] = time.monotonic() + error.retry_after

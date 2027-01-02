@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep edge swipes from closing an open Steam side menu
+BindsTo=gamescope-session-plus@steam.service
+After=gamescope-session-plus@steam.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%t/gamescope-environment
+ExecStart=/usr/libexec/armada/edge-swipes
+ExecStopPost=-/usr/bin/gamescopectl steam_side_menu_open 0
+Restart=always
+RestartSec=1

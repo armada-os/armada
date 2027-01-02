@@ -33,10 +33,12 @@ SoC.
 and the sha256 of each ADSP firmware file the board was running at capture.
 The registry is only valid for that firmware, so the image build fails if the
 board's files under `system_files/usr/lib/firmware/qcom/` differ, even with the
-same version string; recapture on an image that runs the new firmware. Split
-images (`.mdt`) are hashed with every `.bNN` segment. The capture refuses to
-run when the ADSP may be running other firmware: `firmware_class.path` set, a
-runtime firmware override, or a copy in a directory the kernel searches first.
+same version string; recapture on an image that runs the new firmware. If the
+maker's update leaves the board's sensor configs unchanged, updating the hashes
+in `SOURCE` is enough. Split images (`.mdt`) are hashed with every `.bNN`
+segment. The capture refuses to run when the ADSP may be running other firmware:
+`firmware_class.path` set, a runtime firmware override, or a copy in a directory
+the kernel searches first.
 
 ## Capture
 

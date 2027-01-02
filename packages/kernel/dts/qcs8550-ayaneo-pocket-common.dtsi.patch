@@ -1,5 +1,5 @@
 From: Armada <noreply@armada.local>
-Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mask, drop PCIe WAKE#, codec rail sleep mode
+Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mask, drop PCIe WAKE#, codec rail sleep mode, combined ADSP firmware
 
 --- a/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocket-common.dtsi
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-ayaneo-pocket-common.dtsi
@@ -30,7 +30,7 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  
  		wsa-dai-link {
  			link-name = "WSA Playback";
-@@ -986,25 +988,6 @@
+@@ -986,30 +988,11 @@
  
  &qupv3_id_1 {
  	status = "okay";
@@ -56,6 +56,13 @@ Subject: [PATCH] arm64: dts: qcom: qcs8550-ayaneo: drop the SDHCI capability mas
  };
  
  &remoteproc_adsp {
+-	firmware-name = "qcom/sm8550/ayaneo/adsp.mdt",
+-			"qcom/sm8550/ayaneo/adsp_dtb.mdt";
++	firmware-name = "qcom/sm8550/ayaneo/adsp.mbn",
++			"qcom/sm8550/ayaneo/adsp_dtb.mbn";
+ 	status = "okay";
+ };
+ 
 @@ -1025,7 +1008,6 @@
  	no-mmc;
  

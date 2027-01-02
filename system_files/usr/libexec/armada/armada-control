@@ -33,6 +33,9 @@ CLIENT_TIMEOUT = 5
 INTERCEPT_MODES = {"overlay", "reset"}
 SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
 GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+TOUCH_WAKE_CONFIG = Path("/etc/armada/touch-wake.conf")
+TOUCH_WAKE_DEVICES = Path("/sys/bus/i2c/drivers/edt_ft5x06")
+TOUCH_WAKE_TOOL = "/usr/libexec/armada/touch-wake"
 SSC_DATA = Path("/usr/share/armada/ssc")
 SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
 SUSPEND_MODE_KEY = "suspend_mode"
@@ -541,6 +544,32 @@ def action_set_swipe_gestures_enabled(request):
     return {"enabled": enabled}
 
 
+def touch_wake_states():
+    states = []
+    for attr in TOUCH_WAKE_DEVICES.glob("*/power/wakeup"):
+        try:
+            states.append(attr.read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+    return states
+
+
+def action_get_touch_wake(request):
+    states = touch_wake_states()
+    return {"supported": bool(states), "enabled": bool(states) and all(state == "enabled" for state in states)}
+
+
+def action_set_touch_wake_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid double tap to wake state")
+    if not touch_wake_states():
+        raise RuntimeError("double tap to wake is not supported on this device")
+    atomic_write(TOUCH_WAKE_CONFIG, f"enabled={int(enabled)}\n")
+    run([TOUCH_WAKE_TOOL])
+    return action_get_touch_wake({})
+
+
 def action_get_device_env(request):
     return {"env": device_env()}
 
@@ -698,13 +727,34 @@ def run_rgb(command):
         environment.update(device_env())
     except (OSError, subprocess.SubprocessError):
         pass
-    output = subprocess.check_output(
-        [RGB_TOOL, *command], text=True, timeout=5, env=environment
-    )
+    try:
+        output = subprocess.check_output(
+            [RGB_TOOL, *command], text=True, timeout=5, env=environment, stderr=subprocess.PIPE
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip()
+        if detail:
+            raise RuntimeError(detail) from exc
+        raise
     config = json.loads(output)
     if not isinstance(config, dict):
         raise RuntimeError("invalid armada-rgb response")
     return config
+
+
+def action_charging_led(request):
+    command = ["charging-led"]
+    if "enabled" in request:
+        enabled = request["enabled"]
+        if not isinstance(enabled, bool):
+            raise ValueError("invalid charging LED enabled state")
+        command.extend(["--enabled", str(enabled).lower()])
+    if "brightness" in request:
+        level = request["brightness"]
+        if type(level) is not int or not 0 <= level <= 100:
+            raise ValueError("invalid charging LED brightness")
+        command.extend(["--brightness", str(level)])
+    return run_rgb(command)
 
 
 def action_get_rgb(request):
@@ -1040,6 +1090,8 @@ def action_restart_game_mode(request):
 ACTIONS = {
     "get_swipe_gestures_enabled": action_get_swipe_gestures_enabled,
     "set_swipe_gestures_enabled": action_set_swipe_gestures_enabled,
+    "get_touch_wake": action_get_touch_wake,
+    "set_touch_wake_enabled": action_set_touch_wake_enabled,
     "get_gyro": action_get_gyro,
     "set_gyro_enabled": action_set_gyro_enabled,
     "set_gyro_orientation": action_set_gyro_orientation,
@@ -1050,6 +1102,7 @@ ACTIONS = {
     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,
     "get_abl_version": action_get_abl_version,
+    "charging_led": action_charging_led,
     "get_rgb": action_get_rgb,
     "set_rgb": action_set_rgb,
     "get_ssh_enabled": action_get_ssh_enabled,

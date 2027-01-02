@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Date: Fri, 13 Nov 2026 10:01:27 +0100
+Subject: [PATCH] soc: qcom: llcc-qcom: Fix SM8750 settings
+
+Bring the settings in line with the recommendations (and also with the
+downstream kernel).
+
+Reported-by: yzddMr6 <yzddmr6@gmail.com>
+Closes: https://lore.kernel.org/linux-arm-msm/20261111-sm8750-llcc-island1-v1-1-64055702ca3f@gmail.com/
+Fixes: 2c04e58e30ce ("soc: qcom: llcc-qcom: Add support for SM8750")
+Signed-off-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261113-topic-8750_llcc-v1-1-6536cb46d7fe@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+---
+ drivers/soc/qcom/llcc-qcom.c | 19 ++++++++++---------
+ 1 file changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/soc/qcom/llcc-qcom.c b/drivers/soc/qcom/llcc-qcom.c
+index 623765421..8e83cb2fd 100644
+--- a/drivers/soc/qcom/llcc-qcom.c
++++ b/drivers/soc/qcom/llcc-qcom.c
+@@ -3869,7 +3869,8 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.priority = 5,
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+-		.vict_prio = true,
++		.ovcap_en = true,
++		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_MODPE,
+ 		.slice_id = 29,
+@@ -3923,7 +3924,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.max_cap = 7936,
+ 		.priority = 7,
+ 		.fixed_size = true,
+-		.bonus_ways = 0x7fffffff,
++		.res_ways = 0x7fffffff,
+ 	}, {
+ 		.usecase_id = LLCC_DISP_WB,
+ 		.slice_id = 23,
+@@ -3946,7 +3947,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.cache_mode = 2,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CAMOFE,
+@@ -3956,7 +3957,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.stale_en = true,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CAMRTIP,
+@@ -3966,7 +3967,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.stale_en = true,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CAMSRTIP,
+@@ -3976,17 +3977,17 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.stale_en = true,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CAMRTRF,
+ 		.slice_id = 7,
+ 		.max_cap = 3584,
+-		.priority = 1,
++		.priority = 3,
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.stale_en = true,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CAMSRTRF,
+@@ -3996,7 +3997,7 @@ static const struct llcc_slice_config sm8750_data[] = {
+ 		.fixed_size = true,
+ 		.bonus_ways = 0xffffffff,
+ 		.stale_en = true,
+-		.ovcap_prio = true,
++		.ovcap_en = true,
+ 		.parent_slice_id = 33,
+ 	}, {
+ 		.usecase_id = LLCC_CPUSSMPAM,
